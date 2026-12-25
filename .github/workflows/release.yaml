@@ -1,0 +1,96 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+env:
+  REGISTRY_NAMESPACE: yextly
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yaml
+
+  release:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Ensure the tag matches version.txt and is on main
+        run: |
+          VERSION=$(tr -d '[:space:]' < version.txt)
+          if [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version.txt ($VERSION)"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tagged commit is not on main"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      # src/Hub/Dockerfile is published as yextly/vardhall-hub
+      - name: Find images
+        run: ./scripts/find-images.sh "$REGISTRY_NAMESPACE" "$VERSION" > "$RUNNER_TEMP/images.txt"
+
+      - name: Build images
+        if: hashFiles('src/*/Dockerfile') != ''
+        run: |
+          while read -r dockerfile image; do
+            docker build --build-arg VERSION="$VERSION" -t "$image" -f "$dockerfile" . < /dev/null
+          done < "$RUNNER_TEMP/images.txt"
+
+      - name: Install Syft
+        id: syft
+        if: hashFiles('src/*/Dockerfile') != ''
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.58.0
+
+      - name: Generate SBOMs
+        if: hashFiles('src/*/Dockerfile') != ''
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sbom"
+          while read -r _ image; do
+            name=${image##*/}
+            "$SYFT" "docker:$image" -o "cyclonedx-json=$RUNNER_TEMP/sbom/${name%%:*}.cdx.json" < /dev/null
+          done < "$RUNNER_TEMP/images.txt"
+
+      - name: Log in to Docker Hub
+        if: hashFiles('src/*/Dockerfile') != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Last, so nothing is published unless every image and SBOM was built
+      - name: Push images
+        if: hashFiles('src/*/Dockerfile') != ''
+        run: |
+          while read -r _ image; do
+            docker push "$image" < /dev/null
+          done < "$RUNNER_TEMP/images.txt"
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
+        with:
+          name: "Release ${{ github.ref_name }}"
+          generate_release_notes: true
+          files: ${{ runner.temp }}/sbom/*.cdx.json
