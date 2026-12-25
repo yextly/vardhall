@@ -45,6 +45,24 @@ vardhall collect --dotnet ./publish --out app.cdx.json
 - Known limit: files are matched with `deps.json` by path. A library replaced under the same name, or removed after the
   publish, is still listed as the original package
 
+## Complete the SBOM of a container
+
+[Syft](https://github.com/anchore/syft) lists what a container or server contains. A .NET runtime from the packages of a
+Linux distribution gets a name that does not exist on nuget.org, such as
+`Microsoft.NETCore.App.Runtime.ubuntu.26.04-x64`, so the vulnerabilities published for the NuGet package are not found.
+Add that name:
+
+```bash
+syft my-image --output cyclonedx-json=image.cdx.json
+vardhall complete --sbom image.cdx.json --out image.cdx.json
+```
+
+- The original entry stays, because other vulnerability data uses it
+- The added entry has the property `vardhall:alias-of` with the original package URL. It is not a second runtime
+- Known limit: other packages of the distribution are not completed
+
+## Requirements
+
 .NET does not have to be installed. On Linux, OpenSSL does. To build the collector yourself:
 
 ```bash
