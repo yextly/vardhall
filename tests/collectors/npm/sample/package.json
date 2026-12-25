@@ -1,0 +1,12 @@
+{
+  "name": "sample",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "workspaces/web",
+    "workspaces/ui"
+  ],
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  }
+}

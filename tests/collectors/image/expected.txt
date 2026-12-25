@@ -1,0 +1,4 @@
+pkg:golang/github.com/mikefarah/yq/v4@v4.55.1
+pkg:generic/node@24.22.1
+pkg:npm/npm@11.19.1
+pkg:nuget/Microsoft.NETCore.App.Runtime.linux-x64@10.0.12

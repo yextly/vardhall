@@ -8,3 +8,14 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+  # The SBOM tools. Their samples are not updated, because the expected lists depend on them
+  - package-ecosystem: "npm"
+    directory: "/tests/collectors/npm/tool"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "docker"
+    directories:
+      - "/tests/collectors/npm"
+      - "/tests/collectors/syft"
+    schedule:
+      interval: "weekly"
