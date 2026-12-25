@@ -22,7 +22,8 @@ Everyone follows the [code of conduct](CODE_OF_CONDUCT.md).
 2. Tag that commit on `main` with the same version: `v1.2.3`
 
 The release workflow runs the tests, publishes an image for each `src/<Name>/Dockerfile` to Docker Hub as
-`yextly/vardhall-<name>`, and creates the GitHub release with the SBOMs. A published version is never overwritten.
+`yextly/vardhall-<name>`, and creates the GitHub release with the collector, its checksums and the SBOMs. A published
+version is never overwritten.
 
 ## License
 
