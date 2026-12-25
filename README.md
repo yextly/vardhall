@@ -19,7 +19,15 @@ Existing tools first, our own code only where they fall short.
 
 ## Collect the SBOM of a .NET application
 
-Run the collector on the output folder of `dotnet publish`. Single-file executables work too:
+Download the collector for Windows or Linux (x64) from the [releases](https://github.com/yextly/vardhall/releases), with
+`SHA256SUMS` to check it. On Linux:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+install vardhall-linux-x64 /usr/local/bin/vardhall
+```
+
+Run it on the output folder of `dotnet publish`. Single-file executables work too:
 
 ```bash
 vardhall collect --dotnet ./publish --out app.cdx.json
@@ -36,7 +44,7 @@ vardhall collect --dotnet ./publish --out app.cdx.json
 - Known limit: files are matched with `deps.json` by path. A library replaced under the same name, or removed after the
   publish, is still listed as the original package
 
-.NET does not have to be installed. On Linux, OpenSSL does. To build the tool for one system:
+.NET does not have to be installed. On Linux, OpenSSL does. To build the collector yourself:
 
 ```bash
 dotnet publish src/Collector --runtime linux-x64
