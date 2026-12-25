@@ -30,6 +30,18 @@ jobs:
         if: hashFiles('*.slnx') != ''
         run: dotnet test
 
+  collectors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compare the SBOM tools with the expected lists
+        shell: pwsh
+        run: Invoke-Pester tests/collectors -Output Detailed -CI
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
