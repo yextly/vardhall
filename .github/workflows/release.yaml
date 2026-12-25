@@ -50,11 +50,15 @@ jobs:
           dotnet-version: "11.0.x"
 
       - name: Publish the collector
-        run: ./scripts/publish-collector.sh "$RUNNER_TEMP/collector"
+        run: |
+          chmod +x scripts/publish-collector.sh
+          ./scripts/publish-collector.sh "$RUNNER_TEMP/collector"
 
       # src/Hub/Dockerfile is published as yextly/vardhall-hub
       - name: Find images
-        run: ./scripts/find-images.sh "$REGISTRY_NAMESPACE" "$VERSION" > "$RUNNER_TEMP/images.txt"
+        run: |
+          chmod +x scripts/find-images.sh
+          ./scripts/find-images.sh "$REGISTRY_NAMESPACE" "$VERSION" > "$RUNNER_TEMP/images.txt"
 
       - name: Build images
         if: hashFiles('src/*/Dockerfile') != ''
