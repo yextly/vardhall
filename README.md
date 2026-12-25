@@ -5,7 +5,7 @@
 Software security hub: collects SBOMs, tracks known vulnerabilities and end-of-life dates, and shows
 which products and environments are affected.
 
-> **Status:** early design. Nothing is usable yet.
+> **Status:** early design. Only the .NET collector is usable.
 
 ## Goals
 
@@ -16,6 +16,31 @@ which products and environments are affected.
 ## Approach
 
 Existing tools first, our own code only where they fall short.
+
+## Collect the SBOM of a .NET application
+
+Run the collector on the output folder of `dotnet publish`. Single-file executables work too:
+
+```bash
+vardhall collect --dotnet ./publish --out app.cdx.json
+```
+
+- Packages come from `deps.json`, and the runtime from `deps.json` or `runtimeconfig.json`
+- A library that the build did not restore as a package is listed with `vardhall:identified` set to `false`, its hash
+  and its file version. It gets no package URL, because a file version is not a package version. On Linux and macOS, the
+  file version of a native Windows library cannot be read and is left out
+- A file inside a single-file executable has the path `<executable>!/<file>`
+- A shared runtime is listed with the lowest version the application accepts. The installed one is in the SBOM of the
+  container or server
+- It fails, and writes no file, when the folder has no .NET application
+- Known limit: files are matched with `deps.json` by path. A library replaced under the same name, or removed after the
+  publish, is still listed as the original package
+
+.NET does not have to be installed. On Linux, OpenSSL does. To build the tool for one system:
+
+```bash
+dotnet publish src/Collector --runtime linux-x64
+```
 
 ## Layout
 
