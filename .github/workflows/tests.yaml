@@ -30,6 +30,10 @@ jobs:
         if: hashFiles('*.slnx') != ''
         run: dotnet test
 
+      # The release publishes it the same way, so a tag does not find the problem first
+      - name: Publish the collector
+        run: ./scripts/publish-collector.sh "$RUNNER_TEMP/collector"
+
   collectors:
     runs-on: ubuntu-latest
     timeout-minutes: 15
