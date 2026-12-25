@@ -2,10 +2,10 @@ using Microsoft.Extensions.DependencyModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Vardhall.Collector.CycloneDx;
-using Dependency = Vardhall.Collector.CycloneDx.Dependency;
+using Yextly.Vardhall.Collector.CycloneDx;
+using Dependency = Yextly.Vardhall.Collector.CycloneDx.Dependency;
 
-namespace Vardhall.Collector.DotNet;
+namespace Yextly.Vardhall.Collector.DotNet;
 
 /// <summary>
 /// Lists what a published .NET application delivers. A NuGet identity is given only to what the build restored as a

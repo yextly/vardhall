@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace Vardhall.Collector.Tests;
+namespace Yextly.Vardhall.Collector.Tests;
 
 /// <summary>Publishes the sample once for all tests.</summary>
 public sealed class PublishedSample : IDisposable

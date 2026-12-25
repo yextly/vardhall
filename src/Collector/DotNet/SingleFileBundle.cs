@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Vardhall.Collector.DotNet;
+namespace Yextly.Vardhall.Collector.DotNet;
 
 /// <summary>
 /// Reads the files inside a .NET single-file executable. The layout is defined by Manifest.cs and FileEntry.cs of

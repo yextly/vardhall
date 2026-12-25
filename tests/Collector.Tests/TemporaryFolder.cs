@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Vardhall.Collector.Tests;
+namespace Yextly.Vardhall.Collector.Tests;
 
 internal sealed class TemporaryFolder : IDisposable
 {

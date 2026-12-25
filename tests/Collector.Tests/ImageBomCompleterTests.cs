@@ -1,8 +1,8 @@
 using System.Text;
 using System.Text.Json.Nodes;
-using Vardhall.Collector.Images;
+using Yextly.Vardhall.Collector.Images;
 
-namespace Vardhall.Collector.Tests;
+namespace Yextly.Vardhall.Collector.Tests;
 
 public sealed class ImageBomCompleterTests
 {

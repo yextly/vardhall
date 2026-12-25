@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Vardhall.Collector.Tests;
+namespace Yextly.Vardhall.Collector.Tests;
 
 /// <summary>Writes a small file with the layout of a .NET single-file executable.</summary>
 internal static class SampleBundle

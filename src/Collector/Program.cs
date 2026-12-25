@@ -1,10 +1,10 @@
 using System.CommandLine;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using Vardhall.Collector;
-using Vardhall.Collector.CycloneDx;
-using Vardhall.Collector.DotNet;
-using Vardhall.Collector.Images;
+using Yextly.Vardhall.Collector;
+using Yextly.Vardhall.Collector.CycloneDx;
+using Yextly.Vardhall.Collector.DotNet;
+using Yextly.Vardhall.Collector.Images;
 
 var folderOption = new Option<DirectoryInfo>("--dotnet")
 {
