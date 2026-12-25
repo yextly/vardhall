@@ -3,9 +3,11 @@
 The hub imports SBOMs, checks every component for known vulnerabilities and end-of-life dates, and shows which products
 and environments are affected. It is not built yet.
 
-**Existing tools come first here too.** Whether an existing product can be the hub, alone or with small additions, is
-tested on real SBOMs before any hub code is written. A hub of our own is built only if none is enough. The choices below
-are for that case.
+**The hub is [Dependency-Track](https://dependencytrack.org) with small additions of ours.** It was tested on real SBOMs
+before the choice. The additions cover what it does not do, such as knowing which builds are in use from the
+[environment SBOMs](Environment-SBOMs.md).
+
+A hub of our own is built only if this proves not to be enough. The choices below are for that case.
 
 ## Technology
 

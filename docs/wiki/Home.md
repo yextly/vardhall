@@ -5,7 +5,8 @@ Documentation of this repository. It holds only what has been decided.
 | Page | Content |
 | --- | --- |
 | [Collecting SBOMs](Collecting-SBOMs.md) | How each build describes what it delivers, and what makes an SBOM complete |
-| [Hub](Hub.md) | When we build a hub of our own, and the choices made for it |
+| [Environment SBOMs](Environment-SBOMs.md) | How an organization tells Vardhall what each environment runs |
+| [Hub](Hub.md) | The product chosen as the hub, and the choices for a hub of our own |
 
 To use the tools or build the code, start from the [README](../../README.md).
 
