@@ -37,6 +37,7 @@ vardhall collect --dotnet ./publish --out app.cdx.json
 - A library that the build did not restore as a package is listed with `vardhall:identified` set to `false`, its hash
   and its file version. It gets no package URL, because a file version is not a package version. On Linux and macOS, the
   file version of a native Windows library cannot be read and is left out
+- A library that is a link to a missing file is listed the same way, without a hash and a file version
 - A file inside a single-file executable has the path `<executable>!/<file>`
 - A shared runtime is listed with the lowest version the application accepts. The installed one is in the SBOM of the
   container or server
