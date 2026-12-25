@@ -107,6 +107,11 @@ internal sealed class DotNetCollector
             return true;
         }
 
+        if (file.IsBrokenLink)
+        {
+            return false;
+        }
+
         using var stream = file.Open();
         return ExecutableHeader.IsPresent(stream);
     }
@@ -343,6 +348,7 @@ internal sealed class DotNetCollector
             {
                 Path = Path.GetRelativePath(_root.FullName, x.FullName).Replace('\\', '/'),
                 DiskFileName = x.FullName,
+                IsBrokenLink = BrokenLink.Is(x),
                 Open = x.OpenRead,
             });
         var bundled = applications.SelectMany(x => x.BundledFiles.Select(file => file with { Path = GetBundledPath(x, file.Path) }));
@@ -352,16 +358,13 @@ internal sealed class DotNetCollector
 
     private void AddUnidentified(PublishedFile file)
     {
-        using var stream = file.Open();
-        var hash = Convert.ToHexStringLower(SHA256.HashData(stream));
-
         var properties = new List<Property>
         {
             new() { Name = IdentifiedProperty, Value = "false" },
             new() { Name = FilePathProperty, Value = file.Path },
         };
 
-        var fileVersion = ReadFileVersion(file);
+        var fileVersion = file.IsBrokenLink ? null : ReadFileVersion(file);
         if (!string.IsNullOrWhiteSpace(fileVersion))
         {
             properties.Add(new Property { Name = FileVersionProperty, Value = fileVersion });
@@ -373,9 +376,15 @@ internal sealed class DotNetCollector
             Type = "library",
             BomRef = bomRef,
             Name = Path.GetFileName(file.Path),
-            Hashes = [new Hash { Alg = "SHA-256", Content = hash }],
+            Hashes = file.IsBrokenLink ? null : [new Hash { Alg = "SHA-256", Content = ComputeHash(file) }],
             Properties = properties,
         });
+    }
+
+    private static string ComputeHash(PublishedFile file)
+    {
+        using var stream = file.Open();
+        return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
     private static string? ReadFileVersion(PublishedFile file)

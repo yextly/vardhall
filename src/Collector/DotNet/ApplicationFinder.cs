@@ -76,7 +76,7 @@ internal static class ApplicationFinder
 
     private static bool IsExecutable(FileInfo file)
     {
-        if (LibraryFileName.IsLibrary(file.Name))
+        if (LibraryFileName.IsLibrary(file.Name) || BrokenLink.Is(file))
         {
             return false;
         }

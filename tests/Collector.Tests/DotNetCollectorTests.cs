@@ -63,6 +63,26 @@ public sealed class DotNetCollectorTests : IDisposable
         Assert.Contains(GetUnidentified(Collect()), x => x.BomRef == $"file:{path}");
     }
 
+    [Fact]
+    public void ALibraryLinkedToAMissingFileIsUnidentifiedAndHasNoHash()
+    {
+        SampleManifests.WriteApplication(_folder);
+        CreateBrokenLink("libadded.so.1");
+
+        var component = Assert.Single(GetUnidentified(Collect()), x => x.BomRef == "file:libadded.so.1");
+
+        Assert.Null(component.Hashes);
+    }
+
+    [Fact]
+    public void AnotherLinkToAMissingFileIsLeftOut()
+    {
+        SampleManifests.WriteApplication(_folder);
+        CreateBrokenLink("current");
+
+        Assert.DoesNotContain(GetUnidentified(Collect()), x => x.BomRef == "file:current");
+    }
+
     [Theory]
     [InlineData(new byte[] { 0x7F, (byte)'E', (byte)'L', (byte)'F' }, true)]
     [InlineData(new byte[] { (byte)'M', (byte)'Z' }, true)]
@@ -201,6 +221,11 @@ public sealed class DotNetCollectorTests : IDisposable
         _folder.Write("App.deps.json", "{ not json");
 
         Assert.Throws<CollectionException>(Collect);
+    }
+
+    private void CreateBrokenLink(string path)
+    {
+        File.CreateSymbolicLink(_folder.GetPath(path), _folder.GetPath("missing"));
     }
 
     private static List<Component> GetUnidentified(Bom bom)
