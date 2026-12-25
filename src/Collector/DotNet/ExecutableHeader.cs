@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace Vardhall.Collector.DotNet;
+namespace Yextly.Vardhall.Collector.DotNet;
 
 /// <summary>Recognises programs and native libraries by their first bytes, because on Linux a name says nothing.</summary>
 internal static class ExecutableHeader

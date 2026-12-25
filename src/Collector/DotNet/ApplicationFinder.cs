@@ -1,4 +1,4 @@
-namespace Vardhall.Collector.DotNet;
+namespace Yextly.Vardhall.Collector.DotNet;
 
 /// <summary>Finds the published applications in a folder, both the ones with a deps.json file and the single-file ones.</summary>
 internal static class ApplicationFinder

@@ -1,4 +1,4 @@
-namespace Vardhall.Collector.DotNet;
+namespace Yextly.Vardhall.Collector.DotNet;
 
 /// <summary>A delivered file, on disk or inside a single-file executable.</summary>
 internal sealed record PublishedFile

@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Vardhall.Collector.CycloneDx;
+namespace Yextly.Vardhall.Collector.CycloneDx;
 
 internal sealed record Component
 {

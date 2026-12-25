@@ -1,4 +1,4 @@
-namespace Vardhall.Collector.CycloneDx;
+namespace Yextly.Vardhall.Collector.CycloneDx;
 
 internal sealed record Bom
 {

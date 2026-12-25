@@ -1,7 +1,7 @@
-using Vardhall.Collector.CycloneDx;
-using Vardhall.Collector.DotNet;
+using Yextly.Vardhall.Collector.CycloneDx;
+using Yextly.Vardhall.Collector.DotNet;
 
-namespace Vardhall.Collector.Tests;
+namespace Yextly.Vardhall.Collector.Tests;
 
 public sealed class SingleFileTests : IDisposable
 {

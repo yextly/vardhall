@@ -1,4 +1,4 @@
-namespace Vardhall.Collector.DotNet;
+namespace Yextly.Vardhall.Collector.DotNet;
 
 internal sealed record SharedFramework
 {

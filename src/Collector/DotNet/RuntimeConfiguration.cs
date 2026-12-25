@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace Vardhall.Collector.DotNet;
+namespace Yextly.Vardhall.Collector.DotNet;
 
 internal static class RuntimeConfiguration
 {

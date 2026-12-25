@@ -1,4 +1,4 @@
-namespace Vardhall.Collector.DotNet;
+namespace Yextly.Vardhall.Collector.DotNet;
 
 /// <summary>A published application: its own description, and the files delivered with it.</summary>
 internal sealed record PublishedApplication

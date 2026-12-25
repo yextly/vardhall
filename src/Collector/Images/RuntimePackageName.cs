@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Vardhall.Collector.Images;
+namespace Yextly.Vardhall.Collector.Images;
 
 /// <summary>
 /// A Linux distribution that builds .NET itself names the runtime after its own version, such as

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace Vardhall.Collector.DotNet;
+namespace Yextly.Vardhall.Collector.DotNet;
 
 internal static partial class LibraryFileName
 {

@@ -1,7 +1,7 @@
-using Vardhall.Collector.CycloneDx;
-using Vardhall.Collector.DotNet;
+using Yextly.Vardhall.Collector.CycloneDx;
+using Yextly.Vardhall.Collector.DotNet;
 
-namespace Vardhall.Collector.Tests;
+namespace Yextly.Vardhall.Collector.Tests;
 
 /// <summary>Collects from the real output of dotnet publish, in each form a product can be delivered.</summary>
 public sealed class PublishedSampleTests : IClassFixture<PublishedSample>

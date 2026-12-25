@@ -1,4 +1,4 @@
-namespace Vardhall.Collector.Tests;
+namespace Yextly.Vardhall.Collector.Tests;
 
 internal static class SampleManifests
 {

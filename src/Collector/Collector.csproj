@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>vardhall</AssemblyName>
-    <RootNamespace>Vardhall.Collector</RootNamespace>
+    <RootNamespace>Yextly.Vardhall.Collector</RootNamespace>
     <!-- One file per operating system, so a build machine does not need .NET -->
     <PublishSingleFile>true</PublishSingleFile>
     <PublishTrimmed>true</PublishTrimmed>

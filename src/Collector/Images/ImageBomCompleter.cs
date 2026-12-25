@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Vardhall.Collector.Images;
+namespace Yextly.Vardhall.Collector.Images;
 
 /// <summary>Adds what vulnerability data needs to the CycloneDX SBOM that another tool wrote. Nothing is changed or removed.</summary>
 internal static class ImageBomCompleter
