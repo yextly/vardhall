@@ -3,6 +3,9 @@
 To answer "which environments are affected?", Vardhall has to know what each one runs. The organization supplies that as an SBOM. Vardhall never
 reads the deployment configuration itself, whatever tool it is written for. The job that reads these files is not built yet.
 
+Vardhall has no access to private registries or repositories. It works only with the data it is given, and cannot find out by itself what is missing from
+it. Whatever needs that access, such as reading the digest of a container, is done by the organization before it supplies the file.
+
 ## The file
 
 - One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each environment, and one for each cluster
