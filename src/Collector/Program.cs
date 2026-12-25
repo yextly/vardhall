@@ -1,8 +1,10 @@
 using System.CommandLine;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using Vardhall.Collector;
 using Vardhall.Collector.CycloneDx;
 using Vardhall.Collector.DotNet;
+using Vardhall.Collector.Images;
 
 var folderOption = new Option<DirectoryInfo>("--dotnet")
 {
@@ -18,7 +20,15 @@ var outputOption = new Option<FileInfo>("--out")
 var collect = new Command("collect", "Writes the SBOM of a published application") { folderOption, outputOption };
 collect.SetAction(result => Collect(result.GetRequiredValue(folderOption), result.GetRequiredValue(outputOption)));
 
-return new RootCommand("Vardhall SBOM collector") { collect }.Parse(args).Invoke();
+var sbomOption = new Option<FileInfo>("--sbom")
+{
+    Description = "The CycloneDX file that Syft wrote",
+    Required = true,
+};
+var complete = new Command("complete", "Adds the nuget.org names of the .NET runtimes to the SBOM of a container or server") { sbomOption, outputOption };
+complete.SetAction(result => Complete(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
+
+return new RootCommand("Vardhall SBOM collector") { collect, complete }.Parse(args).Invoke();
 
 static int Collect(DirectoryInfo folder, FileInfo output)
 {
@@ -38,6 +48,38 @@ static int Collect(DirectoryInfo folder, FileInfo output)
         foreach (var component in unidentified)
         {
             Console.WriteLine($"Unidentified: {component.BomRef["file:".Length..]}");
+        }
+
+        return 0;
+    }
+    catch (Exception ex) when (ex is CollectionException or IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"No SBOM was written. {ex.Message}");
+        return 1;
+    }
+}
+
+static int Complete(FileInfo sbom, FileInfo output)
+{
+    try
+    {
+        // Read first, because both options can name the same file
+        var content = File.ReadAllBytes(sbom.FullName);
+        output.Delete();
+
+        var bom = ImageBomCompleter.Read(content);
+        var added = ImageBomCompleter.AddRuntimeNames(bom);
+
+        using (var stream = output.Create())
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+        {
+            bom.WriteTo(writer);
+        }
+
+        Console.WriteLine($"{added.Count} runtime names added");
+        foreach (var purl in added)
+        {
+            Console.WriteLine($"Added: {purl}");
         }
 
         return 0;

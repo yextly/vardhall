@@ -11,7 +11,8 @@ The hub can only find problems in components it knows about, so the collectors c
 - **The choice is made for each type:** .NET, npm, Python and containers. One weak result does not mean writing
   everything ourselves.
 - **SBOMs are collected after the build.** Files that were good enough to build with are good enough to collect from.
-- **[Syft](https://github.com/anchore/syft) reads containers,** the images of operating systems and build runners included.
+- **[Syft](https://github.com/anchore/syft) reads containers,** the images of operating systems and build runners included. Our collector then adds the
+  nuget.org name of a .NET runtime built by a Linux distribution, because vulnerabilities are published under that name.
 - **The format is [CycloneDX](https://cyclonedx.org).**
 - **Tool versions are fixed.** The tests are repeated before moving to a new version.
 - **Kubernetes, Ubuntu and Azure are described with SBOMs too,** so the hub has one kind of input.
