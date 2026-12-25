@@ -24,7 +24,8 @@ A hub of our own is built only if this proves not to be enough. The choices belo
 
 - A bundle is a collection of products. A product is a collection of Helm charts and containers
 - SBOMs of containers and products are combined at every level
-- Every build is a release that can reach a customer, so no build is deleted automatically
+- Every build is a release that can reach a customer, so no build is ever deleted. Only its entry in the hub is removed, 30 days after the
+  [environment SBOMs](Environment-SBOMs.md) show that nobody uses it
 
 ## Vulnerabilities and end of life
 
