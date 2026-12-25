@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Vardhall.Collector.Tests</RootNamespace>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <!-- The sample is published by a test, not built with this project -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);sample/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CycloneDX.Core" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Collector/Collector.csproj" />
+    <Using Include="Xunit" />
+    <None Include="sample/**" Exclude="sample/**/bin/**;sample/**/obj/**" CopyToOutputDirectory="PreserveNewest" LinkBase="sample" />
+  </ItemGroup>
+
+</Project>

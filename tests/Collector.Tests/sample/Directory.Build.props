@@ -1,0 +1,7 @@
+<Project>
+	<!-- Keeps the sample independent of the repository settings -->
+	<PropertyGroup>
+		<TargetFramework>net11.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+	</PropertyGroup>
+</Project>

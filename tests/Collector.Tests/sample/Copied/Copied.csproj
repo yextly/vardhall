@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Stands for a library copied in by hand: its three versions differ, as they often do -->
+  <PropertyGroup>
+    <Version>2.1.35</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.1.35.4711</FileVersion>
+  </PropertyGroup>
+
+</Project>
