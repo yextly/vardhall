@@ -4,6 +4,7 @@ using System.Text.Json;
 using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.CycloneDx;
 using Yextly.Vardhall.Collector.DotNet;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Images;
 
 var folderOption = new Option<DirectoryInfo>("--dotnet")
@@ -28,7 +29,7 @@ var sbomOption = new Option<FileInfo>("--sbom")
 var complete = new Command("complete", "Adds the nuget.org names of the .NET runtimes to the SBOM of a container or server") { sbomOption, outputOption };
 complete.SetAction(result => Complete(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
 
-return new RootCommand("Vardhall SBOM collector") { collect, complete }.Parse(args).Invoke();
+return await new RootCommand("Vardhall") { collect, complete, MarkCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
 
 static int Collect(DirectoryInfo folder, FileInfo output)
 {

@@ -1,7 +1,7 @@
 # Environment SBOMs
 
 To answer "which environments are affected?", Vardhall has to know what each one runs. The organization supplies that as an SBOM. Vardhall never
-reads the deployment configuration itself, whatever tool it is written for. The job that reads these files is not built yet.
+reads the deployment configuration itself, whatever tool it is written for.
 
 Vardhall has no access to private registries or repositories. It works only with the data it is given, and cannot find out by itself what is missing from
 it. Whatever needs that access, such as reading the digest of a container, is done by the organization before it supplies the file.
@@ -56,7 +56,23 @@ Without the digest, a container is found by its repository and tag. That is wron
 
 ## How it is used
 
-- The files decide which builds are in use, and so which ones are checked for new vulnerabilities
-- A missing, unreadable or old file changes nothing and is reported. A build in use must never stop being checked because of an error
-- An environment that disappears is removed only after a person confirms it
-- A container without an SBOM is shown as a gap, never as safe
+`vardhall mark` reads the files and marks the container builds in Dependency-Track. The [README](../../README.md) shows how to run it.
+
+- Each build gets the tag `env:<name>` for every environment that uses it. What a cluster shares gets the tag of each environment on that cluster too
+- A build in use, and the one Dependency-Track knows as the latest of each container, is active. The others become inactive, which means obsolete: they are not checked for new vulnerabilities any more
+- Dependency-Track is set to remove an entry 30 days after it became inactive, together with the decisions made about it. The build itself is never deleted.
+  An environment that goes back to such a build shows it as not checked, until its SBOM is uploaded again
+- Only containers are changed. Applications and other tags stay as they are
+
+A build in use must never stop being checked because of an error. So:
+
+- An unreadable file stops the run before anything is changed
+- An environment without a file keeps its builds and is reported
+- An old, empty or incomplete file can add builds to an environment, but takes none away
+- A container that seems to be in the hub under another name is reported
+- With any of these problems, no build becomes inactive
+- An environment is removed only when a person asks for it, with `--remove`
+- A container without an SBOM in the hub is reported as not checked, never as safe
+
+An environment that was never supplied, or that never had a container in the hub, cannot be noticed when it is missing. The organization has to supply all
+of them.

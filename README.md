@@ -5,7 +5,7 @@
 Software security hub: collects SBOMs, tracks known vulnerabilities and end-of-life dates, and shows
 which products and environments are affected.
 
-> **Status:** early design. Only the .NET collector is usable.
+> **Status:** early design. Only the `vardhall` command-line tool is usable.
 
 ## Goals
 
@@ -60,6 +60,29 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 - The original entry stays, because other vulnerability data uses it
 - The added entry has the property `vardhall:alias-of` with the original package URL. It is not a second runtime
 - Known limit: other packages of the distribution are not completed
+
+## Mark the builds in use
+
+Dependency-Track does not know which builds run somewhere. Give Vardhall one [environment SBOM](docs/wiki/Environment-SBOMs.md) for each environment and
+cluster, and it tags the containers in use and stops the checks of those nobody uses:
+
+```bash
+export VARDHALL_HUB_KEY=...
+vardhall mark --environments ./environments --hub https://hub.example.com --dry-run
+```
+
+- Read the containers listed as not checked first. One that is in the hub under another name looks unused there
+- Remove `--dry-run` to apply the changes. Running it again is safe. Do not run it while SBOMs are uploaded
+- The containers have to be in Dependency-Track 5 as projects of type container, with the repository and its registry as name, such as
+  `registry.example.com/web/shop`, and the tag as version. Upload the newest build with `isLatest`, or it becomes inactive until it is in use
+- The API key needs the permissions `VIEW_PORTFOLIO` and `PORTFOLIO_MANAGEMENT_UPDATE`
+- `--remove <name>` confirms that an environment does not exist any more. It is needed once
+- Dependency-Track can remove an entry that stays inactive, permanently and with the decisions made about it. To do so, set `projects.retention.type` to `AGE` and `projects.retention.days` to 30 in its
+  maintenance settings
+- A file older than two days is not trusted. Change it with `--max-age-days`
+- It ends with 0 when it is done, with 1 when something failed, and with 2 when it is done but needs attention. Containers without an SBOM are listed, and
+  do not change the result
+- Known limit: the digest of a container is not compared yet
 
 ## Requirements
 
