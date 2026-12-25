@@ -1,0 +1,98 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Vardhall.Collector.Images;
+
+/// <summary>Adds what vulnerability data needs to the CycloneDX SBOM that another tool wrote. Nothing is changed or removed.</summary>
+internal static class ImageBomCompleter
+{
+    public const string AliasProperty = "vardhall:alias-of";
+
+    /// <summary>Lists each .NET runtime built by a distribution a second time, under its name on nuget.org.</summary>
+    /// <returns>The package URLs added.</returns>
+    public static IReadOnlyList<string> AddRuntimeNames(JsonObject bom)
+    {
+        ArgumentNullException.ThrowIfNull(bom);
+
+        try
+        {
+            return Add(bom);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // A value has another type than CycloneDX allows
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {ex.Message}", ex);
+        }
+    }
+
+    public static JsonObject Read(byte[] content)
+    {
+        try
+        {
+            if ((JsonNode.Parse(content) is JsonObject bom) && (bom["bomFormat"]?.GetValue<string>() == "CycloneDX"))
+            {
+                return bom;
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            throw new CollectionException($"The SBOM cannot be read: {ex.Message}", ex);
+        }
+
+        throw new CollectionException("The file is not a CycloneDX SBOM in JSON.");
+    }
+
+    private static List<string> Add(JsonObject bom)
+    {
+        if (bom["components"] is not JsonArray components)
+        {
+            throw new CollectionException("The SBOM has no components.");
+        }
+
+        var all = Flatten(components).ToList();
+        var known = all.Select(x => GetText(x, "purl")).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var added = new List<string>();
+
+        foreach (var component in all)
+        {
+            var purl = GetText(component, "purl");
+            var published = purl == null ? null : RuntimePackageName.FindPublishedPurl(purl);
+            if ((published == null) || !known.Add(published))
+            {
+                continue;
+            }
+
+            var separator = published.LastIndexOf('@');
+            components.Add((JsonNode)new JsonObject
+            {
+                ["type"] = "framework",
+                ["bom-ref"] = published,
+                ["name"] = published["pkg:nuget/".Length..separator],
+                ["version"] = Uri.UnescapeDataString(published[(separator + 1)..]),
+                ["purl"] = published,
+                ["properties"] = new JsonArray(new JsonObject { ["name"] = AliasProperty, ["value"] = purl }),
+            });
+            added.Add(published);
+        }
+
+        return added;
+    }
+
+    private static IEnumerable<JsonObject> Flatten(JsonArray components)
+    {
+        foreach (var component in components.OfType<JsonObject>())
+        {
+            yield return component;
+
+            if (component["components"] is JsonArray children)
+            {
+                foreach (var child in Flatten(children))
+                {
+                    yield return child;
+                }
+            }
+        }
+    }
+
+    private static string? GetText(JsonObject component, string name) => component[name]?.GetValue<string>();
+}
