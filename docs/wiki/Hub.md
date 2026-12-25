@@ -1,0 +1,39 @@
+# Hub
+
+The hub imports SBOMs, checks every component for known vulnerabilities and end-of-life dates, and shows which products
+and environments are affected. It is not built yet.
+
+**Existing tools come first here too.** Whether an existing product can be the hub, alone or with small additions, is
+tested on real SBOMs before any hub code is written. A hub of our own is built only if none is enough. The choices below
+are for that case.
+
+## Technology
+
+- C# on .NET 11, with PostgreSQL
+- Web pages in Blazor, running in the browser with WebAssembly
+
+## Import
+
+- Importers convert each SBOM format to one internal format
+- What customers run comes from an SBOM of the delivered software
+- API versions are written into the SBOM as components with their own meaning
+
+## Products
+
+- A bundle is a collection of products. A product is a collection of Helm charts and containers
+- SBOMs of containers and products are combined at every level
+- Every build is a release that can reach a customer, so no build is deleted automatically
+
+## Vulnerabilities and end of life
+
+- Several plugins can look for vulnerabilities. [Grype](https://github.com/anchore/grype) is the first
+- Plugins run in containers separate from the hub. One container can host several
+- All requests to outside services go through one cache, so those services are not overloaded
+- What could not be checked is shown as such, never as safe
+
+## Access
+
+- Accounts are local and for staff only. Sign-in is with an external provider, a passkey or a password
+- In production, a password works only together with a second factor
+- The password of the first administrator is generated once, at the first setup
+- Automation uses API keys with limited rights

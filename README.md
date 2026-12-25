@@ -26,6 +26,10 @@ docs/     documentation
 scripts/  build and release scripts
 ```
 
+## Documentation
+
+The design and its decisions are in the [wiki](docs/wiki/Home.md).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
