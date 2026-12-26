@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Web.Reading;
 
@@ -107,7 +107,7 @@ internal sealed partial class HubReader(DependencyTrackClient client, IHub hub, 
 
     /// <summary>The words of a server are part of a message, and it can repeat what it was sent.</summary>
     public static string Redact(string message) =>
-        Environment.GetEnvironmentVariable(HubConnection.KeyVariable)?.Trim() is { Length: > 0 } key ? message.Replace(key, "(key)", StringComparison.Ordinal) : message;
+        Environment.GetEnvironmentVariable(DependencyTrackConnection.KeyVariable)?.Trim() is { Length: > 0 } key ? message.Replace(key, "(key)", StringComparison.Ordinal) : message;
 
     private static BuildComponent Parse(JsonObject item)
     {
@@ -115,6 +115,6 @@ internal sealed partial class HubReader(DependencyTrackClient client, IHub hub, 
         return new BuildComponent(name, FindingReader.IsIdentified(name, item), DependencyTrackClient.GetText(item, "classifier") == "FILE");
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The hub was not read completely. {Reason}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Dependency-Track was not read completely. {Reason}")]
     private partial void LogProblem(string reason);
 }

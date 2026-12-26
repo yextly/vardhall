@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace Yextly.Vardhall.Collector.Hub;
+namespace Yextly.Vardhall.Collector.DependencyTrack;
 
 /// <summary>Sends requests to Dependency-Track 5, and turns every failure into a <see cref="HubException"/>.</summary>
 internal sealed class DependencyTrackClient

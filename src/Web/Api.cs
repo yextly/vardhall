@@ -1,4 +1,4 @@
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Reading;
 using Yextly.Vardhall.Web.SignIn;
@@ -71,6 +71,6 @@ internal static partial class Api
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "The hub could not be read. {Reason}")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "Dependency-Track could not be read. {Reason}")]
     private static partial void LogFailure(ILogger logger, string reason);
 }

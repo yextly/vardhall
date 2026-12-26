@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.SignIn;
 using Yextly.Vardhall.Web.Storage;
@@ -19,7 +19,7 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
     private readonly string _folder = Directory.CreateTempSubdirectory("vardhall-").FullName;
     private WebApplication? _app;
 
-    static SignInHost() => Environment.SetEnvironmentVariable(HubConnection.KeyVariable, TestHost.Key);
+    static SignInHost() => Environment.SetEnvironmentVariable(DependencyTrackConnection.KeyVariable, TestHost.Key);
 
     private SignInHost(TestDatabase database)
     {

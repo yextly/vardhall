@@ -1,4 +1,4 @@
-namespace Yextly.Vardhall.Collector.Hub;
+namespace Yextly.Vardhall.Collector.DependencyTrack;
 
 /// <summary>A build stored in Dependency-Track.</summary>
 internal sealed record HubProject

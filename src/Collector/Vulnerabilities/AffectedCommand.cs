@@ -1,6 +1,6 @@
 using System.CommandLine;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
-using Yextly.Vardhall.Collector.Hub;
 
 namespace Yextly.Vardhall.Collector.Vulnerabilities;
 
@@ -20,7 +20,7 @@ internal static class AffectedCommand
         {
             Description = "Its number, such as CVE-2026-1000 or a GHSA number",
         };
-        var hub = HubConnection.CreateOption();
+        var hub = DependencyTrackConnection.CreateOption();
 
         var command = new Command("affected", "Lists the builds and environments that contain a vulnerability") { name, hub };
         command.SetAction((result, cancellationToken) => RunAsync(result.GetRequiredValue(name), result.GetRequiredValue(hub), cancellationToken));
@@ -31,7 +31,7 @@ internal static class AffectedCommand
     {
         try
         {
-            using var connection = HubConnection.Open(address);
+            using var connection = DependencyTrackConnection.Open(address);
             return await RunAsync(new VulnerabilitySearch(connection.Client, connection.Hub), name, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)

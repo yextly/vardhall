@@ -2,7 +2,7 @@ using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.DependencyInjection;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.SignIn;
 
 namespace Yextly.Vardhall.Web.Tests;
@@ -83,17 +83,23 @@ public sealed class HostTests
     }
 
     [Fact]
-    public void WithoutAHubTheHostDoesNotStart()
+    public void WithoutDependencyTrackTheHostDoesNotStart()
     {
         var failure = Assert.Throws<WebHostException>(() => WebHost.Create([.. TestHost.WithoutSignIn]));
 
-        Assert.Contains("--hub", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("--dependency-track", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheOptionForVardhallItselfIsNotTakenForDependencyTrack()
+    {
+        Assert.Throws<WebHostException>(() => WebHost.Create(["--hub", TestHost.HubAddress, .. TestHost.WithoutSignIn]));
     }
 
     [Fact]
     public void AnAddressWithAPasswordIsRefusedWithoutRepeatingIt()
     {
-        var failure = Assert.Throws<HubException>(() => WebHost.Create(["--hub", "https://user:hidden@hub.example.com", .. TestHost.WithoutSignIn]));
+        var failure = Assert.Throws<HubException>(() => WebHost.Create(["--dependency-track", "https://user:hidden@hub.example.com", .. TestHost.WithoutSignIn]));
 
         Assert.DoesNotContain("hidden", failure.Message, StringComparison.Ordinal);
     }
@@ -175,7 +181,7 @@ public sealed class HostTests
 
     private static WebApplication CreateWith(params string[] options)
     {
-        Environment.SetEnvironmentVariable(HubConnection.KeyVariable, TestHost.Key);
-        return WebHost.Create(["--hub", TestHost.HubAddress, .. options]);
+        Environment.SetEnvironmentVariable(DependencyTrackConnection.KeyVariable, TestHost.Key);
+        return WebHost.Create(["--dependency-track", TestHost.HubAddress, .. options]);
     }
 }

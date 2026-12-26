@@ -1,5 +1,5 @@
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
-using Yextly.Vardhall.Collector.Hub;
 using Yextly.Vardhall.Collector.Uploads;
 
 namespace Yextly.Vardhall.Web.Reading;

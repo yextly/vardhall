@@ -1,7 +1,7 @@
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Reading;
 using Yextly.Vardhall.Web.SignIn;
@@ -11,7 +11,7 @@ namespace Yextly.Vardhall.Web;
 
 internal static class WebHost
 {
-    public const string HubOption = "hub";
+    public const string DependencyTrackOption = "dependency-track";
 
     // Blazor needs wasm-unsafe-eval to start WebAssembly. It does not allow eval of JavaScript
     private const string ContentSecurityPolicy =
@@ -47,9 +47,9 @@ internal static class WebHost
             x.SerializerOptions.Encoder = JavaScriptEncoder.Default;
         });
         builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddSingleton(x => HubConnection.Open(x.GetRequiredService<IConfiguration>()[HubOption] ?? throw new WebHostException($"The address of Dependency-Track is missing. Add --{HubOption} https://hub.example.com.")));
-        builder.Services.AddSingleton(x => x.GetRequiredService<HubConnection>().Client);
-        builder.Services.AddSingleton(x => x.GetRequiredService<HubConnection>().Hub);
+        builder.Services.AddSingleton(x => DependencyTrackConnection.Open(x.GetRequiredService<IConfiguration>()[DependencyTrackOption] ?? throw new WebHostException($"The address of Dependency-Track is missing. Add --{DependencyTrackOption} https://hub.example.com.")));
+        builder.Services.AddSingleton(x => x.GetRequiredService<DependencyTrackConnection>().Client);
+        builder.Services.AddSingleton(x => x.GetRequiredService<DependencyTrackConnection>().Hub);
         builder.Services.AddSingleton<HubReader>();
 
         var signIn = SignInSettings.Read(builder.Configuration, builder.Environment);

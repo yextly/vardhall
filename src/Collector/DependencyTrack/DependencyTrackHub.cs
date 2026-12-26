@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
 
-namespace Yextly.Vardhall.Collector.Hub;
+namespace Yextly.Vardhall.Collector.DependencyTrack;
 
 /// <summary>Reads and changes the projects of Dependency-Track 5 through its REST interface.</summary>
 internal sealed class DependencyTrackHub : IHub

@@ -1,6 +1,6 @@
 using System.CommandLine;
 using System.Globalization;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Environments;
 
@@ -19,7 +19,7 @@ internal static class MarkCommand
             Description = "The folder with one SBOM for each environment and cluster",
             Required = true,
         };
-        var hub = HubConnection.CreateOption();
+        var hub = DependencyTrackConnection.CreateOption();
         var remove = new Option<string[]>("--remove")
         {
             Description = "An environment that does not exist any more. Can be repeated",
@@ -63,7 +63,7 @@ internal static class MarkCommand
     {
         try
         {
-            using var connection = HubConnection.Open(hub);
+            using var connection = DependencyTrackConnection.Open(hub);
             return await RunAsync(connection.Hub, folder, removed, DateTimeOffset.UtcNow, maximumAge, deactivateApplications, dryRun, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
