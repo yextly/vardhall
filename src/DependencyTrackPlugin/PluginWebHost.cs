@@ -1,3 +1,4 @@
+using Google.Protobuf.WellKnownTypes;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Plugins.V1;
@@ -7,6 +8,9 @@ namespace Yextly.Vardhall.DependencyTrackPlugin;
 internal static class PluginWebHost
 {
     public const string AddressOption = "dependency-track";
+
+    /// <summary>Short, because every upload changes what it says.</summary>
+    public static readonly TimeSpan Validity = TimeSpan.FromMinutes(5);
 
     public static PluginDescription Description => new()
     {
@@ -40,6 +44,9 @@ internal static class PluginWebHost
         app.Services.GetRequiredService<DependencyTrackClient>();
         return app;
     }
+
+    // Read just now, so there is no other time to say
+    public static Validity CreateValidity(TimeSpan time) => new() { ValidFor = time.ToDuration() };
 
     /// <param name="exception">What went wrong. Its address and the words of Dependency-Track go to the log only.</param>
     /// <param name="message">What went wrong, for people.</param>

@@ -107,8 +107,8 @@ vardhall complete --sbom cluster.cdx.json --out cluster.cdx.json
 
 ## Configure Dependency-Track
 
-[Dependency-Track](https://dependencytrack.org) finds the vulnerabilities for Vardhall. The commands below still talk to it directly. Later they send to Vardhall, and nothing else
-has to know its address or a key of it. The option `--hub` is kept for that.
+[Dependency-Track](https://dependencytrack.org) finds the vulnerabilities for Vardhall. This command is the only one that talks to it directly. The others send to Vardhall, so nothing
+else has to know its address or a key of it.
 
 **Do this before the first upload.** With its default settings, Dependency-Track asks public registries such as nuget.org about every package, and so sends them the
 names of your internal ones.
@@ -251,7 +251,7 @@ authenticator app. Delete the file after that.
   permissions it needs. Reading is enough when nobody uploads or marks
 - If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
 - What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the plugins are read again
-- When a plugin stops, its last findings stay, and every page says from when they are. The page "Plugins" shows the state of each. After a restart nothing is kept
+- When a plugin stops, its last findings stay, and every page says from when they are. The page "Plugins" shows the state of each. The database keeps them, so that is also true after a restart
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 
 For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. It has no keys, so nobody can upload or mark there. Any address that other computers can reach then stops the start.

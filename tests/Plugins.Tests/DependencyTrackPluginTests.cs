@@ -69,7 +69,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         failed.Remove("classifier");
         await using var plugin = await StartAsync();
 
-        var builds = await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = Id }, TestedPlugin.Headers()));
+        var builds = (await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = Id }, TestedPlugin.Headers()))).Select(x => x.Build).OfType<Build>().ToList();
 
         var shop = builds.Single(x => x.Id == FakeHub.GetId(_shop).ToString());
         Assert.Equal((BuildKind.Container, "registry.example.com/shop", "1.4.0", true, true, "1.4"), (shop.Kind, shop.Name, shop.Version, shop.IsNewest, shop.IsActive, Assert.Single(shop.VersionLines)));
@@ -186,7 +186,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
     {
         await using var plugin = await StartAsync();
 
-        var components = await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = Id, BuildId = FakeHub.GetId(_shop).ToString() }, TestedPlugin.Headers()));
+        var components = (await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = Id, BuildId = FakeHub.GetId(_shop).ToString() }, TestedPlugin.Headers()))).Select(x => x.Component).OfType<Plugins.V1.BuildComponent>().ToList();
 
         Assert.Equal([(Purl, true), ("", false)], components.Select(x => (x.Component.Purl, x.IsIdentified)));
     }

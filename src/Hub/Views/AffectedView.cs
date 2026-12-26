@@ -19,7 +19,7 @@ internal static class AffectedView
         }
 
         var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
-        var inventory = await source.Container.ReadBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
+        var inventory = await source.Container.ReadCurrentBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
         var snapshot = new Snapshot(clock.GetUtcNow(), inventory, [], isComplete: false, []);
         List<HubProject> builds = [.. ids.Select(snapshot.Find).OfType<HubProject>().OrderBy(x => x.ToString(), StringComparer.Ordinal)];
 

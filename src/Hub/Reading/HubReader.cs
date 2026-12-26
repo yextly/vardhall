@@ -21,18 +21,14 @@ internal sealed class HubReader : IDisposable
     private readonly Lock _lock = new();
     private Task<Reading>? _current;
 
-    // The last complete answers. Only the reading that runs changes them, and there is never more than one
-    private readonly Dictionary<PluginContainer, IReadOnlyList<V1.PluginDescription>> _descriptions = [];
-    private readonly Dictionary<string, Dated<InventoryAnswer>> _inventories = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Dated<FindingsAnswer>> _findings = new(StringComparer.Ordinal);
     private volatile IReadOnlyList<Source> _sources = [];
 
-    public HubReader(PluginSettings settings, TimeProvider clock, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
+    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
     {
         _settings = settings;
         _clock = clock;
         _lifetime = lifetime;
-        _containers = [.. settings.Addresses.Select((x, i) => new PluginContainer(x, settings.Key, i + 1, logger))];
+        _containers = [.. settings.Addresses.Select((x, i) => new PluginContainer(x, settings.Key, i + 1, cache, logger))];
     }
 
     /// <exception cref="PluginFailureException">The builds were never read, so nothing can be said.</exception>
@@ -76,7 +72,7 @@ internal sealed class HubReader : IDisposable
         }
 
         var source = FindInventory();
-        var components = await source.Container.ReadComponentsAsync(source.Plugin!, project.Uuid, cancellationToken).ConfigureAwait(false);
+        var components = await source.Container.ReadComponentsAsync(source.Plugin!, project, cancellationToken).ConfigureAwait(false);
         return snapshot.Inventory.Components.GetOrAdd(project.Uuid, components);
     }
 
@@ -164,18 +160,18 @@ internal sealed class HubReader : IDisposable
     private async Task<Reading> ReadAsync(CancellationToken cancellationToken)
     {
         var sources = await DescribeAsync(cancellationToken).ConfigureAwait(false);
-        var inventories = Task.WhenAll(sources.Where(x => x.HasBuilds).Select(x => ReadAsync(x, () => x.Container.ReadBuildsAsync(x.Plugin!, cancellationToken))));
-        var findings = Task.WhenAll(sources.Where(x => x.HasFindings).Select(x => ReadAsync(x, () => x.Container.ReadFindingsAsync(x.Plugin!, cancellationToken))));
+        var inventories = Task.WhenAll(sources.Where(x => x.HasBuilds).Select(x => ReadAsync(x, x.Container.ReadBuildsAsync(x.Plugin!, x.Failure, cancellationToken))));
+        var findings = Task.WhenAll(sources.Where(x => x.HasFindings).Select(x => ReadAsync(x, x.Container.ReadFindingsAsync(x.Plugin!, x.Failure, cancellationToken))));
         await Task.WhenAll(inventories, findings).ConfigureAwait(false);
 
         foreach (var (source, answer, failure) in await inventories.ConfigureAwait(false))
         {
-            (source.Builds, source.BuildsFailure) = (Keep(_inventories, source, answer), failure);
+            (source.Builds, source.BuildsFailure) = (answer, failure);
         }
 
         foreach (var (source, answer, failure) in await findings.ConfigureAwait(false))
         {
-            (source.Findings, source.FindingsFailure) = (Keep(_findings, source, answer), failure);
+            (source.Findings, source.FindingsFailure) = (answer, failure);
         }
 
         _sources = sources;
@@ -185,7 +181,8 @@ internal sealed class HubReader : IDisposable
             throw new PluginFailureException(inventory?.BuildsFailure ?? sources.Find(x => x.Plugin == null)?.Failure ?? "No plugin knows which builds there are.");
         }
 
-        var answers = sources.Select(x => x.Findings?.Content).OfType<FindingsAnswer>().ToList();
+        var imports = builds.Content.Projects.ToDictionary(x => x.Uuid, x => x.LastImport);
+        var answers = sources.Select(x => x.Findings).OfType<Dated<FindingsAnswer>>().Select(x => x.Content.WithoutNewer(imports, x.ReadAt)).ToList();
         // A container that never answered can hold anything
         var isComplete = sources.TrueForAll(x => (x.Plugin != null) && (!x.HasFindings || (x.Findings != null)));
         var problems = sources.SelectMany(x => x.CreateProblems()).ToList();
@@ -212,20 +209,12 @@ internal sealed class HubReader : IDisposable
         return sources;
     }
 
-    private async Task<IEnumerable<Source>> DescribeAsync(PluginContainer container, CancellationToken cancellationToken)
+    private static async Task<IEnumerable<Source>> DescribeAsync(PluginContainer container, CancellationToken cancellationToken)
     {
-        var (plugins, failure) = await TryAsync(() => container.DescribeAsync(cancellationToken)).ConfigureAwait(false);
-        lock (_descriptions)
-        {
-            if (plugins != null)
-            {
-                _descriptions[container] = plugins;
-            }
-
-            return _descriptions.TryGetValue(container, out var known)
-                ? [.. known.Select(x => new Source(container, x) { Failure = failure })]
-                : [new Source(container, null) { Failure = failure }];
-        }
+        var (plugins, failure) = await container.DescribeAsync(cancellationToken).ConfigureAwait(false);
+        return plugins != null
+            ? plugins.Content.Select(x => new Source(container, x) { Failure = failure })
+            : [new Source(container, null) { Failure = failure }];
     }
 
     // Decides what to use of what the plugins offer
@@ -271,21 +260,11 @@ internal sealed class HubReader : IDisposable
         }
     }
 
-    private async Task<(Source Source, Dated<T>? Answer, string? Failure)> ReadAsync<T>(Source source, Func<Task<T>> read)
-        where T : class
+    private static async Task<(Source Source, Dated<T>? Answer, string? Failure)> ReadAsync<T>(Source source, Task<CachedAnswer<T>> read)
     {
-        var (content, failure) = source.Failure == null ? await TryAsync(read).ConfigureAwait(false) : (null, source.Failure);
-        return (source, content == null ? null : new Dated<T>(content, _clock.GetUtcNow()), failure);
-    }
-
-    private static Dated<T>? Keep<T>(Dictionary<string, Dated<T>> kept, Source source, Dated<T>? answer)
-    {
-        if (answer != null)
-        {
-            kept[source.Plugin!.Id] = answer;
-        }
-
-        return kept.GetValueOrDefault(source.Plugin!.Id);
+        var (answer, failure) = await read.ConfigureAwait(false);
+        // What another version of the contract would say is missing, also while the earlier answer is valid
+        return (source, answer, failure ?? (source.IsOtherVersion ? source.Failure : null));
     }
 
     private static async Task<(T? Content, string? Failure)> TryAsync<T>(Func<Task<T>> read)
@@ -351,7 +330,7 @@ internal sealed class HubReader : IDisposable
                 .Select(x => x.ReadAt is { } time
                     ? $"{x.Reason} The {x.Contents} of {plugin.Name} are from {time.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, so they are not current."
                     : $"The {x.Contents} of {plugin.Name} are not known. {x.Reason}")
-                .Concat(FindingsFailure == null ? Findings?.Content.Problems ?? [] : []);
+                .Concat(Findings?.Content.Problems ?? []);
         }
 
         public PluginStatus CreateStatus()

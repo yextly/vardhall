@@ -63,6 +63,7 @@ public sealed class InventedPluginTests : PluginContractTests
             plugins.Require(request.PluginId, PluginKind.CveFindings);
             await source.Read(context.CancellationToken);
 
+            await responseStream.WriteAsync(new FindingsPart { Validity = new Validity { ValidFor = TimeSpan.FromHours(1).ToDuration() } });
             await responseStream.WriteAsync(new FindingsPart { Build = new BuildResult { BuildId = "1", Outcome = Outcome.Checked } });
             await responseStream.WriteAsync(new FindingsPart { Build = new BuildResult { BuildId = "2", Outcome = Outcome.NotChecked, Reason = "It is too old." } });
             await responseStream.WriteAsync(new FindingsPart { Vulnerability = new Vulnerability { Id = "a", Number = "CVE-2026-1", Numbers = { "CVE-2026-1" }, Source = "Invented" } });

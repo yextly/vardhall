@@ -39,7 +39,7 @@ internal sealed partial class BuildMarker(HubReader reader, TimeProvider clock, 
     private async Task<MarkResult> RunAsync(MarkRequest request, CancellationToken cancellationToken)
     {
         var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
-        var (projects, bundles) = await source.Container.ReadBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
+        var (projects, bundles) = await source.Container.ReadCurrentBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
         var plan = UsagePlanner.Create(projects, bundles, request.Environments, request.Removed, clock.GetUtcNow(), TimeSpan.FromDays(request.MaximumAgeDays), request.DeactivateApplications);
         var (changes, failures) = request.IsDryRun ? (plan.Changes, []) : await ApplyAsync(source, plan.Changes, lifetime.ApplicationStopping).ConfigureAwait(false);
 

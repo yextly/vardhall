@@ -379,6 +379,22 @@ public sealed class CommandApiTests
         Assert.Equal(["CVE-2026-1", "GHSA-aaaa-bbbb-cccc"], JsonNode.Parse(body)!["names"]!.AsArray().Select(x => x!.GetValue<string>()));
     }
 
+    /// <summary>The kept answer for the pages is still valid.</summary>
+    [Fact]
+    public async Task TheCommandsUseTheBuildsAsTheyAreNow()
+    {
+        await using var host = await CommandHost.StartAsync();
+        await host.Client.GetAsync(new Uri("api/overview", UriKind.Relative), Token);
+        var shop = host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1");
+        host.Hub.Vulnerabilities["NVD/CVE-2026-1"] = ([], [shop]);
+
+        var (_, marked) = await SendAsync(host.Client, "POST", "api/marks", "x", Marks);
+        var (_, affected) = await SendAsync(host.Client, "GET", "api/affected?number=CVE-2026-1", "x");
+
+        Assert.Single(JsonNode.Parse(marked)!["changes"]!.AsArray());
+        Assert.Equal("test", Assert.Single(Assert.Single(JsonNode.Parse(affected)!["builds"]!.AsArray())!["environments"]!.AsArray())!.GetValue<string>());
+    }
+
     [Fact]
     public async Task ASearchNamesThePluginsThatItMayNotAsk()
     {
