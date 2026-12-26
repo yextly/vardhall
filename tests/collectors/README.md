@@ -12,9 +12,10 @@ It needs Docker, PowerShell 7.4 and Pester 5.5.
 | Folder | Tool | What the sample covers |
 | --- | --- | --- |
 | `npm` | CycloneDX npm | Workspaces, development packages, two versions of one package, an alias, a peer dependency out of range |
+| `python` | CycloneDX Python | Indirect packages, an extra, a package only for Windows, names written in different ways, development packages |
 | `image` | Syft | Packages of the operating system, and tools installed without its package manager |
 
-The tools are pinned in `npm/tool/package-lock.json` and `syft/Dockerfile`.
+The tools are pinned in `npm/tool/package-lock.json`, `python/tool/requirements.txt` and `syft/Dockerfile`.
 
 ## Syft
 
@@ -36,3 +37,26 @@ cyclonedx-npm --package-lock-only --ignore-npm-errors --output-reproducible --ou
   proved that the lock file is good
 - Do not run `npm install` again on the sample: it repairs the peer dependency that the test needs. To rebuild the lock
   file, add `--package-lock-only --legacy-peer-deps`
+
+## Python
+
+```bash
+python -m venv --without-pip app-env
+pip --python app-env/bin/python install --requirement requirements.txt
+cyclonedx-py environment --output-reproducible --output-file app.cdx.json app-env/bin/python
+```
+
+- It lists what is installed in the environment. Use a new one with only the packages of the application: development
+  packages are listed too, and nothing marks them
+- Without `--without-pip`, pip is listed as well
+- Install the tool in another environment, or it lists itself
+- Use the operating system and the Python version of the target: they decide which packages are installed
+- `cyclonedx-py requirements` is not enough. It lists only the lines of the file: no indirect packages, and also the
+  packages meant for another operating system
+- The sample is installed from lock files with hashes. To rebuild them, run this in `python/sample` with uv 0.14.0, then
+  check `expected.txt` again:
+
+```bash
+uv pip compile --universal --python-version 3.15 --generate-hashes --no-annotate requirements.txt -o requirements.lock
+uv pip compile --universal --python-version 3.15 --generate-hashes --no-annotate requirements-dev.txt -o requirements-dev.lock
+```

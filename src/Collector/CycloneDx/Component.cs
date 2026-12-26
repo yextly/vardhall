@@ -9,6 +9,8 @@ internal sealed record Component
     [JsonPropertyName("bom-ref")]
     public required string BomRef { get; init; }
 
+    public string? Group { get; init; }
+
     public required string Name { get; init; }
 
     public string? Version { get; init; }
