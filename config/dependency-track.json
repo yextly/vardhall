@@ -29,7 +29,7 @@
     },
     "Not checked: no vulnerability data for this type": {
       "state": "WARN",
-      "expression": "component.purl.startsWith(\"pkg:generic/\")"
+      "expression": "component.purl.startsWith(\"pkg:generic/\") && !component.properties.exists(p, p.group == \"vardhall\" && p.name == \"kind\" && p.value == \"api\")"
     }
   }
 }
