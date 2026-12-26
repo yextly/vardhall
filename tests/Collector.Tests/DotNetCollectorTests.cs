@@ -252,6 +252,31 @@ public sealed class DotNetCollectorTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("libadded.so.1")]
+    [InlineData("current")]
+    public void AFileLinkIntoADirectoryThatCannotBeReadFails(string link)
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
+        {
+            Assert.Skip("Needs Unix permissions and an account that they apply to");
+            return;
+        }
+
+        SampleManifests.WriteApplication(_folder, "publish/");
+        _folder.Write("private/tool");
+        File.CreateSymbolicLink(_folder.GetPath($"publish/{link}"), "../private/tool");
+        File.SetUnixFileMode(_folder.GetPath("private"), UnixFileMode.None);
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => Collect("publish"));
+        }
+        finally
+        {
+            File.SetUnixFileMode(_folder.GetPath("private"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
     [Fact]
     public void TheOrderOfCreationDoesNotChangeTheFile()
     {
