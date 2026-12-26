@@ -1,0 +1,39 @@
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Web.Client.Contracts;
+
+namespace Yextly.Vardhall.Hub.Views;
+
+internal static class OverviewView
+{
+    public const int MaximumMissing = 100;
+
+    private const int TopFindings = 5;
+
+    public static Overview Create(Snapshot snapshot)
+    {
+        // A bundle has no content of its own, and counting it would count its containers twice
+        var builds = snapshot.Projects.Where(x => !x.IsBundle && Snapshot.HasSbom(x)).ToList();
+        var used = builds.Where(snapshot.IsInUse).ToList();
+        var findings = FindingViews.Summarize(snapshot).Where(x => x.Use == FindingUse.InUse).ToList();
+        var missing = MissingBuilds.Find(snapshot);
+        var (notChecked, notIdentified) = snapshot.CountUnchecked(used);
+
+        return new Overview
+        {
+            // None is not zero while a build in use was not looked at
+            FindingsInUse = (snapshot.Findings == null) || ((findings.Count == 0) && (!snapshot.IsComplete || used.Exists(x => x.IsActive && !snapshot.KnowsFindings(x)))) ? null : findings.Count,
+            Top = [.. findings.Take(TopFindings)],
+            Environments = snapshot.Environments.Count,
+            BuildsInUse = used.Count,
+            ActiveBuilds = builds.Count(x => x.IsActive),
+            ObsoleteBuilds = builds.Count(x => !x.IsActive),
+            ImportedInLastDay = snapshot.Projects.Count(x => x.LastImport > snapshot.ReadAt.AddDays(-1)),
+            EmptyEntries = [.. snapshot.Projects.Where(x => !Snapshot.HasSbom(x)).Select(x => x.ToString()).Order(StringComparer.OrdinalIgnoreCase)],
+            MissingTotal = missing.Count,
+            Missing = [.. missing.Take(MaximumMissing)],
+            NotCheckedComponents = notChecked,
+            NotIdentifiedComponents = notIdentified,
+        };
+    }
+}

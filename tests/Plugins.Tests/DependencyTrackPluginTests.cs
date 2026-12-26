@@ -5,8 +5,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.DependencyTrackPlugin;
+using Yextly.Vardhall.Hub.Tests;
 using Yextly.Vardhall.Plugins.V1;
-using Yextly.Vardhall.Web.Tests;
 
 namespace Yextly.Vardhall.Plugins.Tests;
 

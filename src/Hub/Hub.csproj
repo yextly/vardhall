@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <AssemblyName>vardhall-hub</AssemblyName>
+    <RootNamespace>Yextly.Vardhall.Hub</RootNamespace>
+    <!-- The collector is published as one file with .NET inside. Here it is only a library -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Collector/Collector.csproj" />
+    <ProjectReference Include="../Plugins/Plugins.csproj" />
+    <ProjectReference Include="../Web.Client/Web.Client.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hub.Tests" />
+  </ItemGroup>
+
+</Project>

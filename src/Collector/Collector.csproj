@@ -20,8 +20,8 @@
     <InternalsVisibleTo Include="Collector.Tests" />
     <InternalsVisibleTo Include="Plugins.Tests" />
     <InternalsVisibleTo Include="vardhall-dependency-track" />
-    <InternalsVisibleTo Include="vardhall-web" />
-    <InternalsVisibleTo Include="Web.Tests" />
+    <InternalsVisibleTo Include="vardhall-hub" />
+    <InternalsVisibleTo Include="Hub.Tests" />
   </ItemGroup>
 
 </Project>

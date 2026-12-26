@@ -3,8 +3,8 @@
   <Project Path="src/DependencyTrackPlugin/DependencyTrackPlugin.csproj" />
   <Project Path="src/Plugins/Plugins.csproj" />
   <Project Path="src/Web.Client/Web.Client.csproj" />
-  <Project Path="src/Web/Web.csproj" />
+  <Project Path="src/Hub/Hub.csproj" />
   <Project Path="tests/Collector.Tests/Collector.Tests.csproj" />
   <Project Path="tests/Plugins.Tests/Plugins.Tests.csproj" />
-  <Project Path="tests/Web.Tests/Web.Tests.csproj" />
+  <Project Path="tests/Hub.Tests/Hub.Tests.csproj" />
 </Solution>

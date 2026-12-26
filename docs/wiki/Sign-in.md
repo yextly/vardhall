@@ -55,7 +55,7 @@ because people type passwords into that field by mistake.
 
 ## Adding a provider
 
-A provider is one class with `ISignInProvider` in `src/Web/SignIn`, registered in `SignInSetup`:
+A provider is one class with `ISignInProvider` in `src/Hub/SignIn`, registered in `SignInSetup`:
 
 - `Name` is part of every link, so it can never change
 - `Describe` says what the sign-in page offers
