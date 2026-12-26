@@ -159,9 +159,13 @@ internal sealed class DependencyTrackHub : IHub
 
             var total = response.Headers.TryGetValues("X-Total-Count", out var values) ? int.Parse(values.First(), CultureInfo.InvariantCulture) : 0;
             var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            return (JsonNode.Parse(body), total);
+            return (JsonNode.Parse(body, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }), total);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or FormatException or TaskCanceledException { InnerException: TimeoutException })
+        catch (JsonException ex)
+        {
+            throw new HubException($"The answer to {uri} is not JSON. Is this the address of Dependency-Track 5? {ex.Message}", ex);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or FormatException or TaskCanceledException { InnerException: TimeoutException })
         {
             throw new HubException($"Dependency-Track could not be used: {ex.Message}", ex);
         }
