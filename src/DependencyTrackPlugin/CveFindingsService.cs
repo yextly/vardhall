@@ -74,12 +74,12 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         plugins.Require(request.PluginId, PluginKind.CveFindings);
         PluginList.RequireArgument(request.Number.Length > 0, "The number of the vulnerability is missing.");
 
-        var affected = await ReadAsync("VIEW_PORTFOLIO", () => new VulnerabilitySearch(client, hub).FindAsync(request.Number, context.CancellationToken)).ConfigureAwait(false);
+        var (names, builds) = await ReadAsync("VIEW_PORTFOLIO", () => new VulnerabilitySearch(client, hub).FindIdsAsync(request.Number, context.CancellationToken)).ConfigureAwait(false);
         return new Plugins.V1.AffectedBuilds
         {
-            IsKnown = affected.Names.Count > 0,
-            Numbers = { affected.Names },
-            BuildIds = { affected.Builds.Concat(affected.InactiveBuilds).Select(x => x.Uuid.ToString()) },
+            IsKnown = names.Count > 0,
+            Numbers = { names },
+            BuildIds = { builds.Select(x => x.ToString()) },
         };
     }
 
