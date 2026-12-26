@@ -19,6 +19,8 @@ The hub can only find problems in components it knows about, so the collectors c
 - **The format is [CycloneDX](https://cyclonedx.org).**
 - **Tool versions are fixed.** The tests are repeated before moving to a new version.
 - **Kubernetes, Ubuntu and Azure are described with SBOMs too,** so the hub has one kind of input.
+- **A Kubernetes API is a component too,** because a new release of Kubernetes can remove it. Our collector lists the APIs of a rendered Helm chart. Their versions are names and not
+  numbers, so they are only compared for being the same.
 
 ## What a complete SBOM contains
 
