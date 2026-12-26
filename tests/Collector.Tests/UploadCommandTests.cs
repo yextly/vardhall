@@ -76,6 +76,17 @@ public sealed class UploadCommandTests : IDisposable
         Assert.Equal(["line:2.0"], FakeDependencyTrack.GetTags(Assert.Single(_server.Projects)));
     }
 
+    [Fact]
+    public async Task ARepeatedUploadKeepsTheTagsOfTheBuild()
+    {
+        var build = _server.Add(EnvironmentFile.Shop, "2.0", tags: ["line:2.0", "env:test", "prune"]);
+
+        Assert.Equal(UploadCommand.Done, await RunAsync(line: "2.0"));
+
+        Assert.Single(_server.Uploads);
+        Assert.Equal(["line:2.0", "env:test", "prune"], FakeDependencyTrack.GetTags(build));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("2.0,prune")]

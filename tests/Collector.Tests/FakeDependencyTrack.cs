@@ -108,6 +108,13 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
             return Answer(new JsonArray([.. components.Skip((int.Parse(query["pageNumber"], null) - 1) * size).Take(size).Select(x => x.DeepClone())]), components.Count);
         }
 
+        if (path == "/api/v1/project/lookup")
+        {
+            var query = System.Web.HttpUtility.ParseQueryString(request.RequestUri.Query);
+            var found = Projects.Find(x => (x["name"]!.GetValue<string>() == query["name"]) && (x["version"]!.GetValue<string>() == query["version"]));
+            return found == null ? new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("The project could not be found.") } : Answer(found.DeepClone());
+        }
+
         if (path == "/api/v1/bom")
         {
             return Answer(await UploadAsync((MultipartFormDataContent)request.Content!, cancellationToken).ConfigureAwait(false));
@@ -131,7 +138,7 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
         return Answer(project.DeepClone());
     }
 
-    // isLatest and the tags count only for a new project with a key that may not change projects. isLatest also takes the mark away from the earlier one
+    // isLatest counts only for a new project, and takes the mark away from the earlier one. The key may change projects, so the tags replace those of an old project
     private async Task<JsonObject> UploadAsync(MultipartFormDataContent form, CancellationToken cancellationToken)
     {
         var parts = form.ToDictionary(x => x.Headers.ContentDisposition!.Name!.Trim('"'));
@@ -151,7 +158,14 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
 
         Uploads.Add(content.ToArray());
 
-        if (!Projects.Any(x => (x["name"]!.GetValue<string>() == name) && (x["version"]!.GetValue<string>() == version)))
+        if (Projects.Find(x => (x["name"]!.GetValue<string>() == name) && (x["version"]!.GetValue<string>() == version)) is { } existing)
+        {
+            if (tags.Length > 0)
+            {
+                existing["tags"] = new JsonArray([.. tags.Select(x => new JsonObject { ["name"] = x })]);
+            }
+        }
+        else
         {
             foreach (var other in Projects.Where(x => latest && (x["name"]!.GetValue<string>() == name)))
             {

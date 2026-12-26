@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -10,9 +11,12 @@ namespace Yextly.Vardhall.Collector.DependencyTrack;
 /// <summary>Reads and changes the projects of Dependency-Track 5 through its REST interface.</summary>
 internal sealed class DependencyTrackHub : IHub
 {
+    // The answer of a proxy, or of a wrong address, is a 404 too
+    private const string ProjectNotFound = "The project could not be found.";
+
     private readonly DependencyTrackClient _client;
 
-    /// <param name="client">Marking builds needs the permissions VIEW_PORTFOLIO and PORTFOLIO_MANAGEMENT_UPDATE, uploading needs BOM_UPLOAD and PROJECT_CREATION_UPLOAD.</param>
+    /// <param name="client">Marking builds needs the permissions VIEW_PORTFOLIO and PORTFOLIO_MANAGEMENT_UPDATE, uploading needs BOM_UPLOAD and PROJECT_CREATION_UPLOAD, and with a version line VIEW_PORTFOLIO too.</param>
     public DependencyTrackHub(DependencyTrackClient client)
     {
         ArgumentNullException.ThrowIfNull(client);
@@ -77,10 +81,9 @@ internal sealed class DependencyTrackHub : IHub
             { new StringContent(upload.Version), "projectVersion" },
             { new StringContent(upload.IsLatest ? "true" : "false"), "isLatest" },
         };
-        if (upload.Line != null)
+        if ((upload.Line != null) && !await ExistsAsync(upload, cancellationToken).ConfigureAwait(false))
         {
-            // Only a new entry gets the tag, as long as the key may not change projects. Otherwise it would replace the tags that say
-            // where the build is in use
+            // Only a new entry gets the tag. With a key that may change projects, it would replace the tags that say where the build is in use
             form.Add(new StringContent(VersionLines.TagPrefix + upload.Line), "projectTags");
         }
 
@@ -102,6 +105,19 @@ internal sealed class DependencyTrackHub : IHub
             // Also without a status, which means that the hub does not know the token. That is never a success
             _ => ImportState.Running,
         };
+    }
+
+    private async Task<bool> ExistsAsync(SbomUpload upload, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _client.SendAsync(HttpMethod.Get, $"/v1/project/lookup?name={Uri.EscapeDataString(upload.Name)}&version={Uri.EscapeDataString(upload.Version)}", null, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (HubException ex) when ((ex.StatusCode == HttpStatusCode.NotFound) && ex.Message.Contains(ProjectNotFound, StringComparison.Ordinal))
+        {
+            return false;
+        }
     }
 
     private static Bundle ParseBundle(HubProject project, IReadOnlyList<JsonObject> components)
