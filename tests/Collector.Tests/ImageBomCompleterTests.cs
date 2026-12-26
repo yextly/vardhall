@@ -69,6 +69,7 @@ public sealed class ImageBomCompleterTests
     [InlineData("")]
     [InlineData("[]")]
     [InlineData("""{"spdxVersion":"SPDX-2.3"}""")]
+    [InlineData("""{"bomFormat":"CycloneDX","metadata":{},"metadata":{}}""")]
     public void AnotherFormatFails(string content)
     {
         Assert.Throws<CollectionException>(() => ImageBomCompleter.Read(Encoding.UTF8.GetBytes(content)));
