@@ -9,6 +9,15 @@ before the choice. The additions cover what it does not do, such as knowing whic
 
 A hub of our own is built only if this proves not to be enough. The choices below are for that case.
 
+## Upload
+
+`vardhall upload` sends the SBOM of a build. It does what a plain request to Dependency-Track leaves to the caller:
+
+- **The names match.** A container is stored under its repository with the registry, and its tag, as the [environment SBOMs](Environment-SBOMs.md) list it
+- **The build knows which one is the newest.** Only the pipeline can tell a new version from a fix of an old one, so it has to say it
+- **Accepted is not imported.** Dependency-Track imports after it answered. The upload succeeds only when the import does
+- **What looks safe but was not checked is refused**, such as an SBOM without components
+
 ## Technology
 
 - C# on .NET 11, with PostgreSQL
