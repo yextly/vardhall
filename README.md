@@ -242,7 +242,9 @@ authenticator app. Delete the file after that.
 - **Run `setup` again after every update,** before the pages start. It brings the tables up to date, and never creates a second administrator
 - **Use HTTPS for every address but `localhost`.** Browsers do not keep the session without it. The pages do not speak HTTPS themselves without a certificate, so put them
   behind something that does. `--AllowedHosts vardhall.example.com` limits the names they answer to
-- Nobody can sign in as administrator any more? `dotnet run --project src/Hub -- recover --account admin` prints a link that works for 15 minutes
+- **Name the network of that proxy,** with `--proxy-network 192.0.2.0/24`. Otherwise the [limits for signing in](docs/wiki/Sign-in.md#limits) take everybody for one client
+- Nobody can sign in as administrator any more? `dotnet run --project src/Hub -- recover --account admin` prints a link that works for 15 minutes.
+  The old password and the open sessions of the account end at once
 - The audit log is kept for 90 days. `--audit-days 365` changes that
 - The key of Dependency-Track needs the permissions `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`, and no other. Without one of the last two, the pages
   say which figures are not known. It stays in the plugin, and is never sent to the pages
@@ -251,7 +253,8 @@ authenticator app. Delete the file after that.
 - When a plugin stops, its last findings stay, and every page says from when they are. The page "Plugins" shows the state of each. After a restart nothing is kept
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 
-For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. Any address that other computers can reach then stops the start.
+For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. Any address that other computers can reach then stops the start. The same goes
+for `--second-factor false`.
 
 ## Run the tests
 

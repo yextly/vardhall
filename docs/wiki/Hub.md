@@ -27,7 +27,7 @@ docker build -t vardhall-dependency-track-plugin -f src/DependencyTrackPlugin/Do
 - `vardhall-hub setup --password-file <file>` prepares the database. The file needs a folder that the account with the number 1654 can write to
 - They write nothing to their own file system, so it can be read-only, with an empty `/tmp`
 - Let only the hub reach the plugin, and only the plugin reach Dependency-Track
-- `/health` of the hub says whether it reaches its database
+- `/alive` of the hub says whether it runs, and `/health` whether it reaches its database. [Sign-in](Sign-in.md#is-it-running) says which one is for what
 
 ## Settings of Dependency-Track
 

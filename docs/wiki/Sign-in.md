@@ -28,11 +28,45 @@ There are no limits for single environments yet. **Everybody who can sign in see
 2. The person opens the link, chooses a password, and adds an authenticator app. The link works once, and for 24 hours
 3. After that, the person signs in with user name, password and code
 
-- A lost password or authenticator app needs a new personal link. The old ones work until it is used, so block the account when somebody else has them
-- Five wrong attempts lock an account for five minutes. Every refusal gives the same answer, so nobody learns which accounts exist
+- A lost password or authenticator app needs a new personal link. The old ones work until it is used, so block the account when somebody else has them. Only the newest link works
+- Five wrong attempts lock an account for five minutes. When the password was right and a code was wrong, each lock is twice as long as the one before, up to five hours and
+  twenty minutes, until the person gets in. Setting up the account again with a personal link ends the lock
+- Every refusal gives the same answer, so nobody learns which accounts exist
+- A code has six digits and works once. After a newer code was used, the ones before it do not work any more
+- `recover`, for when no administrator can sign in, removes the password and ends the sessions of the account at once. Only the link that it prints opens the account. When
+  that is too old, run it again
 - A session ends after eight hours. Blocking an account ends its sessions at the next request
 - An account that nobody used for 90 days is blocked. The administrator who signed in last never is
 - The last administrator cannot be blocked, or get another role
+
+## Limits
+
+They apply to signing in, to opening a personal link and to setting up an account. Whoever is signed in is never stopped by them.
+
+| Limit | Value |
+| --- | --- |
+| Attempts from one client | 30 in a minute. After that the answer is 429, and nothing is recorded |
+| Attempts from all IPv6 networks with the same first 48 bits | 120 in a minute, because one customer can have thousands of them |
+| Attempts at the same time, from everybody | 8. The next 200 wait for their turn, without a connection to the database |
+| Size of a request | 16 KB |
+
+- A client is one IPv4 address, or one IPv6 network of 64 bits. People behind the same router count as one
+- **Behind a proxy, name its network with `--proxy-network 192.0.2.0/24`.** Without it, everybody behind the proxy counts as one client, so one of them can use up the attempts of
+  all. The log has a warning then
+- The proxy has to add the address it sees to `X-Forwarded-For`, or replace the header with it. If it passes on what a client wrote there, everybody can choose an address. If it
+  sends no such header, everybody behind it is one client
+- The hub believes the header `X-Forwarded-For` only from that network. So it must contain nothing but proxies, and must be as small as possible. Several networks are separated
+  by commas
+- The limits are counted by each running hub, and start again when it starts
+
+## Is it running?
+
+| Address | Says | For |
+| --- | --- | --- |
+| `/alive` | The hub answers. It does not ask the database | Deciding whether to restart it |
+| `/health` | The hub reaches its database | Deciding whether to send requests to it |
+
+A restart does not help when the database is down, so never use `/health` for that. With `--AllowedHosts`, both need one of these names in the header `Host`.
 
 ## Keys
 
@@ -47,6 +81,8 @@ A key is shown once, ends after a year at most, and can be revoked. No key can m
 
 Sign-ins, refused ones included, and every change of an account or key, for 90 days by default. The name that somebody typed is recorded only when there is such an account,
 because people type passwords into that field by mistake.
+
+A refused sign-in is recorded with the address that it came from. **An address is personal data,** so nothing else is recorded with one, and it is deleted together with its entry.
 
 ## What is stored
 
