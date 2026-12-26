@@ -18,7 +18,7 @@ public sealed class UploadCommandTests : IDisposable
     public UploadCommandTests()
     {
         _client = new HttpClient(_server, disposeHandler: false);
-        _hub = new DependencyTrackHub(_client, new Uri("https://hub.example.com/"), "invented-key");
+        _hub = new DependencyTrackHub(new DependencyTrackClient(_client, new Uri("https://hub.example.com/"), "invented-key"));
     }
 
     public void Dispose()
@@ -132,6 +132,7 @@ public sealed class UploadCommandTests : IDisposable
     [Theory]
     [InlineData("no access")]
     [InlineData("""{ "detail": "a", "detail": "b" }""")]
+    [InlineData("""{ "invented": [{ "line": 1 }] }""")]
     public async Task AReasonInAnUnknownFormIsShownAsItIs(string content)
     {
         _server.Override = _ =>

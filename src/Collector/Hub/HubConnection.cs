@@ -8,12 +8,15 @@ internal sealed class HubConnection : IDisposable
     public const string KeyVariable = "VARDHALL_HUB_KEY";
 
     // A redirect could send the key to another server
-    private readonly HttpClient _client = new(new HttpClientHandler { AllowAutoRedirect = false });
+    private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false });
 
     private HubConnection(Uri address, string key)
     {
-        Hub = new DependencyTrackHub(_client, address, key);
+        Client = new DependencyTrackClient(_http, address, key);
+        Hub = new DependencyTrackHub(Client);
     }
+
+    public DependencyTrackClient Client { get; }
 
     public IHub Hub { get; }
 
@@ -37,5 +40,5 @@ internal sealed class HubConnection : IDisposable
             : throw new HubException($"The environment variable {KeyVariable} has no valid API key.");
     }
 
-    public void Dispose() => _client.Dispose();
+    public void Dispose() => _http.Dispose();
 }
