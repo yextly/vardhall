@@ -6,8 +6,6 @@ namespace Yextly.Vardhall.Collector.Environments;
 
 internal static class MarkCommand
 {
-    public const string KeyVariable = "VARDHALL_HUB_KEY";
-
     public const int Done = 0;
     public const int Failed = 1;
 
@@ -21,11 +19,7 @@ internal static class MarkCommand
             Description = "The folder with one SBOM for each environment and cluster",
             Required = true,
         };
-        var hub = new Option<string>("--hub")
-        {
-            Description = $"The address of Dependency-Track. Its API key comes from the environment variable {KeyVariable}",
-            Required = true,
-        };
+        var hub = HubConnection.CreateOption();
         var remove = new Option<string[]>("--remove")
         {
             Description = "An environment that does not exist any more. Can be repeated",
@@ -62,24 +56,16 @@ internal static class MarkCommand
 
     private static async Task<int> RunAsync(DirectoryInfo folder, string hub, IReadOnlyList<string> removed, TimeSpan maximumAge, bool dryRun, CancellationToken cancellationToken)
     {
-        if (!Uri.TryCreate(hub, UriKind.Absolute, out var address) || (address.Scheme is not ("https" or "http")))
+        try
         {
-            Console.Error.WriteLine("Nothing was changed. The address of the hub has to start with https:// or http://.");
+            using var connection = HubConnection.Open(hub);
+            return await RunAsync(connection.Hub, folder, removed, DateTimeOffset.UtcNow, maximumAge, dryRun, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HubException ex)
+        {
+            Console.Error.WriteLine($"Nothing was changed. {ex.Message}");
             return Failed;
         }
-
-        // A key read from a file often ends with a new line
-        var key = Environment.GetEnvironmentVariable(KeyVariable)?.Trim();
-        if (string.IsNullOrEmpty(key) || !key.All(x => x is > ' ' and <= '~'))
-        {
-            Console.Error.WriteLine($"Nothing was changed. The environment variable {KeyVariable} has no valid API key.");
-            return Failed;
-        }
-
-        // A redirect could send the key to another server
-        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
-        using var client = new HttpClient(handler);
-        return await RunAsync(new DependencyTrackHub(client, address, key), folder, removed, DateTimeOffset.UtcNow, maximumAge, dryRun, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task<int> RunAsync(IHub hub, DirectoryInfo folder, IReadOnlyList<string> removed, DateTimeOffset now, TimeSpan maximumAge, bool dryRun, TextWriter output, TextWriter error, CancellationToken cancellationToken)
