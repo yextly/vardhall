@@ -1,0 +1,27 @@
+@page "/plugins"
+
+<Loaded T="IReadOnlyList<PluginStatus>" Address="plugins" Title="Plugins" Intro="Where the builds and the findings on the other pages come from.">
+    <ChildContent Context="x">
+        <Card Title="@Text.Count(x.Count, "plugin")" IsFlush="true">
+            <LongTable Items="x" Label="Plugins" Empty="There is no plugin.">
+                <Header><th scope="col" class="w30">Plugin</th><th scope="col" class="w20">State</th><th scope="col" class="w20">Data from</th><th scope="col">What it says</th></Header>
+                <Row Context="plugin">
+                    <th scope="row">@plugin.Name<small>@(plugin.Contents.Count == 0 ? "Gives nothing to the pages" : string.Join(" and ", plugin.Contents))</small></th>
+                    <td>
+                        @if (plugin.State == PluginState.Working)
+                        {
+                            <text>Working</text>
+                        }
+                        else
+                        {
+                            <span class="badge unknown">@(plugin.State == PluginState.Failed ? "Failed" : "Not used")</span>
+                        }
+                    </td>
+                    <td>@(plugin.AnsweredAt is { } time ? Text.Time(time) : "No data")</td>
+                    <td>@(plugin.Reason ?? "Nothing is missing")</td>
+                </Row>
+            </LongTable>
+        </Card>
+        <p class="note">When a plugin fails, its last complete answer is still shown, and every page says from when it is. After a restart of Vardhall there is none until the plugin answers.</p>
+    </ChildContent>
+</Loaded>
