@@ -1,0 +1,119 @@
+@page "/findings"
+@inject NavigationManager Navigation
+
+<Loaded T="FindingList" Address="@Address" Title="Findings" Intro="@Introduction">
+    <BeforeContent>
+        <div class="filters">
+            <div role="group" aria-label="Which builds" class="segments">
+                @foreach (var (use, name) in _uses)
+                {
+                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, IsSevere, Environment)">@name</button>
+                }
+            </div>
+            <label class="check"><input type="checkbox" checked="@IsSevere" @onchange="() => Go(CurrentUse, !IsSevere, Environment)" /> High and critical only</label>
+            @if (Environment != null)
+            {
+                <button type="button" class="button" @onclick="() => Go(CurrentUse, IsSevere, null)">Show all environments</button>
+            }
+        </div>
+    </BeforeContent>
+    <ChildContent Context="x">
+        <section class="card">
+            @if (x.Counts == null)
+            {
+                <p class="empty">The findings are not known. This does not mean that there are none.</p>
+            }
+            else
+            {
+                <p class="summary" role="status">
+                    @Text.Count(x.Total, "finding") match these filters. In use: @Text.Number(x.Counts[FindingUse.InUse]). In newest builds only: @Text.Number(x.Counts[FindingUse.Newest]). In other builds: @Text.Number(x.Counts[FindingUse.Other]).
+                </p>
+                @if (x.Items.Count == 0)
+                {
+                    <p class="empty">The hub reports nothing that matches these filters.</p>
+                }
+                else
+                {
+                    <div class="scroll" tabindex="0" role="region" aria-label="Findings">
+                        <table aria-label="Findings">
+                            <thead><tr><th scope="col" class="w45">Finding</th><th scope="col" class="number">Environments</th><th scope="col" class="w20">In</th><th scope="col" class="w20">Newest build</th></tr></thead>
+                            <tbody>
+                                @foreach (var finding in x.Items)
+                                {
+                                    <tr>
+                                        <th scope="row">
+                                            <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a> <RatingBadge Value="finding.Rating" /></div>
+                                            <div>@finding.Vulnerability@(string.IsNullOrWhiteSpace(finding.Title) ? "" : $". {finding.Title}")</div>
+                                            <div class="narrow"><b>Environments: @Text.Number(finding.Environments).</b> <NewestText Value="finding.Newest" /></div>
+                                        </th>
+                                        <td class="number"><b class="big">@Text.Number(finding.Environments)</b></td>
+                                        <td>@Text.List(finding.Products)</td>
+                                        <td><NewestText Value="finding.Newest" /></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    @if (x.Total > x.Items.Count)
+                    {
+                        <div class="more">
+                            @if (x.Items.Count < Most)
+                            {
+                                <button type="button" class="button" @onclick="ShowMore">Show more</button>
+                            }
+                            <span>Showing @Text.Number(x.Items.Count) of @Text.Number(x.Total)@(x.Items.Count < Most ? "" : ". Use the filters to see the others")</span>
+                        </div>
+                    }
+                }
+            }
+        </section>
+        <p class="note">Findings that somebody suppressed in Dependency-Track are left out, and so is what it could not check.</p>
+    </ChildContent>
+</Loaded>
+
+@code {
+    private const int Step = 50;
+    private const int Most = 1000;
+
+    private static readonly (FindingUse Use, string Name)[] _uses = [(FindingUse.InUse, "In use"), (FindingUse.Newest, "Newest builds only"), (FindingUse.Other, "Other builds")];
+
+    private int _take = Step;
+    private string? _filters;
+
+    [SupplyParameterFromQuery]
+    public string? Use { get; set; }
+
+    [SupplyParameterFromQuery(Name = "severe")]
+    public bool IsSevere { get; set; }
+
+    [SupplyParameterFromQuery]
+    public string? Environment { get; set; }
+
+    private FindingUse CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : FindingUse.InUse;
+
+    private string Introduction => Environment != null ? $"In the builds that {Environment} uses."
+        : CurrentUse switch
+        {
+            FindingUse.InUse => "In builds that an environment uses.",
+            FindingUse.Newest => "No environment uses these builds, but the next delivery would bring them.",
+            _ => "In active builds that no environment uses and that are not the newest.",
+        };
+
+    private string Address => $"{GetAddress(CurrentUse, IsSevere, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
+
+    protected override void OnParametersSet()
+    {
+        var filters = GetAddress(CurrentUse, IsSevere, Environment);
+        if (filters != _filters)
+        {
+            (_filters, _take) = (filters, Step);
+        }
+    }
+
+    private void ShowMore() => _take = Math.Min(_take * 2, Most);
+
+    private void Go(FindingUse use, bool isSevere, string? environment) => Navigation.NavigateTo(GetAddress(use, isSevere, environment));
+
+    private static string GetAddress(FindingUse use, bool isSevere, string? environment) =>
+        $"findings?use={use}&severe={(isSevere ? "true" : "false")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
+}

@@ -1,7 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Settings;
 
@@ -40,7 +40,7 @@ internal sealed class HubConfigurator
 
         if (allowed.FirstOrDefault(x => !names.Contains(x, StringComparer.OrdinalIgnoreCase)) is { } unknown)
         {
-            throw new HubException($"The hub has no registry {unknown}. It has {string.Join(", ", names)}.");
+            throw new HubException($"Dependency-Track has no registry {unknown}. It has {string.Join(", ", names)}.");
         }
 
         var changes = new List<HubChange>();
@@ -76,7 +76,7 @@ internal sealed class HubConfigurator
         {
             if (!current.TryGetValue(key, out var old))
             {
-                throw new HubException($"The hub has no property {key}.");
+                throw new HubException($"Dependency-Track has no property {key}.");
             }
 
             // The hub takes any other text as false, without an error
@@ -216,8 +216,8 @@ internal sealed class HubConfigurator
     private static string Show(JsonNode? value) => value?.ToJsonString(_readable) ?? "nothing";
 
     private static string GetRequired(JsonNode? item, string name) =>
-        DependencyTrackClient.GetText(item, name) ?? throw new HubException($"The hub did not send \"{name}\". Is this Dependency-Track 5?");
+        DependencyTrackClient.GetText(item, name) ?? throw new HubException($"Dependency-Track did not send \"{name}\". Is this Dependency-Track 5?");
 
     private static bool GetFlag(JsonObject item, string name) =>
-        (item[name] as JsonValue)?.TryGetValue<bool>(out var value) == true ? value : throw new HubException($"The hub did not send \"{name}\". Is this Dependency-Track 5?");
+        (item[name] as JsonValue)?.TryGetValue<bool>(out var value) == true ? value : throw new HubException($"Dependency-Track did not send \"{name}\". Is this Dependency-Track 5?");
 }

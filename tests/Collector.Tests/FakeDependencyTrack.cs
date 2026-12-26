@@ -39,6 +39,43 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
         return project;
     }
 
+    /// <summary>A bundle, stored like the hub does: one flat list, where each container names its applications.</summary>
+    public JsonObject AddBundle(string name, string version, params (string Name, string Version, (string Name, string Version)[] Applications)[] containers)
+    {
+        var project = Add(name, version);
+        project["classifier"] = "PLATFORM";
+        project["lastBomImport"] = 1;
+
+        var components = new List<JsonObject>();
+        JsonObject Find(string classifier, string component, string componentVersion)
+        {
+            var found = components.Find(x => (x["classifier"]!.GetValue<string>() == classifier) && (x["name"]!.GetValue<string>() == component) && (x["version"]!.GetValue<string>() == componentVersion));
+            if (found == null)
+            {
+                found = new JsonObject { ["uuid"] = Guid.NewGuid().ToString(), ["classifier"] = classifier, ["name"] = component, ["version"] = componentVersion };
+                components.Add(found);
+            }
+
+            return found;
+        }
+
+        foreach (var container in containers)
+        {
+            var links = new JsonArray([.. container.Applications.Select(x => Find("APPLICATION", x.Name, x.Version)).Select(x => new JsonObject { ["uuid"] = x["uuid"]!.DeepClone(), ["objectType"] = "COMPONENT" })]);
+            var item = Find("CONTAINER", container.Name, container.Version);
+            if (links.Count > 0)
+            {
+                item["directDependencies"] = links.ToJsonString();
+            }
+        }
+
+        Components[Guid.Parse(project["uuid"]!.GetValue<string>())] = components;
+        return project;
+    }
+
+    /// <summary>The content of each bundle.</summary>
+    public Dictionary<Guid, List<JsonObject>> Components { get; } = [];
+
     public static IEnumerable<string> GetTags(JsonObject project) => project["tags"]!.AsArray().Select(x => x!["name"]!.GetValue<string>());
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -56,6 +93,19 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
             var size = int.Parse(query["pageSize"], null);
             var page = Projects.Skip((int.Parse(query["pageNumber"], null) - 1) * size).Take(size);
             return Answer(new JsonArray([.. page.Select(x => x.DeepClone())]), Projects.Count);
+        }
+
+        const string ComponentsOf = "/api/v1/component/project/";
+        if (path.StartsWith(ComponentsOf, StringComparison.Ordinal))
+        {
+            var query = request.RequestUri.Query.TrimStart('?').Split('&').Select(x => x.Split('=')).ToDictionary(x => x[0], x => x[1]);
+            var size = int.Parse(query["pageSize"], null);
+            if (!Components.TryGetValue(Guid.Parse(path[ComponentsOf.Length..]), out var components))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("The project could not be found.") };
+            }
+
+            return Answer(new JsonArray([.. components.Skip((int.Parse(query["pageNumber"], null) - 1) * size).Take(size).Select(x => x.DeepClone())]), components.Count);
         }
 
         if (path == "/api/v1/bom")

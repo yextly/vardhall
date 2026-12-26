@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Vulnerabilities;
 
 namespace Yextly.Vardhall.Collector.Tests;
@@ -97,7 +97,56 @@ public sealed class AffectedCommandTests : IDisposable
 
         Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
 
-        Assert.Contains("shop-service:1.0: where it runs is not known", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("shop-service:1.0: in no bundle, so where it runs is not known", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnApplicationIsListedWithItsEnvironmentsAndBundles()
+    {
+        var application = _server.Add("shop-service", "1.0", tags: "env:cluster-b");
+        application["classifier"] = "APPLICATION";
+        application["lastBomImport"] = 1;
+        _server.AddBundle("suite", "7.0", (EnvironmentFile.Shop, "2.0", [("Shop-Service", "1.0")]));
+        _server.AddBundle("suite", "7.1", (EnvironmentFile.Shop, "2.1", [("shop-service", "1.0")]));
+        _server.AddBundle("suite", "6.0", (EnvironmentFile.Shop, "1.0", [("shop-service", "1.0")]))["active"] = false;
+        _server.AddBundle("suite", "8.0", (EnvironmentFile.Shop, "3.0", [("shop-service", "2.0")]));
+        Record("NVD", Cve, null, application);
+
+        Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
+
+        Assert.Contains($"shop-service:1.0: cluster-b (delivered by suite:7.0, suite:7.1){Environment.NewLine}", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnApplicationOfABundleThatNobodyRunsIsNotInUse()
+    {
+        var application = _server.Add("shop-service", "1.0");
+        application["classifier"] = "APPLICATION";
+        application["lastBomImport"] = 1;
+        _server.AddBundle("suite", "7.0", (EnvironmentFile.Shop, "2.0", [("shop-service", "1.0")]));
+        Record("NVD", Cve, null, application);
+
+        Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
+
+        Assert.Contains("shop-service:1.0: in no container marked as in use (delivered by suite:7.0)", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnApplicationUploadedAfterTheLastMarkIsInUseWhereItsContainerIs()
+    {
+        var application = _server.Add("shop-service", "1.0");
+        application["classifier"] = "APPLICATION";
+        application["lastBomImport"] = 1;
+        _server.Add(EnvironmentFile.Shop, "2.0", tags: ["env:cluster-b", "line:2"]);
+        _server.Add(EnvironmentFile.Shop, "1.0", tags: "env:cluster-c");
+        _server.AddBundle("suite", "7.0", (EnvironmentFile.Shop, "2.0", [("shop-service", "1.0")]));
+        Record("NVD", Cve, null, application);
+
+        Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
+
+        Assert.Contains("shop-service:1.0: cluster-b (delivered by suite:7.0)", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("1 builds, 1 environments: cluster-b", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("installed without a bundle", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -253,8 +302,8 @@ public sealed class AffectedCommandTests : IDisposable
     [Fact]
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKey()
     {
-        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(HubConnection.KeyVariable)));
-        var result = AffectedCommand.Create().Parse([Cve, "--hub", "https://hub.example.com"]);
+        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DependencyTrackConnection.KeyVariable)));
+        var result = AffectedCommand.Create().Parse([Cve, "--dependency-track", "https://hub.example.com"]);
 
         Assert.Empty(result.Errors);
         Assert.Equal(AffectedCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));

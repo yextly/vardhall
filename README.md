@@ -5,7 +5,7 @@
 Software security hub: collects SBOMs, tracks known vulnerabilities and end-of-life dates, and shows
 which products and environments are affected.
 
-> **Status:** early design. Only the `vardhall` command-line tool is usable.
+> **Status:** early design. The `vardhall` command-line tool is usable. The [web pages](#look-at-the-web-pages) are a first version that only reads.
 
 ## Goals
 
@@ -74,12 +74,15 @@ stops Dependency-Track 5.2.3 from loading the other data of OSV.
 
 ## Configure Dependency-Track
 
+[Dependency-Track](https://dependencytrack.org) finds the vulnerabilities for Vardhall. The commands below still talk to it directly. Later they send to Vardhall, and nothing else
+has to know its address or a key of it. The option `--hub` is kept for that.
+
 **Do this before the first upload.** With its default settings, Dependency-Track asks public registries such as nuget.org about every package, and so sends them the
 names of your internal ones.
 
 ```bash
-export VARDHALL_HUB_KEY=...
-vardhall configure --settings config/dependency-track.json --hub https://hub.example.com --dry-run
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+vardhall configure --settings config/dependency-track.json --dependency-track https://dependency-track.example.com --dry-run
 ```
 
 - [config/dependency-track.json](config/dependency-track.json) has the settings Vardhall recommends. Copy it, change it and keep it in version control
@@ -89,7 +92,7 @@ vardhall configure --settings config/dependency-track.json --hub https://hub.exa
 - A name that Dependency-Track does not know is an error, because it would be accepted there and do nothing
 - `registries` lists the package registries that may be asked, such as `npm/npm-public-registry`. All others are switched off
 - `properties`, `extensions` and `policies` change only what they name
-- **Obsolete entries are deleted after 30 days** with the recommended settings. On a hub that is already in use, look at its inactive entries first
+- **Obsolete entries are deleted after 30 days** with the recommended settings. On a Dependency-Track that is already in use, look at its inactive entries first
 - It does not look at notifications, at other programs connected to Dependency-Track, or at plugins the file does not name. They can send names too
 - The file has no place for passwords. Dependency-Track keeps them as secrets, and its settings use their names
 - The API key needs the permissions `SYSTEM_CONFIGURATION_READ`, `SYSTEM_CONFIGURATION_UPDATE`, `POLICY_MANAGEMENT_READ`, `POLICY_MANAGEMENT_CREATE` and
@@ -100,8 +103,8 @@ vardhall configure --settings config/dependency-track.json --hub https://hub.exa
 Send the SBOM of each build to Dependency-Track 5:
 
 ```bash
-export VARDHALL_HUB_KEY=...
-vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest --hub https://hub.example.com
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest --dependency-track https://dependency-track.example.com
 ```
 
 - For a container, `--name` is the repository with its registry, and `--version` is the tag. `vardhall mark` finds the build only that way. The name is
@@ -118,14 +121,26 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 - The API key needs the permissions `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`. Give it no permission to change projects: with one, repeating an upload with
   `--line` removes all the other tags of the build
 
+### Upload a bundle
+
+A [bundle SBOM](docs/wiki/Bundle-SBOMs.md) says which applications each container ships. Upload it the same way, under the name and version of the bundle:
+
+```bash
+vardhall upload --sbom suite.cdx.json --name contoso-suite --version 7.0 --latest --dependency-track https://dependency-track.example.com
+```
+
+- Without it, Vardhall does not know where an application runs
+- The order does not matter. An application without an SBOM is listed as not checked until its SBOM is uploaded
+- Give the bundle a name that no application has
+
 ## Mark the builds in use
 
 Dependency-Track does not know which builds run somewhere. Give Vardhall one [environment SBOM](docs/wiki/Environment-SBOMs.md) for each environment and
-cluster, and it tags the containers in use and stops the checks of those nobody uses:
+cluster, and it tags the containers in use, with the applications inside them, and stops the checks of those nobody uses:
 
 ```bash
-export VARDHALL_HUB_KEY=...
-vardhall mark --environments ./environments --hub https://hub.example.com --dry-run
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+vardhall mark --environments ./environments --dependency-track https://dependency-track.example.com --dry-run
 ```
 
 - Read the containers listed as not checked first. One that is in the hub under another name looks unused there
@@ -134,18 +149,21 @@ vardhall mark --environments ./environments --hub https://hub.example.com --dry-
   of a supported version with `--line`, or they become inactive until they are in use
 - When a version is not supported any more, add the tag `prune` to its newest build in Dependency-Track. It becomes inactive when nobody uses it
 - The API key needs the permissions `VIEW_PORTFOLIO` and `PORTFOLIO_MANAGEMENT_UPDATE`
+- Applications are marked through the [bundles](docs/wiki/Bundle-SBOMs.md). One that no bundle lists stays as it is
+- Unused applications and bundles stay active, because an application can also be installed without a bundle, where Vardhall does not see it. When that never
+  happens, `--deactivate-applications` makes them inactive like the containers
 - `--remove <name>` confirms that an environment does not exist any more. It is needed once
 - Dependency-Track can remove an entry that stays inactive, permanently and with the decisions made about it. `vardhall configure` sets that to 30 days
 - A file older than two days is not trusted. Change it with `--max-age-days`
-- It ends with 0 when it is done, with 1 when something failed, and with 2 when it is done but needs attention. Containers without an SBOM are listed, and
-  do not change the result
+- It ends with 0 when it is done, with 1 when something failed, and with 2 when it is done but needs attention. Containers and
+  applications without an SBOM are listed, and do not change the result
 - Known limit: the digest of a container is not compared yet
 
 ## Find what a vulnerability affects
 
 ```bash
-export VARDHALL_HUB_KEY=...
-vardhall affected CVE-2026-1000 --hub https://hub.example.com
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+vardhall affected CVE-2026-1000 --dependency-track https://dependency-track.example.com
 ```
 
 It lists the active builds that contain the vulnerability, and the environments where they are in use.
@@ -153,7 +171,7 @@ It lists the active builds that contain the vulnerability, and the environments 
 - The same problem often has a CVE and a GHSA number. Dependency-Track finds nothing under one when it stored the problem under the other. This command
   follows all the names Dependency-Track knows
 - A container without an environment is not marked as in use. Run `vardhall mark` first
-- For an application, where it runs is not known yet
+- An application is shown with the bundles that deliver it. When no bundle lists it, where it runs is not known
 - Obsolete builds are listed apart. Dependency-Track does not check them any more, so there can be others
 - Findings that somebody decided to suppress are left out, as in Dependency-Track, and so is what it could not check
 - Dependency-Track knows the other names only when its source sends them. With OSV this needs `aliasSyncEnabled`, which the recommended settings turn on. Records of
@@ -162,6 +180,44 @@ It lists the active builds that contain the vulnerability, and the environments 
 - It ends with 0 when the search is complete, with 1 when it failed, and with 2 when Dependency-Track does not know the number. That does not mean that nothing
   is affected
 - The API key needs the permission `VIEW_PORTFOLIO`
+
+## Run the web pages
+
+They show which environments and bundles are affected, what is in use, and what could not be checked. [Web UI](docs/wiki/Web-UI.md) explains each page, and
+[Sign-in](docs/wiki/Sign-in.md) who gets in. There is no download yet, so run them from the source, with the .NET 11 SDK and a PostgreSQL database for the accounts:
+
+```bash
+export VARDHALL_DATABASE='Host=localhost;Database=vardhall;Username=vardhall;Password=...'
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+dotnet run --project src/Web -- setup --password-file ./first-password
+dotnet run --project src/Web -- --dependency-track https://dependency-track.example.com
+```
+
+Then open `http://localhost:5000`, and sign in as `admin` with the password in the file. Leave the code empty this one time. The page then asks for a new password and an
+authenticator app. Delete the file after that.
+
+- **Run `setup` again after every update,** before the pages start. It brings the tables up to date, and never creates a second administrator
+- **Use HTTPS for every address but `localhost`.** Browsers do not keep the session without it. The pages do not speak HTTPS themselves without a certificate, so put them
+  behind something that does. `--AllowedHosts vardhall.example.com` limits the names they answer to
+- Nobody can sign in as administrator any more? `dotnet run --project src/Web -- recover --account admin` prints a link that works for 15 minutes
+- The audit log is kept for 90 days. `--audit-days 365` changes that
+- The key of Dependency-Track needs the permissions `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`, and no other. Without one of the last two, the pages
+  say which figures are not known. It stays in the host, and is never sent to the browser
+- If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
+- What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until Dependency-Track is read again
+- What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
+
+For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. Any address that other computers can reach then stops the start.
+
+## Run the tests
+
+The tests of the accounts need a PostgreSQL server where they can create databases. Without it, they are skipped:
+
+```bash
+docker run --detach --publish 5432:5432 --env POSTGRES_PASSWORD=test postgres:18
+export VARDHALL_TEST_DATABASE='Host=localhost;Username=postgres;Password=test'
+dotnet test
+```
 
 ## Requirements
 

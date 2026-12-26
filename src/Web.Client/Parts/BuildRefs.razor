@@ -1,0 +1,30 @@
+@if (Builds.Count == 0)
+{
+    @Empty
+}
+else
+{
+    <ul class="plain">
+        @foreach (var build in Builds.Take(_isOpen ? int.MaxValue : Most))
+        {
+            <li><BuildRef Build="build" /></li>
+        }
+    </ul>
+    @if (!_isOpen && Builds.Count > Most)
+    {
+        <button type="button" class="link" @onclick="() => _isOpen = true">@(Builds.Count - Most) more</button>
+    }
+}
+
+@code {
+    private bool _isOpen;
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<BuildLink> Builds { get; set; } = [];
+
+    [Parameter]
+    public string Empty { get; set; } = "None";
+
+    [Parameter]
+    public int Most { get; set; } = 5;
+}

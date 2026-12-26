@@ -6,7 +6,11 @@ Documentation of this repository. It holds only what has been decided.
 | --- | --- |
 | [Collecting SBOMs](Collecting-SBOMs.md) | How each build describes what it delivers, and what makes an SBOM complete |
 | [Environment SBOMs](Environment-SBOMs.md) | How an organization tells Vardhall what each environment runs |
-| [Hub](Hub.md) | The product chosen as the hub, and the choices for a hub of our own |
+| [Bundle SBOMs](Bundle-SBOMs.md) | How an organization tells Vardhall which applications each container ships |
+| [Web UI](Web-UI.md) | What the web pages show, what they leave out, and why |
+| [Sign-in](Sign-in.md) | Who gets in, how, and how to add another way to sign in |
+| [Plugins](Plugins.md) | What Vardhall asks its plugins, and how to write one |
+| [Hub](Hub.md) | What Vardhall does itself, what its plugins do, and the choices behind both |
 
 To use the tools or build the code, start from the [README](../../README.md).
 

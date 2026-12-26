@@ -1,5 +1,5 @@
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
-using Yextly.Vardhall.Collector.Hub;
 
 namespace Yextly.Vardhall.Collector.Tests;
 
@@ -370,5 +370,5 @@ public sealed class UsagePlannerTests
     private static string Tag(string environment) => $"env:{environment}";
 
     private static UsagePlan Plan(IReadOnlyList<HubProject> projects, IReadOnlyList<EnvironmentSbom> environments, IReadOnlyList<string>? removed = null) =>
-        UsagePlanner.Create(projects, environments, removed ?? [], EnvironmentFile.Now, MaximumAge);
+        UsagePlanner.Create(projects, [], environments, removed ?? [], EnvironmentFile.Now, MaximumAge, deactivateApplications: false);
 }

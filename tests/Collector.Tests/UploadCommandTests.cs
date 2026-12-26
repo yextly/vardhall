@@ -1,7 +1,10 @@
 using System.Net;
 using System.Text;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Collector.Settings;
 using Yextly.Vardhall.Collector.Uploads;
+using Yextly.Vardhall.Collector.Vulnerabilities;
 
 namespace Yextly.Vardhall.Collector.Tests;
 
@@ -28,6 +31,15 @@ public sealed class UploadCommandTests : IDisposable
         _output.Dispose();
         _error.Dispose();
         _folder.Dispose();
+    }
+
+    [Fact]
+    public void TheOptionForVardhallItselfIsNotTakenForDependencyTrack()
+    {
+        foreach (var command in new[] { UploadCommand.Create(), MarkCommand.Create(), AffectedCommand.Create(), ConfigureCommand.Create() })
+        {
+            Assert.Contains(command.Parse(["--hub", "https://vardhall.example.com"]).Errors, x => x.Message.Contains("--dependency-track", StringComparison.Ordinal));
+        }
     }
 
     [Fact]
@@ -292,7 +304,7 @@ public sealed class UploadCommandTests : IDisposable
     [InlineData("https://hub.example.com/#invented-password")]
     public void AnAddressThatCouldShowAPasswordIsRejected(string address)
     {
-        var problem = Assert.Throws<HubException>(() => HubConnection.Open(address));
+        var problem = Assert.Throws<HubException>(() => DependencyTrackConnection.Open(address));
 
         Assert.DoesNotContain("invented-password", problem.Message, StringComparison.Ordinal);
         Assert.Contains("cannot have", problem.Message, StringComparison.Ordinal);
@@ -403,8 +415,8 @@ public sealed class UploadCommandTests : IDisposable
     [InlineData("hub.example.com")]
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKeyOrAProperAddress(string hub)
     {
-        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(HubConnection.KeyVariable)));
-        var result = UploadCommand.Create().Parse(["--sbom", "a.json", "--name", "a", "--version", "1", "--latest", "--line", "1.4", "--hub", hub]);
+        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DependencyTrackConnection.KeyVariable)));
+        var result = UploadCommand.Create().Parse(["--sbom", "a.json", "--name", "a", "--version", "1", "--latest", "--line", "1.4", "--dependency-track", hub]);
 
         Assert.Empty(result.Errors);
         Assert.Equal(UploadCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));

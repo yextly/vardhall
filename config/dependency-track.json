@@ -25,7 +25,7 @@
     },
     "Not checked: no package URL and no CPE": {
       "state": "WARN",
-      "expression": "component.purl == \"\" && component.cpe == \"\" && component.classifier != \"FILE\""
+      "expression": "component.purl == \"\" && component.cpe == \"\" && component.classifier != \"FILE\" && project.classifier != \"PLATFORM\""
     },
     "Not checked: no vulnerability data for this type": {
       "state": "WARN",
