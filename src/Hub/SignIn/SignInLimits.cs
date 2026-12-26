@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace Yextly.Vardhall.Hub.SignIn;
@@ -18,6 +19,9 @@ internal sealed class SignInLimits : IDisposable
 
     /// <summary>Each one needs a connection to the database and a processor, and the pages need them too.</summary>
     public const int AttemptsAtOnce = 8;
+
+    /// <summary>In bytes. A user name, a password and a code need much less.</summary>
+    public const int MaximumRequest = 16 * 1024;
 
     private const string Policy = "sign-in";
     private const int MaximumWaiting = 200;
@@ -47,7 +51,8 @@ internal sealed class SignInLimits : IDisposable
     }
 
     /// <summary>For every address where somebody without a session makes the host check something.</summary>
-    public static void Apply(IEndpointConventionBuilder addresses) => addresses.RequireRateLimiting(Policy).AddEndpointFilter(WaitForTurnAsync);
+    public static void Apply(IEndpointConventionBuilder addresses) =>
+        addresses.RequireRateLimiting(Policy).WithMetadata(new RequestSizeLimitAttribute(MaximumRequest)).AddEndpointFilter(WaitForTurnAsync);
 
     public void Dispose()
     {

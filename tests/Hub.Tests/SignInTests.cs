@@ -386,6 +386,20 @@ public sealed class SignInTests
         Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
     }
 
+    [Theory]
+    [InlineData("api/sign-in/local")]
+    [InlineData("api/sign-in/invented")]
+    [InlineData("api/link")]
+    [InlineData("api/set-up")]
+    public async Task ALargeRequestIsNotReadToGetIn(string address)
+    {
+        await using var host = await SignInHost.StartAsync("--sign-in", "local,invented");
+        var visitor = host.CreateVisitor();
+        await visitor.SignInAsync("admin", host.FirstPassword, null);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await visitor.SendAsync("POST", address, new LinkUse(new string('x', SignInLimits.MaximumRequest)))).Status);
+    }
+
     [Fact]
     public async Task AnUnfinishedRequestKeepsNobodyWaiting()
     {
