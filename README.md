@@ -5,7 +5,7 @@
 Software security hub: collects SBOMs, tracks known vulnerabilities and end-of-life dates, and shows
 which products and environments are affected.
 
-> **Status:** early design. Only the `vardhall` command-line tool is usable.
+> **Status:** early design. The `vardhall` command-line tool is usable. The [web pages](#look-at-the-web-pages) are a first version that only reads.
 
 ## Goals
 
@@ -169,6 +169,28 @@ It lists the active builds that contain the vulnerability, and the environments 
 - It ends with 0 when the search is complete, with 1 when it failed, and with 2 when Dependency-Track does not know the number. That does not mean that nothing
   is affected
 - The API key needs the permission `VIEW_PORTFOLIO`
+
+## Look at the web pages
+
+They show which environments and bundles are affected, what is in use, and what could not be checked. [Web UI](docs/wiki/Web-UI.md) explains each page. There is no
+download yet, so run them from the source, with the .NET 11 SDK:
+
+```bash
+export VARDHALL_HUB_KEY=...
+dotnet run --project src/Web -- --hub https://hub.example.com
+```
+
+Then open `http://localhost:5000`. Another port is set with `--urls http://localhost:8080`.
+
+- **There is no sign-in yet.** So the pages are served on this computer only, and any other address stops the start. Everybody who can use this computer can read them
+- When a proxy in front of the pages does the sign-in, `--behind-sign-in true` allows other addresses. Nothing checks that the proxy is really there: without it, everybody
+  who reaches the address reads everything. `--AllowedHosts vardhall.example.com` then limits the names the pages answer to
+- The pages only read, and nothing can be changed there
+- The API key needs the permissions `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`, and no other. Without one of the last two, the pages say which
+  figures are not known. It stays in the host, and is never sent to the browser
+- If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
+- What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the hub is read again
+- What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 
 ## Requirements
 

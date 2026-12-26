@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Yextly.Vardhall.Web.Tests</RootNamespace>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <!-- "await using" of a test host has no short form with ConfigureAwait, and a test has no context to return to -->
+    <NoWarn>$(NoWarn);CA2007</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="bunit" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Web/Web.csproj" />
+    <Using Include="Xunit" />
+    <!-- The same fake as in the tests of the collector -->
+    <Compile Include="../Collector.Tests/FakeDependencyTrack.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+</Project>

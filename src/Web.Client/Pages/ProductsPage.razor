@@ -1,0 +1,20 @@
+@page "/products"
+
+<Loaded T="ProductList" Address="products" Title="Products" Intro="What the environments use today, next to what the newest build would give them.">
+    <ChildContent Context="x">
+        <Card Title="Applications" IsFlush="true"><ProductTable Items="x.Applications" Label="Applications" /></Card>
+        <Card Title="Bundles" Note="A bundle is what is delivered together." IsFlush="true">
+            <LongTable Items="x.Bundles" Label="Bundles" Empty="The hub has no bundle. Without one, it is not known which applications a container ships.">
+                <Header><th scope="col" class="w20">Bundle</th><th scope="col">Contains</th><th scope="col" class="number">Environments</th><th scope="col" class="w20">State</th></Header>
+                <Row Context="bundle">
+                    <th scope="row"><a href="build/@bundle.Build.Id">@bundle.Build.Name @bundle.Build.Version</a></th>
+                    <td><BuildRefs Builds="bundle.Applications" Empty="No application" /><small>@Text.Count(bundle.Containers, "container")</small></td>
+                    <td class="number">@Text.Number(bundle.Environments)</td>
+                    <td>@(!bundle.Build.IsActive ? "Obsolete, not checked any more" : bundle.IsLatest ? "Newest" : "Active")</td>
+                </Row>
+            </LongTable>
+            <p class="card-foot">Counted are the environments that use all the containers of the bundle. The hub does not know which bundle was installed. When a container has no SBOM, the number is not known.</p>
+        </Card>
+        <Card Title="Containers" IsFlush="true"><ProductTable Items="x.Containers" Label="Containers" /></Card>
+    </ChildContent>
+</Loaded>

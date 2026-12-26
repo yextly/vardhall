@@ -1,0 +1,63 @@
+namespace Yextly.Vardhall.Web.Client.Contracts;
+
+/// <summary>What a page shows, with how far it can be trusted.</summary>
+public sealed record Answer<T>
+{
+    /// <summary>When the hub was read. The host keeps a reading for a short time.</summary>
+    public required DateTimeOffset ReadAt { get; init; }
+
+    /// <summary>What could not be read. The figures that depend on it are null.</summary>
+    public required IReadOnlyList<string> Problems { get; init; }
+
+    public required T Content { get; init; }
+}
+
+public enum BuildKind
+{
+    Application,
+    Container,
+    Bundle,
+}
+
+public enum Severity
+{
+    Unassigned,
+    Info,
+    Low,
+    Medium,
+    High,
+    Critical,
+}
+
+/// <param name="Severity">How bad it is, as the hub says.</param>
+/// <param name="Score">The CVSS score. Null when the hub has none.</param>
+public sealed record Rating(Severity Severity, double? Score);
+
+/// <summary>One version of something that is delivered.</summary>
+public sealed record BuildLink
+{
+    /// <summary>Null when the hub has no SBOM for it, so nothing about it was checked.</summary>
+    public Guid? Id { get; init; }
+
+    public required BuildKind Kind { get; init; }
+
+    public required string Name { get; init; }
+
+    public required string Version { get; init; }
+
+    /// <summary>The hub does not check an inactive build any more.</summary>
+    public bool IsActive { get; init; }
+
+    /// <summary>The name without the registry and the folders.</summary>
+    public string ShortName => Kind == BuildKind.Container ? Name[(Name.LastIndexOf('/') + 1)..] : Name;
+}
+
+/// <summary>The affected builds in one environment.</summary>
+public sealed record UsageRow
+{
+    public required string Environment { get; init; }
+
+    public required IReadOnlyList<BuildLink> Applications { get; init; }
+
+    public required IReadOnlyList<BuildLink> Containers { get; init; }
+}

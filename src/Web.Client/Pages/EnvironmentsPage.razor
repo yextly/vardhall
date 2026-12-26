@@ -1,0 +1,32 @@
+@page "/environments"
+
+<Loaded T="IReadOnlyList<EnvironmentSummary>" Address="environments" Title="Environments" Intro="What each environment uses, as the last &quot;vardhall mark&quot; stored it in the hub.">
+    <ChildContent Context="x">
+        <Card Title="@Text.Count(x.Count, "environment")" IsFlush="true">
+            <LongTable Items="x" Label="Environments" Empty="No build is marked as in use. Run &quot;vardhall mark&quot; with the SBOMs of your environments.">
+                <Header><th scope="col" class="w35">Environment</th><th scope="col" class="number">Findings</th><th scope="col" class="number">Containers</th><th scope="col">Applications</th><th scope="col" class="w20">To check</th></Header>
+                <Row Context="environment">
+                    <th scope="row"><a href="@Text.EnvironmentAddress(environment.Name)">@environment.Name</a></th>
+                    <td class="number"><b class="big">@Text.Number(environment.Findings)</b></td>
+                    <td class="number">@Text.Number(environment.Containers)</td>
+                    <td>@(environment.Applications.Count == 0 ? "None is known" : Text.List(environment.Applications.Select(a => $"{a.Name} {a.Version}")))</td>
+                    <td>
+                        @if (environment.Missing > 0)
+                        {
+                            <span class="badge unknown">@Text.Count(environment.Missing, "application") without an SBOM</span>
+                        }
+                        @if (environment.UncheckedComponents != 0)
+                        {
+                            <small>@(environment.UncheckedComponents is { } count ? $"{Text.Count(count, "component")} not checked" : "Components not checked: not known")</small>
+                        }
+                        else if (environment.Missing == 0)
+                        {
+                            <text>Nothing reported</text>
+                        }
+                    </td>
+                </Row>
+            </LongTable>
+        </Card>
+        <p class="note">An environment is missing here when no file was ever supplied for it. A container that runs without an SBOM in the hub is missing too: only "vardhall mark" lists those.</p>
+    </ChildContent>
+</Loaded>

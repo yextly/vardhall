@@ -1,0 +1,89 @@
+@page "/"
+
+<Loaded T="Overview" Address="overview" Title="Overview" Heading="GetHeading">
+    <Lead Context="x">
+        @(x.Environments == 0
+            ? "The hub does not know which builds run somewhere. Run \"vardhall mark\" with the SBOMs of your environments first."
+            : "Counted only in builds that an environment uses.")
+    </Lead>
+    <BeforeContent><SearchBox /></BeforeContent>
+    <ChildContent Context="x">
+        <div class="columns">
+            <div class="wide-column">
+                <Card Title="In the most environments" IsFlush="true">
+                    <Link><a href="findings">All findings</a></Link>
+                    <ChildContent>
+                        @if (x.Top.Count == 0)
+                        {
+                            <p class="empty">@(x.FindingsInUse == null ? "The findings are not known." : x.Environments == 0 ? "No build is marked as in use." : "The hub reports no finding in the builds in use. What it could not check is below.")</p>
+                        }
+                        <ul class="findings">
+                            @foreach (var finding in x.Top)
+                            {
+                                <li>
+                                    <div class="count"><b>@Text.Number(finding.Environments)</b> @(finding.Environments == 1 ? "environment" : "environments")</div>
+                                    <div class="what">
+                                        <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a> <RatingBadge Value="finding.Rating" /></div>
+                                        <div>@finding.Vulnerability@(string.IsNullOrWhiteSpace(finding.Title) ? "" : $". {finding.Title}")</div>
+                                        <small>In @Text.List(finding.Products)</small>
+                                    </div>
+                                    <div class="next"><NewestText Value="finding.Newest" /></div>
+                                </li>
+                            }
+                        </ul>
+                    </ChildContent>
+                </Card>
+                <Card Title="Builds without an SBOM" Note="A bundle lists them, and the hub has nothing about their content. They can contain anything." IsFlush="true">
+                    <MissingTable Items="x.Missing" />
+                    @if (x.MissingTotal > x.Missing.Count)
+                    {
+                        <p class="empty">These are only the first @Text.Number(x.Missing.Count) of @Text.Number(x.MissingTotal). The page of a bundle shows all of its own.</p>
+                    }
+                </Card>
+                @if (x.EmptyEntries.Count > 0)
+                {
+                    <Card Title="Failed uploads" Note="The hub has an entry for them, but never imported an SBOM. Upload it again, or delete the entry.">
+                        <ul class="plain">
+                            @foreach (var entry in x.EmptyEntries.Take(20))
+                            {
+                                <li>@entry</li>
+                            }
+                        </ul>
+                        @if (x.EmptyEntries.Count > 20)
+                        {
+                            <p>And @Text.Number(x.EmptyEntries.Count - 20) more.</p>
+                        }
+                    </Card>
+                }
+            </div>
+            <div class="side-column">
+                <Card Title="What could not be checked" Note="It is shown here, never counted as safe.">
+                    <dl class="facts">
+                        <Fact Name="Builds without an SBOM">@Text.Number(x.MissingTotal)</Fact>
+                        <Fact Name="Failed uploads">@Text.Number(x.EmptyEntries.Count)</Fact>
+                        <Fact Name="Components in use, not checked">@Text.Number(x.NotCheckedComponents)</Fact>
+                        <Fact Name="Components in use, not identified">@Text.Number(x.NotIdentifiedComponents)</Fact>
+                    </dl>
+                    <p class="note">The components are reported by the policies of the recommended settings. Without those policies the hub reports none.</p>
+                </Card>
+                <Card Title="Builds in the hub">
+                    <dl class="facts">
+                        <Fact Name="In use">@Text.Number(x.BuildsInUse)</Fact>
+                        <Fact Name="Active">@Text.Number(x.ActiveBuilds)</Fact>
+                        <Fact Name="Obsolete, not checked any more">@Text.Number(x.ObsoleteBuilds)</Fact>
+                        <Fact Name="SBOMs imported in the last 24 hours">@Text.Number(x.ImportedInLastDay)</Fact>
+                        <Fact Name="Environments"><a href="environments">@Text.Number(x.Environments)</a></Fact>
+                    </dl>
+                </Card>
+            </div>
+        </div>
+    </ChildContent>
+</Loaded>
+
+@code {
+    // A zero is said only when there is something it was counted in
+    private static string GetHeading(Overview x) =>
+        x.FindingsInUse is not { } count ? "The findings are not known"
+        : x.Environments == 0 ? "No build is marked as in use"
+        : $"{Text.Count(count, "finding")} in use";
+}

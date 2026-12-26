@@ -1,0 +1,164 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Tests;
+
+namespace Yextly.Vardhall.Web.Tests;
+
+/// <summary>Adds to <see cref="FakeDependencyTrack"/> what the pages read: findings, violations of policies and the search for a component.</summary>
+internal sealed class FakeHub : DelegatingHandler
+{
+    private readonly SemaphoreSlim _oneAtATime = new(1);
+
+    public FakeHub()
+        : base(new FakeDependencyTrack())
+    {
+    }
+
+    public FakeDependencyTrack Server => (FakeDependencyTrack)InnerHandler!;
+
+    public List<JsonObject> Findings { get; } = [];
+
+    public List<JsonObject> Violations { get; } = [];
+
+    /// <summary>By "source/number".</summary>
+    public Dictionary<string, (JsonArray Aliases, List<JsonObject> Projects)> Vulnerabilities { get; } = [];
+
+    /// <summary>What was asked, without the part before "/v1".</summary>
+    public ConcurrentQueue<string> Paths { get; } = [];
+
+    /// <summary>Answers instead of the fake when it returns something.</summary>
+    public Func<HttpRequestMessage, HttpResponseMessage?> Override { get; set; } = _ => null;
+
+    /// <summary>Every request waits for this.</summary>
+    public Task Gate { get; set; } = Task.CompletedTask;
+
+    public JsonObject AddBuild(string classifier, string name, string version, bool latest = false, bool active = true, params string[] tags)
+    {
+        var project = Server.Add(name, version, latest, active, tags);
+        project["classifier"] = classifier;
+        project["lastBomImport"] = 1_767_225_600_000;
+        project["lastVulnerabilityAnalysis"] = 1_767_225_700_000;
+        Server.Components[GetId(project)] = [];
+        return project;
+    }
+
+    public JsonObject AddComponent(JsonObject project, string name, string? version, string? purl)
+    {
+        var component = new JsonObject { ["uuid"] = Guid.NewGuid().ToString(), ["name"] = name, ["version"] = version, ["classifier"] = "LIBRARY", ["purl"] = purl };
+        Server.Components[GetId(project)].Add(component);
+        return component;
+    }
+
+    public JsonObject AddFinding(JsonObject project, JsonObject component, string number, string severity = "HIGH", double? score = 7.5, string source = "NVD", string? title = null, JsonObject? alias = null)
+    {
+        var place = component.DeepClone();
+        place["project"] = GetId(project).ToString();
+        var finding = new JsonObject
+        {
+            ["component"] = place,
+            ["vulnerability"] = new JsonObject
+            {
+                ["uuid"] = $"{source}/{number}",
+                ["source"] = source,
+                ["vulnId"] = number,
+                ["title"] = title,
+                ["severity"] = severity,
+                ["cvssV3BaseScore"] = score,
+                ["aliases"] = alias == null ? [] : new JsonArray(alias),
+            },
+            ["attribution"] = new JsonObject { ["analyzerIdentity"] = "internal", ["attributedOn"] = 1_767_225_600_000 },
+            ["matrix"] = $"{GetId(project)}:{component["uuid"]}:{source}/{number}",
+        };
+        Findings.Add(finding);
+        return finding;
+    }
+
+    public void AddViolation(JsonObject project, JsonObject component, string policy) =>
+        Violations.Add(new JsonObject
+        {
+            ["uuid"] = Guid.NewGuid().ToString(),
+            ["project"] = project.DeepClone(),
+            ["component"] = component.DeepClone(),
+            ["policyCondition"] = new JsonObject { ["policy"] = new JsonObject { ["name"] = policy } },
+        });
+
+    public static Guid GetId(JsonObject project) => Guid.Parse(project["uuid"]!.GetValue<string>());
+
+    public static HttpResponseMessage Refuse(HttpStatusCode code, string body = "") => new(code) { Content = new StringContent(body) };
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await _oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            Paths.Enqueue(request.RequestUri!.PathAndQuery["/api".Length..]);
+            return Override(request) ?? Answer(request.RequestUri) ?? await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _oneAtATime.Release();
+        }
+    }
+
+    private HttpResponseMessage? Answer(Uri uri)
+    {
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
+        var path = uri.AbsolutePath["/api".Length..];
+
+        return path switch
+        {
+            "/v1/finding" => GetPage(Findings, query),
+            "/v1/violation" => GetPage(Violations, query),
+            "/v1/component/identity" => GetPage(Search(query), query),
+            _ when path.StartsWith("/v1/vulnerability/source/", StringComparison.Ordinal) => GetVulnerability(path.Split('/'), query),
+            _ => null,
+        };
+    }
+
+    private List<JsonObject> Search(System.Collections.Specialized.NameValueCollection query)
+    {
+        bool Matches(JsonObject component) =>
+            query["purl"] is { } purl ? component["purl"]?.GetValue<string>().StartsWith(purl, StringComparison.OrdinalIgnoreCase) == true
+            : component["name"]!.GetValue<string>().Contains(query["name"]!, StringComparison.OrdinalIgnoreCase) && (query["group"] == null || component["group"]?.GetValue<string>() == query["group"]);
+
+        return [.. Server.Projects
+            .Where(x => x["active"]!.GetValue<bool>())
+            .SelectMany(x => Server.Components.GetValueOrDefault(GetId(x), []).Where(Matches).Select(c =>
+            {
+                var found = (JsonObject)c.DeepClone();
+                found["project"] = x.DeepClone();
+                return found;
+            }))];
+    }
+
+    // /v1/vulnerability/source/<source>/vuln/<number>[/projects]
+    private HttpResponseMessage GetVulnerability(string[] parts, System.Collections.Specialized.NameValueCollection query) =>
+        !Vulnerabilities.TryGetValue($"{parts[4]}/{parts[6]}", out var record) ? Refuse(HttpStatusCode.NotFound, "The vulnerability could not be found.")
+        : parts.Length > 7 ? GetPage(record.Projects, query)
+        : Answer(new JsonObject { ["vulnId"] = parts[6], ["aliases"] = record.Aliases.DeepClone() });
+
+    private static HttpResponseMessage GetPage(List<JsonObject> items, System.Collections.Specialized.NameValueCollection query)
+    {
+        var size = int.Parse(query["pageSize"]!, CultureInfo.InvariantCulture);
+        var page = items.Skip((int.Parse(query["pageNumber"]!, CultureInfo.InvariantCulture) - 1) * size).Take(size);
+        var response = Answer(new JsonArray([.. page.Select(x => x.DeepClone())]));
+        response.Headers.Add("X-Total-Count", items.Count.ToString(CultureInfo.InvariantCulture));
+        return response;
+    }
+
+    private static HttpResponseMessage Answer(JsonNode body) => new(HttpStatusCode.OK) { Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json") };
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _oneAtATime.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+}
