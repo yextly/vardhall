@@ -24,6 +24,9 @@ internal sealed record HubProject
     /// <summary>When its last SBOM was imported. Null when it has none.</summary>
     public DateTimeOffset? LastImport { get; init; }
 
+    /// <summary>When Dependency-Track last looked for vulnerabilities in it. Null when it never did.</summary>
+    public DateTimeOffset? LastAnalysis { get; init; }
+
     public required IReadOnlyList<string> Tags { get; init; }
 
     /// <summary>Everything that is neither a container nor a bundle.</summary>

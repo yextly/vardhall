@@ -1,9 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
-using Yextly.Vardhall.Collector.DependencyTrack;
-using Yextly.Vardhall.Web.Client.Contracts;
 
-namespace Yextly.Vardhall.Web.Reading;
+namespace Yextly.Vardhall.Collector.DependencyTrack;
 
 /// <summary>Reads what the hub found in the active builds, and what it could not check there.</summary>
 internal static class FindingReader
@@ -67,9 +65,8 @@ internal static class FindingReader
             Source = DependencyTrackClient.GetText(node, "source") ?? throw CreateException(),
             Title = DependencyTrackClient.GetText(node, "title"),
             Description = DependencyTrackClient.GetText(node, "description"),
-            Rating = new Rating(
-                Enum.TryParse<Severity>(DependencyTrackClient.GetText(node, "severity"), ignoreCase: true, out var severity) ? severity : Severity.Unassigned,
-                GetNumber(node, "cvssV4Score") ?? GetNumber(node, "cvssV3BaseScore") ?? GetNumber(node, "cvssV2BaseScore")),
+            Severity = DependencyTrackClient.GetText(node, "severity"),
+            Score = GetNumber(node, "cvssV4Score") ?? GetNumber(node, "cvssV3BaseScore") ?? GetNumber(node, "cvssV2BaseScore"),
         };
     }
 

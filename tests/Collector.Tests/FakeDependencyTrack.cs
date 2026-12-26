@@ -100,7 +100,11 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
         {
             var query = request.RequestUri.Query.TrimStart('?').Split('&').Select(x => x.Split('=')).ToDictionary(x => x[0], x => x[1]);
             var size = int.Parse(query["pageSize"], null);
-            var components = Components[Guid.Parse(path[ComponentsOf.Length..])];
+            if (!Components.TryGetValue(Guid.Parse(path[ComponentsOf.Length..]), out var components))
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("The project could not be found.") };
+            }
+
             return Answer(new JsonArray([.. components.Skip((int.Parse(query["pageNumber"], null) - 1) * size).Take(size).Select(x => x.DeepClone())]), components.Count);
         }
 

@@ -1,4 +1,4 @@
-namespace Yextly.Vardhall.Web.Reading;
+namespace Yextly.Vardhall.Collector.DependencyTrack;
 
 /// <summary>A vulnerability in one component of one build.</summary>
 internal sealed record Finding

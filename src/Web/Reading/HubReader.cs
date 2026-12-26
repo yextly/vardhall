@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.DependencyTrack;
 
@@ -40,7 +39,7 @@ internal sealed partial class HubReader(DependencyTrackClient client, IHub hub, 
         }
 
         var items = await client.GetListAsync($"/v1/component/project/{project.Uuid}", cancellationToken).ConfigureAwait(false);
-        return snapshot.Components.GetOrAdd(project.Uuid, [.. items.Select(Parse)]);
+        return snapshot.Components.GetOrAdd(project.Uuid, [.. items.Select(BuildComponent.Parse)]);
     }
 
     /// <summary>When the hub last looked for vulnerabilities in a build. Null when it never did.</summary>
@@ -90,29 +89,9 @@ internal sealed partial class HubReader(DependencyTrackClient client, IHub hub, 
         }
         catch (HubException ex)
         {
-            LogProblem(Redact(ex.Message));
-            return (null, $"{consequence} {Describe(ex, permission)}");
+            LogProblem(DependencyTrackConnection.Redact(ex.Message));
+            return (null, $"{consequence} {ex.Describe(permission)}");
         }
-    }
-
-    /// <summary>Says what went wrong without the address and the words of the hub. Those go to the log only.</summary>
-    public static string Describe(HubException exception, string permission) => exception.StatusCode switch
-    {
-        HttpStatusCode.Unauthorized => "Dependency-Track does not accept the API key of this host.",
-        HttpStatusCode.Forbidden => $"The API key of this host needs the permission {permission}.",
-        { } code => $"Dependency-Track answered with the error {(int)code}.",
-        null when exception.CanPassByItself => "Dependency-Track cannot be reached.",
-        null => "The answer of Dependency-Track could not be used. The log of this host says why.",
-    };
-
-    /// <summary>The words of a server are part of a message, and it can repeat what it was sent.</summary>
-    public static string Redact(string message) =>
-        Environment.GetEnvironmentVariable(DependencyTrackConnection.KeyVariable)?.Trim() is { Length: > 0 } key ? message.Replace(key, "(key)", StringComparison.Ordinal) : message;
-
-    private static BuildComponent Parse(JsonObject item)
-    {
-        var name = ComponentName.Parse(item);
-        return new BuildComponent(name, FindingReader.IsIdentified(name, item), DependencyTrackClient.GetText(item, "classifier") == "FILE");
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Dependency-Track was not read completely. {Reason}")]

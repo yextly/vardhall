@@ -75,6 +75,6 @@ internal static class EnvironmentView
                 Build = snapshot.CreateLink(x),
                 Newest = snapshot.GetNewest(x) is { } newest ? snapshot.CreateLink(newest) : null,
                 Findings = snapshot.CountFindings(x),
-                Worst = snapshot.GetFindings(x)?.Select(f => f.Vulnerability.Rating).MaxBy(r => (r.Severity, r.Score ?? 0)),
+                Worst = snapshot.GetFindings(x)?.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
             })];
 }

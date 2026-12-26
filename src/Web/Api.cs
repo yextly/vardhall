@@ -66,8 +66,8 @@ internal static partial class Api
         }
         catch (HubException ex)
         {
-            LogFailure(context.HttpContext.RequestServices.GetRequiredService<ILogger<HubReader>>(), HubReader.Redact(ex.Message));
-            return SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, HubReader.Describe(ex, "VIEW_PORTFOLIO"));
+            LogFailure(context.HttpContext.RequestServices.GetRequiredService<ILogger<HubReader>>(), DependencyTrackConnection.Redact(ex.Message));
+            return SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, ex.Describe("VIEW_PORTFOLIO"));
         }
     }
 
