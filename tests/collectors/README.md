@@ -16,6 +16,14 @@ It needs Docker, PowerShell 7.4 and Pester 5.5.
 
 The tools are pinned in `npm/tool/package-lock.json` and `syft/Dockerfile`.
 
+## Syft
+
+```bash
+SYFT_FILE_METADATA_SELECTION=none syft my-image --output cyclonedx-json=image.cdx.json
+```
+
+- The setting leaves out the single files. The tests check that all packages are still there
+
 ## npm
 
 ```bash

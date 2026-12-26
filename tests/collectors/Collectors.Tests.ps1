@@ -76,7 +76,7 @@ Describe 'Syft on a system' {
         docker build --quiet --tag vardhall-test-image "$PSScriptRoot/image/sample" | Out-Null
 
         docker save --output "$output/image.tar" vardhall-test-image
-        docker run --rm --network none --volume "${output}:/out" vardhall-test-syft `
+        docker run --rm --network none --env SYFT_FILE_METADATA_SELECTION=none --volume "${output}:/out" vardhall-test-syft `
             docker-archive:/out/image.tar --quiet --output cyclonedx-json=/out/image.json
         $components = Read-Component "$output/image.json"
     }
@@ -85,6 +85,10 @@ Describe 'Syft on a system' {
         $system = $components | Where-Object { $_['type'] -eq 'operating-system' }
 
         "$($system['name']) $($system['version'])" | Should -Be 'ubuntu 26.04'
+    }
+
+    It 'Lists no single files' {
+        @($components | Where-Object { $_['type'] -eq 'file' }).Count | Should -Be 0
     }
 
     It 'Lists every package of the operating system' {
