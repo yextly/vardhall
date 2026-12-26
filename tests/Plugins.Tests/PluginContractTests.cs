@@ -90,10 +90,19 @@ public abstract class PluginContractTests
         foreach (var call in await GetCallsAsync(plugin))
         {
             var isGivenUp = plugin.Block();
-            // On a busy computer, a short time is over before the request arrives, and then there is nothing to give up
-            await AssertFailsAsync(plugin, StatusCode.DeadlineExceeded, () => call(DateTime.UtcNow.AddSeconds(2)));
+            // On a busy computer, the time can be over before the request reaches the source. Then there is nothing to give up, and it needs more
+            foreach (var seconds in new[] { 1, 5, 25 })
+            {
+                await AssertFailsAsync(plugin, StatusCode.DeadlineExceeded, () => call(DateTime.UtcNow.AddSeconds(seconds)));
+                await Task.WhenAny(isGivenUp, Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+                if (isGivenUp.IsCompleted)
+                {
+                    break;
+                }
+            }
+
             // Otherwise the requests of a slow day would add up
-            await isGivenUp.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            Assert.True(isGivenUp.IsCompletedSuccessfully);
         }
     }
 
