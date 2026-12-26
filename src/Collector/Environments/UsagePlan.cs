@@ -1,3 +1,5 @@
+using Yextly.Vardhall.Collector.Hub;
+
 namespace Yextly.Vardhall.Collector.Environments;
 
 internal sealed record UsagePlan
@@ -13,4 +15,13 @@ internal sealed record UsagePlan
 
     /// <summary>Containers in use that the hub does not have, so nobody checks them.</summary>
     public required IReadOnlyList<ContainerReference> Unknown { get; init; }
+
+    /// <summary>Applications inside a container in use that have no SBOM in the hub, so nobody checks them.</summary>
+    public required IReadOnlyList<(ApplicationReference Application, ContainerReference Container)> UnknownApplications { get; init; }
+
+    /// <summary>Containers in use, or the newest of their line, whose applications no bundle tells, although the bundles tell those of others like them. When there is one, no application becomes inactive.</summary>
+    public required IReadOnlyList<ContainerReference> Unlinked { get; init; }
+
+    /// <summary>Entries without an SBOM. Each one can be a bundle that is missing, so no application becomes inactive.</summary>
+    public required IReadOnlyList<HubProject> Empty { get; init; }
 }

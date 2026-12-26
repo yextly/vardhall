@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net.Http.Headers;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
@@ -22,6 +23,20 @@ internal sealed class DependencyTrackHub : IHub
     {
         var items = await _client.GetListAsync("/v1/project?excludeInactive=false", cancellationToken).ConfigureAwait(false);
         return [.. items.Select(Parse)];
+    }
+
+    public async Task<IReadOnlyList<Bundle>> GetBundlesAsync(IReadOnlyList<HubProject> projects, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(projects);
+
+        var result = new List<Bundle>();
+        foreach (var project in projects.Where(x => x.IsBundle))
+        {
+            var components = await _client.GetListAsync($"/v1/component/project/{project.Uuid}", cancellationToken).ConfigureAwait(false);
+            result.Add(ParseBundle(project, components));
+        }
+
+        return result;
     }
 
     public async Task UpdateAsync(Guid project, IReadOnlySet<string> tags, Func<string, bool> ownsTag, bool isActive, CancellationToken cancellationToken)
@@ -89,6 +104,35 @@ internal sealed class DependencyTrackHub : IHub
         };
     }
 
+    private static Bundle ParseBundle(HubProject project, IReadOnlyList<JsonObject> components)
+    {
+        try
+        {
+            var byId = components.ToDictionary(x => Guid.Parse(x["uuid"]!.GetValue<string>()));
+            var containers = new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>();
+
+            foreach (var component in components.Where(x => DependencyTrackClient.GetText(x, "classifier") == "CONTAINER"))
+            {
+                // A list written as text. Missing when there is none
+                var dependencies = DependencyTrackClient.GetText(component, "directDependencies") is { Length: > 0 } text ? JsonNode.Parse(text)!.AsArray() : [];
+                var applications = dependencies
+                    .Select(x => byId.TryGetValue(Guid.Parse(x!["uuid"]!.GetValue<string>()), out var found) ? found : throw new HubException($"The bundle {project} changed while it was read. Try again."))
+                    .Where(x => DependencyTrackClient.GetText(x, "classifier") == "APPLICATION")
+                    .Select(x => new ApplicationReference { Name = x["name"]!.GetValue<string>(), Version = DependencyTrackClient.GetText(x, "version") ?? "" });
+                var reference = new ContainerReference { Name = component["name"]!.GetValue<string>(), Version = DependencyTrackClient.GetText(component, "version") ?? "" };
+
+                // The same container can be there twice, for example with two digests
+                containers[reference] = applications.Concat(containers.GetValueOrDefault(reference) ?? new HashSet<ApplicationReference>()).ToHashSet();
+            }
+
+            return new Bundle { Project = project, Containers = containers };
+        }
+        catch (Exception ex) when (ex is NullReferenceException or InvalidOperationException or FormatException or ArgumentException or JsonException)
+        {
+            throw new HubException($"The bundle {project} has not the expected content. Is this Dependency-Track 5?", ex);
+        }
+    }
+
     private static HubProject Parse(JsonNode? node)
     {
         try
@@ -99,6 +143,8 @@ internal sealed class DependencyTrackHub : IHub
                 Name = node["name"]!.GetValue<string>(),
                 Version = node["version"]?.GetValue<string>(),
                 IsContainer = node["classifier"]?.GetValue<string>() == "CONTAINER",
+                IsBundle = node["classifier"]?.GetValue<string>() == "PLATFORM",
+                IsEmpty = (node["classifier"] == null) && (node["lastBomImport"] == null),
                 // Not optional: a wrong guess would stop the checks of a build
                 IsLatest = node["isLatest"]!.GetValue<bool>(),
                 IsActive = node["active"]!.GetValue<bool>(),

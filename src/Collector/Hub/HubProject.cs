@@ -11,6 +11,12 @@ internal sealed record HubProject
 
     public required bool IsContainer { get; init; }
 
+    /// <summary>Lists what is delivered together, instead of the content of one build.</summary>
+    public bool IsBundle { get; init; }
+
+    /// <summary>The hub does not know what it is, because no SBOM was ever imported. A failed upload leaves such an entry.</summary>
+    public bool IsEmpty { get; init; }
+
     public required bool IsLatest { get; init; }
 
     public required bool IsActive { get; init; }
@@ -19,6 +25,9 @@ internal sealed record HubProject
     public DateTimeOffset? LastImport { get; init; }
 
     public required IReadOnlyList<string> Tags { get; init; }
+
+    /// <summary>Everything that is neither a container nor a bundle.</summary>
+    public bool IsApplication => !IsContainer && !IsBundle;
 
     public override string ToString() => $"{Name}:{Version}";
 }

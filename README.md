@@ -110,10 +110,22 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 - The API key needs the permissions `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`. Give it no permission to change projects: with one, repeating an upload with
   `--line` removes all the other tags of the build
 
+### Upload a bundle
+
+A [bundle SBOM](docs/wiki/Bundle-SBOMs.md) says which applications each container ships. Upload it the same way, under the name and version of the bundle:
+
+```bash
+vardhall upload --sbom suite.cdx.json --name contoso-suite --version 7.0 --latest --hub https://hub.example.com
+```
+
+- Without it, Vardhall does not know where an application runs
+- The order does not matter. An application without an SBOM is listed as not checked until its SBOM is uploaded
+- Give the bundle a name that no application has
+
 ## Mark the builds in use
 
 Dependency-Track does not know which builds run somewhere. Give Vardhall one [environment SBOM](docs/wiki/Environment-SBOMs.md) for each environment and
-cluster, and it tags the containers in use and stops the checks of those nobody uses:
+cluster, and it tags the containers in use, with the applications inside them, and stops the checks of those nobody uses:
 
 ```bash
 export VARDHALL_HUB_KEY=...
@@ -126,11 +138,14 @@ vardhall mark --environments ./environments --hub https://hub.example.com --dry-
   of a supported version with `--line`, or they become inactive until they are in use
 - When a version is not supported any more, add the tag `prune` to its newest build in Dependency-Track. It becomes inactive when nobody uses it
 - The API key needs the permissions `VIEW_PORTFOLIO` and `PORTFOLIO_MANAGEMENT_UPDATE`
+- Applications are marked through the [bundles](docs/wiki/Bundle-SBOMs.md). One that no bundle lists stays as it is
+- Unused applications and bundles stay active, because an application can also be installed without a bundle, where Vardhall does not see it. When that never
+  happens, `--deactivate-applications` makes them inactive like the containers
 - `--remove <name>` confirms that an environment does not exist any more. It is needed once
 - Dependency-Track can remove an entry that stays inactive, permanently and with the decisions made about it. `vardhall configure` sets that to 30 days
 - A file older than two days is not trusted. Change it with `--max-age-days`
-- It ends with 0 when it is done, with 1 when something failed, and with 2 when it is done but needs attention. Containers without an SBOM are listed, and
-  do not change the result
+- It ends with 0 when it is done, with 1 when something failed, and with 2 when it is done but needs attention. Containers and
+  applications without an SBOM are listed, and do not change the result
 - Known limit: the digest of a container is not compared yet
 
 ## Find what a vulnerability affects
@@ -145,7 +160,7 @@ It lists the active builds that contain the vulnerability, and the environments 
 - The same problem often has a CVE and a GHSA number. Dependency-Track finds nothing under one when it stored the problem under the other. This command
   follows all the names Dependency-Track knows
 - A container without an environment is not marked as in use. Run `vardhall mark` first
-- For an application, where it runs is not known yet
+- An application is shown with the bundles that deliver it. When no bundle lists it, where it runs is not known
 - Obsolete builds are listed apart. Dependency-Track does not check them any more, so there can be others
 - Findings that somebody decided to suppress are left out, as in Dependency-Track, and so is what it could not check
 - Dependency-Track knows the other names only when its source sends them. With OSV this needs `aliasSyncEnabled`, which the recommended settings turn on. Records of

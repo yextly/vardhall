@@ -79,10 +79,10 @@ internal static class AffectedCommand
 
         foreach (var build in result.Builds)
         {
-            output.WriteLine($"{build}: {DescribeUsage(build)}");
+            output.WriteLine($"{build}: {DescribeUsage(build, GetEnvironments(build, result), [.. result.Bundles[build.Uuid]])}");
         }
 
-        var environments = result.Builds.SelectMany(GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+        var environments = result.Builds.SelectMany(x => GetEnvironments(x, result)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
         output.WriteLine(result.Builds.Count == 0
             ? "It was found in no active build."
             : $"{result.Builds.Count} builds, {environments.Count} environments{(environments.Count == 0 ? "" : $": {string.Join(", ", environments)}")}");
@@ -93,18 +93,29 @@ internal static class AffectedCommand
         }
 
         output.WriteLine("Not included: findings that somebody suppressed, what the hub could not check, and projects that this key may not see.");
+        if (result.Builds.Any(x => x.IsApplication))
+        {
+            output.WriteLine("An application can also be installed without a bundle. The hub does not know where.");
+        }
+
         return Done;
     }
 
-    private static string DescribeUsage(HubProject build)
+    private static string DescribeUsage(HubProject build, List<string> environments, IReadOnlyList<HubProject> bundles)
     {
-        var environments = GetEnvironments(build).Order(StringComparer.Ordinal).ToList();
-
-        return environments.Count > 0 ? string.Join(", ", environments)
+        var usage = environments.Count > 0 ? string.Join(", ", environments)
             : build.IsContainer ? "not marked as in use"
-            : "where it runs is not known";
+            : bundles.Count > 0 ? "in no container marked as in use"
+            : "in no bundle, so where it runs is not known";
+
+        var active = bundles.Where(x => x.IsActive).Select(x => x.ToString()).Order(StringComparer.Ordinal).ToList();
+        return active.Count > 0 ? $"{usage} (delivered by {string.Join(", ", active)})" : usage;
     }
 
-    private static IEnumerable<string> GetEnvironments(HubProject build) =>
-        build.Tags.Where(UsagePlanner.IsEnvironmentTag).Select(x => x[UsagePlanner.TagPrefix.Length..]);
+    private static List<string> GetEnvironments(HubProject build, AffectedBuilds result) =>
+        [.. build.Tags.Where(UsagePlanner.IsEnvironmentTag)
+            .Concat(result.ContainerTags[build.Uuid])
+            .Select(x => x[UsagePlanner.TagPrefix.Length..])
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.Ordinal)];
 }
