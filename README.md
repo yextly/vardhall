@@ -129,6 +129,28 @@ vardhall mark --environments ./environments --hub https://hub.example.com --dry-
   do not change the result
 - Known limit: the digest of a container is not compared yet
 
+## Find what a vulnerability affects
+
+```bash
+export VARDHALL_HUB_KEY=...
+vardhall affected CVE-2026-1000 --hub https://hub.example.com
+```
+
+It lists the active builds that contain the vulnerability, and the environments where they are in use.
+
+- The same problem often has a CVE and a GHSA number. Dependency-Track finds nothing under one when it stored the problem under the other. This command
+  follows all the names Dependency-Track knows
+- A container without an environment is not marked as in use. Run `vardhall mark` first
+- For an application, where it runs is not known yet
+- Obsolete builds are listed apart. Dependency-Track does not check them any more, so there can be others
+- Findings that somebody decided to suppress are left out, as in Dependency-Track, and so is what it could not check
+- Dependency-Track knows the other names only when its source sends them. With OSV this needs `aliasSyncEnabled`, which the recommended settings turn on. Records of
+  JVN never have a CVE number, so search for both
+- If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise the list is short and nothing says so
+- It ends with 0 when the search is complete, with 1 when it failed, and with 2 when Dependency-Track does not know the number. That does not mean that nothing
+  is affected
+- The API key needs the permission `VIEW_PORTFOLIO`
+
 ## Requirements
 
 .NET does not have to be installed. On Linux, OpenSSL does. To build the collector yourself:

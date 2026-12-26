@@ -34,6 +34,15 @@ A name that is not the one a vulnerability source uses is not reported by any po
 - **Accepted is not imported.** Dependency-Track imports after it answered. The upload succeeds only when the import does
 - **What looks safe but was not checked is refused**, such as an SBOM without components
 
+## Search
+
+`vardhall affected` answers "which environments are affected?" for one vulnerability. Dependency-Track has a record for each source, and its list of affected
+projects does not follow from the CVE to the GHSA number of the same problem. So a search there can say "none" for a problem that is present.
+
+- All names of the vulnerability are searched, also the names of its other names
+- A search that stops halfway shows no result, because a short list looks like a complete one
+- A number that is not known is reported as such, never as safe
+
 ## Technology
 
 - C# on .NET 11, with PostgreSQL
