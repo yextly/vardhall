@@ -73,9 +73,13 @@ vardhall configure --settings config/dependency-track.json --hub https://hub.exa
 
 - [config/dependency-track.json](config/dependency-track.json) has the settings Vardhall recommends. Copy it, change it and keep it in version control
 - Remove `--dry-run` to apply them. A second run changes only what is different, so it also brings back what somebody changed by hand
+- **Run it again after every upgrade of Dependency-Track**, before the next upload, and best also every night. A new version can add a registry that is on, and it
+  adds back one that was deleted
+- A name that Dependency-Track does not know is an error, because it would be accepted there and do nothing
 - `registries` lists the package registries that may be asked, such as `npm/npm-public-registry`. All others are switched off
 - `properties`, `extensions` and `policies` change only what they name
 - **Obsolete entries are deleted after 30 days** with the recommended settings. On a hub that is already in use, look at its inactive entries first
+- It does not look at notifications, at other programs connected to Dependency-Track, or at plugins the file does not name. They can send names too
 - The file has no place for passwords. Dependency-Track keeps them as secrets, and its settings use their names
 - The API key needs the permissions `SYSTEM_CONFIGURATION_READ`, `SYSTEM_CONFIGURATION_UPDATE`, `POLICY_MANAGEMENT_READ`, `POLICY_MANAGEMENT_CREATE` and
   `POLICY_MANAGEMENT_UPDATE`. Use another key than the one of the pipelines
@@ -98,6 +102,7 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 - A build that is not the newest stays active until `vardhall mark` finds that nobody uses it
 - It waits until Dependency-Track has imported the SBOM, for about ten minutes at most. It ends with 0 only then, and with 1 in all other cases
 - It tries again when Dependency-Track is not reachable for a moment, or when uploads at the same time disturb each other
+- A failed upload can leave an empty entry, which looks safe and can count as the latest build. The message says so. Upload a valid SBOM under the same version
 - An SBOM without components is refused, because it would look safe
 - The API key needs the permissions `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`. Give it no permission to change projects: with one, repeating an upload with
   `--line` removes all the other tags of the build
@@ -138,7 +143,11 @@ It lists the active builds that contain the vulnerability, and the environments 
   follows all the names Dependency-Track knows
 - A container without an environment is not marked as in use. Run `vardhall mark` first
 - For an application, where it runs is not known yet
-- Findings that somebody decided to suppress are left out, as in Dependency-Track
+- Obsolete builds are listed apart. Dependency-Track does not check them any more, so there can be others
+- Findings that somebody decided to suppress are left out, as in Dependency-Track, and so is what it could not check
+- Dependency-Track knows the other names only when its source sends them. With OSV this needs `aliasSyncEnabled`, which the recommended settings turn on. Records of
+  JVN never have a CVE number, so search for both
+- If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise the list is short and nothing says so
 - It ends with 0 when the search is complete, with 1 when it failed, and with 2 when Dependency-Track does not know the number. That does not mean that nothing
   is affected
 - The API key needs the permission `VIEW_PORTFOLIO`
