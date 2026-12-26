@@ -170,27 +170,43 @@ It lists the active builds that contain the vulnerability, and the environments 
   is affected
 - The API key needs the permission `VIEW_PORTFOLIO`
 
-## Look at the web pages
+## Run the web pages
 
-They show which environments and bundles are affected, what is in use, and what could not be checked. [Web UI](docs/wiki/Web-UI.md) explains each page. There is no
-download yet, so run them from the source, with the .NET 11 SDK:
+They show which environments and bundles are affected, what is in use, and what could not be checked. [Web UI](docs/wiki/Web-UI.md) explains each page, and
+[Sign-in](docs/wiki/Sign-in.md) who gets in. There is no download yet, so run them from the source, with the .NET 11 SDK and a PostgreSQL database for the accounts:
 
 ```bash
+export VARDHALL_DATABASE='Host=localhost;Database=vardhall;Username=vardhall;Password=...'
 export VARDHALL_HUB_KEY=...
+dotnet run --project src/Web -- setup --password-file ./first-password
 dotnet run --project src/Web -- --hub https://hub.example.com
 ```
 
-Then open `http://localhost:5000`. Another port is set with `--urls http://localhost:8080`.
+Then open `http://localhost:5000`, and sign in as `admin` with the password in the file. Leave the code empty this one time. The page then asks for a new password and an
+authenticator app. Delete the file after that.
 
-- **There is no sign-in yet.** So the pages are served on this computer only, and any other address stops the start. Everybody who can use this computer can read them
-- When a proxy in front of the pages does the sign-in, `--behind-sign-in true` allows other addresses. Nothing checks that the proxy is really there: without it, everybody
-  who reaches the address reads everything. `--AllowedHosts vardhall.example.com` then limits the names the pages answer to
-- The pages only read, and nothing can be changed there
-- The API key needs the permissions `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`, and no other. Without one of the last two, the pages say which
-  figures are not known. It stays in the host, and is never sent to the browser
+- **Run `setup` again after every update,** before the pages start. It brings the tables up to date, and never creates a second administrator
+- **Use HTTPS for every address but `localhost`.** Browsers do not keep the session without it. The pages do not speak HTTPS themselves without a certificate, so put them
+  behind something that does. `--AllowedHosts vardhall.example.com` limits the names they answer to
+- Nobody can sign in as administrator any more? `dotnet run --project src/Web -- recover --account admin` prints a link that works for 15 minutes
+- The audit log is kept for 90 days. `--audit-days 365` changes that
+- The key of Dependency-Track needs the permissions `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`, and no other. Without one of the last two, the pages
+  say which figures are not known. It stays in the host, and is never sent to the browser
 - If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
 - What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the hub is read again
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
+
+For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. Any address that other computers can reach then stops the start.
+
+## Run the tests
+
+The tests of the accounts need a PostgreSQL server where they can create databases. Without it, they are skipped:
+
+```bash
+docker run --detach --publish 5432:5432 --env POSTGRES_PASSWORD=test postgres:18
+export VARDHALL_TEST_DATABASE='Host=localhost;Username=postgres;Password=test'
+dotnet test
+```
 
 ## Requirements
 
