@@ -134,7 +134,11 @@ It lists the active builds that contain the vulnerability, and the environments 
   follows all the names Dependency-Track knows
 - A container without an environment is not marked as in use. Run `vardhall mark` first
 - For an application, where it runs is not known yet
-- Findings that somebody decided to suppress are left out, as in Dependency-Track
+- Obsolete builds are listed apart. Dependency-Track does not check them any more, so there can be others
+- Findings that somebody decided to suppress are left out, as in Dependency-Track, and so is what it could not check
+- Dependency-Track knows the other names only when its source sends them. With OSV this needs `aliasSyncEnabled`, which the recommended settings turn on. Records of
+  JVN never have a CVE number, so search for both
+- If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise the list is short and nothing says so
 - It ends with 0 when the search is complete, with 1 when it failed, and with 2 when Dependency-Track does not know the number. That does not mean that nothing
   is affected
 - The API key needs the permission `VIEW_PORTFOLIO`
