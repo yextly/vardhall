@@ -9,8 +9,9 @@ The web pages read only plugins. The commands such as `vardhall upload` still us
 | --- | --- |
 | Inventory | Which builds there are, what is in them, and where they run |
 | Vulnerabilities | What was found in each build, and what was not checked |
+| Support dates | Until when each version of a product is supported |
 
-A plugin says which kinds it has. Dependency-Track has both, because it keeps the SBOMs too. A plugin for the end of support comes later.
+A plugin says which kinds it has. Dependency-Track has the first two, because it keeps the SBOMs too.
 
 ## Rules
 
@@ -19,6 +20,7 @@ A plugin says which kinds it has. Dependency-Track has both, because it keeps th
 - **Every call needs the key of the plugin.** It is in the variable `VARDHALL_PLUGIN_KEY` of both sides, and has at least 32 random characters, such as from `openssl rand -hex 32`
 - **An answer has no address and no key in it,** not even when something fails. Those details are only in the log of the plugin, and the key is not even there
 - **A plugin that gives names of components to a service outside says so.** It is used only when somebody allows it
+- **A plugin says how long its answer is valid,** so Vardhall can use its copy and does not even ask. A service outside is asked only when that time is over, and then only whether something changed
 - Only Vardhall reaches a plugin. It has no address outside the network
 
 ## Use plugins
@@ -55,6 +57,22 @@ dotnet run --project src/DependencyTrackPlugin -- --dependency-track https://dep
 - It only reads. Findings that somebody suppressed in Dependency-Track are left out
 - Without a certificate, the key and the answers are not encrypted. That is only for the same computer, or a network that nobody else reads. The settings of
   [Kestrel](https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel/endpoints) add a certificate
+- It has an [image](Hub.md#images) too
+
+## The plugin for support dates
+
+It gives the dates of [endoflife.date](https://endoflife.date), which has about 500 products. **The web pages do not show them yet.**
+
+```bash
+export VARDHALL_PLUGIN_KEY=...
+dotnet run --project src/EndOfLifePlugin -- --urls http://127.0.0.1:5200
+```
+
+- **It is never told what you use.** It gives all the products, and Vardhall compares them with the builds
+- It downloads one file, and asks once a day whether that changed. It keeps nothing on disk, and says with each answer how long that is valid
+- When endoflife.date does not answer, or something in its file cannot be read, the last good dates stay, and the answer says from when they are. It tries again after 15 minutes
+- Some releases have ended without a known day, and others have no end announced. The answer tells the two apart
+- `--endoflife-date <address>` reads a copy of `https://endoflife.date/api/v1/products/full` at another address, for a network without internet access. The plugin needs no other address
 - It has an [image](Hub.md#images) too
 
 ## Write a plugin
