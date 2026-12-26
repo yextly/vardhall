@@ -23,6 +23,9 @@ internal sealed partial record SbomUpload
     /// <summary>The version line it belongs to, such as "1.4". The hub keeps checking the newest build of each line.</summary>
     public string? Line { get; init; }
 
+    /// <summary>Only for a bundle: the containers for which it lists no application.</summary>
+    public required IReadOnlyList<string> ContainersWithoutApplications { get; init; }
+
     public required ReadOnlyMemory<byte> Content { get; init; }
 
     public override string ToString() => $"{Name}:{Version}";
@@ -33,7 +36,8 @@ internal sealed partial record SbomUpload
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(version);
 
-        var (type, count) = Describe(ImageBomCompleter.Read(content));
+        var bom = ImageBomCompleter.Read(content);
+        var (type, count) = Describe(bom);
         name = name.Trim();
         version = version.Trim();
 
@@ -48,9 +52,12 @@ internal sealed partial record SbomUpload
             throw new CollectionException("The version line can only have letters, digits, dots, underscores and hyphens, such as 1.4.");
         }
 
+        IReadOnlyList<string> withoutApplications = [];
         if (type == "platform")
         {
-            throw new CollectionException("This SBOM describes an environment. Environments are used with \"vardhall mark\".");
+            withoutApplications = BundleFile.IsBundle(bom)
+                ? BundleFile.Check(bom)
+                : throw new CollectionException($"This SBOM describes an environment, or it is a bundle without the property {BundleFile.MarkProperty}. Environments are used with \"vardhall mark\".");
         }
 
         if (type == "container")
@@ -60,18 +67,26 @@ internal sealed partial record SbomUpload
             name = name.ToLowerInvariant();
 #pragma warning restore CA1308
 
-            if (!RepositoryName().IsMatch(name))
-            {
-                throw new CollectionException("The name of a container has to be its repository with the registry and without the tag, such as registry.example.com/web/shop.");
-            }
-
-            if (!TagName().IsMatch(version))
-            {
-                throw new CollectionException("The version of a container has to be its tag, such as 1.4.0.");
-            }
+            CheckContainer(name, version);
         }
 
-        return new SbomUpload { Name = name, Version = version, Type = type, ComponentCount = count, IsLatest = isLatest, Line = line, Content = content };
+        return new SbomUpload { Name = name, Version = version, Type = type, ComponentCount = count, IsLatest = isLatest, Line = line, ContainersWithoutApplications = withoutApplications, Content = content };
+    }
+
+    /// <summary>A container under any other name never matches with an environment.</summary>
+    /// <param name="name">The repository, in lower case.</param>
+    /// <param name="version">The tag.</param>
+    public static void CheckContainer(string name, string version)
+    {
+        if (!RepositoryName().IsMatch(name))
+        {
+            throw new CollectionException($"The name of a container has to be its repository with the registry and without the tag, such as registry.example.com/web/shop. It is \"{name}\".");
+        }
+
+        if (!TagName().IsMatch(version))
+        {
+            throw new CollectionException($"The version of a container has to be its tag, such as 1.4.0. It is \"{version}\".");
+        }
     }
 
     private static (string Type, int Count) Describe(JsonObject bom)

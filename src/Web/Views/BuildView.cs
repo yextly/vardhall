@@ -1,0 +1,114 @@
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Web.Client.Contracts;
+using Yextly.Vardhall.Web.Reading;
+
+namespace Yextly.Vardhall.Web.Views;
+
+internal static class BuildView
+{
+    /// <returns>Null when the hub has no such build.</returns>
+    public static async Task<BuildDetail?> CreateAsync(HubReader reader, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
+    {
+        if (snapshot.Find(id) is not { } project)
+        {
+            return null;
+        }
+
+        var analyzedAt = await reader.GetAnalysisTimeAsync(project, cancellationToken).ConfigureAwait(false);
+        var components = project.IsBundle ? [] : await reader.GetComponentsAsync(snapshot, project, cancellationToken).ConfigureAwait(false);
+        var other = project.IsBundle ? null : FindMostUsed(snapshot, project);
+        var bundle = snapshot.Bundles.FirstOrDefault(x => x.Project.Uuid == id);
+
+        return new BuildDetail
+        {
+            Build = snapshot.CreateLink(project),
+            IsLatest = project.IsLatest,
+            Lines = [.. project.Tags.Select(x => x.Trim()).Where(x => x.StartsWith(VersionLines.TagPrefix, StringComparison.OrdinalIgnoreCase)).Select(x => x[VersionLines.TagPrefix.Length..]).Order(StringComparer.Ordinal)],
+            IsClosed = VersionLines.IsMarkedForPruning(project),
+            ImportedAt = project.LastImport,
+            AnalyzedAt = analyzedAt,
+            Environments = snapshot.GetEnvironments(project),
+            Contents = [.. (bundle?.Containers ?? new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>())
+                .OrderBy(x => x.Key.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(x => new BundleContent { Container = snapshot.CreateLink(x.Key), Applications = Snapshot.Sort(x.Value.Select(snapshot.CreateLink)) })],
+            Bundles = project.IsBundle ? [] : snapshot.CreateLinks(snapshot.GetBundles(project)),
+            Related = project.IsBundle ? []
+                : project.IsContainer ? Snapshot.Sort(snapshot.Links.GetApplications(project.Name, project.Version).Select(snapshot.CreateLink))
+                : snapshot.CreateLinks(snapshot.GetContainers(project)),
+            Components = CreateRows(snapshot, project, components, analyzedAt != null),
+            Comparison = other == null ? null : Compare(snapshot, other, await reader.GetComponentsAsync(snapshot, other, cancellationToken).ConfigureAwait(false), project, components),
+        };
+    }
+
+    // Only when it is another one, because that is what a delivery would replace
+    private static HubProject? FindMostUsed(Snapshot snapshot, HubProject project)
+    {
+        var most = snapshot.GetVersions(project).Where(snapshot.IsInUse).MaxBy(x => snapshot.GetEnvironments(x).Count);
+        return most?.Uuid == project.Uuid ? null : most;
+    }
+
+    private static List<ComponentRow> CreateRows(Snapshot snapshot, HubProject project, IReadOnlyList<BuildComponent> components, bool isAnalyzed)
+    {
+        var findings = snapshot.GetFindings(project)?.ToLookup(x => x.Component.Key);
+        var reported = snapshot.GetUnchecked(project)?.DistinctBy(x => x.Component).ToDictionary(x => x.Component, x => x.IsIdentified);
+
+        CheckResult GetResult(BuildComponent component, bool isAffected) =>
+            isAffected ? CheckResult.Found
+            : !component.IsIdentified ? CheckResult.NotIdentified
+            : reported?.GetValueOrDefault(component.Name, true) == false ? CheckResult.NotIdentified
+            : !isAnalyzed || (reported?.ContainsKey(component.Name) == true) || (component.Name.Type == "generic") ? CheckResult.NotChecked
+            : (findings == null) || (reported == null) ? CheckResult.Unknown
+            : CheckResult.Clean;
+
+        return [.. components
+            .Where(x => !x.IsFile)
+            .DistinctBy(x => x.Name)
+            .Select(x =>
+            {
+                var own = findings?[x.Name.Key].ToList() ?? [];
+
+                return new ComponentRow
+                {
+                    Name = x.Name.Name,
+                    Version = x.Name.Version,
+                    Purl = x.Name.Purl,
+                    Result = GetResult(x, own.Count > 0),
+                    Rating = own.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
+                    Findings = [.. own.Select(FindingKey.Create).Distinct().Select(f => new ComponentFinding(f.Vulnerability, f.Component)).OrderBy(f => f.Vulnerability, StringComparer.Ordinal)],
+                };
+            })
+            // What needs attention first
+            .OrderBy(x => x.Result switch { CheckResult.Found => 0, CheckResult.NotIdentified => 1, CheckResult.NotChecked => 2, _ => 3 })
+            .ThenByDescending(x => x.Rating?.Severity)
+            .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.Version, StringComparer.Ordinal)];
+    }
+
+    private static Comparison Compare(Snapshot snapshot, HubProject before, IReadOnlyList<BuildComponent> old, HubProject after, IReadOnlyList<BuildComponent> current)
+    {
+        var oldVersions = GetVersions(old);
+        var newVersions = GetVersions(current);
+        var oldFindings = snapshot.GetFindings(before)?.Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
+        var newFindings = snapshot.GetFindings(after)?.Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
+        var isKnown = (oldFindings != null) && (newFindings != null);
+
+        return new Comparison
+        {
+            With = snapshot.CreateLink(before),
+            Changes = [.. oldVersions.Keys.Union(newVersions.Keys)
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .Select(x => new ChangedComponent { Name = x.Split('\n')[1], Before = oldVersions.GetValueOrDefault(x) ?? [], After = newVersions.GetValueOrDefault(x) ?? [] })
+                .Where(x => !x.Before.SequenceEqual(x.After))],
+            Fixed = isKnown ? [.. oldFindings!.Except(newFindings!).Order(StringComparer.Ordinal)] : null,
+            Introduced = isKnown ? [.. newFindings!.Except(oldFindings!).Order(StringComparer.Ordinal)] : null,
+        };
+    }
+
+    // By type too, because two kinds of packages can have the same name
+    private static Dictionary<string, List<string>> GetVersions(IReadOnlyList<BuildComponent> components) =>
+        components
+            .Where(x => !x.IsFile)
+            .GroupBy(x => $"{x.Name.Type}\n{x.Name.Name}", x => x.Name.Version, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.Distinct().Order(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
+}

@@ -1,0 +1,80 @@
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Web.Client.Contracts;
+using Yextly.Vardhall.Web.Reading;
+
+namespace Yextly.Vardhall.Web.Views;
+
+internal static class EnvironmentView
+{
+    public static IReadOnlyList<EnvironmentSummary> GetList(Snapshot snapshot)
+    {
+        var missing = MissingBuilds.Find(snapshot);
+
+        return [.. snapshot.Environments.Select(name =>
+        {
+            var builds = GetBuilds(snapshot, name);
+            var (notChecked, notIdentified) = snapshot.CountUnchecked(builds);
+
+            return new EnvironmentSummary
+            {
+                Name = name,
+                Applications = snapshot.CreateLinks(builds.Where(x => x.IsApplication)),
+                Containers = builds.Count(x => x.IsContainer),
+                Findings = CountFindings(snapshot, builds),
+                Missing = missing.Count(x => x.Environments.Contains(name, StringComparer.OrdinalIgnoreCase)),
+                UncheckedComponents = notChecked + notIdentified,
+            };
+        })];
+    }
+
+    /// <returns>Null when no build is in use there.</returns>
+    public static EnvironmentDetail? GetDetail(Snapshot snapshot, string name)
+    {
+        if (snapshot.Environments.FirstOrDefault(x => x.Equals(name, StringComparison.OrdinalIgnoreCase)) is not { } known)
+        {
+            return null;
+        }
+
+        var builds = GetBuilds(snapshot, known);
+        var (notChecked, notIdentified) = snapshot.CountUnchecked(builds);
+
+        return new EnvironmentDetail
+        {
+            Name = known,
+            Applications = CreateBuilds(snapshot, builds.Where(x => x.IsApplication)),
+            Containers = CreateBuilds(snapshot, builds.Where(x => x.IsContainer)),
+            Findings = CountFindings(snapshot, builds),
+            Missing = [.. MissingBuilds.Find(snapshot).Where(x => x.Environments.Contains(known, StringComparer.OrdinalIgnoreCase))],
+            Bundles = [.. snapshot.Bundles
+                .Where(x => x.Project.IsActive)
+                .Select(x => new BundleMatch(snapshot.CreateLink(x.Project), x.Containers.Keys.Count(c => snapshot.GetContainers(c).Any(p => snapshot.IsUsedIn(p, known))), x.Containers.Count))
+                .Where(x => x.Used > 0)
+                .OrderByDescending(x => (double)x.Used / x.Total)
+                .ThenBy(x => x.Bundle.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x => x.Bundle.Version, StringComparer.OrdinalIgnoreCase)],
+            NotCheckedComponents = notChecked,
+            NotIdentifiedComponents = notIdentified,
+        };
+    }
+
+    private static List<HubProject> GetBuilds(Snapshot snapshot, string name) => [.. snapshot.Projects.Where(x => !x.IsBundle && snapshot.IsUsedIn(x, name))];
+
+    // One build that is not known makes the whole number unknown
+    private static int? CountFindings(Snapshot snapshot, IEnumerable<HubProject> builds)
+    {
+        var findings = builds.Select(snapshot.GetFindings).ToList();
+        return findings.Contains(null) ? null : findings.SelectMany(x => x!).DistinctBy(FindingKey.Create).Count();
+    }
+
+    private static List<EnvironmentBuild> CreateBuilds(Snapshot snapshot, IEnumerable<HubProject> builds) =>
+        [.. builds
+            .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.Version, StringComparer.OrdinalIgnoreCase)
+            .Select(x => new EnvironmentBuild
+            {
+                Build = snapshot.CreateLink(x),
+                Newest = snapshot.GetNewest(x) is { } newest ? snapshot.CreateLink(newest) : null,
+                Findings = snapshot.CountFindings(x),
+                Worst = snapshot.GetFindings(x)?.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
+            })];
+}

@@ -1,0 +1,110 @@
+namespace Yextly.Vardhall.Web.Client.Contracts;
+
+public enum FindingUse
+{
+    /// <summary>In a build that an environment uses.</summary>
+    InUse,
+
+    /// <summary>Not in use, but in the newest build of something.</summary>
+    Newest,
+
+    /// <summary>Only in other active builds.</summary>
+    Other,
+}
+
+public enum NewestState
+{
+    /// <summary>There is no newest build, or it has no SBOM.</summary>
+    Unknown,
+    Free,
+    Some,
+    Affected,
+}
+
+public sealed record FindingList
+{
+    /// <summary>How many there are for each use, with the other filters applied. Null when the findings could not be read.</summary>
+    public required IReadOnlyDictionary<FindingUse, int>? Counts { get; init; }
+
+    public required IReadOnlyList<FindingSummary> Items { get; init; }
+
+    /// <summary>How many match all the filters. More than the items when the list is cut.</summary>
+    public required int Total { get; init; }
+}
+
+/// <summary>One vulnerability in one version of a component.</summary>
+public sealed record FindingSummary
+{
+    public required string Vulnerability { get; init; }
+
+    /// <summary>Together with the vulnerability it identifies the finding.</summary>
+    public required string Component { get; init; }
+
+    public required string ComponentName { get; init; }
+
+    public string? ComponentVersion { get; init; }
+
+    public required Rating Rating { get; init; }
+
+    public string? Title { get; init; }
+
+    public required int Environments { get; init; }
+
+    /// <summary>The names of the applications that contain it, or of the containers when there is no application.</summary>
+    public required IReadOnlyList<string> Products { get; init; }
+
+    public required FindingUse Use { get; init; }
+
+    /// <summary>Whether the newest builds of the same products still have the vulnerability.</summary>
+    public required NewestState Newest { get; init; }
+}
+
+public sealed record FindingDetail
+{
+    public required FindingSummary Summary { get; init; }
+
+    /// <summary>Its other numbers.</summary>
+    public required IReadOnlyList<string> OtherNames { get; init; }
+
+    public string? Description { get; init; }
+
+    public required IReadOnlyList<BuildLink> Containers { get; init; }
+
+    public required IReadOnlyList<BuildLink> Applications { get; init; }
+
+    public required IReadOnlyList<BuildLink> Bundles { get; init; }
+
+    public required IReadOnlyList<UsageRow> Usage { get; init; }
+
+    public required IReadOnlyList<FindingSource> Sources { get; init; }
+
+    public required IReadOnlyList<NewestBuild> NewestBuilds { get; init; }
+}
+
+public sealed record FindingSource
+{
+    public required string Source { get; init; }
+
+    public required string Name { get; init; }
+
+    public required Rating Rating { get; init; }
+
+    public string? Purl { get; init; }
+
+    public string? Analyzer { get; init; }
+
+    public DateTimeOffset? FoundAt { get; init; }
+}
+
+public sealed record NewestBuild
+{
+    public required string Name { get; init; }
+
+    public required BuildKind Kind { get; init; }
+
+    /// <summary>Null when no build is marked as the newest.</summary>
+    public BuildLink? Build { get; init; }
+
+    /// <summary>Null when that is not known.</summary>
+    public bool? IsAffected { get; init; }
+}

@@ -13,9 +13,14 @@ updates:
     directory: "/tests/collectors/npm/tool"
     schedule:
       interval: "weekly"
+  - package-ecosystem: "pip"
+    directory: "/tests/collectors/python/tool"
+    schedule:
+      interval: "weekly"
   - package-ecosystem: "docker"
     directories:
       - "/tests/collectors/npm"
+      - "/tests/collectors/python"
       - "/tests/collectors/syft"
     schedule:
       interval: "weekly"

@@ -1,0 +1,47 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Yextly.Vardhall.Web.Client.Contracts;
+
+namespace Yextly.Vardhall.Web.SignIn;
+
+/// <summary>Who may use an address. An address that names none of these is for readers.</summary>
+internal static class Access
+{
+    public const string Person = nameof(Person);
+    public const string Administrator = nameof(Administrator);
+    public const string SetUp = nameof(SetUp);
+
+    public const string KindClaim = "vardhall:kind";
+    public const string PurposeClaim = "vardhall:purpose";
+
+    public const string PersonKind = "person";
+    public const string KeyKind = "key";
+    public const string SetUpKind = "set-up";
+
+    public static void Configure(AuthorizationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        var reader = new AuthorizationPolicyBuilder()
+            .RequireAuthenticatedUser()
+            .RequireAssertion(x => x.User.HasClaim(KindClaim, PersonKind) || (x.User.HasClaim(KindClaim, KeyKind) && x.User.HasClaim(PurposeClaim, nameof(KeyPurpose.Read))))
+            .Build();
+        options.DefaultPolicy = reader;
+        options.FallbackPolicy = reader;
+
+        options.AddPolicy(Person, x => x.RequireClaim(KindClaim, PersonKind));
+        // Never a key, so a stolen one cannot create another
+        options.AddPolicy(Administrator, x => x.RequireClaim(KindClaim, PersonKind).RequireRole(nameof(Role.Administrator)));
+        options.AddPolicy(SetUp, x => x.RequireClaim(KindClaim, SetUpKind));
+    }
+
+    public static ClaimsPrincipal CreatePerson(Guid id, string name, Role role) => Create(PersonKind, new(ClaimTypes.NameIdentifier, id.ToString()), new(ClaimTypes.Name, name), new(ClaimTypes.Role, role.ToString()));
+
+    public static ClaimsPrincipal CreateSetUp(Guid id) => Create(SetUpKind, new Claim(ClaimTypes.NameIdentifier, id.ToString()));
+
+    public static ClaimsPrincipal CreateKey(string name, KeyPurpose purpose) => Create(KeyKind, new(ClaimTypes.Name, name), new(PurposeClaim, purpose.ToString()));
+
+    public static Guid GetAccountId(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    private static ClaimsPrincipal Create(string kind, params Claim[] claims) => new(new ClaimsIdentity([new Claim(KindClaim, kind), .. claims], SessionHandler.Scheme));
+}

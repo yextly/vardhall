@@ -10,13 +10,19 @@ internal static class ImageBomCompleter
 
     /// <summary>Lists each .NET runtime built by a distribution a second time, under its name on nuget.org.</summary>
     /// <returns>The package URLs added.</returns>
-    public static IReadOnlyList<string> AddRuntimeNames(JsonObject bom)
+    public static IReadOnlyList<string> AddRuntimeNames(JsonObject bom) => Change(bom, Add);
+
+    /// <summary>Lists the source package of each installed package of Ubuntu or Debian, once for all that were built from it.</summary>
+    /// <returns>The source packages added.</returns>
+    public static IReadOnlyList<SourcePackageName> AddSourcePackages(JsonObject bom) => Change(bom, AddSources);
+
+    private static T Change<T>(JsonObject bom, Func<JsonObject, T> change)
     {
         ArgumentNullException.ThrowIfNull(bom);
 
         try
         {
-            return Add(bom);
+            return change(bom);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
@@ -81,6 +87,39 @@ internal static class ImageBomCompleter
         }
 
         return added;
+    }
+
+    private static List<SourcePackageName> AddSources(JsonObject bom)
+    {
+        if (bom["components"] is not JsonArray components)
+        {
+            throw new CollectionException("The SBOM has no components.");
+        }
+
+        var purls = Flatten(components).Select(x => GetText(x, "purl")).OfType<string>().ToList();
+
+        // An installed package with the name of its source is already searched the right way, and an earlier run can have added others
+        var known = purls.Select(SourcePackageName.FindInstalled).OfType<SourcePackageName>().ToHashSet();
+        var sources = purls
+            .Select(x => (Purl: x, Source: SourcePackageName.FindSource(x)))
+            .Where(x => (x.Source != null) && !known.Contains(x.Source))
+            .GroupBy(x => x.Source!, x => x.Purl)
+            .ToList();
+
+        foreach (var source in sources)
+        {
+            components.Add((JsonNode)new JsonObject
+            {
+                ["type"] = "library",
+                ["bom-ref"] = source.Key.Purl,
+                ["name"] = source.Key.Name,
+                ["version"] = source.Key.Version,
+                ["purl"] = source.Key.Purl,
+                ["properties"] = new JsonArray([.. source.Distinct(StringComparer.Ordinal).Select(x => (JsonNode)new JsonObject { ["name"] = AliasProperty, ["value"] = x })]),
+            });
+        }
+
+        return [.. sources.Select(x => x.Key)];
     }
 
     /// <summary>Lists the components, also the ones inside others.</summary>

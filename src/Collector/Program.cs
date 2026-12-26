@@ -7,6 +7,7 @@ using Yextly.Vardhall.Collector.CycloneDx;
 using Yextly.Vardhall.Collector.DotNet;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Images;
+using Yextly.Vardhall.Collector.Kubernetes;
 using Yextly.Vardhall.Collector.Settings;
 using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.Collector.Vulnerabilities;
@@ -33,7 +34,7 @@ var sbomOption = new Option<FileInfo>("--sbom")
 var complete = new Command("complete", "Adds the names under which vulnerabilities are published to the SBOM of a container, a server or a cluster") { sbomOption, outputOption };
 complete.SetAction(result => Complete(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
 
-return await new RootCommand("Vardhall") { collect, complete, ConfigureCommand.Create(), UploadCommand.Create(), MarkCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
+return await new RootCommand("Vardhall") { collect, complete, ApisCommand.Create(), ConfigureCommand.Create(), UploadCommand.Create(), MarkCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
 
 static int Collect(DirectoryInfo folder, FileInfo output)
 {
@@ -75,6 +76,7 @@ static int Complete(FileInfo sbom, FileInfo output)
         var bom = ImageBomCompleter.Read(content);
         var added = ImageBomCompleter.AddRuntimeNames(bom);
         var cluster = ClusterBomCompleter.AddPublishedNames(bom);
+        var sources = ImageBomCompleter.AddSourcePackages(bom);
 
         using (var stream = output.Create())
         using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
@@ -100,6 +102,12 @@ static int Complete(FileInfo sbom, FileInfo output)
             {
                 Console.WriteLine($"Not translated, so nothing is found for it: {purl}");
             }
+        }
+
+        if (sources.Count > 0)
+        {
+            Console.WriteLine($"{sources.Count} source packages added");
+            Console.WriteLine($"Problems in them are found only with the data of: {string.Join(", ", sources.Select(x => x.Release ?? x.Distribution).Distinct().Order(StringComparer.Ordinal))}");
         }
 
         return 0;

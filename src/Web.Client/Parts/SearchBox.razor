@@ -1,0 +1,40 @@
+@inject NavigationManager Navigation
+
+<form role="search" class="card search" @onsubmit="Search">
+    <label for="q">Where is it used?</label>
+    <input id="q" type="search" placeholder="Package, CVE, container, application or bundle" maxlength="200" @bind="_text" @bind:event="oninput" />
+    <button type="submit" class="button primary">Search</button>
+</form>
+@if (_isTooShort)
+{
+    <p role="alert">Type at least @MinimumLength characters.</p>
+}
+
+@code {
+    public const int MinimumLength = 3;
+
+    private string _text = "";
+    private string? _given;
+    private bool _isTooShort;
+
+    [Parameter]
+    public string? Query { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (Query != _given)
+        {
+            (_given, _text) = (Query, Query ?? "");
+        }
+    }
+
+    private void Search()
+    {
+        var text = _text.Trim();
+        _isTooShort = text.Length < MinimumLength;
+        if (!_isTooShort)
+        {
+            Navigation.NavigateTo($"components?q={Uri.EscapeDataString(text)}");
+        }
+    }
+}

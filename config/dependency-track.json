@@ -8,7 +8,7 @@
   },
   "extensions": {
     "vuln-data-source/nvd": { "enabled": true },
-    "vuln-data-source/osv": { "enabled": true, "ecosystems": ["NuGet", "npm"], "aliasSyncEnabled": true },
+    "vuln-data-source/osv": { "enabled": true, "ecosystems": ["NuGet", "npm", "Ubuntu"], "aliasSyncEnabled": true },
     "vuln-data-source/github": { "enabled": false },
     "vuln-data-source/jvn": { "enabled": false },
     "vuln-analyzer/internal": { "enabled": true },
@@ -25,11 +25,11 @@
     },
     "Not checked: no package URL and no CPE": {
       "state": "WARN",
-      "expression": "component.purl == \"\" && component.cpe == \"\" && component.classifier != \"FILE\""
+      "expression": "component.purl == \"\" && component.cpe == \"\" && component.classifier != \"FILE\" && project.classifier != \"PLATFORM\""
     },
     "Not checked: no vulnerability data for this type": {
       "state": "WARN",
-      "expression": "component.purl.startsWith(\"pkg:generic/\")"
+      "expression": "component.purl.startsWith(\"pkg:generic/\") && !component.properties.exists(p, p.group == \"vardhall\" && p.name == \"kind\" && p.value == \"api\")"
     }
   }
 }

@@ -1,0 +1,47 @@
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Plugins;
+using Yextly.Vardhall.Plugins.V1;
+
+namespace Yextly.Vardhall.DependencyTrackPlugin;
+
+internal static class PluginWebHost
+{
+    public const string AddressOption = "dependency-track";
+
+    public static PluginDescription Description => new()
+    {
+        Id = "dependency-track",
+        Name = "Dependency-Track",
+        ContractVersion = PluginServer.ContractVersion,
+        Kinds = { PluginKind.Inventory, PluginKind.CveFindings },
+    };
+
+    /// <param name="args">The options of the user.</param>
+    /// <param name="configure">Changes the services. For tests.</param>
+    public static WebApplication Create(string[] args, Action<IServiceCollection>? configure = null)
+    {
+        var app = PluginServer.Create(
+            args,
+            [Description],
+            services =>
+            {
+                services.AddSingleton(x => DependencyTrackConnection.Open(x.GetRequiredService<IConfiguration>()[AddressOption] ?? throw new PluginException($"The address of Dependency-Track is missing. Add --{AddressOption} https://dependency-track.example.com.")));
+                services.AddSingleton(x => x.GetRequiredService<DependencyTrackConnection>().Client);
+                services.AddSingleton(x => x.GetRequiredService<DependencyTrackConnection>().Hub);
+                configure?.Invoke(services);
+            },
+            endpoints =>
+            {
+                endpoints.MapGrpcService<InventoryService>();
+                endpoints.MapGrpcService<CveFindingsService>();
+            });
+
+        // Fails now and not at the first request, when the address or the key is missing
+        app.Services.GetRequiredService<DependencyTrackClient>();
+        return app;
+    }
+
+    /// <summary>What went wrong, without the address and the words of Dependency-Track. Those go to the log only.</summary>
+    public static PluginException Explain(HubException exception, string permission) =>
+        new(exception.Describe(permission), new HubException(DependencyTrackConnection.Redact(exception.Message)), exception.CanPassByItself);
+}

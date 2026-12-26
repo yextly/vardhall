@@ -1,0 +1,132 @@
+using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Uploads;
+
+namespace Yextly.Vardhall.Collector.Tests;
+
+public sealed class BundleFileTests
+{
+    [Fact]
+    public void ABundleIsAcceptedAndContainersWithoutApplicationsAreNamed()
+    {
+        var upload = Create(Bundle());
+
+        Assert.Equal(("Suite", "7.0", "platform", 3), (upload.Name, upload.Version, upload.Type, upload.ComponentCount));
+        Assert.Equal([$"{EnvironmentFile.Ingress}:3.0"], upload.ContainersWithoutApplications);
+    }
+
+    [Fact]
+    public void OtherComponentsAreIgnored()
+    {
+        var bom = Bundle();
+        bom["components"]!.AsArray().Add((JsonNode)new JsonObject { ["type"] = "file", ["name"] = "chart" });
+
+        Assert.Equal(4, Create(bom).ComponentCount);
+    }
+
+    [Fact]
+    public void APlatformWithoutTheMarkIsNoBundle()
+    {
+        AssertRejected("describes an environment", x => x["metadata"]!.AsObject().Remove("properties"));
+        AssertRejected("describes an environment", x => x["metadata"]!["properties"]![0]!["value"] = "false");
+    }
+
+    [Fact]
+    public void WhatTheHubWouldLoseIsRejected()
+    {
+        AssertRejected("components of its own", x => x["components"]![0]!["components"] = new JsonArray(new JsonObject { ["type"] = "application", ["name"] = "cart", ["version"] = "1.0" }));
+        AssertRejected("No container of the bundle depends on cart:1.0", x => x.Remove("dependencies"));
+        AssertRejected("which is no application", x => x["dependencies"]![1]!["dependsOn"] = new JsonArray("missing"));
+        AssertRejected("which is no application", x => x["dependencies"]![1]!["dependsOn"] = new JsonArray("ingress"));
+        AssertRejected("no container", x => x["components"]!.AsArray().RemoveRange(0, 2));
+        AssertRejected("cart has no version", x => x["components"]![2]!.AsObject().Remove("version"));
+        AssertRejected("no \"bom-ref\"", x => x["components"]![2]!.AsObject().Remove("bom-ref"));
+        AssertRejected("Two components", x => x["components"]![2]!["bom-ref"] = "shop");
+    }
+
+    [Theory]
+    [InlineData("shop", "2.0")]
+    [InlineData("registry.example.com/web/shop:2.0", "2.0")]
+    [InlineData("registry.example.com/web/shop@sha256:00", "2.0")]
+    [InlineData(" registry.example.com/web/shop", "2.0")]
+    [InlineData("registry.example.com/web/shop", "2.0 ")]
+    public void AContainerThatNoEnvironmentCanMatchIsRejected(string name, string version)
+    {
+        AssertRejected("of a container has to be its", x =>
+        {
+            x["components"]![0]!["name"] = name;
+            x["components"]![0]!["version"] = version;
+        });
+    }
+
+    [Fact]
+    public void TheRepositoryOfAContainerCanHaveUpperCase()
+    {
+        var bom = Bundle();
+        bom["components"]![0]!["name"] = "Registry.example.com/Web/Shop";
+
+        Assert.Equal(3, Create(bom).ComponentCount);
+    }
+
+    [Theory]
+    [InlineData("name", "cart ")]
+    [InlineData("version", " 1.0")]
+    public void AnApplicationWithSpacesAroundIsRejected(string field, string value)
+    {
+        AssertRejected("start or end with a space", x => x["components"]![2]![field] = value);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void TheSameComponentTwiceIsRejected(int index)
+    {
+        AssertRejected("twice", x =>
+        {
+            var copy = x["components"]![index]!.DeepClone();
+            copy["bom-ref"] = "copy";
+            x["components"]!.AsArray().Add(copy);
+        });
+    }
+
+    [Theory]
+    [InlineData("components", "[5]")]
+    [InlineData("components", """[{ "type": 5 }]""")]
+    [InlineData("dependencies", """[{ "ref": "shop", "dependsOn": [5] }]""")]
+    [InlineData("dependencies", "[null, 5]")]
+    public void AnUnexpectedContentIsAnErrorAndNotACrash(string name, string value)
+    {
+        AssertRejected("", x => x[name] = JsonNode.Parse(value));
+    }
+
+    private static void AssertRejected(string reason, Action<JsonObject> change)
+    {
+        var bom = Bundle();
+        change(bom);
+
+        Assert.Contains(reason, Assert.Throws<CollectionException>(() => Create(bom)).Message, StringComparison.Ordinal);
+    }
+
+    private static SbomUpload Create(JsonObject bom) => SbomUpload.Create(bom.ToBytes(), "Suite", "7.0", isLatest: true, line: null);
+
+    private static JsonObject Bundle() => new()
+    {
+        ["bomFormat"] = "CycloneDX",
+        ["specVersion"] = "1.6",
+        ["version"] = 1,
+        ["metadata"] = new JsonObject
+        {
+            ["component"] = new JsonObject { ["type"] = "platform", ["bom-ref"] = "bundle", ["name"] = "suite", ["version"] = "7.0" },
+            ["properties"] = new JsonArray(EnvironmentFile.Property("vardhall:bundle", "true")),
+        },
+        ["components"] = new JsonArray(
+            Component("container", "shop", EnvironmentFile.Shop, "2.0"),
+            Component("container", "ingress", EnvironmentFile.Ingress, "3.0"),
+            Component("application", "cart", "cart", "1.0")),
+        ["dependencies"] = new JsonArray(
+            new JsonObject { ["ref"] = "bundle", ["dependsOn"] = new JsonArray("shop", "ingress") },
+            new JsonObject { ["ref"] = "shop", ["dependsOn"] = new JsonArray("cart") }),
+    };
+
+    private static JsonObject Component(string type, string reference, string name, string version) =>
+        new() { ["type"] = type, ["bom-ref"] = reference, ["name"] = name, ["version"] = version };
+}

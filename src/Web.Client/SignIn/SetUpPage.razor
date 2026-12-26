@@ -1,0 +1,64 @@
+@inject SessionState State
+
+<GatePage Title="Set up your account">
+    @if (_failure != null)
+    {
+        <p class="notice" role="alert">@_failure</p>
+    }
+    @if (_info != null)
+    {
+        <form class="form" @onsubmit="SendAsync">
+            <p>You are <b>@_info.UserName</b>. After this, the old password and the old authenticator app do not work any more.</p>
+            <input type="hidden" name="username" autocomplete="username" value="@_info.UserName" />
+            <label>
+                New password
+                <input @bind="_password" type="password" name="password" autocomplete="new-password" required minlength="15" maxlength="200" />
+                <small>At least 15 characters. Several words that do not belong together make a good one.</small>
+            </label>
+            <label>New password again <input @bind="_again" type="password" name="again" autocomplete="new-password" required maxlength="200" /></label>
+            <div>
+                <p>Add an account to your authenticator app, by typing this key or <a href="@_info.Address">by opening the app on this device</a>:</p>
+                <p><code>@string.Join(' ', _info.Key.Chunk(4).Select(x => new string(x)))</code></p>
+            </div>
+            <label>
+                Code that the app shows now
+                <input @bind="_code" name="code" inputmode="numeric" autocomplete="one-time-code" required="@_info.NeedsCode" maxlength="10" />
+            </label>
+            <button type="submit" class="button primary" disabled="@_isBusy">Save and sign in</button>
+        </form>
+    }
+    else
+    {
+        <button type="button" class="button" @onclick="State.LoadAsync">Back to the sign-in</button>
+    }
+</GatePage>
+
+@code {
+    private SetUpInfo? _info;
+    private string? _failure;
+    private string? _password;
+    private string? _again;
+    private string? _code;
+    private bool _isBusy;
+
+    protected override async Task OnInitializedAsync() =>
+        (_info, _failure) = await State.AskAsync<SetUpInfo>(HttpMethod.Get, "set-up").ConfigureAwait(true);
+
+    private async Task SendAsync()
+    {
+        if (_password != _again)
+        {
+            _failure = "The two passwords are not the same.";
+            return;
+        }
+
+        _isBusy = true;
+        (var answer, _failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Post, "set-up", new SetUpRequest(_password, _code)).ConfigureAwait(true);
+        _code = null;
+        _isBusy = false;
+        if (answer != null)
+        {
+            await State.LoadAsync().ConfigureAwait(true);
+        }
+    }
+}

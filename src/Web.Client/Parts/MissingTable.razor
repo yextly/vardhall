@@ -1,0 +1,15 @@
+<LongTable Items="Items" Label="Builds without an SBOM" Empty="Every application and container that a bundle lists has an SBOM.">
+    <Header><th scope="col" class="w35">Build</th><th scope="col" class="w30">In use at</th><th scope="col">Listed in</th></Header>
+    <Row Context="item">
+        <th scope="row"><BuildRef Build="item.Build" /><small>@Text.Kind(item.Build.Kind)</small></th>
+        <td>
+            @(item.Environments.Count > 0 ? Text.List(item.Environments) : item.Build.Kind == BuildKind.Container ? Text.NotKnown : "No known environment")
+        </td>
+        <td><BuildRefs Builds="item.Bundles" /></td>
+    </Row>
+</LongTable>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<MissingBuild> Items { get; set; } = [];
+}

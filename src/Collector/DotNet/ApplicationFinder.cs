@@ -10,9 +10,9 @@ internal static class ApplicationFinder
     {
         var applications = new List<PublishedApplication>();
 
-        foreach (var file in root.EnumerateFiles("*", SearchOption.AllDirectories).OrderBy(x => x.FullName, StringComparer.Ordinal))
+        foreach (var (path, file) in DeliveredFolder.ListFiles(root))
         {
-            var application = TryRead(root, file);
+            var application = TryRead(path, file);
             if (application != null)
             {
                 applications.Add(application);
@@ -27,10 +27,9 @@ internal static class ApplicationFinder
         return applications;
     }
 
-    private static PublishedApplication? TryRead(DirectoryInfo root, FileInfo file)
+    private static PublishedApplication? TryRead(string path, FileInfo file)
     {
-        var folder = Path.GetRelativePath(root.FullName, file.DirectoryName!).Replace('\\', '/');
-        folder = folder == "." ? string.Empty : folder;
+        var folder = path[..^file.Name.Length].TrimEnd('/');
 
         if (file.Name.EndsWith(DependenciesSuffix, StringComparison.OrdinalIgnoreCase))
         {
@@ -67,7 +66,7 @@ internal static class ApplicationFinder
         {
             Name = Path.GetFileName(dependencies.Path)[..^DependenciesSuffix.Length],
             Folder = folder,
-            SingleFilePath = Path.GetRelativePath(root.FullName, file.FullName).Replace('\\', '/'),
+            SingleFilePath = path,
             DependenciesJson = ReadAllBytes(dependencies),
             RuntimeConfigurationJson = runtimeConfiguration == null ? null : ReadAllBytes(runtimeConfiguration),
             BundledFiles = bundled,

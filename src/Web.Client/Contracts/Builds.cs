@@ -1,0 +1,97 @@
+namespace Yextly.Vardhall.Web.Client.Contracts;
+
+public enum CheckResult
+{
+    /// <summary>Checked, and nothing was found.</summary>
+    Clean,
+    Found,
+    NotChecked,
+    NotIdentified,
+
+    /// <summary>The findings of the hub, or what it could not check, could not be read.</summary>
+    Unknown,
+}
+
+public sealed record BuildDetail
+{
+    public required BuildLink Build { get; init; }
+
+    public required bool IsLatest { get; init; }
+
+    public required IReadOnlyList<string> Lines { get; init; }
+
+    /// <summary>A person marked it as not supported any more.</summary>
+    public required bool IsClosed { get; init; }
+
+    public DateTimeOffset? ImportedAt { get; init; }
+
+    /// <summary>When the hub last looked for vulnerabilities in it. Null when it never did.</summary>
+    public DateTimeOffset? AnalyzedAt { get; init; }
+
+    public required IReadOnlyList<string> Environments { get; init; }
+
+    /// <summary>For a bundle: what each container ships.</summary>
+    public required IReadOnlyList<BundleContent> Contents { get; init; }
+
+    /// <summary>For an application or a container: the bundles that deliver it.</summary>
+    public required IReadOnlyList<BuildLink> Bundles { get; init; }
+
+    /// <summary>For an application: the containers that ship it. For a container: the applications inside.</summary>
+    public required IReadOnlyList<BuildLink> Related { get; init; }
+
+    /// <summary>Empty for a bundle, because its content has SBOMs of its own.</summary>
+    public required IReadOnlyList<ComponentRow> Components { get; init; }
+
+    public Comparison? Comparison { get; init; }
+}
+
+public sealed record BundleContent
+{
+    public required BuildLink Container { get; init; }
+
+    public required IReadOnlyList<BuildLink> Applications { get; init; }
+}
+
+public sealed record ComponentRow
+{
+    public required string Name { get; init; }
+
+    public required string Version { get; init; }
+
+    public string? Purl { get; init; }
+
+    public required CheckResult Result { get; init; }
+
+    /// <summary>The worst finding.</summary>
+    public Rating? Rating { get; init; }
+
+    public required IReadOnlyList<ComponentFinding> Findings { get; init; }
+}
+
+/// <param name="Vulnerability">Its number.</param>
+/// <param name="Component">Together with the number it identifies the finding.</param>
+public sealed record ComponentFinding(string Vulnerability, string Component);
+
+/// <summary>What changes for the environments that move from the version most of them use to this one.</summary>
+public sealed record Comparison
+{
+    public required BuildLink With { get; init; }
+
+    public required IReadOnlyList<ChangedComponent> Changes { get; init; }
+
+    /// <summary>The vulnerabilities that go away. Null when the findings are not known for both.</summary>
+    public required IReadOnlyList<string>? Fixed { get; init; }
+
+    public required IReadOnlyList<string>? Introduced { get; init; }
+}
+
+public sealed record ChangedComponent
+{
+    public required string Name { get; init; }
+
+    /// <summary>Empty when it was not used.</summary>
+    public required IReadOnlyList<string> Before { get; init; }
+
+    /// <summary>Empty when it is not used any more.</summary>
+    public required IReadOnlyList<string> After { get; init; }
+}
