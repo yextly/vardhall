@@ -222,6 +222,8 @@ It lists the active builds that contain the vulnerability, and the environments 
 They show which environments and bundles are affected, what is in use, and what could not be checked. [Web UI](docs/wiki/Web-UI.md) explains each page, and
 [Sign-in](docs/wiki/Sign-in.md) who gets in. There is no download yet, so run them from the source, with the .NET 11 SDK and a PostgreSQL database for the accounts.
 
+**Only for a look?** [Try it](docs/wiki/Try-it.md) starts everything on your own computer with Docker Compose, Dependency-Track and examples included.
+
 The builds and the findings come from [plugins](docs/wiki/Plugins.md). Start the one for Dependency-Track first. It is the only part that gets the key of Dependency-Track:
 
 ```bash
