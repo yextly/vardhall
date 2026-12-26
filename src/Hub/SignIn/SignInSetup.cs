@@ -29,6 +29,8 @@ internal static class SignInSetup
         authentication.AddScheme<AuthenticationSchemeOptions, SessionHandler>(SessionHandler.Scheme, null);
         AddAccounts(services, settings);
         services.AddSingleton<ISignInProvider, LocalProvider>();
+        services.AddSingleton<SignInLimits>();
+        services.AddRateLimiter(SignInLimits.Configure);
         services.AddScoped<SessionService>();
         services.AddScoped<SetUpService>();
         services.AddScoped<KeyService>();

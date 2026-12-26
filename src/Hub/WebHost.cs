@@ -78,6 +78,11 @@ internal static class WebHost
             api.Use((context, next) => SignInSetup.ReportDatabaseAsync(context, next, app.Logger));
             api.Use(SignInSetup.RefuseForgedAsync);
         });
+        if (signIn.IsOn)
+        {
+            app.UseRateLimiter();
+        }
+
         app.UseAuthentication();
         app.UseAuthorization();
 
