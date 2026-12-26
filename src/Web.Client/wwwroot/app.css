@@ -137,6 +137,20 @@ tbody tr:last-child > * { border-bottom: 0; }
 
 .narrow { display: none; }
 @media (max-width: 1000px) {
-  .menu.wide { display: none; }
+  .menu.wide, .menu-button.wide { display: none; }
   .narrow, .menu.narrow { display: block; }
 }
+
+/* Sign-in and forms */
+.gate { max-width: 520px; }
+.gate-brand { font-size: 20px; font-weight: 700; color: var(--dark); }
+.gate h1 { font-size: 24px; }
+.card-body > * + * { margin-top: 16px; }
+.form { display: flex; flex-direction: column; gap: 16px; align-items: stretch; }
+.form.in-line { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
+.form.in-line label { flex: 1 1 220px; }
+.form label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+.form label small { font-weight: 400; }
+.form input, select { min-height: 44px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 5px; background: #FFFFFF; font: inherit; font-weight: 400; max-width: 100%; }
+.menu a, .menu-button { white-space: nowrap; }
+a.button { display: inline-flex; align-items: center; text-decoration: none; }

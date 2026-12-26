@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject HubApi Api
 @inject NavigationManager Navigation
+@inject SessionState State
 
 <header class="top">
     <div class="top-row">
@@ -14,11 +15,21 @@
         {
             <span class="read-at">Read: @Text.Time(time)</span>
         }
+        @if (State.Session is { IsSignInOn: true } session)
+        {
+            <button type="button" class="menu-button wide" @onclick="State.SignOutAsync">Sign out @session.Name</button>
+        }
         <button type="button" class="menu-button narrow" aria-expanded="@(_isOpen ? "true" : "false")" @onclick="() => _isOpen = !_isOpen">Menu</button>
     </div>
     @if (_isOpen)
     {
-        <nav class="menu narrow" aria-label="Main menu">@Links</nav>
+        <nav class="menu narrow" aria-label="Main menu">
+            @Links
+            @if (State.Session is { IsSignInOn: true } current)
+            {
+                <button type="button" class="menu-button" @onclick="State.SignOutAsync">Sign out @current.Name</button>
+            }
+        </nav>
     }
 </header>
 <main>@Body</main>
@@ -33,10 +44,17 @@
         ("environments", "Environments", ["environments", "environment"]),
     ];
 
+    private static readonly (string Address, string Name, string[] Pages)[] _administration =
+    [
+        ("accounts", "Accounts", ["accounts"]),
+        ("keys", "Keys", ["keys"]),
+        ("audit", "Audit log", ["audit"]),
+    ];
+
     private bool _isOpen;
 
     private RenderFragment Links => @<text>
-        @foreach (var item in _pages)
+        @foreach (var item in State.Session?.Role == Role.Administrator ? _pages.Concat(_administration) : _pages)
         {
             <a href="@item.Address" aria-current="@(item.Pages.Contains(Current) ? "page" : null)">@item.Name</a>
         }

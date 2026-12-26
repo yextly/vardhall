@@ -16,6 +16,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
+    # The tests of the accounts make their own databases in it
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,6 +39,8 @@ jobs:
       - name: Run tests
         if: hashFiles('*.slnx') != ''
         run: dotnet test
+        env:
+          VARDHALL_TEST_DATABASE: Host=localhost;Username=postgres;Password=test
 
       # The release publishes it the same way, so a tag does not find the problem first
       - name: Publish the collector

@@ -1,0 +1,56 @@
+@inject SessionState State
+
+<GatePage Title="Sign in">
+    @if (_failure != null)
+    {
+        <p class="notice" role="alert">@_failure</p>
+    }
+    @foreach (var choice in _choices)
+    {
+        @if (choice.Kind == SignInKind.Password)
+        {
+            <form class="form" @onsubmit="() => SendAsync(choice)">
+                <label>User name <input @bind="_name" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="200" /></label>
+                <label>Password <input @bind="_password" type="password" name="password" autocomplete="current-password" required maxlength="200" /></label>
+                <label>
+                    Code of your authenticator app
+                    <input @bind="_code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" />
+                    <small>Leave it empty only when you sign in for the first time.</small>
+                </label>
+                <button type="submit" class="button primary" disabled="@_isBusy">Sign in</button>
+            </form>
+        }
+        else
+        {
+            <a class="button" href="api/@choice.Address">Continue with @choice.Label</a>
+        }
+    }
+</GatePage>
+
+@code {
+    private IReadOnlyList<SignInChoice> _choices = [];
+    private string? _failure;
+    private string? _name;
+    private string? _password;
+    private string? _code;
+    private bool _isBusy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        (var choices, _failure) = await State.AskAsync<IReadOnlyList<SignInChoice>>(HttpMethod.Get, "sign-in").ConfigureAwait(true);
+        _choices = choices ?? [];
+    }
+
+    private async Task SendAsync(SignInChoice choice)
+    {
+        _isBusy = true;
+        (var answer, _failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Post, choice.Address, new PasswordSignIn(_name, _password, _code)).ConfigureAwait(true);
+        _code = null;
+        _isBusy = false;
+        if (answer != null)
+        {
+            _password = null;
+            await State.LoadAsync().ConfigureAwait(true);
+        }
+    }
+}

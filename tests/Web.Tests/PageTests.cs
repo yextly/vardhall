@@ -8,6 +8,7 @@ using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Client.Layout;
 using Yextly.Vardhall.Web.Client.Pages;
+using Yextly.Vardhall.Web.Client.SignIn;
 
 namespace Yextly.Vardhall.Web.Tests;
 
@@ -22,6 +23,7 @@ public sealed class PageTests : BunitContext
     public PageTests()
     {
         Services.AddSingleton(new HubApi(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
+        Services.AddSingleton(new SessionState(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
     }
 
     protected override void Dispose(bool disposing)

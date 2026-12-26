@@ -1,6 +1,7 @@
 using Yextly.Vardhall.Collector.Hub;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Reading;
+using Yextly.Vardhall.Web.SignIn;
 using Yextly.Vardhall.Web.Views;
 
 namespace Yextly.Vardhall.Web;
@@ -27,14 +28,14 @@ internal static partial class Api
         group.MapGet("/search", SearchAsync);
 
         // Otherwise a wrong address would answer with the start page
-        group.Map("/{**rest}", () => Fail(StatusCodes.Status404NotFound, "There is no such address."));
+        group.Map("/{**rest}", () => SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such address."));
     }
 
     private static async Task<IResult> SearchAsync(HubReader reader, string? q, CancellationToken token)
     {
         var query = q?.Trim() ?? "";
         return query.Length is < SearchView.MinimumLength or > MaximumQuery
-            ? Fail(StatusCodes.Status400BadRequest, $"Type {SearchView.MinimumLength} to {MaximumQuery} characters.")
+            ? SignInApi.Fail(StatusCodes.Status400BadRequest, $"Type {SearchView.MinimumLength} to {MaximumQuery} characters.")
             : await FindAsync(reader, async x => (SearchResult?)await SearchView.CreateAsync(reader, x, query, token).ConfigureAwait(false), token).ConfigureAwait(false);
     }
 
@@ -51,7 +52,7 @@ internal static partial class Api
         return await find(snapshot).ConfigureAwait(false) is { } content
             ? Results.Ok(CreateAnswer(snapshot, content))
             // Something that could not be read must not look like something that is not there
-            : Fail(StatusCodes.Status404NotFound, string.Join(' ', snapshot.Problems.Prepend("The hub had no such entry when it was read.")));
+            : SignInApi.Fail(StatusCodes.Status404NotFound, string.Join(' ', snapshot.Problems.Prepend("The hub had no such entry when it was read.")));
     }
 
     private static Answer<T> CreateAnswer<T>(Snapshot snapshot, T content) => new() { ReadAt = snapshot.ReadAt, Problems = snapshot.Problems, Content = content };
@@ -66,11 +67,9 @@ internal static partial class Api
         catch (HubException ex)
         {
             LogFailure(context.HttpContext.RequestServices.GetRequiredService<ILogger<HubReader>>(), HubReader.Redact(ex.Message));
-            return Fail(StatusCodes.Status503ServiceUnavailable, HubReader.Describe(ex, "VIEW_PORTFOLIO"));
+            return SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, HubReader.Describe(ex, "VIEW_PORTFOLIO"));
         }
     }
-
-    private static IResult Fail(int status, string reason) => Results.Json(new Failure(reason), ApiJsonContext.Default.Failure, statusCode: status);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The hub could not be read. {Reason}")]
     private static partial void LogFailure(ILogger logger, string reason);

@@ -16,6 +16,9 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
     public const string Key = "odt_secret-key-of-the-tests";
     public const string HubAddress = "http://hub.internal.example.com";
 
+    /// <summary>Only a test installation can do this. The tests of the sign-in use <see cref="SignInHost"/>.</summary>
+    public static IReadOnlyList<string> WithoutSignIn { get; } = ["--environment", "Development", "--sign-in", "none"];
+
     private readonly HttpClient _hubClient;
     private WebApplication? _app;
 
@@ -37,7 +40,7 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
     public static async Task<TestHost> StartAsync(params string[] options)
     {
         var host = new TestHost();
-        var app = WebHost.Create(["--urls", "http://127.0.0.1:0", .. options], services =>
+        var app = WebHost.Create(["--urls", "http://127.0.0.1:0", .. WithoutSignIn, .. options], services =>
         {
             var client = new DependencyTrackClient(host._hubClient, new Uri(HubAddress), Key);
             services.AddSingleton(client);

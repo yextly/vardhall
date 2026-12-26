@@ -1,6 +1,8 @@
-<Router AppAssembly="typeof(App).Assembly" NotFoundPage="typeof(NotFound)">
-    <Found Context="route">
-        <RouteView RouteData="route" DefaultLayout="typeof(MainLayout)" />
-        <FocusOnNavigate RouteData="route" Selector="h1" />
-    </Found>
-</Router>
+<Gate>
+    <Router AppAssembly="typeof(App).Assembly" NotFoundPage="typeof(NotFound)">
+        <Found Context="route">
+            <RouteView RouteData="route" DefaultLayout="typeof(MainLayout)" />
+            <FocusOnNavigate RouteData="route" Selector="h1" />
+        </Found>
+    </Router>
+</Gate>

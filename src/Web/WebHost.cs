@@ -4,13 +4,14 @@ using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Yextly.Vardhall.Collector.Hub;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Reading;
+using Yextly.Vardhall.Web.SignIn;
+using Yextly.Vardhall.Web.Storage;
 
 namespace Yextly.Vardhall.Web;
 
 internal static class WebHost
 {
     public const string HubOption = "hub";
-    public const string SignInOption = "behind-sign-in";
 
     // Blazor needs wasm-unsafe-eval to start WebAssembly. It does not allow eval of JavaScript
     private const string ContentSecurityPolicy =
@@ -34,6 +35,11 @@ internal static class WebHost
         builder.WebHost.ConfigureKestrel(x => x.AddServerHeader = false);
         // Otherwise every request is a line, with what was searched
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+        builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
+        // A refused request is the normal start of every visit
+        builder.Logging.AddFilter(typeof(SessionHandler).FullName, LogLevel.Warning);
+        // Whoever asked the database reports what went wrong
+        builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.None);
         builder.Services.ConfigureHttpJsonOptions(x =>
         {
             x.SerializerOptions.TypeInfoResolverChain.Insert(0, ApiJsonContext.Default);
@@ -46,11 +52,13 @@ internal static class WebHost
         builder.Services.AddSingleton(x => x.GetRequiredService<HubConnection>().Hub);
         builder.Services.AddSingleton<HubReader>();
 
+        var signIn = SignInSettings.Read(builder.Configuration, builder.Environment);
+        SignInSetup.AddServices(builder.Services, signIn);
+
         // Without a sign-in, another web site must not reach the pages through a name that leads to this computer
-        var isBehindSignIn = IsBehindSignIn(builder.Configuration[SignInOption]);
-        var hosts = isBehindSignIn ? builder.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries) ?? ["*"] : ["localhost", "127.0.0.1", "[::1]"];
+        var hosts = signIn.IsOn ? builder.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries) ?? ["*"] : ["localhost", "127.0.0.1", "[::1]"];
         builder.Services.AddHostFiltering(x => x.AllowedHosts = hosts);
-        if (!isBehindSignIn)
+        if (!signIn.IsOn)
         {
             foreach (var other in builder.Services.Where(x => (x.ServiceType == typeof(IConnectionListenerFactory)) || (x.ServiceType == typeof(IMultiplexedConnectionListenerFactory))).ToList())
             {
@@ -68,9 +76,21 @@ internal static class WebHost
 
         app.UseHostFiltering();
         app.Use(AddHeadersAsync);
-        Api.Map(app.MapGroup("/api"));
-        app.MapStaticAssets();
-        app.MapFallbackToFile("index.html");
+        app.UseWhen(x => x.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase), api =>
+        {
+            api.Use((context, next) => SignInSetup.ReportDatabaseAsync(context, next, app.Logger));
+            api.Use(SignInSetup.RefuseForgedAsync);
+        });
+        app.UseAuthentication();
+        app.UseAuthorization();
+
+        var group = app.MapGroup("/api");
+        SignInApi.Map(group, signIn, app.Services.GetServices<ISignInProvider>());
+        Api.Map(group);
+        app.MapGet("/health", GetHealthAsync).AllowAnonymous();
+        // The files of the pages are the same for everybody. What they show comes from the addresses above
+        app.MapStaticAssets().AllowAnonymous();
+        app.MapFallbackToFile("index.html").AllowAnonymous();
         return app;
     }
 
@@ -85,11 +105,8 @@ internal static class WebHost
         return next(context);
     }
 
-    // Anything unclear stops the start, because the wrong guess opens the pages to everybody
-    private static bool IsBehindSignIn(string? value) => value switch
-    {
-        null => false,
-        _ when bool.TryParse(value, out var result) => result,
-        _ => throw new WebHostException($"--{SignInOption} has to be true or false."),
-    };
+    private static async Task<IResult> GetHealthAsync(SignInSettings settings, IServiceProvider services, CancellationToken cancellationToken) =>
+        !settings.IsOn || await services.GetRequiredService<VardhallDbContext>().Database.CanConnectAsync(cancellationToken).ConfigureAwait(false)
+            ? Results.Ok()
+            : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 }

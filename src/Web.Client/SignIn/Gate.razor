@@ -1,0 +1,53 @@
+@implements IDisposable
+@inject SessionState State
+@inject NavigationManager Navigation
+
+@if (IsLink)
+{
+    <LinkPage />
+}
+else if (!State.IsKnown)
+{
+    <p class="starting" role="status">Loading the pages…</p>
+}
+else if (State.Failure != null)
+{
+    <GatePage Title="Nobody can get in at the moment">
+        <p>@State.Failure</p>
+        <button type="button" class="button" @onclick="State.LoadAsync">Try again</button>
+    </GatePage>
+}
+else if (State.NeedsSetUp)
+{
+    <SetUpPage />
+}
+else if (State.Session == null)
+{
+    <SignInPage />
+}
+else
+{
+    @ChildContent
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public RenderFragment ChildContent { get; set; } = _ => { };
+
+    private bool IsLink => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0] == "link";
+
+    protected override Task OnInitializedAsync()
+    {
+        State.Changed += StateHasChanged;
+        Navigation.LocationChanged += OnLocationChanged;
+        return IsLink ? Task.CompletedTask : State.LoadAsync();
+    }
+
+    public void Dispose()
+    {
+        State.Changed -= StateHasChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e) => StateHasChanged();
+}
