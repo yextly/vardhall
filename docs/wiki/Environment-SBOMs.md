@@ -75,6 +75,7 @@ A build in use must never stop being checked because of an error. So:
 - An environment without a file keeps its builds and is reported
 - An old, empty or incomplete file can add builds to an environment, but takes none away
 - A container that seems to be in the hub under another name is reported
+- A latest build without an SBOM, which a failed upload leaves behind, is reported
 - With any of these problems, no build becomes inactive
 - An environment is removed only when a person asks for it, with `--remove`
 - A container without an SBOM in the hub is reported as not checked, never as safe
