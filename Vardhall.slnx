@@ -1,4 +1,7 @@
 <Solution>
   <Project Path="src/Collector/Collector.csproj" />
+  <Project Path="src/Web.Client/Web.Client.csproj" />
+  <Project Path="src/Web/Web.csproj" />
   <Project Path="tests/Collector.Tests/Collector.Tests.csproj" />
+  <Project Path="tests/Web.Tests/Web.Tests.csproj" />
 </Solution>

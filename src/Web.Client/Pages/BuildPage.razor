@@ -1,0 +1,143 @@
+@page "/build/{Id:guid}"
+
+<Loaded T="BuildDetail" Address="@($"builds/{Id}")" Title="Build" Heading="@(x => $"{x.Build.Name} {x.Build.Version}")">
+    <Crumbs><a href="products">Products</a> / Build</Crumbs>
+    <Lead Context="x">
+        @Text.Kind(x.Build.Kind). @(x.ImportedAt is { } time ? $"SBOM imported: {Text.Time(time)}." : "No SBOM was ever imported.") @(x.Build.Kind == BuildKind.Bundle ? "" : x.Environments.Count == 0 ? "No environment is marked as using it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
+    </Lead>
+    <Aside Context="x">
+        @if (x.IsLatest)
+        {
+            <span class="badge good">Newest</span>
+        }
+        @foreach (var line in x.Lines)
+        {
+            <span class="badge low">Line @line</span>
+        }
+        @if (x.IsClosed)
+        {
+            <span class="badge low">Line closed</span>
+        }
+        @if (!x.Build.IsActive)
+        {
+            <span class="badge unknown">Obsolete, not checked any more</span>
+        }
+    </Aside>
+    <ChildContent Context="x">
+        <div class="columns">
+            <div class="wide-column">
+                @if (x.Build.Kind == BuildKind.Bundle)
+                {
+                    <Card Title="What is inside" Note="@Text.Count(x.Contents.Count, "container")" IsFlush="true">
+                        <LongTable Items="x.Contents" Label="Containers and applications" Empty="The hub lists no container in this bundle.">
+                            <Header><th scope="col" class="w45">Container</th><th scope="col">Applications</th></Header>
+                            <Row Context="item"><th scope="row"><BuildRef Build="item.Container" /></th><td><BuildRefs Builds="item.Applications" Empty="None is listed" Most="20" /></td></Row>
+                        </LongTable>
+                    </Card>
+                }
+                else
+                {
+                    @if (x.Comparison is { } comparison)
+                    {
+                        <Card Title="@($"Compared with {comparison.With.Version}")" Note="@Describe(comparison)" IsFlush="true">
+                            <LongTable Items="comparison.Changes" Label="Changed components" Empty="Both list the same components.">
+                                <Header><th scope="col" class="w45">Component</th><th scope="col">In @comparison.With.Version</th><th scope="col">In @x.Build.Version</th></Header>
+                                <Row Context="change"><th scope="row">@change.Name</th><td>@Versions(change.Before)</td><td>@Versions(change.After)</td></Row>
+                            </LongTable>
+                        </Card>
+                    }
+                    <Card Title="Components" Note="What needs attention is first." IsFlush="true">
+                        <LongTable Items="x.Components" Label="Components" Empty="The SBOM lists no component.">
+                            <Header><th scope="col" class="w45">Component</th><th scope="col" class="w30">Result</th><th scope="col">Findings</th></Header>
+                            <Row Context="component">
+                                <th scope="row">@component.Name @(component.Version.Length > 0 ? component.Version : "(no version)")
+                                    @if (component.Purl != null)
+                                    {
+                                        <small><code>@component.Purl</code></small>
+                                    }
+                                </th>
+                                <td>
+                                    @if (component.Rating is { } rating)
+                                    {
+                                        <RatingBadge Value="rating" />
+                                    }
+                                    else
+                                    {
+                                        <span class="badge @(component.Result == CheckResult.Clean ? "good" : "unknown")">@Describe(component.Result)</span>
+                                    }
+                                </td>
+                                <td>
+                                    <ul class="plain">
+                                        @foreach (var finding in component.Findings)
+                                        {
+                                            <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a></li>
+                                        }
+                                    </ul>
+                                </td>
+                            </Row>
+                        </LongTable>
+                    </Card>
+                }
+            </div>
+            <div class="side-column">
+                @if (x.Build.Kind != BuildKind.Bundle)
+                {
+                    <Card Title="Checks" Note="@($"{Text.Count(x.Components.Count, "different component")}. {(x.AnalyzedAt is { } analyzed ? $"Last checked: {Text.Time(analyzed)}." : "The hub never checked this build.")}")">
+                        <dl class="facts">
+                            @foreach (var result in Enum.GetValues<CheckResult>())
+                            {
+                                @if (result != CheckResult.Unknown || x.Components.Any(c => c.Result == result))
+                                {
+                                    <Fact Name="@Describe(result)">@Text.Number(x.Components.Count(c => c.Result == result))</Fact>
+                                }
+                            }
+                        </dl>
+                    </Card>
+                    <Card Title="In use at">
+                        <ul class="lines">
+                            @foreach (var environment in x.Environments)
+                            {
+                                <li><a href="@Text.EnvironmentAddress(environment)">@environment</a></li>
+                            }
+                        </ul>
+                        @if (x.Environments.Count == 0)
+                        {
+                            <p>No known environment.</p>
+                        }
+                        @if (x.Build.Kind == BuildKind.Application)
+                        {
+                            <p class="note">An application can also be installed without a bundle. The hub does not know where.</p>
+                        }
+                    </Card>
+                    <Card Title="@(x.Build.Kind == BuildKind.Container ? "Applications inside" : "Containers that ship it")"><BuildRefs Builds="x.Related" Empty="None is known" /></Card>
+                    <Card Title="Bundles that deliver it"><BuildRefs Builds="x.Bundles" Empty="No bundle lists it" /></Card>
+                }
+                else
+                {
+                    <Card Title="Checks"><p>A bundle is only a list. Its containers and applications have SBOMs of their own, and are checked there.</p></Card>
+                }
+            </div>
+        </div>
+    </ChildContent>
+</Loaded>
+
+@code {
+    [Parameter]
+    public Guid Id { get; set; }
+
+    private static string Versions(IReadOnlyList<string> versions) => versions.Count == 0 ? "Not used" : string.Join(", ", versions.Select(x => x.Length > 0 ? x : "No version"));
+
+    private static string Describe(Comparison comparison) =>
+        "The version most environments use. " + (comparison is { Fixed: { } gone, Introduced: { } added }
+            ? $"This build does not have {Text.Count(gone.Count, "vulnerability", "vulnerabilities")} found there{(gone.Count > 0 ? $" ({Text.List(gone)})" : "")}, and {(added.Count > 0 ? $"has {Text.Number(added.Count)} new ({Text.List(added)})" : "has no new one")}."
+            : "The difference in findings is not known.");
+
+    private static string Describe(CheckResult result) => result switch
+    {
+        CheckResult.Clean => "No findings",
+        CheckResult.Found => "With findings",
+        CheckResult.NotChecked => "Not checked",
+        CheckResult.NotIdentified => "Not identified",
+        _ => "Not known",
+    };
+}

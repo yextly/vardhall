@@ -1,0 +1,130 @@
+@typeparam T
+@implements IDisposable
+@inject HubApi Api
+
+@* The heading is always the same element, so it keeps the focus when the content arrives *@
+@if (Crumbs != null)
+{
+    <nav class="crumbs" aria-label="Where this page is">@Crumbs</nav>
+}
+<div class="head">
+    <div>
+        <h1 tabindex="-1">@CurrentTitle</h1>
+        @if (Lead != null && _answer != null)
+        {
+            <p>@Lead(_answer.Content)</p>
+        }
+        else if (Intro != null)
+        {
+            <p>@Intro</p>
+        }
+    </div>
+    @if (Aside != null && _answer != null)
+    {
+        <div class="badges">@Aside(_answer.Content)</div>
+    }
+</div>
+<PageTitle>@CurrentTitle - Vardhall</PageTitle>
+@BeforeContent
+@if (_failure != null)
+{
+    <section class="notice" role="alert">
+        <h2>This page has no data</h2>
+        <p>@_failure</p>
+        <p>This does not mean that nothing was found.</p>
+        <button type="button" class="button" @onclick="LoadAsync">Try again</button>
+    </section>
+}
+else if (_answer == null)
+{
+    @if (Address != null)
+    {
+        <p role="status">Reading the hub. The first time this can take some seconds.</p>
+    }
+}
+else
+{
+    @if (_answer.Problems.Count > 0)
+    {
+        <section class="notice" role="alert">
+            <h2>The hub was not read completely</h2>
+            @foreach (var problem in _answer.Problems)
+            {
+                <p>@problem</p>
+            }
+        </section>
+    }
+    @ChildContent(_answer.Content)
+}
+
+@code {
+    private Answer<T>? _answer;
+    private string? _failure;
+    private string? _loaded;
+    private CancellationTokenSource? _stop;
+
+    /// <summary>What to ask the host, below "api/". Null while there is nothing to ask.</summary>
+    [Parameter, EditorRequired]
+    public string? Address { get; set; }
+
+    /// <summary>Until the content is there, and for a page without a heading of its own.</summary>
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = "";
+
+    [Parameter]
+    public Func<T, string>? Heading { get; set; }
+
+    [Parameter]
+    public RenderFragment<T>? Lead { get; set; }
+
+    [Parameter]
+    public string? Intro { get; set; }
+
+    [Parameter]
+    public RenderFragment? Crumbs { get; set; }
+
+    [Parameter]
+    public RenderFragment<T>? Aside { get; set; }
+
+    /// <summary>Shown also while there is no content, such as a search box.</summary>
+    [Parameter]
+    public RenderFragment? BeforeContent { get; set; }
+
+    [Parameter, EditorRequired]
+    public RenderFragment<T> ChildContent { get; set; } = _ => _ => { };
+
+    private string CurrentTitle => (_answer != null) && (Heading != null) ? Heading(_answer.Content) : Title;
+
+    protected override Task OnParametersSetAsync() => Address == _loaded ? Task.CompletedTask : LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        Stop();
+        _stop = new CancellationTokenSource();
+        var token = _stop.Token;
+        (_answer, _failure, _loaded) = (null, null, Address);
+
+        if (Address == null)
+        {
+            return;
+        }
+
+        try
+        {
+            (_answer, _failure) = await Api.GetAsync<T>(Address, token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // The reader went on to something else
+        }
+    }
+
+    private void Stop()
+    {
+        _stop?.Cancel();
+        _stop?.Dispose();
+        _stop = null;
+    }
+
+    public void Dispose() => Stop();
+}

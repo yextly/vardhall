@@ -17,6 +17,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Collector.Tests" />
+    <InternalsVisibleTo Include="vardhall-web" />
+    <InternalsVisibleTo Include="Web.Tests" />
   </ItemGroup>
 
 </Project>

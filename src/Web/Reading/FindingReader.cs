@@ -1,0 +1,98 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Web.Client.Contracts;
+
+namespace Yextly.Vardhall.Web.Reading;
+
+/// <summary>Reads what the hub found in the active builds, and what it could not check there.</summary>
+internal static class FindingReader
+{
+    /// <summary>The start of the names of the policies in config/dependency-track.json that report what was not checked.</summary>
+    public const string NotCheckedPolicy = "Not checked:";
+
+    /// <remarks>Needs the permission VIEW_VULNERABILITY. Findings that somebody suppressed are left out, as in the hub.</remarks>
+    public static Task<IReadOnlyList<Finding>> ReadFindingsAsync(DependencyTrackClient client, CancellationToken cancellationToken)
+    {
+        // One object for each vulnerability, because its description is repeated in every finding
+        var vulnerabilities = new ConcurrentDictionary<string, Vulnerability>(StringComparer.Ordinal);
+
+        return PagedList.ReadAsync(
+            client,
+            "/v1/finding?showInactive=false&showSuppressed=false",
+            x => DependencyTrackClient.GetText(x, "matrix"),
+            x => ParseFinding(x, vulnerabilities),
+            cancellationToken);
+    }
+
+    /// <remarks>Needs the permission VIEW_POLICY_VIOLATION. Empty also when the hub does not have the recommended policies.</remarks>
+    public static async Task<IReadOnlyList<UncheckedComponent>> ReadUncheckedAsync(DependencyTrackClient client, CancellationToken cancellationToken)
+    {
+        var violations = await PagedList.ReadAsync(client, "/v1/violation?showInactive=false&suppressed=false", x => DependencyTrackClient.GetText(x, "uuid"), ParseViolation, cancellationToken).ConfigureAwait(false);
+
+        // Several policies can report the same component
+        return [.. violations.OfType<UncheckedComponent>().Distinct()];
+    }
+
+    private static Finding ParseFinding(JsonNode node, ConcurrentDictionary<string, Vulnerability> known)
+    {
+        var vulnerability = node["vulnerability"];
+        var id = DependencyTrackClient.GetText(vulnerability, "uuid") ?? throw CreateException();
+
+        return new Finding
+        {
+            Project = GetId(DependencyTrackClient.GetText(node["component"], "project")),
+            Component = ComponentName.Parse(node["component"]),
+            Vulnerability = known.GetOrAdd(id, _ => ParseVulnerability(vulnerability!)),
+            Analyzer = DependencyTrackClient.GetText(node["attribution"], "analyzerIdentity"),
+            FoundAt = (node["attribution"]?["attributedOn"] as JsonValue)?.TryGetValue<long>(out var time) == true ? DateTimeOffset.FromUnixTimeMilliseconds(time) : null,
+        };
+    }
+
+    private static Vulnerability ParseVulnerability(JsonNode node)
+    {
+        var name = DependencyTrackClient.GetText(node, "vulnId") ?? throw CreateException();
+        var aliases = (node["aliases"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .SelectMany(x => x.Where(p => p.Key.EndsWith("Id", StringComparison.Ordinal)).Select(p => DependencyTrackClient.GetText(x, p.Key)))
+            .OfType<string>()
+            .Where(x => x.Length > 0);
+        List<string> names = [.. aliases.Prepend(name).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+        return new Vulnerability
+        {
+            Id = IsCve(name) ? name : names.Where(IsCve).Order(StringComparer.Ordinal).FirstOrDefault() ?? name,
+            Name = name,
+            Names = names,
+            Source = DependencyTrackClient.GetText(node, "source") ?? throw CreateException(),
+            Title = DependencyTrackClient.GetText(node, "title"),
+            Description = DependencyTrackClient.GetText(node, "description"),
+            Rating = new Rating(
+                Enum.TryParse<Severity>(DependencyTrackClient.GetText(node, "severity"), ignoreCase: true, out var severity) ? severity : Severity.Unassigned,
+                GetNumber(node, "cvssV4Score") ?? GetNumber(node, "cvssV3BaseScore") ?? GetNumber(node, "cvssV2BaseScore")),
+        };
+    }
+
+    // Null for the violation of any other policy
+    private static UncheckedComponent? ParseViolation(JsonNode node)
+    {
+        var policy = DependencyTrackClient.GetText(node["policyCondition"]?["policy"], "name");
+        if ((policy?.StartsWith(NotCheckedPolicy, StringComparison.OrdinalIgnoreCase) != true) || (node["component"] == null))
+        {
+            return null;
+        }
+
+        var component = ComponentName.Parse(node["component"]);
+        return new UncheckedComponent(GetId(DependencyTrackClient.GetText(node["project"], "uuid")), component, IsIdentified(component, node["component"]));
+    }
+
+    public static bool IsIdentified(ComponentName component, JsonNode? node) => (component.Purl != null) || !string.IsNullOrEmpty(DependencyTrackClient.GetText(node, "cpe"));
+
+    private static bool IsCve(string name) => name.StartsWith("CVE-", StringComparison.OrdinalIgnoreCase);
+
+    private static double? GetNumber(JsonNode node, string name) => (node[name] as JsonValue)?.TryGetValue<double>(out var number) == true ? number : null;
+
+    private static Guid GetId(string? text) => Guid.TryParse(text, out var id) ? id : throw CreateException();
+
+    private static HubException CreateException() => new("A finding has not the expected content. Is this Dependency-Track 5?");
+}
