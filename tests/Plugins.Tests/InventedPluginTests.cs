@@ -26,7 +26,7 @@ public sealed class InventedPluginTests : PluginContractTests
                 var isGivenUp = new TaskCompletionSource();
                 source.Read = async token =>
                 {
-                    await using var registration = token.Register(isGivenUp.SetResult);
+                    await using var registration = token.Register(() => isGivenUp.TrySetResult());
                     await Task.Delay(Timeout.Infinite, token);
                 };
                 return isGivenUp.Task;
