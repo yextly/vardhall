@@ -343,13 +343,13 @@ internal sealed class DotNetCollector
 
     private IEnumerable<PublishedFile> EnumerateDeliveredFiles(IEnumerable<PublishedApplication> applications)
     {
-        var onDisk = _root.EnumerateFiles("*", SearchOption.AllDirectories)
+        var onDisk = DeliveredFolder.ListFiles(_root)
             .Select(x => new PublishedFile
             {
-                Path = Path.GetRelativePath(_root.FullName, x.FullName).Replace('\\', '/'),
-                DiskFileName = x.FullName,
-                IsBrokenLink = BrokenLink.Is(x),
-                Open = x.OpenRead,
+                Path = x.Path,
+                DiskFileName = x.File.FullName,
+                IsBrokenLink = BrokenLink.Is(x.File),
+                Open = x.File.OpenRead,
             });
         var bundled = applications.SelectMany(x => x.BundledFiles.Select(file => file with { Path = GetBundledPath(x, file.Path) }));
 
