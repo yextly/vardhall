@@ -162,6 +162,10 @@ message BuildComponent {
   bool is_identified = 2;
   // A single file. Nobody looks for vulnerabilities in it.
   bool is_file = 3;
+  // As the SBOM writes it. Empty when there is none.
+  string cpe = 4;
+  // Such as Ubuntu in a container.
+  bool is_operating_system = 5;
 }
 
 message UploadPart {
