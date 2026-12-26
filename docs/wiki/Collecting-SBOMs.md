@@ -13,6 +13,8 @@ The hub can only find problems in components it knows about, so the collectors c
 - **SBOMs are collected after the build.** Files that were good enough to build with are good enough to collect from.
 - **[Syft](https://github.com/anchore/syft) reads containers,** the images of operating systems and build runners included. Our collector then adds the
   nuget.org name of a .NET runtime built by a Linux distribution, because vulnerabilities are published under that name.
+- **Syft lists packages, not single files.** By default it lists every file of the system too. That is most of the SBOM, and nothing is found in
+  it. So files that belong to no package are not visible in the SBOM of a container.
 - **The format is [CycloneDX](https://cyclonedx.org).**
 - **Tool versions are fixed.** The tests are repeated before moving to a new version.
 - **Kubernetes, Ubuntu and Azure are described with SBOMs too,** so the hub has one kind of input.
