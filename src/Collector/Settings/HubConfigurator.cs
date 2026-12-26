@@ -70,7 +70,7 @@ internal sealed class HubConfigurator
         var (body, _) = await _client.SendAsync(HttpMethod.Get, "/v1/configProperty", null, cancellationToken).ConfigureAwait(false);
         var current = (body as JsonArray ?? throw new HubException("The list of properties is not a list."))
             .OfType<JsonObject>()
-            .ToDictionary(x => $"{GetRequired(x, "groupName")}/{GetRequired(x, "propertyName")}", x => DependencyTrackClient.GetText(x, "propertyValue"), StringComparer.Ordinal);
+            .ToDictionary(x => $"{GetRequired(x, "groupName")}/{GetRequired(x, "propertyName")}", x => (Value: DependencyTrackClient.GetText(x, "propertyValue"), Type: DependencyTrackClient.GetText(x, "propertyType")), StringComparer.Ordinal);
 
         foreach (var (key, value) in wanted)
         {
@@ -79,11 +79,17 @@ internal sealed class HubConfigurator
                 throw new HubException($"The hub has no property {key}.");
             }
 
-            if (old != value)
+            // The hub takes any other text as false, without an error
+            if ((old.Type == "BOOLEAN") && (value is not ("true" or "false")))
+            {
+                throw new HubException($"The value of {key} has to be true or false.");
+            }
+
+            if (old.Value != value)
             {
                 var parts = key.Split('/');
                 var content = new JsonObject { ["groupName"] = parts[0], ["propertyName"] = parts[1], ["propertyValue"] = value };
-                changes.Add(CreateChange($"{key}: {old ?? "nothing"} -> {value}", HttpMethod.Post, "/v1/configProperty", content));
+                changes.Add(CreateChange($"{key}: {old.Value ?? "nothing"} -> {value}", HttpMethod.Post, "/v1/configProperty", content));
             }
         }
 
@@ -100,6 +106,7 @@ internal sealed class HubConfigurator
             var path = $"/v2/extension-points/{Uri.EscapeDataString(parts[0])}/extensions/{Uri.EscapeDataString(parts[1])}/config";
             var (body, _) = await _client.SendAsync(HttpMethod.Get, path, null, cancellationToken).ConfigureAwait(false);
             var config = (body as JsonObject)?["config"] as JsonObject ?? throw new HubException($"The settings of {key} cannot be read.");
+            await CheckNamesAsync(key, path, settings, cancellationToken).ConfigureAwait(false);
             var differences = settings.Where(x => !IsSame(config[x.Key], x.Value)).ToList();
 
             if (differences.Count > 0)
@@ -116,6 +123,18 @@ internal sealed class HubConfigurator
         }
 
         return changes;
+    }
+
+    // The hub stores a name it does not know, and never uses it. The present settings prove nothing, because an earlier run may have added it
+    private async Task CheckNamesAsync(string key, string path, JsonObject settings, CancellationToken cancellationToken)
+    {
+        var (body, _) = await _client.SendAsync(HttpMethod.Get, $"{path}-schema", null, cancellationToken).ConfigureAwait(false);
+        var known = (body as JsonObject)?["properties"] as JsonObject ?? throw new HubException($"The names of the settings of {key} cannot be read.");
+
+        if (settings.Select(x => x.Key).FirstOrDefault(x => !known.ContainsKey(x)) is { } unknown)
+        {
+            throw new HubException($"{key} has no setting \"{unknown}\". It has {string.Join(", ", known.Select(x => x.Key))}.");
+        }
     }
 
     private async Task<List<HubChange>> PlanPoliciesAsync(IReadOnlyList<HubPolicy> wanted, CancellationToken cancellationToken)
@@ -142,11 +161,16 @@ internal sealed class HubConfigurator
                 throw new HubException($"The policy \"{policy.Name}\" was changed by hand and has {conditions.Count} conditions. Leave one, or rename it.");
             }
 
+            if (IsLimited(existing))
+            {
+                throw new HubException($"The policy \"{policy.Name}\" was changed by hand and does not cover all projects. Remove its projects, its tags and the limit to the latest version, or rename it.");
+            }
+
             if (DependencyTrackClient.GetText(existing, "violationState") != policy.State)
             {
-                var content = (JsonObject)existing.DeepClone();
-                content["violationState"] = policy.State;
-                changes.Add(CreateChange($"Policy \"{policy.Name}\": state {policy.State}", HttpMethod.Post, "/v1/policy", content));
+                var changed = (JsonObject)existing.DeepClone();
+                changed["violationState"] = policy.State;
+                changes.Add(CreateChange($"Policy \"{policy.Name}\": state {policy.State}", HttpMethod.Post, "/v1/policy", changed));
             }
 
             // Without a condition, an earlier run stopped halfway
@@ -154,11 +178,10 @@ internal sealed class HubConfigurator
             {
                 changes.Add(new HubChange { Description = $"Policy \"{policy.Name}\": expression", ApplyAsync = x => AddConditionAsync(GetRequired(existing, "uuid"), policy, x) });
             }
-            else if ((DependencyTrackClient.GetText(conditions[0], "subject") != "EXPRESSION") || (DependencyTrackClient.GetText(conditions[0], "value") != policy.Expression))
+            else if ((CreateCondition(policy) is var condition) && condition.Any(x => !JsonNode.DeepEquals(conditions[0][x.Key], x.Value)))
             {
-                var content = CreateCondition(policy);
-                content["uuid"] = GetRequired(conditions[0], "uuid");
-                changes.Add(CreateChange($"Policy \"{policy.Name}\": expression", HttpMethod.Post, "/v1/policy/condition", content));
+                condition["uuid"] = GetRequired(conditions[0], "uuid");
+                changes.Add(CreateChange($"Policy \"{policy.Name}\": expression", HttpMethod.Post, "/v1/policy/condition", condition));
             }
         }
 
@@ -179,6 +202,9 @@ internal sealed class HubConfigurator
 
     private static JsonObject CreateCondition(HubPolicy policy) =>
         new() { ["subject"] = "EXPRESSION", ["operator"] = "MATCHES", ["value"] = policy.Expression, ["violationType"] = "OPERATIONAL" };
+
+    private static bool IsLimited(JsonObject policy) =>
+        (policy["projects"] is JsonArray { Count: > 0 }) || (policy["tags"] is JsonArray { Count: > 0 }) || JsonNode.DeepEquals(policy["onlyLatestProjectVersion"], true);
 
     private static JsonObject Copy(JsonObject source, params string[] names) => new(names.Select(x => KeyValuePair.Create(x, source[x]?.DeepClone())));
 

@@ -6,7 +6,10 @@ namespace Yextly.Vardhall.Collector.Settings;
 /// <summary>How the hub has to be configured, from a file kept in version control.</summary>
 internal sealed record HubSettings
 {
+    private const string RetentionType = "maintenance/projects.retention.type";
+
     private static readonly string[] _sections = ["registries", "properties", "extensions", "policies"];
+    private static readonly string[] _retentionTypes = ["AGE", "VERSIONS", ""];
     private static readonly string[] _states = ["INFO", "WARN", "FAIL"];
 
     /// <summary>The package registries that the hub may ask, such as "npm/npm-public-registry". All others are switched off.</summary>
@@ -24,7 +27,7 @@ internal sealed record HubSettings
     {
         try
         {
-            var file = JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip }) as JsonObject
+            var file = JsonNode.Parse(content, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowDuplicateProperties = false }) as JsonObject
                 ?? throw new CollectionException("The settings are not a JSON object.");
 
             if (file.Select(x => x.Key).FirstOrDefault(x => !_sections.Contains(x)) is { } unknown)
@@ -38,7 +41,7 @@ internal sealed record HubSettings
             return new HubSettings
             {
                 Registries = registries.Select(x => CheckKey(x!.GetValue<string>())).ToHashSet(StringComparer.OrdinalIgnoreCase),
-                Properties = [.. GetSection(file, "properties").Select(x => KeyValuePair.Create(CheckKey(x.Key), GetScalar(x.Key, x.Value)))],
+                Properties = [.. GetSection(file, "properties").Select(x => KeyValuePair.Create(CheckKey(x.Key), CheckRetention(x.Key, GetScalar(x.Key, x.Value))))],
                 Extensions = [.. GetSection(file, "extensions").Select(x => KeyValuePair.Create(CheckKey(x.Key), x.Value as JsonObject ?? throw new CollectionException($"The settings of {x.Key} are not a JSON object.")))],
                 Policies = [.. GetSection(file, "policies").Select(x => ReadPolicy(x.Key, x.Value))],
             };
@@ -69,6 +72,11 @@ internal sealed record HubSettings
         JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => value.ToJsonString(),
         _ => throw new CollectionException($"The value of {key} has to be a text, a number, true or false."),
     };
+
+    // Dependency-Track accepts any text, and with one it does not know it deletes by the number of versions instead of the age
+    private static string CheckRetention(string key, string value) => (key != RetentionType) || _retentionTypes.Contains(value)
+        ? value
+        : throw new CollectionException($"The value of {key} has to be AGE, VERSIONS or empty.");
 
     private static HubPolicy ReadPolicy(string name, JsonNode? value)
     {

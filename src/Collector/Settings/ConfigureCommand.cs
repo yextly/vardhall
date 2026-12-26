@@ -60,23 +60,37 @@ internal static class ConfigureCommand
         }
 
         var changed = 0;
-        try
+        foreach (var change in dryRun ? [] : changes)
+        {
+            try
+            {
+                await change.ApplyAsync(cancellationToken).ConfigureAwait(false);
+                changed++;
+                output.WriteLine(change.Description);
+            }
+            catch (HubException ex)
+            {
+                error.WriteLine($"Not changed: {change.Description}. {ex.Message}");
+
+                // One registry that the hub refuses to change must not leave the others on
+                if (!ex.ConcernsOneProject)
+                {
+                    error.WriteLine($"Stopped after {changed} of {changes.Count} changes. It is safe to run it again.");
+                    return Failed;
+                }
+            }
+        }
+
+        if (dryRun)
         {
             foreach (var change in changes)
             {
-                if (!dryRun)
-                {
-                    await change.ApplyAsync(cancellationToken).ConfigureAwait(false);
-                    changed++;
-                }
-
                 output.WriteLine(change.Description);
             }
         }
-        catch (HubException ex)
+        else if (changed < changes.Count)
         {
-            error.WriteLine($"{changes[changed].Description}: {ex.Message}");
-            error.WriteLine($"Stopped after {changed} of {changes.Count} changes. It is safe to run it again.");
+            error.WriteLine($"{changed} of {changes.Count} changes were made. The hub refused the others, so correct them there and run it again.");
             return Failed;
         }
 

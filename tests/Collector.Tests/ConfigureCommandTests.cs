@@ -134,6 +134,73 @@ public sealed class ConfigureCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ARegistryThatTheHubRefusesToChangeDoesNotLeaveTheOthersOn()
+    {
+        var isFirst = true;
+        _server.Override = x =>
+        {
+            var isRefused = isFirst && (x.Method == HttpMethod.Post);
+            isFirst &= !isRefused;
+            return isRefused ? new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("The secret could not be found.") } : null;
+        };
+
+        Assert.Equal(ConfigureCommand.Failed, await RunAsync(Settings));
+
+        Assert.Equal([true, false], _server.Registries.Select(x => x["enabled"]!.GetValue<bool>()));
+        Assert.Contains("Not changed: Registry NPM/npm-public-registry: off.", _error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("The secret could not be found.", _error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("5 of 6 changes were made", _error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("projects", """[{ "uuid": "2" }]""")]
+    [InlineData("tags", """[{ "name": "a" }]""")]
+    [InlineData("onlyLatestProjectVersion", "true")]
+    public async Task APolicyThatDoesNotCoverAllProjectsIsReported(string name, string value)
+    {
+        await RunAsync(Settings);
+        _server.Policies[0][name] = JsonNode.Parse(value);
+        _server.Changes.Clear();
+
+        await AssertNothingChangesAsync(Settings, "does not cover all projects");
+    }
+
+    [Fact]
+    public async Task TheKindOfAViolationIsBroughtBack()
+    {
+        await RunAsync(Settings);
+        _server.Policies[0]["policyConditions"]![0]!["violationType"] = "SECURITY";
+
+        Assert.Equal(ConfigureCommand.Done, await RunAsync(Settings));
+
+        Assert.Equal("OPERATIONAL", _server.Policies[0]["policyConditions"]![0]!["violationType"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ASettingThatIsKnownButNotSetYetIsAdded()
+    {
+        Assert.Equal(ConfigureCommand.Done, await RunAsync("""{ "registries": [], "extensions": { "source/osv": { "optional": 5 } } }"""));
+
+        Assert.Equal(5, _server.Extensions["source/osv"]["optional"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task AWrongNameStoredByAnEarlierRunIsStillWrong()
+    {
+        _server.Extensions["source/osv"]["enabeld"] = false;
+
+        await AssertNothingChangesAsync("""{ "registries": [], "extensions": { "source/osv": { "enabeld": false } } }""", "no setting \"enabeld\"");
+    }
+
+    [Fact]
+    public async Task APropertyThatTheHubWouldTurnIntoFalseIsRejected()
+    {
+        _server.Properties["other/flag"] = "true";
+
+        await AssertNothingChangesAsync("""{ "registries": [], "properties": { "other/flag": "yes" } }""", "true or false");
+    }
+
+    [Fact]
     public async Task APolicyWithMoreConditionsIsNotTouched()
     {
         _server.Policies.Add(new JsonObject { ["uuid"] = "1", ["name"] = "No name", ["policyConditions"] = new JsonArray(new JsonObject(), new JsonObject()) });
@@ -158,6 +225,8 @@ public sealed class ConfigureCommandTests : IDisposable
     [InlineData("""{ "registries": [null] }""", "cannot be read")]
     [InlineData("""{ "registries": ["npm"] }""", "two parts")]
     [InlineData("""{ "registries": [], "registries": [] }""", "cannot be read")]
+    [InlineData("""{ "registries": [], "extensions": { "source/osv": { "enabled": false, "enabled": true } } }""", "cannot be read")]
+    [InlineData("""{ "registries": [], "properties": { "maintenance/projects.retention.type": "age" } }""", "AGE, VERSIONS")]
     [InlineData("""{ "registries": [], "polices": {} }""", "\"polices\" is not known")]
     [InlineData("""{ "registries": [], "properties": [] }""", "not a JSON object")]
     [InlineData("""{ "registries": [], "properties": { "maintenance/days": null } }""", "has to be a text")]
@@ -191,6 +260,11 @@ public sealed class ConfigureCommandTests : IDisposable
         Assert.Empty(settings.Registries);
         Assert.Contains(KeyValuePair.Create("maintenance/projects.retention.days", "30"), settings.Properties);
         Assert.Equal(3, settings.Policies.Count);
+        Assert.Contains(KeyValuePair.Create("telemetry/submission.enabled", "false"), settings.Properties);
+        // Everything in Dependency-Track 5.2.3 that sends names to others
+        Assert.Equal(
+            ["vuln-analyzer/checkmarx", "vuln-analyzer/oss-index", "vuln-analyzer/snyk", "vuln-analyzer/trivy", "vuln-analyzer/vuln-db"],
+            settings.Extensions.Where(x => x.Key.StartsWith("vuln-analyzer/", StringComparison.Ordinal) && !x.Value["enabled"]!.GetValue<bool>()).Select(x => x.Key));
     }
 
     [Fact]
