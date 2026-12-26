@@ -14,7 +14,7 @@ internal sealed class InstallationService(VardhallDbContext database, AccountSer
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(passwordFile);
 
-        await database.Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+        await database.UpdateTablesAsync(cancellationToken).ConfigureAwait(false);
 
         var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await using (transaction.ConfigureAwait(false))
