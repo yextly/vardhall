@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
-using Yextly.Vardhall.Collector.DependencyTrack;
 
-namespace Yextly.Vardhall.Web.Reading;
+namespace Yextly.Vardhall.Collector.DependencyTrack;
 
 /// <summary>A component in one version. The same one in two builds is equal.</summary>
 internal sealed record ComponentName

@@ -102,7 +102,7 @@ internal static partial class SearchView
         return new ComponentVersion
         {
             Version = version,
-            Rating = findings.Select(x => x.Vulnerability.Rating).MaxBy(x => (x.Severity, x.Score ?? 0)),
+            Rating = findings.Select(x => x.Vulnerability.GetRating()).MaxBy(x => (x.Severity, x.Score ?? 0)),
             Vulnerabilities = known.Contains(null) ? null : [.. findings.Select(x => x.Vulnerability.Id).Distinct().Order(StringComparer.Ordinal)],
             Usage = FindingViews.GetUsage(snapshot, projects),
             Unused = snapshot.CreateLinks(projects.Where(x => !snapshot.IsInUse(x))),

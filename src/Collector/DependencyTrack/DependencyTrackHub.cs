@@ -149,6 +149,7 @@ internal sealed class DependencyTrackHub : IHub
                 IsLatest = node["isLatest"]!.GetValue<bool>(),
                 IsActive = node["active"]!.GetValue<bool>(),
                 LastImport = node["lastBomImport"] is { } import ? DateTimeOffset.FromUnixTimeMilliseconds(import.GetValue<long>()) : null,
+                LastAnalysis = node["lastVulnerabilityAnalysis"] is { } analysis ? DateTimeOffset.FromUnixTimeMilliseconds(analysis.GetValue<long>()) : null,
                 Tags = [.. (node["tags"] as JsonArray ?? []).Select(x => x!["name"]!.GetValue<string>())],
             };
         }

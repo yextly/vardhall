@@ -1,4 +1,4 @@
-namespace Yextly.Vardhall.Web.Reading;
+namespace Yextly.Vardhall.Collector.DependencyTrack;
 
 /// <summary>A component that a policy of the recommended settings reports as not checked.</summary>
 /// <param name="Project">The build that contains it.</param>

@@ -74,7 +74,7 @@ internal static class BuildView
                     Version = x.Name.Version,
                     Purl = x.Name.Purl,
                     Result = GetResult(x, own.Count > 0),
-                    Rating = own.Select(f => f.Vulnerability.Rating).MaxBy(r => (r.Severity, r.Score ?? 0)),
+                    Rating = own.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
                     Findings = [.. own.Select(FindingKey.Create).Distinct().Select(f => new ComponentFinding(f.Vulnerability, f.Component)).OrderBy(f => f.Vulnerability, StringComparer.Ordinal)],
                 };
             })

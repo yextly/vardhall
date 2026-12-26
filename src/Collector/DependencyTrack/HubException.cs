@@ -32,4 +32,14 @@ internal sealed class HubException : Exception
 
     /// <summary>The same request can work a moment later. A conflict is one of these, because uploads at the same time can disturb each other.</summary>
     public bool CanPassByItself => IsConnectionFailure || StatusCode is HttpStatusCode.Conflict or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError;
+
+    /// <summary>Says what went wrong without the address and the words of Dependency-Track. Those go to the log only.</summary>
+    public string Describe(string permission) => StatusCode switch
+    {
+        HttpStatusCode.Unauthorized => "Dependency-Track does not accept the API key of this host.",
+        HttpStatusCode.Forbidden => $"The API key of this host needs the permission {permission}.",
+        { } code => $"Dependency-Track answered with the error {(int)code}.",
+        null when CanPassByItself => "Dependency-Track cannot be reached.",
+        null => "The answer of Dependency-Track could not be used. The log of this host says why.",
+    };
 }

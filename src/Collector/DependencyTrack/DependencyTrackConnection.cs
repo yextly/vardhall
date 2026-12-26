@@ -46,5 +46,9 @@ internal sealed class DependencyTrackConnection : IDisposable
             : throw new HubException($"The environment variable {KeyVariable} has no valid API key.");
     }
 
+    /// <summary>The words of a server are part of a message, and it can repeat what it was sent.</summary>
+    public static string Redact(string message) =>
+        Environment.GetEnvironmentVariable(KeyVariable)?.Trim() is { Length: > 0 } key ? message.Replace(key, "(key)", StringComparison.Ordinal) : message;
+
     public void Dispose() => _http.Dispose();
 }

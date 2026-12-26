@@ -58,7 +58,7 @@ internal static class FindingViews
 
         var affected = GetAffectedVulnerabilities(snapshot);
         var projects = GetProjects(snapshot, findings);
-        var records = findings.OrderByDescending(x => x.Vulnerability.Rating.Severity).DistinctBy(x => (x.Vulnerability.Source, x.Vulnerability.Name)).ToList();
+        var records = findings.OrderByDescending(x => x.Vulnerability.GetRating().Severity).DistinctBy(x => (x.Vulnerability.Source, x.Vulnerability.Name)).ToList();
 
         return new FindingDetail
         {
@@ -73,7 +73,7 @@ internal static class FindingViews
             {
                 Source = x.Vulnerability.Source,
                 Name = x.Vulnerability.Name,
-                Rating = x.Vulnerability.Rating,
+                Rating = x.Vulnerability.GetRating(),
                 Purl = x.Component.Purl,
                 Analyzer = x.Analyzer,
                 FoundAt = findings.Where(f => (f.Vulnerability.Source, f.Vulnerability.Name) == (x.Vulnerability.Source, x.Vulnerability.Name)).Min(f => f.FoundAt),
@@ -114,7 +114,7 @@ internal static class FindingViews
         var shown = used.Count > 0 ? used : projects;
         var products = shown.Exists(x => x.IsApplication) ? shown.Where(x => x.IsApplication) : shown;
         var newest = projects.DistinctBy(x => (x.IsContainer, x.Name.ToUpperInvariant())).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability, affected).IsAffected).ToList();
-        var worst = findings.MaxBy(x => (x.Vulnerability.Rating.Severity, x.Vulnerability.Rating.Score ?? 0))!;
+        var worst = findings.MaxBy(x => (x.Vulnerability.GetRating().Severity, x.Vulnerability.GetRating().Score ?? 0))!;
 
         return new FindingSummary
         {
@@ -122,7 +122,7 @@ internal static class FindingViews
             Component = key.Component,
             ComponentName = worst.Component.Name,
             ComponentVersion = worst.Component.Version,
-            Rating = worst.Vulnerability.Rating,
+            Rating = worst.Vulnerability.GetRating(),
             Title = findings.Select(x => x.Vulnerability.Title).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
             Environments = used.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             Products = [.. products.Select(x => snapshot.CreateLink(x).ShortName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)],

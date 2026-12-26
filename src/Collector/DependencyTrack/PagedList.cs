@@ -1,9 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json.Nodes;
-using Yextly.Vardhall.Collector.DependencyTrack;
 
-namespace Yextly.Vardhall.Web.Reading;
+namespace Yextly.Vardhall.Collector.DependencyTrack;
 
 /// <summary>Reads a long list, several pages at the same time. An incomplete list is an error, never a short result.</summary>
 internal static class PagedList
