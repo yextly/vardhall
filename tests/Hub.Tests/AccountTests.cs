@@ -427,6 +427,32 @@ public sealed class AccountTests
         Assert.All(lines.Where(x => x.Action.StartsWith("Sign", StringComparison.Ordinal) && (x.Action != "Signed out")), x => Assert.Equal("local", x.Provider));
     }
 
+    [Theory]
+    [InlineData("127.0.0.1/32", "198.51.100.7", "198.51.100.7")]
+    [InlineData("127.0.0.1/32", "::ffff:198.51.100.7", "198.51.100.7")]
+    [InlineData("127.0.0.1/32", "2001:db8::7", "2001:db8::7")]
+    // What the client wrote itself comes first. The last one is from the proxy
+    [InlineData("127.0.0.1/32", "203.0.113.9, 198.51.100.7", "198.51.100.7")]
+    [InlineData("127.0.0.1/32,192.0.2.0/24", "203.0.113.9, 198.51.100.7, 192.0.2.10", "198.51.100.7")]
+    [InlineData("192.0.2.0/24", "198.51.100.7", "127.0.0.1")]
+    [InlineData("", "198.51.100.7", "127.0.0.1")]
+    public async Task ARefusedSignInSaysWhereItCameFrom(string network, string header, string expected)
+    {
+        await using var host = await SignInHost.StartAsync("--proxy-network", network, "--sign-in", "local,invented");
+        await host.SignInFirstAsync();
+        var visitor = host.CreateVisitor();
+        visitor.Address = header;
+
+        await visitor.SignInAsync("admin", NewPassword, null);
+        await visitor.SignInAsync("nobody", NewPassword, null);
+        await visitor.SendAsync("POST", "api/sign-in/invented", new InventedProvider.InventedPerson("subject-1", "", ""));
+
+        Assert.Equal(3L, await host.Database.ReadAsync<long>("SELECT count(*) FROM audit_entries WHERE \"Action\" LIKE 'Sign-in refused%'"));
+        Assert.Equal(expected, await host.Database.ReadAsync<string>("SELECT string_agg(DISTINCT \"Address\", ' ') FROM audit_entries"));
+        Assert.Equal(3L, await host.Database.ReadAsync<long>("SELECT count(*) FROM audit_entries WHERE \"Address\" IS NOT NULL"));
+        Assert.Equal(network.Length == 0 ? 1 : 0, host.Lines.Count(x => x.Contains("do not name", StringComparison.Ordinal)));
+    }
+
     private static async Task<(Visitor Visitor, string Token)> SignInAgainAsync(SignInHost host, string password = NewPassword)
     {
         var token = (await host.RunAsync(AccountCommands.Recover)).Split('#')[1].Trim();

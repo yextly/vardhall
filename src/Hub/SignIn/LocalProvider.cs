@@ -74,7 +74,7 @@ internal sealed class LocalProvider : ISignInProvider
 
             if (problem != null)
             {
-                audit.Add(account?.UserName ?? AuditLog.Unknown, problem, provider: ProviderName);
+                audit.AddRefusedSignIn(context, account, problem, ProviderName);
                 await database.SaveChangesAsync(context.RequestAborted).ConfigureAwait(false);
                 await transaction.CommitAsync(context.RequestAborted).ConfigureAwait(false);
                 return Refuse();

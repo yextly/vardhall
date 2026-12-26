@@ -112,6 +112,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(a => a.Action).HasMaxLength(100);
             x.Property(a => a.Subject).HasMaxLength(300);
             x.Property(a => a.Provider).HasMaxLength(50);
+            x.Property(a => a.Address).HasMaxLength(60);
         });
         builder.Entity<Installation>(x =>
         {
