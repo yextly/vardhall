@@ -14,8 +14,14 @@ public enum Role
 
 public enum KeyPurpose
 {
+    /// <summary>Sends SBOMs, and can do nothing else.</summary>
     Upload,
+
+    /// <summary>Reads what the pages show.</summary>
     Read,
+
+    /// <summary>Says which builds are in use, and can do nothing else.</summary>
+    Mark,
 }
 
 public enum SignInKind
