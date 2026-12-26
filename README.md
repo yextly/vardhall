@@ -61,6 +61,25 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 - The added entry has the property `vardhall:alias-of` with the original package URL. It is not a second runtime
 - Known limit: other packages of the distribution are not completed
 
+## Upload an SBOM
+
+Send the SBOM of each build to Dependency-Track 5:
+
+```bash
+export VARDHALL_HUB_KEY=...
+vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest --hub https://hub.example.com
+```
+
+- For a container, `--name` is the repository with its registry, and `--version` is the tag. `vardhall mark` finds the build only that way. The name is
+  stored in lower case
+- `--latest` says that this is the newest build of that name. Leave it out for a fix of an older version, or that one takes the place of the newest. It
+  counts only the first time a version is uploaded, so repeating an old build is safe
+- A build that is not the latest stays active until `vardhall mark` finds that nobody uses it
+- It waits until Dependency-Track has imported the SBOM, for about ten minutes at most. It ends with 0 only then, and with 1 in all other cases
+- It tries again when Dependency-Track is not reachable for a moment, or when uploads at the same time disturb each other
+- An SBOM without components is refused, because it would look safe
+- The API key needs the permissions `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`
+
 ## Mark the builds in use
 
 Dependency-Track does not know which builds run somewhere. Give Vardhall one [environment SBOM](docs/wiki/Environment-SBOMs.md) for each environment and
@@ -73,8 +92,8 @@ vardhall mark --environments ./environments --hub https://hub.example.com --dry-
 
 - Read the containers listed as not checked first. One that is in the hub under another name looks unused there
 - Remove `--dry-run` to apply the changes. Running it again is safe. Do not run it while SBOMs are uploaded
-- The containers have to be in Dependency-Track 5 as projects of type container, with the repository and its registry as name, such as
-  `registry.example.com/web/shop`, and the tag as version. Upload the newest build with `isLatest`, or it becomes inactive until it is in use
+- The containers have to be in Dependency-Track 5 as `vardhall upload` stores them. Upload the newest build with `--latest`, or it becomes inactive until
+  it is in use
 - The API key needs the permissions `VIEW_PORTFOLIO` and `PORTFOLIO_MANAGEMENT_UPDATE`
 - `--remove <name>` confirms that an environment does not exist any more. It is needed once
 - Dependency-Track can remove an entry that stays inactive, permanently and with the decisions made about it. To do so, set `projects.retention.type` to `AGE` and `projects.retention.days` to 30 in its

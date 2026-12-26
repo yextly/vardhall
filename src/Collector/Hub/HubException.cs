@@ -26,4 +26,7 @@ internal sealed class HubException : Exception
 
     /// <summary>Only this project was refused, so the next one can still work.</summary>
     public bool ConcernsOneProject => StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.BadRequest;
+
+    /// <summary>The same request can work a moment later. A conflict is one of these, because uploads at the same time can disturb each other.</summary>
+    public bool CanPassByItself => StatusCode is null or HttpStatusCode.Conflict or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError;
 }

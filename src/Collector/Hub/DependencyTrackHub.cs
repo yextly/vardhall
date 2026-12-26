@@ -1,8 +1,11 @@
 using System.Globalization;
+using System.IO.Compression;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Uploads;
 
 namespace Yextly.Vardhall.Collector.Hub;
 
@@ -10,13 +13,15 @@ namespace Yextly.Vardhall.Collector.Hub;
 internal sealed class DependencyTrackHub : IHub
 {
     private const int PageSize = 100;
+    private const int MaximumReasonLength = 500;
 
     private readonly HttpClient _client;
+    private readonly string _api;
     private readonly string _root;
 
     /// <param name="client">Must not follow redirects, or the key could be sent to another server.</param>
     /// <param name="address">The address of Dependency-Track, without "/api".</param>
-    /// <param name="key">An API key with the permissions VIEW_PORTFOLIO and PORTFOLIO_MANAGEMENT_UPDATE.</param>
+    /// <param name="key">An API key. Marking builds needs VIEW_PORTFOLIO and PORTFOLIO_MANAGEMENT_UPDATE, uploading needs BOM_UPLOAD and PROJECT_CREATION_UPLOAD.</param>
     public DependencyTrackHub(HttpClient client, Uri address, string key)
     {
         ArgumentNullException.ThrowIfNull(client);
@@ -24,7 +29,8 @@ internal sealed class DependencyTrackHub : IHub
 
         _client = client;
         _client.DefaultRequestHeaders.Add("X-Api-Key", key);
-        _root = $"{address.AbsoluteUri.TrimEnd('/')}/api/v1/project";
+        _api = $"{address.AbsoluteUri.TrimEnd('/')}/api/v1";
+        _root = $"{_api}/project";
     }
 
     public async Task<IReadOnlyList<HubProject>> GetProjectsAsync(CancellationToken cancellationToken)
@@ -69,7 +75,47 @@ internal sealed class DependencyTrackHub : IHub
             ["active"] = isActive || current.IsLatest,
             ["tags"] = new JsonArray([.. current.Tags.Where(x => !ownsTag(x)).Concat(tags).Select(x => (JsonNode)new JsonObject { ["name"] = x })]),
         };
-        await SendAsync(HttpMethod.Patch, $"{_root}/{project}", change, cancellationToken).ConfigureAwait(false);
+        using var content = new StringContent(change.ToJsonString(), Encoding.UTF8, "application/json");
+        await SendAsync(HttpMethod.Patch, $"{_root}/{project}", content, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<Guid> UploadAsync(SbomUpload upload, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(upload);
+
+        // Compressed, because a proxy in front of the hub often limits the size of a request
+        using var compressed = new MemoryStream();
+        using (var gzip = new GZipStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            gzip.Write(upload.Content.Span);
+        }
+
+        // Tags are left out: Dependency-Track would replace the ones that say where the build is in use
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent("true"), "autoCreate" },
+            { new StringContent(upload.Name), "projectName" },
+            { new StringContent(upload.Version), "projectVersion" },
+            { new StringContent(upload.IsLatest ? "true" : "false"), "isLatest" },
+        };
+        var file = new ByteArrayContent(compressed.ToArray());
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/gzip");
+        form.Add(file, "bom", "sbom.json.gz");
+
+        var (body, _) = await SendAsync(HttpMethod.Post, $"{_api}/bom", form, cancellationToken).ConfigureAwait(false);
+        return Guid.TryParse(GetText(body, "token"), out var token) ? token : throw new HubException("The answer to the upload has no token. Is this Dependency-Track 5?");
+    }
+
+    public async Task<ImportState> GetImportStateAsync(Guid token, CancellationToken cancellationToken)
+    {
+        var (body, _) = await SendAsync(HttpMethod.Get, $"{_api}/bom/token/{token}", null, cancellationToken).ConfigureAwait(false);
+        return GetText(body, "status") switch
+        {
+            "COMPLETED" => ImportState.Completed,
+            "FAILED" => ImportState.Failed,
+            // Also without a status, which means that the hub does not know the token. That is never a success
+            _ => ImportState.Running,
+        };
     }
 
     private static HubProject Parse(JsonNode? node)
@@ -94,16 +140,11 @@ internal sealed class DependencyTrackHub : IHub
         }
     }
 
-    private async Task<(JsonNode? Body, int Total)> SendAsync(HttpMethod method, string uri, JsonObject? content, CancellationToken cancellationToken)
+    private async Task<(JsonNode? Body, int Total)> SendAsync(HttpMethod method, string uri, HttpContent? content, CancellationToken cancellationToken)
     {
         try
         {
-            using var request = new HttpRequestMessage(method, uri);
-            if (content != null)
-            {
-                request.Content = new StringContent(content.ToJsonString(), Encoding.UTF8, "application/json");
-            }
-
+            using var request = new HttpRequestMessage(method, uri) { Content = content };
             using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.NotModified)
             {
@@ -112,7 +153,8 @@ internal sealed class DependencyTrackHub : IHub
 
             if (!response.IsSuccessStatusCode)
             {
-                throw new HubException($"Dependency-Track answered {(int)response.StatusCode} to {method} {uri}.", response.StatusCode);
+                var reason = GetReason(Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false)));
+                throw new HubException($"Dependency-Track answered {(int)response.StatusCode} to {method} {uri}.{reason}", response.StatusCode);
             }
 
             var total = response.Headers.TryGetValues("X-Total-Count", out var values) ? int.Parse(values.First(), CultureInfo.InvariantCulture) : 0;
@@ -123,5 +165,31 @@ internal sealed class DependencyTrackHub : IHub
         {
             throw new HubException($"Dependency-Track could not be used: {ex.Message}", ex);
         }
+    }
+
+    private static string? GetText(JsonNode? node, string name) => ((node as JsonObject)?[name] as JsonValue)?.TryGetValue<string>(out var text) == true ? text : null;
+
+    /// <summary>Why a request was refused, as a short text on one line. A page of a proxy says nothing useful.</summary>
+    private static string GetReason(string body)
+    {
+        var reason = body.Trim();
+        if (reason.StartsWith('<'))
+        {
+            return "";
+        }
+
+        try
+        {
+            var problem = JsonNode.Parse(reason) as JsonObject;
+            var errors = (problem?["errors"] as JsonArray ?? []).Select(x => x?.ToString());
+            reason = string.Join(' ', errors.Prepend(GetText(problem, "detail")).Where(x => !string.IsNullOrWhiteSpace(x)));
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        {
+            // Dependency-Track often answers with plain text
+        }
+
+        reason = string.Concat(reason.Select(x => char.IsControl(x) ? ' ' : x));
+        return reason.Length == 0 ? "" : $" {(reason.Length > MaximumReasonLength ? $"{reason[..MaximumReasonLength]}..." : reason)}";
     }
 }

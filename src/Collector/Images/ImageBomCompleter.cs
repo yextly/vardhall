@@ -18,9 +18,9 @@ internal static class ImageBomCompleter
         {
             return Add(bom);
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
-            // A value has another type than CycloneDX allows
+            // A value has another type than CycloneDX allows, or is there twice
             throw new CollectionException($"The SBOM is not valid CycloneDX: {ex.Message}", ex);
         }
     }
@@ -34,7 +34,7 @@ internal static class ImageBomCompleter
                 return bom;
             }
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
         {
             throw new CollectionException($"The SBOM cannot be read: {ex.Message}", ex);
         }

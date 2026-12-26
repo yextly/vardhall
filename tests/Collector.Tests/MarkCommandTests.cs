@@ -239,7 +239,7 @@ public sealed class MarkCommandTests : IDisposable
     [InlineData("--hub", "hub.example.com")]
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKeyOrAProperAddress(params string[] hub)
     {
-        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(MarkCommand.KeyVariable)));
+        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(HubConnection.KeyVariable)));
         var result = MarkCommand.Create().Parse(["--environments", _folder.Directory.FullName, .. hub, "--remove", "a", "--remove", "b", "--max-age-days", "3", "--dry-run"]);
 
         Assert.Empty(result.Errors);

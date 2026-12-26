@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -7,9 +8,17 @@ namespace Yextly.Vardhall.Collector.Tests;
 /// <summary>Answers like Dependency-Track 5.2.3: a change replaces all tags, and resets isLatest and active when they are left out.</summary>
 internal sealed class FakeDependencyTrack : HttpMessageHandler
 {
+    public static readonly Guid Token = new("018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11");
+
     public List<JsonObject> Projects { get; } = [];
 
     public List<HttpRequestMessage> Requests { get; } = [];
+
+    /// <summary>The SBOMs received, uncompressed.</summary>
+    public List<byte[]> Uploads { get; } = [];
+
+    /// <summary>What the hub says about an import, one answer for each question. The last one is repeated.</summary>
+    public Queue<string?> ImportStates { get; } = new(["COMPLETED"]);
 
     /// <summary>Answers instead of the fake when it returns something.</summary>
     public Func<HttpRequestMessage, HttpResponseMessage?> Override { get; set; } = _ => null;
@@ -49,6 +58,17 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
             return Answer(new JsonArray([.. page.Select(x => x.DeepClone())]), Projects.Count);
         }
 
+        if (path == "/api/v1/bom")
+        {
+            return Answer(await UploadAsync((MultipartFormDataContent)request.Content!, cancellationToken).ConfigureAwait(false));
+        }
+
+        if (path == $"/api/v1/bom/token/{Token}")
+        {
+            var state = ImportStates.Count > 1 ? ImportStates.Dequeue() : ImportStates.Peek();
+            return Answer(state == null ? new JsonObject { ["processing"] = false } : new JsonObject { ["processing"] = state is "PENDING" or "RUNNING", ["status"] = state });
+        }
+
         var project = Projects.Single(x => path == $"/api/v1/project/{x["uuid"]}");
         if (request.Method == HttpMethod.Patch)
         {
@@ -59,6 +79,38 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
         }
 
         return Answer(project.DeepClone());
+    }
+
+    // isLatest counts only for a new project, and takes the mark away from the earlier one
+    private async Task<JsonObject> UploadAsync(MultipartFormDataContent form, CancellationToken cancellationToken)
+    {
+        var parts = form.ToDictionary(x => x.Headers.ContentDisposition!.Name!.Trim('"'));
+        async Task<string> Read(string name) => await parts[name].ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        var (name, version, latest) = (await Read("projectName").ConfigureAwait(false), await Read("projectVersion").ConfigureAwait(false), await Read("isLatest").ConfigureAwait(false) == "true");
+
+        Assert.Equal("true", await Read("autoCreate").ConfigureAwait(false));
+        Assert.Equal("application/gzip", parts["bom"].Headers.ContentType!.MediaType);
+        Assert.Equal(5, parts.Count);
+
+        using var content = new MemoryStream();
+        using (var gzip = new GZipStream(await parts["bom"].ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), CompressionMode.Decompress))
+        {
+            await gzip.CopyToAsync(content, cancellationToken).ConfigureAwait(false);
+        }
+
+        Uploads.Add(content.ToArray());
+
+        if (!Projects.Any(x => (x["name"]!.GetValue<string>() == name) && (x["version"]!.GetValue<string>() == version)))
+        {
+            foreach (var other in Projects.Where(x => latest && (x["name"]!.GetValue<string>() == name)))
+            {
+                other["isLatest"] = false;
+            }
+
+            Add(name, version, latest);
+        }
+
+        return new JsonObject { ["token"] = Token.ToString() };
     }
 
     private static HttpResponseMessage Answer(JsonNode body, int? total = null)
