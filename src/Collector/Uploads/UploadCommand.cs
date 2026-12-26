@@ -13,6 +13,8 @@ internal static class UploadCommand
     public const int MaximumChecks = 300;
 
     private static readonly TimeSpan _checkInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan _maximumCheck = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _maximumWait = TimeSpan.FromMinutes(10);
 
     public static Command Create()
     {
@@ -90,33 +92,51 @@ internal static class UploadCommand
             return Failed;
         }
 
+        Guid token;
         try
         {
-            var token = await SendAsync(hub, upload, wait, error, cancellationToken).ConfigureAwait(false);
-            var state = await WaitForImportAsync(hub, token, wait, cancellationToken).ConfigureAwait(false);
-
-            if (state == ImportState.Completed)
-            {
-                output.WriteLine($"Uploaded {upload}, {upload.Type}, {upload.ComponentCount} components");
-                return Done;
-            }
-
-            error.WriteLine(state == ImportState.Failed
-                ? $"{upload}: the hub accepted the SBOM but could not import it. Its log has the reason."
-                : $"{upload}: the hub accepted the SBOM but has not imported it yet. Check it there, or upload it again.");
+            token = await SendAsync(hub, upload, wait, error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
         {
             error.WriteLine($"{upload}: {ex.Message}");
-            if (ex.StatusCode == HttpStatusCode.BadRequest)
+            if (ex.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound))
             {
-                // Dependency-Track creates the entry before it validates the file
-                error.WriteLine("The hub may have an empty entry for it now, which looks safe. Upload a valid SBOM with the same name and version.");
+                WriteEmptyEntry(upload, error);
             }
+
+            return Failed;
         }
 
-        return Failed;
+        ImportState state;
+        try
+        {
+            state = await WaitForImportAsync(hub, token, wait, error, cancellationToken).ConfigureAwait(false);
+        }
+        catch (HubException ex)
+        {
+            error.WriteLine($"{upload}: the hub accepted the SBOM, but does not tell whether it was imported. {ex.Message}");
+            return Failed;
+        }
+
+        switch (state)
+        {
+            case ImportState.Completed:
+                output.WriteLine($"Uploaded {upload}, {upload.Type}, {upload.ComponentCount} components");
+                return Done;
+            case ImportState.Failed:
+                error.WriteLine($"{upload}: the hub accepted the SBOM but could not import it. Its log has the reason.");
+                WriteEmptyEntry(upload, error);
+                return Failed;
+            default:
+                error.WriteLine($"{upload}: the hub accepted the SBOM but has not imported it yet. Check it there, or upload it again.");
+                return Failed;
+        }
     }
+
+    // Dependency-Track creates the entry, and moves the mark of the latest build to it, before it reads the file
+    private static void WriteEmptyEntry(SbomUpload upload, TextWriter error) =>
+        error.WriteLine($"The hub may have an empty entry for it now, which looks safe{(upload.IsLatest ? " and counts as the latest build" : "")}. Upload a valid SBOM with the same name and version.");
 
     // An upload can be repeated: the second one finds the entry of the first and replaces its content
     private static async Task<Guid> SendAsync(IHub hub, SbomUpload upload, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)
@@ -139,24 +159,52 @@ internal static class UploadCommand
         }
     }
 
-    private static async Task<ImportState> WaitForImportAsync(IHub hub, Guid token, Func<TimeSpan, CancellationToken, Task> wait, CancellationToken cancellationToken)
+    private static async Task<ImportState> WaitForImportAsync(IHub hub, Guid token, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)
     {
-        for (var check = 1; check <= MaximumChecks; check++)
-        {
-            try
-            {
-                var state = await hub.GetImportStateAsync(token, cancellationToken).ConfigureAwait(false);
-                if (state != ImportState.Running)
-                {
-                    return state;
-                }
-            }
-            catch (HubException ex) when (ex.CanPassByItself && (check < MaximumChecks))
-            {
-                // The SBOM is already there. A short failure of the hub must not fail the build
-            }
+        // The checks alone are no limit, because a hub that does not answer makes each of them slow
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(_maximumWait);
+        var isReported = false;
 
-            await wait(_checkInterval, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            for (var check = 1; check <= MaximumChecks; check++)
+            {
+                string problem;
+                try
+                {
+                    using var single = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+                    single.CancelAfter(_maximumCheck);
+                    var state = await hub.GetImportStateAsync(token, single.Token).ConfigureAwait(false);
+                    if (state != ImportState.Running)
+                    {
+                        return state;
+                    }
+
+                    problem = "";
+                }
+                catch (HubException ex) when (ex.CanPassByItself && (check < MaximumChecks))
+                {
+                    problem = ex.Message;
+                }
+                catch (OperationCanceledException) when (!limit.IsCancellationRequested)
+                {
+                    problem = "The hub does not answer.";
+                }
+
+                // The SBOM is already there. A short failure of the hub must not fail the build
+                if ((problem.Length > 0) && !isReported)
+                {
+                    error.WriteLine($"Still waiting for the import. {problem}");
+                    isReported = true;
+                }
+
+                await wait(_checkInterval, limit.Token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The time is over
         }
 
         return ImportState.Running;

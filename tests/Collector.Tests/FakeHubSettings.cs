@@ -16,6 +16,9 @@ internal sealed class FakeHubSettings : HttpMessageHandler
         ["source/osv"] = new() { ["enabled"] = false, ["ecosystems"] = new JsonArray("npm", "Go"), ["url"] = "https://osv.example.com" },
     };
 
+    /// <summary>Like the real one, the fake stores a boolean property as false when it is anything but true.</summary>
+    public HashSet<string> Booleans { get; } = ["other/flag"];
+
     public List<JsonObject> Policies { get; } = [];
 
     public List<(HttpMethod Method, string Path)> Changes { get; } = [];
@@ -53,7 +56,9 @@ internal sealed class FakeHubSettings : HttpMessageHandler
             {
                 "/v1/repository" => Answer(ToArray(Registries), Registries.Count),
                 "/v1/policy" => Answer(ToArray(Policies), Policies.Count),
-                "/v1/configProperty" => Answer(ToArray(Properties.Select(x => new JsonObject { ["groupName"] = x.Key.Split('/')[0], ["propertyName"] = x.Key.Split('/')[1], ["propertyValue"] = x.Value }))),
+                "/v1/configProperty" => Answer(ToArray(Properties.Select(x => new JsonObject { ["groupName"] = x.Key.Split('/')[0], ["propertyName"] = x.Key.Split('/')[1], ["propertyValue"] = x.Value, ["propertyType"] = Booleans.Contains(x.Key) ? "BOOLEAN" : "STRING" }))),
+                _ when path.EndsWith("-schema", StringComparison.Ordinal) && Extensions.ContainsKey(GetExtension(path)) =>
+                    Answer(new JsonObject { ["properties"] = new JsonObject { ["enabled"] = new JsonObject(), ["ecosystems"] = new JsonObject(), ["url"] = new JsonObject(), ["optional"] = new JsonObject() } }),
                 _ => Extensions.TryGetValue(GetExtension(path), out var config) ? Answer(new JsonObject { ["config"] = config.DeepClone() }) : new HttpResponseMessage(HttpStatusCode.NotFound),
             };
         }

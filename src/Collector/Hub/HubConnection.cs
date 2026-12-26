@@ -33,6 +33,12 @@ internal sealed class HubConnection : IDisposable
             throw new HubException("The address of the hub has to start with https:// or http://.");
         }
 
+        // The address is part of the messages, so a password in it would end in a log
+        if ((uri.UserInfo.Length > 0) || (uri.Query.Length > 0) || (uri.Fragment.Length > 0))
+        {
+            throw new HubException("The address of the hub cannot have a user name, a password, a query or a fragment.");
+        }
+
         // A key read from a file often ends with a new line
         var key = Environment.GetEnvironmentVariable(KeyVariable)?.Trim();
         return !string.IsNullOrEmpty(key) && key.All(x => x is > ' ' and <= '~')
