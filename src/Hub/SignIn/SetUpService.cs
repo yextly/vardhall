@@ -92,7 +92,7 @@ internal sealed class SetUpService(VardhallDbContext database, UserManager<Accou
             account.TwoFactorEnabled = step != null;
             account.LastCodeStep = step;
             account.HasGeneratedPassword = false;
-            account.AccessFailedCount = 0;
+            (account.AccessFailedCount, account.WrongCodes) = (0, 0);
             account.LockoutEnd = null;
             audit.Add(account.UserName!, "Chose a password and an authenticator app", provider: LocalProvider.ProviderName);
             await accounts.UpdateAsync(account).ConfigureAwait(false);

@@ -204,6 +204,43 @@ public sealed class SignInTests
     }
 
     [Fact]
+    public async Task WrongCodesLockTheAccountLongerEveryTime()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+
+        foreach (var minutes in new[] { 5, 10, 20, 40, 80, 160, 320, 320 })
+        {
+            await FailAsync(host, SignInHost.Password, app.GetWrongCode());
+            host.Time.Now += TimeSpan.FromMinutes(minutes - 0.1);
+            Assert.True(await host.Database.ReadAsync<DateTime>("SELECT \"LockoutEnd\" FROM accounts") > host.Time.Now.UtcDateTime);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+            host.Time.Now += TimeSpan.FromMinutes(0.2);
+        }
+
+        // Getting in ends it
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        await FailAsync(host, SignInHost.Password, app.GetWrongCode());
+        host.Time.Now += TimeSpan.FromMinutes(5.1);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    [Fact]
+    public async Task WrongPasswordsNeverLockTheAccountLonger()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+
+        for (var i = 0; i < 3; i++)
+        {
+            await FailAsync(host, OtherPassword, null);
+            host.Time.Now += TimeSpan.FromMinutes(5.1);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    [Fact]
     public async Task ManyWrongAttemptsAtOnceAreAllCounted()
     {
         await using var host = await SignInHost.StartAsync();
@@ -439,5 +476,13 @@ public sealed class SignInTests
             Assert.False(x.GetRequiredService<VardhallDbContext>().Database.HasPendingModelChanges());
             return Task.CompletedTask;
         });
+    }
+
+    private static async Task FailAsync(SignInHost host, string password, string? code)
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", password, code)).Status);
+        }
     }
 }

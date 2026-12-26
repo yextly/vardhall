@@ -20,4 +20,7 @@ internal sealed class Account : IdentityUser<Guid>
 
     /// <summary>The time step of the last code that was used. A code is valid for more than a minute, so somebody who saw it could use it again.</summary>
     public long? LastCodeStep { get; set; }
+
+    /// <summary>Wrong codes after the right password, since the last time that the person got in. Rounded up to a multiple of five by each lock. Somebody else can have the password then.</summary>
+    public int WrongCodes { get; set; }
 }

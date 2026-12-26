@@ -10,10 +10,11 @@ internal sealed class LocalProvider : ISignInProvider
     public const string ProviderName = "local";
 
     private const int WrongAttempts = 5;
+    private const int MaximumDoublings = 6;
     private static readonly TimeSpan _lockTime = TimeSpan.FromMinutes(5);
 
     // One answer for everything, so nobody learns which accounts exist
-    private const string Refused = "The user name, the password or the code is wrong, or the account is locked. After five wrong attempts it is locked for five minutes.";
+    private const string Refused = "The user name, the password or the code is wrong, or the account is locked. After five wrong attempts it is locked for five minutes or longer.";
 
     private static readonly Account _nobody = new() { UserName = "nobody" };
     private static readonly string _nobodyHash = new PasswordHasher<Account>().HashPassword(_nobody, SecretToken.Create());
@@ -55,7 +56,8 @@ internal sealed class LocalProvider : ISignInProvider
                 : account.LockoutEnd > clock.GetUtcNow() ? "Sign-in refused, locked"
                 : null;
             var needsSetUp = (account != null) && (account.HasGeneratedPassword || (settings.NeedsSecondFactor && !account.TwoFactorEnabled));
-            var step = account is { TwoFactorEnabled: true }
+            // Only after the right password, because the time for it would tell that there is such an account
+            var step = isRight && account is { TwoFactorEnabled: true }
                 ? AuthenticatorCode.FindStep(await accounts.GetAuthenticatorKeyAsync(account).ConfigureAwait(false), request.Code, clock.GetUtcNow(), account.LastCodeStep)
                 : null;
 
@@ -65,7 +67,7 @@ internal sealed class LocalProvider : ISignInProvider
                 if (!isRight || (account.TwoFactorEnabled && (step == null)))
                 {
                     problem = isRight ? "Sign-in refused, wrong code" : "Sign-in refused, wrong password";
-                    CountWrongAttempt(account, clock.GetUtcNow());
+                    CountWrongAttempt(account, isRight, clock.GetUtcNow());
                 }
             }
 
@@ -77,7 +79,7 @@ internal sealed class LocalProvider : ISignInProvider
                 return Refuse();
             }
 
-            account!.AccessFailedCount = 0;
+            (account!.AccessFailedCount, account.WrongCodes) = (0, 0);
             if (needsSetUp)
             {
                 await sessions.StartSetUpAsync(context, account, null).ConfigureAwait(false);
@@ -94,13 +96,19 @@ internal sealed class LocalProvider : ISignInProvider
     }
 
     // Not by Identity, because it does not use the clock of the host. The account is locked for this transaction, so no attempt is lost
-    private static void CountWrongAttempt(Account account, DateTimeOffset now)
+    private static void CountWrongAttempt(Account account, bool isPasswordRight, DateTimeOffset now)
     {
         account.AccessFailedCount++;
+        account.WrongCodes += isPasswordRight ? 1 : 0;
         if (account.AccessFailedCount >= WrongAttempts)
         {
+            // Every lock doubles while somebody guesses codes. Wrong passwords alone never make it longer, because anybody can type those.
+            // After each lock the number is a multiple of five, so a rest says that there was a wrong code since the last one
+            var hasWrongCode = isPasswordRight || (account.WrongCodes % WrongAttempts != 0);
+            account.WrongCodes = (account.WrongCodes + WrongAttempts - 1) / WrongAttempts * WrongAttempts;
+            var doublings = hasWrongCode ? Math.Clamp((account.WrongCodes / WrongAttempts) - 1, 0, MaximumDoublings) : 0;
             account.AccessFailedCount = 0;
-            account.LockoutEnd = now + _lockTime;
+            account.LockoutEnd = now + (_lockTime * (1 << doublings));
         }
     }
 
