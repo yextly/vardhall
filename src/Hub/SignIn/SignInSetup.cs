@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Yextly.Vardhall.Hub.Storage;
@@ -55,6 +56,45 @@ internal static class SignInSetup
         services.AddScoped<SessionService>();
         services.AddScoped<AccountService>();
         services.AddScoped<InstallationService>();
+    }
+
+    /// <summary>Finds out who a request is from, when it comes through a proxy that the settings name.</summary>
+    public static void UseProxy(WebApplication app, SignInSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        // The framework has a switch of its own, which believes everybody
+        if (string.Equals(app.Configuration["ForwardedHeaders_Enabled"], "true", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new WebHostException($"ASPNETCORE_FORWARDEDHEADERS_ENABLED believes the headers of everybody. Remove it, and name the network of the proxy with --{SignInSettings.ProxyNetworkOption}.");
+        }
+
+        if (settings.ProxyNetworks.Count == 0)
+        {
+            var isReported = 0;
+            app.Use((context, next) =>
+            {
+                if (context.Request.Headers.ContainsKey(ForwardedHeadersDefaults.XForwardedForHeaderName) && (Interlocked.Exchange(ref isReported, 1) == 0))
+                {
+                    Log.ProxyIsNotNamed(app.Logger, SignInSettings.ProxyNetworkOption);
+                }
+
+                return next(context);
+            });
+            return;
+        }
+
+        // Any number of proxies, as long as each of them is in a known network
+        var options = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor, ForwardLimit = null };
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+        foreach (var network in settings.ProxyNetworks)
+        {
+            options.KnownIPNetworks.Add(network);
+        }
+
+        app.UseForwardedHeaders(options);
     }
 
     /// <summary>Refuses a change that another web site sent with the cookie of the person.</summary>

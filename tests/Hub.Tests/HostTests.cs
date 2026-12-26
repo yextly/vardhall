@@ -57,6 +57,11 @@ public sealed class HostTests
     [InlineData("--audit-days", "--audit-days", "0")]
     [InlineData("--audit-days", "--audit-days", "-5")]
     [InlineData("--audit-days", "--audit-days", "many")]
+    [InlineData("--proxy-network", "--proxy-network", "192.0.2.10")]
+    [InlineData("--proxy-network", "--proxy-network", "192.0.2.0/24,proxy")]
+    [InlineData("--proxy-network", "--proxy-network", "0.0.0.0/0")]
+    [InlineData("--proxy-network", "--proxy-network", "::/0")]
+    [InlineData("--proxy-network", "--ForwardedHeaders_Enabled", "true")]
     public void AnUnsafeOrUnclearSignInStopsTheStart(string reason, params string[] options)
     {
         var failure = Assert.Throws<WebHostException>(() => CreateWith(["--VARDHALL_DATABASE", "Host=database.example.com", .. options]));

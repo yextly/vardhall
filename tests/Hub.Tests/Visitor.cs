@@ -16,6 +16,9 @@ internal sealed class Visitor(HttpClient client, TimeProvider? clock = null)
 
     public string? Key { get; set; }
 
+    /// <summary>The computer of the visitor, as a proxy tells it to the host. Without one it is this computer.</summary>
+    public string? Address { get; set; }
+
     public bool SendsHeader { get; set; } = true;
 
     public string? SetCookie { get; private set; }
@@ -31,6 +34,11 @@ internal sealed class Visitor(HttpClient client, TimeProvider? clock = null)
         if (Key != null)
         {
             request.Headers.Add("Authorization", $"Bearer {Key}");
+        }
+
+        if (Address != null)
+        {
+            request.Headers.Add("X-Forwarded-For", Address);
         }
 
         if (SendsHeader)

@@ -70,6 +70,7 @@ internal static class WebHost
         configure?.Invoke(builder.Services);
         var app = builder.Build();
 
+        SignInSetup.UseProxy(app, signIn);
         app.UseHostFiltering();
         app.Use(AddHeadersAsync);
         app.UseWhen(x => x.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase), api =>

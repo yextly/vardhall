@@ -17,6 +17,7 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
     private readonly string _folder = Directory.CreateTempSubdirectory("vardhall-").FullName;
     private WebApplication? _app;
     private SourcePlugin? _plugin;
+    private int _visitors;
 
     private SignInHost(TestDatabase database)
     {
@@ -65,7 +66,8 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
         return output.ToString();
     }
 
-    public Visitor CreateVisitor() => new(Client, Time);
+    /// <summary>Everybody has a computer in a network of their own.</summary>
+    public Visitor CreateVisitor() => new(Client, Time) { Address = $"2001:db8:{Interlocked.Increment(ref _visitors):x}::1" };
 
     /// <summary>The first administrator, after the first sign-in.</summary>
     public async Task<(Visitor Visitor, AuthenticatorApp App)> SignInFirstAsync()
@@ -136,7 +138,7 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
     private async Task StartAsync(string[] options, CancellationToken cancellationToken)
     {
         _plugin = await SourcePlugin.StartAsync(Hub, this).ConfigureAwait(false);
-        _app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--plugins", _plugin.Address, "--VARDHALL_DATABASE", Database.ConnectionString, .. options], services =>
+        _app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--plugins", _plugin.Address, "--VARDHALL_DATABASE", Database.ConnectionString, "--proxy-network", "127.0.0.1/32", .. options], services =>
         {
             services.AddSingleton<TimeProvider>(Time);
             services.AddSingleton<ISignInProvider, InventedProvider>();
