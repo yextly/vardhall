@@ -20,7 +20,8 @@ A plugin says which kinds it has. Dependency-Track has the first two, because it
 - **Every call needs the key of the plugin.** It is in the variable `VARDHALL_PLUGIN_KEY` of both sides, and has at least 32 random characters, such as from `openssl rand -hex 32`
 - **An answer has no address and no key in it,** not even when something fails. Those details are only in the log of the plugin, and the key is not even there
 - **A plugin that gives names of components to a service outside says so.** It is used only when somebody allows it
-- **A plugin says how long its answer is valid,** so Vardhall can use its copy and does not even ask. A service outside is asked only when that time is over, and then only whether something changed
+- **A plugin says how long its answer is valid,** so Vardhall can use its [copy](#kept-answers) and does not even ask. A service outside is asked only when that
+  time is over, and then only whether something changed
 - Only Vardhall reaches a plugin. It has no address outside the network
 
 ## Use plugins
@@ -36,13 +37,32 @@ dotnet run --project src/Hub -- --plugins http://127.0.0.1:5100,http://127.0.0.1
 - The builds come from one plugin. When several offer them, the first one in `--plugins` counts
 - A finding that several plugins report is one finding, and its page says which plugins report it. A component that one of them checked is checked
 
+## Kept answers
+
+Vardhall keeps the last complete answer of each plugin in its database, for all plugins in the same way. A plugin needs no storage of its own.
+
+| Answer | The plugin for Dependency-Track is asked again after |
+| --- | --- |
+| Builds, and what was found in them | 5 minutes |
+| Components of a build | 30 days, or when it gets a new SBOM |
+
+- Each answer says how long it is valid, 30 days at most. Until then **the plugin is not asked, also after a restart**
+- An answer that does not say it is asked for at every reading. The copy is only for the time when the plugin fails
+- **A build with a newer SBOM than the kept findings is "not known",** and never without findings
+- The pages keep a reading for 5 minutes too, so right after a restart data can be 10 minutes old. Every page says when it was read
+- Who asks the same at the same moment waits for the same answer
+- A search is never kept, because that would record what somebody looked for
+- Whether a plugin works is asked at every reading, because the page "Plugins" shows it
+- An answer that nobody renewed for 90 days is deleted. The table `plugin_answers` can be emptied at any time
+- Without a sign-in there is no database, so a test installation keeps them in memory
+
 ## When a plugin fails
 
-- The part of an answer that arrived is dropped. **Its last complete answer stays,** and every page says from when it is. It is kept in memory, so after a restart there is none
+- The part of an answer that arrived is dropped. **Its last complete answer stays,** and every page says from when it is. That is also true after a restart
 - While a plugin never answered, "no findings" is not known, and never zero. What the others found is shown
 - A plugin with another version of the contract is not used, and the pages say so
 - The page "Plugins" shows the state of each, and the age of its data. A container that never answered has only its place in `--plugins` there, because no page shows an address
-- After a failure the plugins are read again after 30 seconds, otherwise after 5 minutes
+- After a failure the pages are read again after 30 seconds, otherwise after 5 minutes. Only the plugins without a valid answer are asked
 
 ## The plugin for Dependency-Track
 
@@ -69,7 +89,7 @@ dotnet run --project src/EndOfLifePlugin -- --urls http://127.0.0.1:5200
 ```
 
 - **It is never told what you use.** It gives all the products, and Vardhall compares them with the builds
-- It downloads one file, and asks once a day whether that changed. It keeps nothing on disk, and says with each answer how long that is valid
+- It downloads one file, and asks once a day whether that changed. It keeps nothing on disk
 - When endoflife.date does not answer, or something in its file cannot be read, the last good dates stay, and the answer says from when they are. It tries again after 15 minutes
 - Some releases have ended without a known day, and others have no end announced. The answer tells the two apart
 - `--endoflife-date <address>` reads a copy of `https://endoflife.date/api/v1/products/full` at another address, for a network without internet access. The plugin needs no other address
