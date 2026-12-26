@@ -90,6 +90,8 @@ internal static class WebHost
         SignInApi.Map(group, signIn, app.Services.GetServices<ISignInProvider>());
         Api.Map(group);
         app.MapGet("/health", GetHealthAsync).AllowAnonymous();
+        // Before the session is looked up, so it never needs the database
+        app.MapGet("/alive", () => Results.Ok()).ShortCircuit();
         // The files of the pages are the same for everybody. What they show comes from the addresses above
         app.MapStaticAssets().AllowAnonymous();
         app.MapFallbackToFile("index.html").AllowAnonymous();

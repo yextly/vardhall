@@ -54,6 +54,7 @@ public sealed class SignInTests
     [InlineData("app.css")]
     [InlineData("findings")]
     [InlineData("health")]
+    [InlineData("alive")]
     public async Task TheFilesOfThePagesAndTheHealthAreOpen(string address)
     {
         await using var host = await SignInHost.StartAsync();
@@ -590,6 +591,17 @@ public sealed class SignInTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await visitor.ReadAsync());
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
         Assert.Empty(host.Hub.Paths);
+    }
+
+    [Fact]
+    public async Task WithoutTheDatabaseTheHostIsAliveButNotHealthy()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (visitor, _) = await host.SignInFirstAsync();
+        await host.Database.DisposeAsync();
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await host.CreateVisitor().SendAsync("GET", "health")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await visitor.SendAsync("GET", "alive")).Status);
     }
 
     [Fact]
