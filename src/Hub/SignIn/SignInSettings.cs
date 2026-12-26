@@ -34,6 +34,9 @@ internal sealed record SignInSettings
     /// <summary>False only for a test on one computer.</summary>
     public bool IsOn => Providers.Count > 0;
 
+    /// <summary>Such a test installation must not be reachable from another computer.</summary>
+    public bool IsOnlyForThisComputer => !IsOn || !NeedsSecondFactor;
+
     public static SignInSettings Read(IConfiguration configuration, IHostEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(configuration);

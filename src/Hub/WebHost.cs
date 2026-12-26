@@ -57,7 +57,7 @@ internal static class WebHost
         // Without a sign-in, another web site must not reach the pages through a name that leads to this computer
         var hosts = signIn.IsOn ? builder.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries) ?? ["*"] : ["localhost", "127.0.0.1", "[::1]"];
         builder.Services.AddHostFiltering(x => x.AllowedHosts = hosts);
-        if (!signIn.IsOn)
+        if (signIn.IsOnlyForThisComputer)
         {
             foreach (var other in builder.Services.Where(x => (x.ServiceType == typeof(IConnectionListenerFactory)) || (x.ServiceType == typeof(IMultiplexedConnectionListenerFactory))).ToList())
             {

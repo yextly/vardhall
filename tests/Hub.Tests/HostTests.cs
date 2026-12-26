@@ -38,6 +38,17 @@ public sealed class HostTests
     }
 
     [Fact]
+    public async Task WithoutTheSecondFactorAnAddressThatOthersReachIsRefused()
+    {
+        await using var host = await SignInHost.StartAsync("--environment", "Development", "--second-factor", "false");
+        await using var app = CreateWith("--VARDHALL_DATABASE", host.Database.ConnectionString, "--environment", "Development", "--second-factor", "false", "--urls", "http://0.0.0.0:0");
+
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => app.StartAsync(Token));
+
+        Assert.Contains("without its second factor", failure.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task WithASignInOtherAddressesAreAllowed()
     {
         // Not started on such an address, because that asks for a permission on some computers
