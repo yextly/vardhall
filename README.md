@@ -61,6 +61,25 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 - The added entry has the property `vardhall:alias-of` with the original package URL. It is not a second runtime
 - Known limit: other packages of the distribution are not completed
 
+## Configure Dependency-Track
+
+**Do this before the first upload.** With its default settings, Dependency-Track asks public registries such as nuget.org about every package, and so sends them the
+names of your internal ones.
+
+```bash
+export VARDHALL_HUB_KEY=...
+vardhall configure --settings config/dependency-track.json --hub https://hub.example.com --dry-run
+```
+
+- [config/dependency-track.json](config/dependency-track.json) has the settings Vardhall recommends. Copy it, change it and keep it in version control
+- Remove `--dry-run` to apply them. A second run changes only what is different, so it also brings back what somebody changed by hand
+- `registries` lists the package registries that may be asked, such as `npm/npm-public-registry`. All others are switched off
+- `properties`, `extensions` and `policies` change only what they name
+- **Obsolete entries are deleted after 30 days** with the recommended settings. On a hub that is already in use, look at its inactive entries first
+- The file has no place for passwords. Dependency-Track keeps them as secrets, and its settings use their names
+- The API key needs the permissions `SYSTEM_CONFIGURATION_READ`, `SYSTEM_CONFIGURATION_UPDATE`, `POLICY_MANAGEMENT_READ`, `POLICY_MANAGEMENT_CREATE` and
+  `POLICY_MANAGEMENT_UPDATE`. Use another key than the one of the pipelines
+
 ## Upload an SBOM
 
 Send the SBOM of each build to Dependency-Track 5:
@@ -96,8 +115,7 @@ vardhall mark --environments ./environments --hub https://hub.example.com --dry-
   it is in use
 - The API key needs the permissions `VIEW_PORTFOLIO` and `PORTFOLIO_MANAGEMENT_UPDATE`
 - `--remove <name>` confirms that an environment does not exist any more. It is needed once
-- Dependency-Track can remove an entry that stays inactive, permanently and with the decisions made about it. To do so, set `projects.retention.type` to `AGE` and `projects.retention.days` to 30 in its
-  maintenance settings
+- Dependency-Track can remove an entry that stays inactive, permanently and with the decisions made about it. `vardhall configure` sets that to 30 days
 - A file older than two days is not trusted. Change it with `--max-age-days`
 - It ends with 0 when it is done, with 1 when something failed, and with 2 when it is done but needs attention. Containers without an SBOM are listed, and
   do not change the result
@@ -115,6 +133,7 @@ dotnet publish src/Collector --runtime linux-x64
 
 ```
 src/      source code
+config/   recommended settings of the hub
 tests/    tests and synthetic samples
 docs/     documentation
 scripts/  build and release scripts

@@ -9,6 +9,22 @@ before the choice. The additions cover what it does not do, such as knowing whic
 
 A hub of our own is built only if this proves not to be enough. The choices below are for that case.
 
+## Settings
+
+The settings of Dependency-Track are in [a file](../../config/dependency-track.json), and `vardhall configure` applies them.
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Package registries | None | They would receive the name of every package, the internal ones included |
+| Analyzers | Only the internal one | The others send component names to outside services |
+| Usage data | Off | |
+| Vulnerability sources | NVD, and OSV for NuGet and npm with aliases | NVD alone does not know packages by their name |
+| Daily figures | Kept for 7 days | They are most of the storage. Trends are lost after that |
+| Obsolete entries | Deleted after 30 days | See [Environment SBOMs](Environment-SBOMs.md) |
+| Policies | Three, with the state "warn" | Dependency-Track shows a component it could not check like a safe one. The policies report it |
+
+A name that is not the one a vulnerability source uses is not reported by any policy.
+
 ## Upload
 
 `vardhall upload` sends the SBOM of a build. It does what a plain request to Dependency-Track leaves to the caller:
