@@ -83,6 +83,197 @@ public sealed class DotNetCollectorTests : IDisposable
         Assert.DoesNotContain(GetUnidentified(Collect()), x => x.BomRef == "file:current");
     }
 
+    [Fact]
+    public void ALibraryLinkedToItselfIsUnidentifiedAndHasNoHash()
+    {
+        SampleManifests.WriteApplication(_folder);
+        File.CreateSymbolicLink(_folder.GetPath("libadded.so.1"), "libadded.so.1");
+        File.CreateSymbolicLink(_folder.GetPath("current"), "current");
+
+        var bom = Collect();
+
+        Assert.Equal(["file:Copied.dll", "file:libadded.so.1"], GetUnidentified(bom).Select(x => x.BomRef));
+        Assert.Null(GetUnidentified(bom)[1].Hashes);
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData(".")]
+    [InlineData("../plugins/../plugins")]
+    [InlineData(null)]
+    public void ALinkToAContainingDirectoryIsNotFollowed(string? target)
+    {
+        SampleManifests.WriteApplication(_folder);
+        _folder.Write("plugins/Added.dll");
+        Directory.CreateSymbolicLink(_folder.GetPath("plugins/loop"), target ?? _folder.Directory.FullName);
+
+        Assert.Equal(["file:Copied.dll", "file:plugins/Added.dll"], GetUnidentified(Collect()).Select(x => x.BomRef));
+    }
+
+    // Each link doubles the paths at every level, so without a check this never ends
+    [Fact(Timeout = 60_000)]
+    public async Task SeveralLinksToAContainingDirectoryAreNotFollowed()
+    {
+        SampleManifests.WriteApplication(_folder);
+        Directory.CreateSymbolicLink(_folder.GetPath("first"), ".");
+        Directory.CreateSymbolicLink(_folder.GetPath("second"), ".");
+
+        var bom = await Task.Run(Collect, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["file:Copied.dll"], GetUnidentified(bom).Select(x => x.BomRef));
+    }
+
+    [Fact]
+    public void ALoopThroughTwoDirectoriesIsFollowedOnce()
+    {
+        SampleManifests.WriteApplication(_folder);
+        _folder.Write("a/A.dll");
+        _folder.Write("b/B.dll");
+        Directory.CreateSymbolicLink(_folder.GetPath("a/b"), "../b");
+        Directory.CreateSymbolicLink(_folder.GetPath("b/a"), "../a");
+
+        Assert.Equal(
+            ["file:Copied.dll", "file:a/A.dll", "file:a/b/B.dll", "file:b/B.dll", "file:b/a/A.dll"],
+            GetUnidentified(Collect()).Select(x => x.BomRef));
+    }
+
+    [Fact]
+    public void EveryLinkToTheSameDirectoryIsFollowed()
+    {
+        SampleManifests.WriteApplication(_folder);
+        _folder.Write("real/Added.dll");
+        Directory.CreateSymbolicLink(_folder.GetPath("first"), "real");
+        Directory.CreateSymbolicLink(_folder.GetPath("second"), "first");
+
+        Assert.Equal(
+            ["file:Copied.dll", "file:first/Added.dll", "file:real/Added.dll", "file:second/Added.dll"],
+            GetUnidentified(Collect()).Select(x => x.BomRef));
+    }
+
+    [Fact]
+    public void AnApplicationBehindALinkToAnotherFolderIsCollected()
+    {
+        SampleManifests.WriteApplication(_folder, "publish/");
+        SampleManifests.WriteApplication(_folder, "other/");
+        _folder.Write("other/App.deps.json", SampleManifests.Dependencies.Replace("13.0.3", "13.0.4", StringComparison.Ordinal));
+        Directory.CreateSymbolicLink(_folder.GetPath("publish/linked"), "../other");
+
+        var bom = Collect("publish");
+
+        Assert.Contains(bom.Components, x => x.Purl == "pkg:nuget/Contoso.Json@13.0.3");
+        Assert.Contains(bom.Components, x => x.Purl == "pkg:nuget/Contoso.Json@13.0.4");
+        Assert.Equal(["file:Copied.dll", "file:linked/Copied.dll"], GetUnidentified(bom).Select(x => x.BomRef));
+    }
+
+    [Fact]
+    public void ALinkToTheParentOfTheFolderListsOnlyWhatIsOutside()
+    {
+        SampleManifests.WriteApplication(_folder, "publish/");
+        _folder.Write("Outside.dll");
+        Directory.CreateSymbolicLink(_folder.GetPath("publish/up"), "..");
+
+        Assert.Equal(["file:Copied.dll", "file:up/Outside.dll"], GetUnidentified(Collect("publish")).Select(x => x.BomRef));
+    }
+
+    [Fact]
+    public void ALoopIsFoundWhenTheFolderIsALink()
+    {
+        SampleManifests.WriteApplication(_folder, "releases/1/");
+        _folder.Write("releases/1/plugins/Added.dll");
+        Directory.CreateSymbolicLink(_folder.GetPath("releases/1/plugins/loop"), "../../1");
+        Directory.CreateSymbolicLink(_folder.GetPath("current"), "releases/1");
+
+        Assert.Equal(["file:Copied.dll", "file:plugins/Added.dll"], GetUnidentified(Collect("current")).Select(x => x.BomRef));
+    }
+
+    [Fact]
+    public void AFileLinkBehindADirectoryLinkIsReadFromTheRealDirectory()
+    {
+        SampleManifests.WriteApplication(_folder, "publish/");
+        _folder.Write("shared/files/tool", "\u007fELF"u8.ToArray());
+        Directory.CreateDirectory(_folder.GetPath("shared/links"));
+        File.CreateSymbolicLink(_folder.GetPath("shared/links/tool"), "../files/tool");
+        Directory.CreateSymbolicLink(_folder.GetPath("publish/linked"), "../shared/links");
+
+        var component = Assert.Single(GetUnidentified(Collect("publish")), x => x.BomRef == "file:linked/tool");
+
+        Assert.NotNull(component.Hashes);
+    }
+
+    [Fact]
+    public void ALibraryInAVeryDeepFolderIsUnidentified()
+    {
+        SampleManifests.WriteApplication(_folder);
+        var path = string.Concat(Enumerable.Repeat("d/", 900)) + "Added.dll";
+        _folder.Write(path);
+        Directory.CreateSymbolicLink(_folder.GetPath("d/d/d/loop"), "../..");
+
+        Assert.Equal(["file:Copied.dll", $"file:{path}"], GetUnidentified(Collect()).Select(x => x.BomRef));
+    }
+
+    // Linux refuses a path with more than 40 links
+    [Fact]
+    public void ALibraryBehindManyLinksIsUnidentified()
+    {
+        const int Count = 45;
+        SampleManifests.WriteApplication(_folder, "publish/");
+        _folder.Write($"{Count}/Added.dll");
+        for (var i = 0; i < Count; i++)
+        {
+            Directory.CreateDirectory(_folder.GetPath($"{i}"));
+            Directory.CreateSymbolicLink(_folder.GetPath($"{i}/n"), $"../{i + 1}");
+        }
+
+        Directory.CreateSymbolicLink(_folder.GetPath("publish/n"), "../0");
+
+        var path = string.Concat(Enumerable.Repeat("n/", Count + 1)) + "Added.dll";
+        Assert.Equal(["file:Copied.dll", $"file:{path}"], GetUnidentified(Collect("publish")).Select(x => x.BomRef));
+    }
+
+    [Fact]
+    public void ADirectoryThatCannotBeReadFails()
+    {
+        if (OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess)
+        {
+            Assert.Skip("Needs Unix permissions and an account that they apply to");
+            return;
+        }
+
+        SampleManifests.WriteApplication(_folder);
+        _folder.Write("plugins/Added.dll");
+        File.SetUnixFileMode(_folder.GetPath("plugins"), UnixFileMode.None);
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(Collect);
+        }
+        finally
+        {
+            File.SetUnixFileMode(_folder.GetPath("plugins"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
+    public void TheOrderOfCreationDoesNotChangeTheFile()
+    {
+        string[] names = ["a", "b", "c", "d", "e"];
+
+        Assert.Equal(Write("first", names), Write("second", names.Reverse()));
+
+        string Write(string folder, IEnumerable<string> order)
+        {
+            foreach (var name in order)
+            {
+                _folder.Write($"{folder}/{name}/{name}.dll");
+                Directory.CreateSymbolicLink(_folder.GetPath($"{folder}/to-{name}"), name);
+            }
+
+            _folder.Write($"{folder}/plugins/Added.dll");
+            Directory.CreateSymbolicLink(_folder.GetPath($"{folder}/plugins/loop"), "..");
+            SampleManifests.WriteApplication(_folder, $"{folder}/");
+            return Serialize(Collect(folder));
+        }
+    }
+
     [Theory]
     [InlineData(new byte[] { 0x7F, (byte)'E', (byte)'L', (byte)'F' }, true)]
     [InlineData(new byte[] { (byte)'M', (byte)'Z' }, true)]
@@ -246,5 +437,10 @@ public sealed class DotNetCollectorTests : IDisposable
     private Bom Collect()
     {
         return DotNetCollector.Collect(_folder.Directory);
+    }
+
+    private Bom Collect(string path)
+    {
+        return DotNetCollector.Collect(new DirectoryInfo(_folder.GetPath(path)));
     }
 }
