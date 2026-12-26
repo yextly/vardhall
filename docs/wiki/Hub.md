@@ -21,7 +21,7 @@ The settings of Dependency-Track are in [a file](../../config/dependency-track.j
 | Vulnerability sources | NVD, and OSV for NuGet and npm with aliases | NVD alone does not know packages by their name |
 | Daily figures | Kept for 7 days | They are most of the storage. Trends are lost after that |
 | Obsolete entries | Deleted after 30 days | See [Environment SBOMs](Environment-SBOMs.md) |
-| Policies | Three, with the state "warn" | Dependency-Track shows a component it could not check like a safe one. The policies report it |
+| Policies | Three, with the state "warn" | Dependency-Track shows a component it could not check like a safe one. The policies report it. [Bundles](Bundle-SBOMs.md) are left out, because their content has SBOMs of its own |
 
 A name that is not the one a vulnerability source uses is not reported by any policy.
 
@@ -30,6 +30,7 @@ A name that is not the one a vulnerability source uses is not reported by any po
 `vardhall upload` sends the SBOM of a build. It does what a plain request to Dependency-Track leaves to the caller:
 
 - **The names match.** A container is stored under its repository with the registry, and its tag, as the [environment SBOMs](Environment-SBOMs.md) list it
+- **A bundle keeps its links.** Dependency-Track drops which container ships an application when the [bundle SBOM](Bundle-SBOMs.md) is not written the right way
 - **The build knows which one is the newest.** Only the pipeline can tell a new version from a fix of an old one, so it has to say it
 - **Accepted is not imported.** Dependency-Track imports after it answered. The upload succeeds only when the import does
 - **What looks safe but was not checked is refused**, such as an SBOM without components
