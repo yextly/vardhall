@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
 
 namespace Yextly.Vardhall.Collector.Hub;
@@ -37,7 +38,7 @@ internal sealed class DependencyTrackHub : IHub
         var change = new JsonObject
         {
             ["isLatest"] = current.IsLatest,
-            ["active"] = isActive || current.IsLatest,
+            ["active"] = isActive || (current.IsLatest && !VersionLines.IsMarkedForPruning(current)),
             ["tags"] = new JsonArray([.. current.Tags.Where(x => !ownsTag(x)).Concat(tags).Select(x => (JsonNode)new JsonObject { ["name"] = x })]),
         };
         await _client.SendJsonAsync(HttpMethod.Patch, $"/v1/project/{project}", change, cancellationToken).ConfigureAwait(false);
@@ -54,7 +55,6 @@ internal sealed class DependencyTrackHub : IHub
             gzip.Write(upload.Content.Span);
         }
 
-        // Tags are left out: Dependency-Track would replace the ones that say where the build is in use
         using var form = new MultipartFormDataContent
         {
             { new StringContent("true"), "autoCreate" },
@@ -62,6 +62,13 @@ internal sealed class DependencyTrackHub : IHub
             { new StringContent(upload.Version), "projectVersion" },
             { new StringContent(upload.IsLatest ? "true" : "false"), "isLatest" },
         };
+        if (upload.Line != null)
+        {
+            // Only a new entry gets the tag, as long as the key may not change projects. Otherwise it would replace the tags that say
+            // where the build is in use
+            form.Add(new StringContent(VersionLines.TagPrefix + upload.Line), "projectTags");
+        }
+
         var file = new ByteArrayContent(compressed.ToArray());
         file.Headers.ContentType = new MediaTypeHeaderValue("application/gzip");
         form.Add(file, "bom", "sbom.json.gz");
@@ -95,10 +102,11 @@ internal sealed class DependencyTrackHub : IHub
                 // Not optional: a wrong guess would stop the checks of a build
                 IsLatest = node["isLatest"]!.GetValue<bool>(),
                 IsActive = node["active"]!.GetValue<bool>(),
+                LastImport = node["lastBomImport"] is { } import ? DateTimeOffset.FromUnixTimeMilliseconds(import.GetValue<long>()) : null,
                 Tags = [.. (node["tags"] as JsonArray ?? []).Select(x => x!["name"]!.GetValue<string>())],
             };
         }
-        catch (Exception ex) when (ex is NullReferenceException or InvalidOperationException or FormatException)
+        catch (Exception ex) when (ex is NullReferenceException or InvalidOperationException or FormatException or ArgumentOutOfRangeException)
         {
             throw new HubException("A project has not the expected content. Is this Dependency-Track 5?", ex);
         }

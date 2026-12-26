@@ -59,9 +59,14 @@ Without the digest, a container is found by its repository and tag. That is wron
 `vardhall mark` reads the files and marks the container builds in Dependency-Track. The [README](../../README.md) shows how to run it.
 
 - Each build gets the tag `env:<name>` for every environment that uses it. What a cluster shares gets the tag of each environment on that cluster too
-- A build in use, and the one Dependency-Track knows as the latest of each container, is active. The others become inactive, which means obsolete: they are not checked for new vulnerabilities any more
+- A build in use is active. So are the latest build of each container and the newest build of each version line, even when nobody uses them yet. The others become inactive, which means obsolete: they are not checked for new vulnerabilities any more
+- The version line comes from the tag `line:<name>`, which `vardhall upload --line` adds. The newest build is the one with the highest version. The one uploaded last
+  stays active too, because a version may be no number
+- A person closes a line with the tag `prune` on its newest build. The build before does not take its place, and a later build opens the line again. The tag works on
+  the latest build too. A build in use stays active even with the tag
 - Dependency-Track is set to remove an entry 30 days after it became inactive, together with the decisions made about it. The build itself is never deleted.
   An environment that goes back to such a build shows it as not checked, until its SBOM is uploaded again
+- After that, an older build of a closed line that is still in the hub becomes its newest. Mark that one too
 - Only containers are changed. Applications and other tags stay as they are
 
 A build in use must never stop being checked because of an error. So:
@@ -70,6 +75,7 @@ A build in use must never stop being checked because of an error. So:
 - An environment without a file keeps its builds and is reported
 - An old, empty or incomplete file can add builds to an environment, but takes none away
 - A container that seems to be in the hub under another name is reported
+- A latest build without an SBOM, which a failed upload leaves behind, is reported
 - With any of these problems, no build becomes inactive
 - An environment is removed only when a person asks for it, with `--remove`
 - A container without an SBOM in the hub is reported as not checked, never as safe

@@ -249,6 +249,89 @@ public sealed class UsagePlannerTests
         Assert.False(plan.Changes.Single(x => x.Project.Version == "3.0").IsActive);
     }
 
+    [Fact]
+    public void TheNewestBuildOfEachLineStaysActiveEvenWhenNobodyUsesIt()
+    {
+        var plan = Plan([Build("1.4.9", tags: "line:1.4"), Build("1.4.10", tags: "line:1.4"), Build("1.5.2", tags: "LINE:1.5"), Build("2.0", latest: true)], [Environment(Test, "2.0")]);
+
+        Assert.Equal(["1.4.9"], Inactive(plan));
+    }
+
+    [Theory]
+    [InlineData("1.4.9", "1.4.10")]
+    [InlineData("1.4.0-rc.2", "1.4.0")]
+    [InlineData("1.4.0-rc.9", "1.4.0-rc.10")]
+    [InlineData("1.4", "1.4.1")]
+    [InlineData("1.4.08", "1.4.9")]
+    [InlineData("1.4.20260131220000123456789", "1.4.20260131220000123456790")]
+    public void TheHighestVersionIsTheNewest(string older, string newer)
+    {
+        Assert.Equal([older], Inactive(Plan([Build(newer, tags: "line:1.4"), Build(older, tags: "line:1.4"), Build("2.0")], [Environment(Test, "2.0")])));
+    }
+
+    [Fact]
+    public void TheLastUploadStaysActiveTooBecauseAVersionMayBeNoNumber()
+    {
+        var first = Build("f3a1", tags: "line:1.4") with { LastImport = EnvironmentFile.Now.AddDays(-3) };
+        var second = Build("c7d2", tags: "line:1.4") with { LastImport = EnvironmentFile.Now.AddDays(-2) };
+        var last = Build("a9e4", tags: "line:1.4") with { LastImport = EnvironmentFile.Now.AddDays(-1) };
+
+        Assert.Equal(["c7d2"], Inactive(Plan([last, first, second, Build("2.0")], [Environment(Test, "2.0")])));
+    }
+
+    [Fact]
+    public void TheSameLineOfAnotherContainerIsAnotherLine()
+    {
+        Assert.Empty(Inactive(Plan([Build("1.4.1", tags: "line:1.4"), Build("1.4.2", name: EnvironmentFile.Ingress, tags: "line:1.4"), Build("2.0")], [Environment(Test, "2.0")])));
+    }
+
+    [Fact]
+    public void ALineMarkedForPruningIsClosedUntilItsNextBuild()
+    {
+        var closed = new[] { Build("1.4.1", active: false, tags: "line:1.4"), Build("1.4.2", tags: ["line:1.4", "Prune"]), Build("2.0", tags: Tag(Test)) };
+
+        // The build before does not come back in its place
+        var change = Assert.Single(Plan(closed, [Environment(Test, "2.0")]).Changes);
+        Assert.Equal(("1.4.2", false), (change.Project.Version, change.IsActive));
+
+        Assert.Equal(["1.4.2"], Inactive(Plan([.. closed, Build("1.4.3", tags: "line:1.4")], [Environment(Test, "2.0")])));
+    }
+
+    [Fact]
+    public void TheLatestBuildCanBeMarkedForPruningToo()
+    {
+        Assert.Equal(["1.0"], Inactive(Plan([Build("1.0", latest: true, tags: "prune"), Build("3.0", name: EnvironmentFile.Ingress)], [Environment(Test) with { Containers = new HashSet<ContainerReference> { new() { Name = EnvironmentFile.Ingress, Version = "3.0" } } }])));
+    }
+
+    [Fact]
+    public void ABuildInUseStaysActiveEvenWhenMarkedForPruning()
+    {
+        Assert.Empty(Plan([Build("1.0", tags: ["line:1", "prune", Tag(Test)])], [Environment(Test, "1.0")]).Changes);
+    }
+
+    [Fact]
+    public void TakingThePruneMarkAwayTurnsTheChecksOnAgain()
+    {
+        var change = Assert.Single(Plan([Build("1.4.2", active: false, tags: "line:1.4"), Build("2.0", tags: Tag(Test))], [Environment(Test, "2.0")]).Changes);
+
+        Assert.True(change.IsActive);
+        Assert.Empty(change.Tags);
+    }
+
+    [Fact]
+    public void AFailedUploadOfTheLatestBuildMakesNoOtherBuildInactive()
+    {
+        var empty = Build("3.0", latest: true) with { IsContainer = false };
+
+        var plan = Plan([Build("1.0"), Build("2.0", tags: Tag(Test)), empty], [Environment(Test, "2.0")]);
+
+        Assert.Empty(plan.Changes);
+        Assert.Contains("has no SBOM", Assert.Single(plan.Problems), StringComparison.Ordinal);
+        Assert.Equal(["1.0"], Inactive(Plan([Build("1.0"), Build("2.0", tags: Tag(Test)), empty with { LastImport = EnvironmentFile.Now }], [Environment(Test, "2.0")])));
+    }
+
+    private static IEnumerable<string?> Inactive(UsagePlan plan) => plan.Changes.Where(x => !x.IsActive).Select(x => x.Project.Version);
+
     // Without a cluster file every environment would have a problem, so most tests use one without a cluster
     private static EnvironmentSbom Environment(string name, params string[] versions) => EnvironmentOnly(name, versions) with { Cluster = null };
 

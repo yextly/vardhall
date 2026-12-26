@@ -81,7 +81,7 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
         return Answer(project.DeepClone());
     }
 
-    // isLatest counts only for a new project, and takes the mark away from the earlier one
+    // isLatest and the tags count only for a new project with a key that may not change projects. isLatest also takes the mark away from the earlier one
     private async Task<JsonObject> UploadAsync(MultipartFormDataContent form, CancellationToken cancellationToken)
     {
         var parts = form.ToDictionary(x => x.Headers.ContentDisposition!.Name!.Trim('"'));
@@ -90,7 +90,8 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
 
         Assert.Equal("true", await Read("autoCreate").ConfigureAwait(false));
         Assert.Equal("application/gzip", parts["bom"].Headers.ContentType!.MediaType);
-        Assert.Equal(5, parts.Count);
+        var tags = parts.ContainsKey("projectTags") ? (await Read("projectTags").ConfigureAwait(false)).Split(',') : [];
+        Assert.Equal(tags.Length > 0 ? 6 : 5, parts.Count);
 
         using var content = new MemoryStream();
         using (var gzip = new GZipStream(await parts["bom"].ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), CompressionMode.Decompress))
@@ -107,7 +108,7 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
                 other["isLatest"] = false;
             }
 
-            Add(name, version, latest);
+            Add(name, version, latest, tags: tags);
         }
 
         return new JsonObject { ["token"] = Token.ToString() };

@@ -20,12 +20,15 @@ internal sealed partial record SbomUpload
     /// <summary>The newest build of its name. The hub keeps checking it even when nobody uses it.</summary>
     public required bool IsLatest { get; init; }
 
+    /// <summary>The version line it belongs to, such as "1.4". The hub keeps checking the newest build of each line.</summary>
+    public string? Line { get; init; }
+
     public required ReadOnlyMemory<byte> Content { get; init; }
 
     public override string ToString() => $"{Name}:{Version}";
 
     /// <summary>Refuses what the hub would store, but show as safe or never match with an environment.</summary>
-    public static SbomUpload Create(byte[] content, string name, string version, bool isLatest)
+    public static SbomUpload Create(byte[] content, string name, string version, bool isLatest, string? line)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(version);
@@ -37,6 +40,12 @@ internal sealed partial record SbomUpload
         if ((name.Length == 0) || (version.Length == 0))
         {
             throw new CollectionException("The name and the version cannot be empty.");
+        }
+
+        line = line?.Trim();
+        if ((line != null) && !LineName().IsMatch(line))
+        {
+            throw new CollectionException("The version line can only have letters, digits, dots, underscores and hyphens, such as 1.4.");
         }
 
         if (type == "platform")
@@ -62,7 +71,7 @@ internal sealed partial record SbomUpload
             }
         }
 
-        return new SbomUpload { Name = name, Version = version, Type = type, ComponentCount = count, IsLatest = isLatest, Content = content };
+        return new SbomUpload { Name = name, Version = version, Type = type, ComponentCount = count, IsLatest = isLatest, Line = line, Content = content };
     }
 
     private static (string Type, int Count) Describe(JsonObject bom)
@@ -88,4 +97,7 @@ internal sealed partial record SbomUpload
 
     [GeneratedRegex(@"\A[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\z", RegexOptions.CultureInvariant)]
     private static partial Regex TagName();
+
+    [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex LineName();
 }

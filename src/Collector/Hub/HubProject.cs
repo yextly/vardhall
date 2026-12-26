@@ -15,6 +15,9 @@ internal sealed record HubProject
 
     public required bool IsActive { get; init; }
 
+    /// <summary>When its last SBOM was imported. Null when it has none.</summary>
+    public DateTimeOffset? LastImport { get; init; }
+
     public required IReadOnlyList<string> Tags { get; init; }
 
     public override string ToString() => $"{Name}:{Version}";

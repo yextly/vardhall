@@ -37,25 +37,30 @@ internal static class UploadCommand
         {
             Description = "This is the newest build of that name. It has effect only the first time a version is uploaded",
         };
+        var line = new Option<string?>("--line")
+        {
+            Description = "The version line of the build, such as 1.4. The newest build of each line stays checked. It has effect only the first time a version is uploaded",
+        };
         var hub = HubConnection.CreateOption();
 
-        var command = new Command("upload", "Uploads an SBOM to the hub and waits until it is imported") { sbom, name, version, latest, hub };
+        var command = new Command("upload", "Uploads an SBOM to the hub and waits until it is imported") { sbom, name, version, latest, line, hub };
         command.SetAction((result, cancellationToken) => RunAsync(
             result.GetRequiredValue(sbom),
             result.GetRequiredValue(name),
             result.GetRequiredValue(version),
             result.GetValue(latest),
+            result.GetValue(line),
             result.GetRequiredValue(hub),
             cancellationToken));
         return command;
     }
 
-    private static async Task<int> RunAsync(FileInfo sbom, string name, string version, bool isLatest, string address, CancellationToken cancellationToken)
+    private static async Task<int> RunAsync(FileInfo sbom, string name, string version, bool isLatest, string? line, string address, CancellationToken cancellationToken)
     {
         try
         {
             using var connection = HubConnection.Open(address);
-            return await RunAsync(connection.Hub, sbom, name, version, isLatest, Task.Delay, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
+            return await RunAsync(connection.Hub, sbom, name, version, isLatest, line, Task.Delay, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
         {
@@ -69,11 +74,12 @@ internal static class UploadCommand
     /// <param name="name">The name in the hub.</param>
     /// <param name="version">The version in the hub.</param>
     /// <param name="isLatest">Whether this is the newest build of that name.</param>
+    /// <param name="line">The version line of the build. Null for none.</param>
     /// <param name="wait">Waits for some time. Tests replace it.</param>
     /// <param name="output">Receives the result.</param>
     /// <param name="error">Receives the problems.</param>
     /// <param name="cancellationToken">Stops the run.</param>
-    public static async Task<int> RunAsync(IHub hub, FileInfo sbom, string name, string version, bool isLatest, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(IHub hub, FileInfo sbom, string name, string version, bool isLatest, string? line, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(hub);
         ArgumentNullException.ThrowIfNull(sbom);
@@ -84,7 +90,7 @@ internal static class UploadCommand
         SbomUpload upload;
         try
         {
-            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest);
+            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest, line);
         }
         catch (Exception ex) when (ex is CollectionException or IOException or UnauthorizedAccessException)
         {
