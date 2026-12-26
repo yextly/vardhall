@@ -44,7 +44,7 @@ internal sealed class AccountService(VardhallDbContext database, UserManager<Acc
                 return (null, problem);
             }
 
-            var link = AddLink(account, LinkLifetime);
+            var link = await AddLinkAsync(account, LinkLifetime, cancellationToken).ConfigureAwait(false);
             audit.Add(actor, $"Created an account, {request.Role}", account.UserName);
             await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -70,33 +70,45 @@ internal sealed class AccountService(VardhallDbContext database, UserManager<Acc
     /// <summary>Lets a person choose a new password and authenticator app. The old ones work until then.</summary>
     public async Task<PersonalLinkInfo?> CreateLinkAsync(ClaimsPrincipal actor, Guid id, CancellationToken cancellationToken)
     {
-        var account = await database.Users.SingleOrDefaultAsync(x => x.Id == id, cancellationToken).ConfigureAwait(false);
-        if (account == null)
+        var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using (transaction.ConfigureAwait(false))
         {
-            return null;
-        }
+            await database.LockAccountsAsync(cancellationToken).ConfigureAwait(false);
+            var account = await database.Users.SingleOrDefaultAsync(x => x.Id == id, cancellationToken).ConfigureAwait(false);
+            if (account == null)
+            {
+                return null;
+            }
 
-        var link = AddLink(account, LinkLifetime);
-        audit.Add(actor, "Created a personal link", account.UserName);
-        await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return link;
+            var link = await AddLinkAsync(account, LinkLifetime, cancellationToken).ConfigureAwait(false);
+            audit.Add(actor, "Created a personal link", account.UserName);
+            await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return link;
+        }
     }
 
     /// <summary>The way back in when no administrator can sign in. It needs access to the container.</summary>
     public async Task<PersonalLinkInfo?> RecoverAsync(string name, CancellationToken cancellationToken)
     {
-        var account = await accounts.FindByNameAsync(name).ConfigureAwait(false);
-        if (account?.Role != Role.Administrator)
+        var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using (transaction.ConfigureAwait(false))
         {
-            return null;
-        }
+            await database.LockAccountsAsync(cancellationToken).ConfigureAwait(false);
+            var account = await accounts.FindByNameAsync(name).ConfigureAwait(false);
+            if (account?.Role != Role.Administrator)
+            {
+                return null;
+            }
 
-        account.IsBlocked = false;
-        account.LastActivity = clock.GetUtcNow();
-        var link = AddLink(account, RecoveryLifetime);
-        audit.Add(AuditLog.System, "Created a recovery link in the container", account.UserName);
-        await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return link;
+            account.IsBlocked = false;
+            account.LastActivity = clock.GetUtcNow();
+            var link = await AddLinkAsync(account, RecoveryLifetime, cancellationToken).ConfigureAwait(false);
+            audit.Add(AuditLog.System, "Created a recovery link in the container", account.UserName);
+            await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return link;
+        }
     }
 
     /// <returns>Why it was refused. Null when it was not.</returns>
@@ -146,8 +158,11 @@ internal sealed class AccountService(VardhallDbContext database, UserManager<Acc
         account is { Role: Role.Administrator, IsBlocked: false }
         && !await database.Users.AnyAsync(x => (x.Id != account.Id) && (x.Role == Role.Administrator) && !x.IsBlocked && (x.LastSignIn != null), cancellationToken).ConfigureAwait(false);
 
-    private PersonalLinkInfo AddLink(Account account, TimeSpan lifetime)
+    /// <summary>Replaces the earlier links, so only the newest one works. The caller has the lock on the accounts, or the account is new.</summary>
+    private async Task<PersonalLinkInfo> AddLinkAsync(Account account, TimeSpan lifetime, CancellationToken cancellationToken)
     {
+        await database.PersonalLinks.Where(x => x.AccountId == account.Id).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+
         var token = SecretToken.Create();
         var expiresAt = clock.GetUtcNow() + lifetime;
         database.PersonalLinks.Add(new PersonalLink { Id = Guid.CreateVersion7(), TokenHash = SecretToken.Hash(token)!, AccountId = account.Id, ExpiresAt = expiresAt });

@@ -133,6 +133,24 @@ public sealed class AccountTests
     }
 
     [Fact]
+    public async Task OnlyTheNewestPersonalLinkWorks()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (_, _, id) = await host.AddAsync(administrator, "ada", Role.Viewer);
+        var first = (await administrator.GetAsync<PersonalLinkInfo>("POST", $"api/accounts/{id}/link")).Address.Split('#')[1];
+        var opened = host.CreateVisitor();
+        await opened.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(first));
+
+        var second = (await administrator.GetAsync<PersonalLinkInfo>("POST", $"api/accounts/{id}/link")).Address.Split('#')[1];
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(first))).Status);
+        // Also for somebody who opened it before
+        Assert.Equal(HttpStatusCode.Unauthorized, (await opened.SendAsync("GET", "api/set-up")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(second))).Status);
+    }
+
+    [Fact]
     public async Task TheContainerCanLetAnAdministratorBackIn()
     {
         await using var host = await SignInHost.StartAsync();
