@@ -1,7 +1,7 @@
 # Hub
 
 **Vardhall is the hub.** It imports SBOMs, has every component checked for known vulnerabilities and end-of-life dates, and shows which products and environments are affected.
-What does the checking are plugins. The hub knows only what a plugin can answer, not which product is behind it.
+What does the checking are [plugins](Plugins.md). The hub knows only what a plugin can answer, not which product is behind it.
 
 | Part | Does |
 | --- | --- |
