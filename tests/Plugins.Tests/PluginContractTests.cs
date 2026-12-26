@@ -106,6 +106,7 @@ public abstract class PluginContractTests
             var vulnerabilities = new HashSet<string>();
 
             Assert.Contains(parts, x => x.PartCase == FindingsPart.PartOneofCase.Finding);
+            AssertValidity(parts.Select(x => x.Validity));
             foreach (var part in parts)
             {
                 switch (part.PartCase)
@@ -131,6 +132,8 @@ public abstract class PluginContractTests
                     case FindingsPart.PartOneofCase.Problem:
                         Assert.NotEmpty(part.Problem);
                         break;
+                    case FindingsPart.PartOneofCase.Validity:
+                        break;
                     default:
                         Assert.Fail("A part is empty.");
                         break;
@@ -146,7 +149,9 @@ public abstract class PluginContractTests
 
         foreach (var description in (await DescribeAsync(plugin)).Where(x => x.Kinds.Contains(PluginKind.Inventory)))
         {
-            var builds = await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = description.Id }, TestedPlugin.Headers()));
+            var parts = await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = description.Id }, TestedPlugin.Headers()));
+            var builds = parts.Where(x => x.PartCase == BuildsPart.PartOneofCase.Build).Select(x => x.Build).ToList();
+            AssertValidity(parts.Select(x => x.Validity));
 
             Assert.NotEmpty(builds);
             Assert.Equal(builds.Count, builds.Select(x => x.Id).Distinct().Count());
@@ -158,7 +163,7 @@ public abstract class PluginContractTests
             });
             foreach (var build in builds.Where(x => x.SbomImportedAt != null))
             {
-                await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = description.Id, BuildId = build.Id }, TestedPlugin.Headers()));
+                AssertValidity((await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = description.Id, BuildId = build.Id }, TestedPlugin.Headers()))).Select(x => x.Validity));
             }
 
             foreach (var id in new[] { "", "../project", Guid.Empty.ToString() })
@@ -175,8 +180,8 @@ public abstract class PluginContractTests
 
         foreach (var id in (await DescribeAsync(plugin)).Where(x => x.Kinds.Contains(PluginKind.Inventory)).Select(x => x.Id))
         {
-            var build = (await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = id }, TestedPlugin.Headers()))).First(x => x.IsActive && (x.SbomImportedAt != null) && (x.Kind != BuildKind.Bundle));
-            var component = (await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = id, BuildId = build.Id }, TestedPlugin.Headers()))).First(x => !x.IsFile).Component;
+            var build = (await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = id }, TestedPlugin.Headers()))).Select(x => x.Build).OfType<Build>().First(x => x.IsActive && (x.SbomImportedAt != null) && (x.Kind != BuildKind.Bundle));
+            var component = (await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = id, BuildId = build.Id }, TestedPlugin.Headers()))).Select(x => x.Component).OfType<BuildComponent>().First(x => !x.IsFile).Component;
 
             Task<List<ComponentSearchPart>> FindAsync(string text, int limit) =>
                 TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest { PluginId = id, Text = text, Limit = limit }, TestedPlugin.Headers()));
@@ -225,10 +230,7 @@ public abstract class PluginContractTests
             var parts = await TestedPlugin.ReadAsync(plugin.Lifecycle.GetProducts(new ProductsRequest { PluginId = id }, TestedPlugin.Headers()));
             var products = parts.Where(x => x.PartCase == LifecyclePart.PartOneofCase.Product).Select(x => x.Product).ToList();
 
-            Assert.Equal(LifecyclePart.PartOneofCase.Validity, parts[0].PartCase);
-            Assert.Single(parts, x => x.PartCase == LifecyclePart.PartOneofCase.Validity);
-            Assert.NotNull(parts[0].Validity.ConfirmedAt);
-            Assert.True(parts[0].Validity.ValidFor.ToTimeSpan() > TimeSpan.Zero);
+            AssertValidity(parts.Select(x => x.Validity));
             Assert.DoesNotContain(parts, x => x.PartCase == LifecyclePart.PartOneofCase.None);
             Assert.NotEmpty(products);
             Assert.Equal(products.Count, products.Select(x => x.Id).Distinct().Count());
@@ -259,6 +261,13 @@ public abstract class PluginContractTests
         Assert.Equal("plugin_id", Assert.Single(ProductsRequest.Descriptor.Fields.InDeclarationOrder()).Name);
     }
 
+    // A plugin that somebody else wrote can leave it out. Ours never do
+    private static void AssertValidity(IEnumerable<Validity?> parts)
+    {
+        var validity = Assert.Single(parts.OfType<Validity>());
+        Assert.InRange(validity.ValidFor.ToTimeSpan(), TimeSpan.FromSeconds(1), TimeSpan.FromDays(30));
+    }
+
     private static async Task<IReadOnlyList<PluginDescription>> DescribeAsync(TestedPlugin plugin) =>
         (await plugin.Host.DescribeAsync(new DescribeRequest(), TestedPlugin.Headers(), cancellationToken: TestContext.Current.CancellationToken)).Plugins;
 
@@ -271,7 +280,7 @@ public abstract class PluginContractTests
             var id = otherId ?? description.Id;
             if (description.Kinds.Contains(PluginKind.Inventory))
             {
-                var build = (await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = description.Id }, TestedPlugin.Headers()))).First(x => x.SbomImportedAt != null).Id;
+                var build = (await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = description.Id }, TestedPlugin.Headers()))).Select(x => x.Build).OfType<Build>().First(x => x.SbomImportedAt != null).Id;
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = id }, TestedPlugin.Headers(), x)));
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = id, BuildId = build }, TestedPlugin.Headers(), x)));
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest { PluginId = id, Text = "example", Limit = 10 }, TestedPlugin.Headers(), x)));

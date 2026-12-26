@@ -13,7 +13,10 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
 {
     private const string Permission = "VIEW_PORTFOLIO";
 
-    public override async Task GetBuilds(BuildsRequest request, IServerStreamWriter<Build> responseStream, ServerCallContext context)
+    // The content of an SBOM never changes. Whether a component is identified is decided at its import
+    private static readonly TimeSpan _componentsValidity = TimeSpan.FromDays(30);
+
+    public override async Task GetBuilds(BuildsRequest request, IServerStreamWriter<BuildsPart> responseStream, ServerCallContext context)
     {
         plugins.Require(request.PluginId, PluginKind.Inventory);
 
@@ -29,13 +32,14 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
             throw PluginWebHost.Explain(ex, Permission);
         }
 
+        await responseStream.WriteAsync(new BuildsPart { Validity = PluginWebHost.CreateValidity(PluginWebHost.Validity) }, context.CancellationToken).ConfigureAwait(false);
         foreach (var project in projects)
         {
-            await responseStream.WriteAsync(Create(project, bundles.GetValueOrDefault(project.Uuid)), context.CancellationToken).ConfigureAwait(false);
+            await responseStream.WriteAsync(new BuildsPart { Build = Create(project, bundles.GetValueOrDefault(project.Uuid)) }, context.CancellationToken).ConfigureAwait(false);
         }
     }
 
-    public override async Task GetComponents(ComponentsRequest request, IServerStreamWriter<Plugins.V1.BuildComponent> responseStream, ServerCallContext context)
+    public override async Task GetComponents(ComponentsRequest request, IServerStreamWriter<ComponentsPart> responseStream, ServerCallContext context)
     {
         plugins.Require(request.PluginId, PluginKind.Inventory);
         if (!Guid.TryParse(request.BuildId, out var id))
@@ -57,10 +61,11 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
             throw PluginWebHost.Explain(ex, Permission);
         }
 
+        await responseStream.WriteAsync(new ComponentsPart { Validity = PluginWebHost.CreateValidity(_componentsValidity) }, context.CancellationToken).ConfigureAwait(false);
         foreach (var component in components)
         {
             await responseStream.WriteAsync(
-                new Plugins.V1.BuildComponent { Component = Create(component.Name), IsIdentified = component.IsIdentified, IsFile = component.IsFile },
+                new ComponentsPart { Component = new Plugins.V1.BuildComponent { Component = Create(component.Name), IsIdentified = component.IsIdentified, IsFile = component.IsFile } },
                 context.CancellationToken).ConfigureAwait(false);
         }
     }

@@ -12,6 +12,8 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     private const long AccountsLock = 7_305_811;
     private const long TablesLock = 7_305_812;
 
+    private static readonly TimeSpan _longestUpdate = TimeSpan.FromMinutes(10);
+
     public DbSet<Session> Sessions => Set<Session>();
 
     public DbSet<PersonalLink> PersonalLinks => Set<PersonalLink>();
@@ -22,9 +24,13 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
 
     public DbSet<Installation> Installations => Set<Installation>();
 
+    public DbSet<PluginAnswer> PluginAnswers => Set<PluginAnswer>();
+
     /// <summary>Brings the tables up to date, one set-up at a time. The lock of the framework ends after each step, so two of them could do the next one twice.</summary>
     public async Task UpdateTablesAsync(CancellationToken cancellationToken)
     {
+        // Another set-up can take long, and so can a change of a large table
+        Database.SetCommandTimeout(_longestUpdate);
         var creator = this.GetService<IRelationalDatabaseCreator>();
         if (!await creator.ExistsAsync(cancellationToken).ConfigureAwait(false))
         {
@@ -48,6 +54,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
         finally
         {
             await Database.CloseConnectionAsync().ConfigureAwait(false);
+            Database.SetCommandTimeout((int?)null);
         }
     }
 
@@ -108,6 +115,14 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
         {
             x.ToTable("installation");
             x.Property(i => i.Id).ValueGeneratedNever();
+        });
+        builder.Entity<PluginAnswer>(x =>
+        {
+            x.ToTable("plugin_answers");
+            x.HasKey(a => new { a.Source, a.Plugin, a.Question });
+            x.Property(a => a.Source).HasMaxLength(64);
+            x.Property(a => a.Plugin).HasMaxLength(100);
+            x.Property(a => a.Question).HasMaxLength(200);
         });
     }
 }
