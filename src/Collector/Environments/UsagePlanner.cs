@@ -84,6 +84,13 @@ internal static class UsagePlanner
             }
         }
 
+        // A failed upload takes the mark of the latest build with it. The build that had it would look unused
+        var names = containers.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var project in projects.Where(x => !x.IsContainer && x.IsLatest && (x.LastImport == null) && names.Contains(x.Name)))
+        {
+            problems.Add($"{project}: it counts as the latest build, but has no SBOM. Upload it again.");
+        }
+
         // What a cluster shares is in use in each of its environments
         foreach (var (tag, environment) in supplied.Where(x => x.Value.Cluster != null))
         {

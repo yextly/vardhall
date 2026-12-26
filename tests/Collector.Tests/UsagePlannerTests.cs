@@ -318,6 +318,18 @@ public sealed class UsagePlannerTests
         Assert.Empty(change.Tags);
     }
 
+    [Fact]
+    public void AFailedUploadOfTheLatestBuildMakesNoOtherBuildInactive()
+    {
+        var empty = Build("3.0", latest: true) with { IsContainer = false };
+
+        var plan = Plan([Build("1.0"), Build("2.0", tags: Tag(Test)), empty], [Environment(Test, "2.0")]);
+
+        Assert.Empty(plan.Changes);
+        Assert.Contains("has no SBOM", Assert.Single(plan.Problems), StringComparison.Ordinal);
+        Assert.Equal(["1.0"], Inactive(Plan([Build("1.0"), Build("2.0", tags: Tag(Test)), empty with { LastImport = EnvironmentFile.Now }], [Environment(Test, "2.0")])));
+    }
+
     private static IEnumerable<string?> Inactive(UsagePlan plan) => plan.Changes.Where(x => !x.IsActive).Select(x => x.Project.Version);
 
     // Without a cluster file every environment would have a problem, so most tests use one without a cluster
