@@ -1,0 +1,16 @@
+<PageTitle>@Title - Vardhall</PageTitle>
+<main class="gate">
+    <p class="gate-brand">Vardhall</p>
+    <section class="card">
+        <div class="card-head"><h1>@Title</h1></div>
+        <div class="card-body">@ChildContent</div>
+    </section>
+</main>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = "";
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

@@ -1,5 +1,5 @@
 using System.CommandLine;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Settings;
 
@@ -15,13 +15,13 @@ internal static class ConfigureCommand
             Description = "The JSON file with the settings, such as config/dependency-track.json",
             Required = true,
         };
-        var hub = HubConnection.CreateOption();
+        var hub = DependencyTrackConnection.CreateOption();
         var dryRun = new Option<bool>("--dry-run")
         {
             Description = "Shows what would change, and changes nothing",
         };
 
-        var command = new Command("configure", "Brings the settings of the hub in line with a file") { settings, hub, dryRun };
+        var command = new Command("configure", "Brings the settings of Dependency-Track in line with a file") { settings, hub, dryRun };
         command.SetAction((result, cancellationToken) => RunAsync(result.GetRequiredValue(settings), result.GetRequiredValue(hub), result.GetValue(dryRun), cancellationToken));
         return command;
     }
@@ -30,7 +30,7 @@ internal static class ConfigureCommand
     {
         try
         {
-            using var connection = HubConnection.Open(address);
+            using var connection = DependencyTrackConnection.Open(address);
             return await RunAsync(new HubConfigurator(connection.Client), settings, dryRun, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
@@ -90,11 +90,11 @@ internal static class ConfigureCommand
         }
         else if (changed < changes.Count)
         {
-            error.WriteLine($"{changed} of {changes.Count} changes were made. The hub refused the others, so correct them there and run it again.");
+            error.WriteLine($"{changed} of {changes.Count} changes were made. Dependency-Track refused the others, so correct them there and run it again.");
             return Failed;
         }
 
-        output.WriteLine(changes.Count == 0 ? "The hub already has these settings" : dryRun ? $"{changes.Count} settings would change" : $"{changed} settings changed");
+        output.WriteLine(changes.Count == 0 ? "Dependency-Track already has these settings" : dryRun ? $"{changes.Count} settings would change" : $"{changed} settings changed");
         return Done;
     }
 }

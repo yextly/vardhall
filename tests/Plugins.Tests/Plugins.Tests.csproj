@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Yextly.Vardhall.Plugins.Tests</RootNamespace>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <!-- "await using" of a test host has no short form with ConfigureAwait, and a test has no context to return to.
+         TestedPlugin.ReadAsync stops every call with the test, which the analyzer does not see -->
+    <NoWarn>$(NoWarn);CA2007;xUnit1051</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/DependencyTrackPlugin/DependencyTrackPlugin.csproj" />
+    <Using Include="Xunit" />
+    <!-- The same fakes as in the other tests -->
+    <Compile Include="../Collector.Tests/FakeDependencyTrack.cs" LinkBase="Shared" />
+    <Compile Include="../Web.Tests/FakeHub.cs" LinkBase="Shared" />
+  </ItemGroup>
+
+</Project>

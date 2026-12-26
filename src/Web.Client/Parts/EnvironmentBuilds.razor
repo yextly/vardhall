@@ -1,0 +1,39 @@
+<LongTable Items="Items" Label="@Label" Empty="@Empty">
+    <Header><th scope="col" class="w30">Name</th><th scope="col">Version</th><th scope="col">Newest build</th><th scope="col" class="number">Findings</th><th scope="col" class="w20">Worst</th></Header>
+    <Row Context="item">
+        <th scope="row"><b>@item.Build.ShortName</b></th>
+        <td><BuildRef Build="item.Build" VersionOnly="true" /></td>
+        <td>
+            @if (item.Newest is null)
+            {
+                @Text.NotKnown
+            }
+            else if (item.Newest.Id == item.Build.Id)
+            {
+                <text>This one</text>
+            }
+            else
+            {
+                <BuildRef Build="item.Newest" VersionOnly="true" />
+            }
+        </td>
+        <td class="number"><b class="big">@Text.Number(item.Findings)</b></td>
+        <td>
+            @if (item.Worst is { } worst)
+            {
+                <RatingBadge Value="worst" />
+            }
+        </td>
+    </Row>
+</LongTable>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<EnvironmentBuild> Items { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string Empty { get; set; } = "";
+}

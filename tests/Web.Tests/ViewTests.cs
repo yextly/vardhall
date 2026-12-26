@@ -1,0 +1,324 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Yextly.Vardhall.Web.Client.Contracts;
+using Yextly.Vardhall.Web.Views;
+
+namespace Yextly.Vardhall.Web.Tests;
+
+/// <summary>What the host concludes from the data of the hub.</summary>
+public sealed class ViewTests : IAsyncLifetime
+{
+    private const string Api = "registry.example.com/orders/orders-api";
+    private const string Newtonsoft = "pkg:nuget/Newtonsoft.Json@12.0.1";
+
+    private TestHost _host = null!;
+
+    private FakeHub Hub => _host.Hub;
+
+    public async ValueTask InitializeAsync() => _host = await TestHost.StartAsync();
+
+    public ValueTask DisposeAsync() => _host.DisposeAsync();
+
+    [Fact]
+    public async Task AFindingReachesTheEnvironmentsThroughTheContainers()
+    {
+        // The application has no tag of its own yet, because "vardhall mark" did not run after its upload
+        Hub.AddBuild("CONTAINER", Api, "4.2.96", tags: ["env:cluster-1/customer-a/production", "env:cluster-1", "line:4.2", "reviewed"]);
+        var orders = Hub.AddBuild("APPLICATION", "Orders", "4.2.96");
+        Hub.Server.AddBundle("Suite", "2026.1", (Api, "4.2.96", [("Orders", "4.2.96")]));
+        Find(orders);
+
+        var finding = (await _host.GetAsync<FindingDetail>(Address("CVE-2026-1", Newtonsoft))).Content;
+
+        Assert.Equal(["cluster-1", "cluster-1/customer-a/production"], finding.Usage.Select(x => x.Environment));
+        Assert.All(finding.Usage, x => Assert.Equal("orders-api", Assert.Single(x.Containers).ShortName));
+        Assert.All(finding.Usage, x => Assert.Equal("Orders", Assert.Single(x.Applications).Name));
+        Assert.Equal("Suite", Assert.Single(finding.Bundles).Name);
+        Assert.Equal(FindingUse.InUse, finding.Summary.Use);
+        Assert.Equal(2, finding.Summary.Environments);
+    }
+
+    [Fact]
+    public async Task TwoRecordsOfOneProblemAreOneFinding()
+    {
+        var orders = Hub.AddBuild("APPLICATION", "Orders", "4.2.96", tags: "env:test");
+        var component = Hub.AddComponent(orders, "Newtonsoft.Json", "12.0.1", Newtonsoft);
+        var alias = new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" };
+        Hub.AddFinding(orders, component, "CVE-2026-1", "MEDIUM", 5.4, alias: alias.DeepClone().AsObject());
+        Hub.AddFinding(orders, component, "GHSA-aaaa-bbbb-cccc", "HIGH", 7.5, "GITHUB", alias: alias);
+
+        var overview = (await _host.GetAsync<Overview>("overview")).Content;
+        Assert.Equal(1, overview.FindingsInUse);
+
+        var finding = (await _host.GetAsync<FindingDetail>(Address(overview.Top[0].Vulnerability, overview.Top[0].Component))).Content;
+        Assert.Equal("CVE-2026-1", finding.Summary.Vulnerability);
+        Assert.Equal(["GHSA-aaaa-bbbb-cccc"], finding.OtherNames);
+        // The worst one counts
+        Assert.Equal(new Rating(Severity.High, 7.5), finding.Summary.Rating);
+        Assert.Equal(["GITHUB", "NVD"], finding.Sources.Select(x => x.Source).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheFindingsAreSortedByUse()
+    {
+        Find(Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: "env:test"), "CVE-2026-1");
+        Find(Hub.AddBuild("APPLICATION", "Orders", "2.0", latest: true), "CVE-2026-2");
+        Find(Hub.AddBuild("APPLICATION", "Orders", "1.5"), "CVE-2026-3", "LOW", 2);
+
+        var all = (await _host.GetAsync<FindingList>("findings")).Content;
+        Assert.Equal([1, 1, 1], [all.Counts![FindingUse.InUse], all.Counts[FindingUse.Newest], all.Counts[FindingUse.Other]]);
+
+        Assert.Equal("CVE-2026-1", Assert.Single((await _host.GetAsync<FindingList>("findings?use=InUse")).Content.Items).Vulnerability);
+        Assert.Equal("CVE-2026-2", Assert.Single((await _host.GetAsync<FindingList>("findings?use=Newest")).Content.Items).Vulnerability);
+        Assert.Empty((await _host.GetAsync<FindingList>("findings?use=Other&severe=true")).Content.Items);
+        Assert.Single((await _host.GetAsync<FindingList>("findings?environment=TEST")).Content.Items);
+        Assert.Empty((await _host.GetAsync<FindingList>("findings?environment=other")).Content.Items);
+
+        var cut = (await _host.GetAsync<FindingList>("findings?take=2")).Content;
+        Assert.Equal((2, 3), (cut.Items.Count, cut.Total));
+    }
+
+    [Fact]
+    public async Task TheNewestBuildIsComparedByVulnerability()
+    {
+        // The newest one has a later version of the component with the same problem
+        Find(Hub.AddBuild("APPLICATION", "Billing", "1.0", tags: "env:test"), "CVE-2026-1");
+        var billing = Hub.AddBuild("APPLICATION", "Billing", "2.0", latest: true);
+        Hub.AddFinding(billing, Hub.AddComponent(billing, "Newtonsoft.Json", "12.0.2", "pkg:nuget/Newtonsoft.Json@12.0.2"), "CVE-2026-1");
+        Find(Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: "env:test"), "CVE-2026-1");
+        Hub.AddBuild("APPLICATION", "Orders", "2.0", latest: true);
+        Find(Hub.AddBuild("APPLICATION", "Portal", "1.0", tags: "env:test"), "CVE-2026-1");
+
+        var finding = (await _host.GetAsync<FindingDetail>(Address("CVE-2026-1", Newtonsoft))).Content;
+
+        Assert.Equal([("Billing", true), ("Orders", false), ("Portal", (bool?)null)], finding.NewestBuilds.Select(x => (x.Name, x.IsAffected)));
+        Assert.Equal(NewestState.Unknown, finding.Summary.Newest);
+    }
+
+    [Fact]
+    public async Task ABuildThatOnlyABundleKnowsIsMissing()
+    {
+        Hub.AddBuild("CONTAINER", Api, "1.0", tags: "env:test");
+        // A failed upload leaves an entry without an SBOM
+        var empty = Hub.Server.Add("Billing", "1.0");
+        empty["classifier"] = null;
+        Hub.Server.AddBundle("Suite", "1.0", (Api, "1.0", [("Orders", "1.0"), ("Billing", "1.0")]), ("registry.example.com/portal", "1.0", []));
+        Hub.Server.AddBundle("Suite", "0.9", ("registry.example.com/old", "0.9", []))["active"] = false;
+
+        var overview = (await _host.GetAsync<Overview>("overview")).Content;
+
+        Assert.Equal(["Billing", "Orders", "registry.example.com/portal"], overview.Missing.Select(x => x.Build.Name));
+        Assert.All(overview.Missing, x => Assert.Null(x.Build.Id));
+        Assert.Equal(["test"], overview.Missing[0].Environments);
+        Assert.Empty(overview.Missing[2].Environments);
+        Assert.Equal(["Billing:1.0"], overview.EmptyEntries);
+        Assert.Equal(2, Assert.Single((await _host.GetAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Content).Missing);
+    }
+
+    [Fact]
+    public async Task ALongListOfMissingBuildsIsCutButCounted()
+    {
+        Hub.Server.AddBundle("Suite", "1.0", (Api, "1.0", [.. Enumerable.Range(0, 150).Select(x => ($"App-{x}", "1.0"))]));
+
+        var overview = (await _host.GetAsync<Overview>("overview")).Content;
+
+        Assert.Equal((151, OverviewView.MaximumMissing), (overview.MissingTotal, overview.Missing.Count));
+    }
+
+    [Fact]
+    public async Task ABundleWithAnUnknownContainerCannotBeCounted()
+    {
+        Hub.AddBuild("CONTAINER", Api, "1.0", tags: ["env:one", "env:two"]);
+        Hub.AddBuild("CONTAINER", "registry.example.com/portal", "1.0", tags: "env:one");
+        Hub.Server.AddBundle("Complete", "1.0", (Api, "1.0", []), ("registry.example.com/portal", "1.0", []));
+        Hub.Server.AddBundle("Unknown", "1.0", (Api, "1.0", []), ("registry.example.com/missing", "1.0", []));
+
+        var bundles = (await _host.GetAsync<ProductList>("products")).Content.Bundles;
+
+        Assert.Equal([("Complete", 1), ("Unknown", (int?)null)], bundles.Select(x => (x.Build.Name, x.Environments)));
+    }
+
+    [Fact]
+    public async Task EveryComponentHasAResult()
+    {
+        var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: "env:test");
+        Hub.AddFinding(orders, Hub.AddComponent(orders, "Affected", "1.0", "pkg:nuget/Affected@1.0"), "CVE-2026-1");
+        Hub.AddComponent(orders, "Clean", "1.0", "pkg:nuget/Clean@1.0");
+        Hub.AddComponent(orders, "Nameless", null, null);
+        Hub.AddComponent(orders, "Generic", "1.0", "pkg:generic/Generic@1.0");
+        Hub.AddViolation(orders, Hub.AddComponent(orders, "Reported", "1.0", "pkg:nuget/Reported@1.0"), "Not checked: something new");
+        Hub.AddViolation(orders, Hub.AddComponent(orders, "License", "1.0", "pkg:nuget/License@1.0"), "Forbidden license");
+
+        var build = (await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(orders)}")).Content;
+
+        Assert.Equal(
+            [("Affected", CheckResult.Found), ("Nameless", CheckResult.NotIdentified), ("Generic", CheckResult.NotChecked), ("Reported", CheckResult.NotChecked), ("Clean", CheckResult.Clean), ("License", CheckResult.Clean)],
+            build.Components.Select(x => (x.Name, x.Result)));
+        Assert.Equal(1, (await _host.GetAsync<Overview>("overview")).Content.NotCheckedComponents);
+    }
+
+    [Fact]
+    public async Task ABuildThatWasNeverAnalyzedIsNotClean()
+    {
+        var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0");
+        orders.Remove("lastVulnerabilityAnalysis");
+        Hub.AddComponent(orders, "Quill", "1.0", "pkg:nuget/Quill@1.0");
+
+        var build = (await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(orders)}")).Content;
+
+        Assert.Null(build.AnalyzedAt);
+        Assert.Equal(CheckResult.NotChecked, build.Components.Single().Result);
+    }
+
+    [Fact]
+    public async Task AnObsoleteBuildHasNoKnownFindings()
+    {
+        var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0", active: false, tags: "env:test");
+        Hub.AddComponent(orders, "Quill", "1.0", "pkg:nuget/Quill@1.0");
+
+        Assert.Equal(CheckResult.Unknown, (await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(orders)}")).Content.Components.Single().Result);
+        Assert.Null((await _host.GetAsync<EnvironmentDetail>("environment?name=test")).Content.Findings);
+    }
+
+    [Fact]
+    public async Task ABuildIsComparedWithTheOneInMostEnvironments()
+    {
+        var old = Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: ["env:one", "env:two"]);
+        Find(old);
+        Hub.AddComponent(old, "Same", "1.0", "pkg:nuget/Same@1.0");
+        Hub.AddComponent(old, "Gone", "1.0", "pkg:nuget/Gone@1.0");
+        Hub.AddBuild("APPLICATION", "Orders", "1.5", tags: "env:three");
+        var newest = Hub.AddBuild("APPLICATION", "Orders", "2.0", latest: true);
+        Hub.AddComponent(newest, "Same", "1.0", "pkg:nuget/Same@1.0");
+        Hub.AddFinding(newest, Hub.AddComponent(newest, "Newtonsoft.Json", "13.0.3", "pkg:nuget/Newtonsoft.Json@13.0.3"), "CVE-2026-9");
+
+        var comparison = (await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(newest)}")).Content.Comparison!;
+
+        Assert.Equal("1.0", comparison.With.Version);
+        Assert.Equal(["Gone", "Newtonsoft.Json"], comparison.Changes.Select(x => x.Name));
+        Assert.Empty(comparison.Changes[0].After);
+        Assert.Equal(["CVE-2026-1"], comparison.Fixed);
+        Assert.Equal(["CVE-2026-9"], comparison.Introduced);
+        Assert.Null((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(old)}")).Content.Comparison);
+    }
+
+    [Fact]
+    public async Task AComponentIsFoundWithItsEnvironments()
+    {
+        Find(Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: "env:test"));
+        var newest = Hub.AddBuild("APPLICATION", "Orders", "2.0", latest: true);
+        Hub.AddComponent(newest, "Newtonsoft.Json", "13.0.3", "pkg:nuget/Newtonsoft.Json@13.0.3");
+
+        var result = (await _host.GetAsync<SearchResult>("search?q=newtonsoft")).Content;
+
+        var hit = Assert.Single(result.Components);
+        Assert.Equal(("Newtonsoft.Json", "nuget"), (hit.Name, hit.Type));
+        Assert.Equal(["12.0.1", "13.0.3"], hit.Versions.Select(x => x.Version));
+        Assert.Equal(["CVE-2026-1"], hit.Versions[0].Vulnerabilities);
+        Assert.Equal("test", Assert.Single(hit.Versions[0].Usage).Environment);
+        Assert.Empty(hit.Versions[1].Vulnerabilities!);
+        Assert.Empty(hit.Versions[1].Usage);
+        Assert.Equal("2.0", Assert.Single(hit.Versions[1].Unused).Version);
+    }
+
+    [Fact]
+    public async Task WhatABundleListsIsFoundAsABuild()
+    {
+        Hub.AddBuild("CONTAINER", Api, "1.0", tags: "env:test");
+        Hub.Server.AddBundle("Suite", "1.0", (Api, "1.0", []));
+
+        var result = (await _host.GetAsync<SearchResult>("search?q=orders-api")).Content;
+
+        Assert.Empty(result.Components);
+        Assert.Equal(["test"], Assert.Single(result.Builds).Environments);
+    }
+
+    [Fact]
+    public async Task ASearchWithTooManyResultsIsNotRead()
+    {
+        Hub.Override = x => x.RequestUri!.AbsolutePath != "/api/v1/component/identity" ? null : Count(SearchView.MaximumComponents + 1);
+
+        var result = (await _host.GetAsync<SearchResult>("search?q=lib")).Content;
+
+        Assert.Equal(SearchView.MaximumComponents + 1, result.TooMany);
+        Assert.Single(Hub.Paths, x => x.StartsWith("/v1/component/identity", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("%20ab%20")]
+    public async Task AShortSearchIsRefused(string text) => Assert.Equal(HttpStatusCode.BadRequest, (await _host.SendAsync($"api/search?q={text}")).Status);
+
+    [Fact]
+    public async Task TheTextOfASearchCannotChangeTheRequest()
+    {
+        await _host.GetAsync<SearchResult>($"search?q={Uri.EscapeDataString("lib&excludeInactiveProjects=false#../x")}");
+
+        Assert.Contains(Hub.Paths, x => x.Contains("&name=lib%26excludeInactiveProjects%3Dfalse%23..%2Fx&", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AVulnerabilityIsFoundUnderAllItsNames()
+    {
+        var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: "env:test");
+        var old = Hub.AddBuild("APPLICATION", "Orders", "0.9", active: false);
+        Hub.Vulnerabilities["NVD/CVE-2026-1"] = (new JsonArray(new JsonObject { ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" }), []);
+        Hub.Vulnerabilities["GITHUB/GHSA-aaaa-bbbb-cccc"] = ([], [orders, old]);
+
+        var hit = (await _host.GetAsync<SearchResult>("search?q=cve-2026-1")).Content.Vulnerability!;
+
+        Assert.True(hit.IsKnown);
+        Assert.Equal("test", Assert.Single(hit.Usage).Environment);
+        Assert.Equal(1, hit.ObsoleteBuilds);
+        // The bundles and the builds come from the reading that is already there
+        Assert.Single(Hub.Paths, x => x.StartsWith("/v1/project?", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AVulnerabilityThatTheHubDoesNotKnowIsSaid()
+    {
+        var hit = (await _host.GetAsync<SearchResult>("search?q=CVE-2026-404")).Content.Vulnerability!;
+
+        Assert.False(hit.IsKnown);
+    }
+
+    [Fact]
+    public async Task HtmlInANameIsOnlyText()
+    {
+        const string Name = "<script>alert(1)</script>";
+        var orders = Hub.AddBuild("APPLICATION", Name, "<b>1</b>", latest: true, tags: "env:<img src=x>");
+        Hub.AddFinding(orders, Hub.AddComponent(orders, Name, "1", null), "CVE-2026-1", title: Name);
+
+        foreach (var address in new[] { "api/overview", "api/findings", "api/products", "api/environments", $"api/builds/{FakeHub.GetId(orders)}" })
+        {
+            using var response = await _host.Client.GetAsync(new Uri(address, UriKind.Relative), TestContext.Current.CancellationToken);
+            var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal("application/json", response.Content.Headers.ContentType!.MediaType);
+            Assert.DoesNotContain('<', body);
+        }
+
+        // And nothing is lost
+        var overview = (await _host.GetAsync<Overview>("overview")).Content;
+        Assert.Equal(Name, overview.Top.Single().ComponentName);
+        Assert.Equal("<img src=x>", (await _host.GetAsync<EnvironmentDetail>($"environment?name={Uri.EscapeDataString("<img src=x>")}")).Content.Name);
+    }
+
+    [Theory]
+    [InlineData("api/environment?name=nowhere")]
+    [InlineData("api/finding?vulnerability=CVE-2026-1&component=x")]
+    [InlineData("api/builds/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11")]
+    public async Task WhatTheHubDoesNotHaveIsNotFound(string address) => Assert.Equal(HttpStatusCode.NotFound, (await _host.SendAsync(address)).Status);
+
+    private void Find(JsonObject project, string number = "CVE-2026-1", string severity = "HIGH", double score = 7.5) =>
+        Hub.AddFinding(project, Hub.AddComponent(project, "Newtonsoft.Json", "12.0.1", Newtonsoft), number, severity, score);
+
+    private static string Address(string vulnerability, string component) => $"finding?vulnerability={vulnerability}&component={Uri.EscapeDataString(component)}";
+
+    private static HttpResponseMessage Count(int total)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[{}]") };
+        response.Headers.Add("X-Total-Count", total.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return response;
+    }
+}

@@ -1,0 +1,12 @@
+@(Value switch
+{
+    NewestState.Free => "Not found in the newest build",
+    NewestState.Affected => "The newest build has it too",
+    NewestState.Some => "Some of the newest builds have it",
+    _ => "Newest build not known",
+})
+
+@code {
+    [Parameter, EditorRequired]
+    public NewestState Value { get; set; }
+}

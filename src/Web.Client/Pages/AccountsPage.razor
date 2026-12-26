@@ -1,0 +1,84 @@
+@page "/accounts"
+@inject SessionState State
+@inject NavigationManager Navigation
+
+<div class="head"><div><h1 tabindex="-1">Accounts</h1><p>Who can sign in, and what they may do. Everybody who can sign in sees every customer environment.</p></div></div>
+<PageTitle>Accounts - Vardhall</PageTitle>
+@if (_failure != null)
+{
+    <p class="notice" role="alert">@_failure</p>
+}
+@if (_link != null)
+{
+    <section class="notice" role="status">
+        <h2>Personal link for @_linkName</h2>
+        <p>Give it to this person in a safe way. It is shown only now, works once, and ends on @Text.Time(_link.ExpiresAt).</p>
+        <p><code>@Navigation.ToAbsoluteUri(_link.Address)</code></p>
+    </section>
+}
+<Card Title="New account">
+    <form class="form in-line" @onsubmit="AddAsync">
+        <label>User name <input @bind="_name" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="100" /></label>
+        <label>Role <RoleSelect @bind-Value="_role" /></label>
+        <button type="submit" class="button primary">Add</button>
+    </form>
+</Card>
+@if (_accounts != null)
+{
+    <Card Title="@Text.Count(_accounts.Count, "account")" IsFlush="true">
+        <LongTable Items="_accounts" Label="Accounts" Empty="There is no account.">
+            <Header><th scope="col">User name</th><th scope="col">Role</th><th scope="col">State</th><th scope="col">Last sign-in</th><th scope="col">Change</th></Header>
+            <Row Context="account">
+                <th scope="row">@account.UserName<small>@Text.List(account.Providers)</small></th>
+                <td><RoleSelect Value="account.Role" ValueChanged="x => ChangeAsync(account, new AccountChange(x, null))" Label="@($"Role of {account.UserName}")" /></td>
+                <td>@(account.IsBlocked ? "Blocked" : account.IsSetUp ? "Can sign in" : "Personal link not used yet")</td>
+                <td>@(account.LastSignIn is { } time ? Text.Time(time) : "Never")</td>
+                <td>
+                    <button type="button" class="button" @onclick="() => ChangeAsync(account, new AccountChange(null, !account.IsBlocked))">@(account.IsBlocked ? "Unblock" : "Block")</button>
+                    <button type="button" class="button" disabled="@account.IsBlocked" @onclick="() => LinkAsync(account)">New personal link</button>
+                </td>
+            </Row>
+        </LongTable>
+    </Card>
+    <p class="note">A new personal link is for a lost password or authenticator app. The old ones work until it is used. Block the account when somebody else has them.</p>
+}
+
+@code {
+    private IReadOnlyList<AccountInfo>? _accounts;
+    private PersonalLinkInfo? _link;
+    private string? _linkName;
+    private string? _failure;
+    private string? _name;
+    private Role _role;
+
+    protected override Task OnInitializedAsync() => LoadAsync(null);
+
+    private async Task LoadAsync(string? failure)
+    {
+        (var accounts, var problem) = await State.AskAsync<IReadOnlyList<AccountInfo>>(HttpMethod.Get, "accounts").ConfigureAwait(true);
+        _accounts = accounts;
+        _failure = failure ?? problem;
+    }
+
+    private async Task AddAsync()
+    {
+        var name = _name;
+        (_link, var failure) = await State.AskAsync<PersonalLinkInfo>(HttpMethod.Post, "accounts", new AccountRequest(name, _role)).ConfigureAwait(true);
+        (_linkName, _name) = (name, failure == null ? null : name);
+        await LoadAsync(failure).ConfigureAwait(true);
+    }
+
+    private async Task LinkAsync(AccountInfo account)
+    {
+        (_link, var failure) = await State.AskAsync<PersonalLinkInfo>(HttpMethod.Post, $"accounts/{account.Id}/link").ConfigureAwait(true);
+        _linkName = account.UserName;
+        await LoadAsync(failure).ConfigureAwait(true);
+    }
+
+    private async Task ChangeAsync(AccountInfo account, AccountChange change)
+    {
+        _link = null;
+        var (_, failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Patch, $"accounts/{account.Id}", change).ConfigureAwait(true);
+        await LoadAsync(failure).ConfigureAwait(true);
+    }
+}

@@ -29,7 +29,7 @@ var sbomOption = new Option<FileInfo>("--sbom")
     Description = "The CycloneDX file that Syft wrote",
     Required = true,
 };
-var complete = new Command("complete", "Adds the nuget.org names of the .NET runtimes to the SBOM of a container or server") { sbomOption, outputOption };
+var complete = new Command("complete", "Adds the names under which vulnerabilities are published to the SBOM of a container or server") { sbomOption, outputOption };
 complete.SetAction(result => Complete(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
 
 return await new RootCommand("Vardhall") { collect, complete, ConfigureCommand.Create(), UploadCommand.Create(), MarkCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
@@ -73,6 +73,7 @@ static int Complete(FileInfo sbom, FileInfo output)
 
         var bom = ImageBomCompleter.Read(content);
         var added = ImageBomCompleter.AddRuntimeNames(bom);
+        var sources = ImageBomCompleter.AddSourcePackages(bom);
 
         using (var stream = output.Create())
         using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
@@ -84,6 +85,12 @@ static int Complete(FileInfo sbom, FileInfo output)
         foreach (var purl in added)
         {
             Console.WriteLine($"Added: {purl}");
+        }
+
+        if (sources.Count > 0)
+        {
+            Console.WriteLine($"{sources.Count} source packages added");
+            Console.WriteLine($"Problems in them are found only with the data of: {string.Join(", ", sources.Select(x => x.Release ?? x.Distribution).Distinct().Order(StringComparer.Ordinal))}");
         }
 
         return 0;

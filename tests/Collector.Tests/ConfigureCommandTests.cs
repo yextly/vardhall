@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Settings;
 
 namespace Yextly.Vardhall.Collector.Tests;
@@ -270,8 +270,8 @@ public sealed class ConfigureCommandTests : IDisposable
     [Fact]
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKey()
     {
-        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(HubConnection.KeyVariable)));
-        var result = ConfigureCommand.Create().Parse(["--settings", "a.json", "--hub", "https://hub.example.com", "--dry-run"]);
+        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DependencyTrackConnection.KeyVariable)));
+        var result = ConfigureCommand.Create().Parse(["--settings", "a.json", "--dependency-track", "https://hub.example.com", "--dry-run"]);
 
         Assert.Empty(result.Errors);
         Assert.Equal(ConfigureCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));

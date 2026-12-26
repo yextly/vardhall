@@ -1,0 +1,39 @@
+<section class="card">
+    <div class="card-head">
+        <div>
+            <h2>@Title</h2>
+            @if (Note != null)
+            {
+                <p>@Note</p>
+            }
+        </div>
+        @Link
+    </div>
+    @if (IsFlush)
+    {
+        @ChildContent
+    }
+    else
+    {
+        <div class="card-body">@ChildContent</div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = "";
+
+    [Parameter]
+    public string? Note { get; set; }
+
+    /// <summary>At the right of the title.</summary>
+    [Parameter]
+    public RenderFragment? Link { get; set; }
+
+    /// <summary>The content goes to the border, as a table does.</summary>
+    [Parameter]
+    public bool IsFlush { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}
