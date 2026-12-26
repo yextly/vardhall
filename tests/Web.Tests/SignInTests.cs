@@ -1,0 +1,366 @@
+using System.Net;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Yextly.Vardhall.Web.Client.Contracts;
+using Yextly.Vardhall.Web.SignIn;
+using Yextly.Vardhall.Web.Storage;
+
+namespace Yextly.Vardhall.Web.Tests;
+
+public sealed class SignInTests
+{
+    private const string OtherPassword = "copper lantern beside orchard";
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task EveryAddressIsClosedWithoutASession()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var visitor = host.CreateVisitor();
+        var open = new List<string>();
+
+        foreach (var endpoint in host.Services.GetServices<EndpointDataSource>().SelectMany(x => x.Endpoints).OfType<RouteEndpoint>())
+        {
+            var path = endpoint.RoutePattern.RawText!.Trim('/');
+            if (!path.StartsWith("api", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var address = path.Replace("{id:guid}", Guid.NewGuid().ToString(), StringComparison.Ordinal).Replace("{**rest}", "nothing", StringComparison.Ordinal);
+            foreach (var method in endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["GET", "POST"])
+            {
+                var (status, body) = await visitor.SendAsync(method, address, method is "POST" or "PATCH" ? new LinkUse("x") : null);
+                if ((status != HttpStatusCode.Unauthorized) || !body.Contains("Sign in first", StringComparison.Ordinal))
+                {
+                    open.Add($"{method} {address}");
+                }
+            }
+        }
+
+        Assert.Equal(["GET api/sign-in", "POST api/link", "POST api/sign-in/local"], open.Order(StringComparer.Ordinal));
+        Assert.Empty(host.Hub.Paths);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("app.css")]
+    [InlineData("findings")]
+    [InlineData("health")]
+    public async Task TheFilesOfThePagesAndTheHealthAreOpen(string address)
+    {
+        await using var host = await SignInHost.StartAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SendAsync("GET", address)).Status);
+        Assert.Empty(host.Hub.Paths);
+    }
+
+    [Fact]
+    public async Task TheFirstSignInOpensOnlyTheSetUp()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var visitor = host.CreateVisitor();
+
+        var answer = await visitor.GetAsync<SignInAnswer>("POST", "api/sign-in/local", new PasswordSignIn("admin", host.FirstPassword, null));
+
+        Assert.Equal(SignInStep.SetUp, answer.Step);
+        Assert.Equal(HttpStatusCode.Forbidden, await visitor.ReadAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/accounts")).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/session")).Status);
+
+        var info = await visitor.GetAsync<SetUpInfo>("GET", "api/set-up");
+        var app = new AuthenticatorApp(info.Key);
+        Assert.Equal(HttpStatusCode.BadRequest, (await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(host.FirstPassword, app.GetCode()))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(SignInHost.Password, null))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(SignInHost.Password, app.GetWrongCode()))).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, await visitor.ReadAsync());
+
+        await visitor.GetAsync<SignInAnswer>("POST", "api/set-up", new SetUpRequest(SignInHost.Password, app.GetCode()));
+
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+        Assert.Equal(Role.Administrator, (await visitor.GetAsync<SessionInfo>("GET", "api/session")).Role);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", host.FirstPassword, null)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", host.FirstPassword, app.GetCode(1))).Status);
+    }
+
+    [Fact]
+    public async Task APersonGetsInWithPasswordAndCode()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var visitor = host.CreateVisitor();
+
+        var (status, _) = await visitor.SignInAsync(" Admin ", SignInHost.Password, app.GetCode());
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+        Assert.StartsWith("__Host-vardhall=", visitor.SetCookie, StringComparison.Ordinal);
+        Assert.Contains("; secure", visitor.SetCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("; httponly", visitor.SetCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("; samesite=strict", visitor.SetCookie, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task APasswordAloneCannotReplaceTheAuthenticatorApp()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var thief = host.CreateVisitor();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await thief.SignInAsync("admin", SignInHost.Password, null)).Status);
+        Assert.Null(thief.Cookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await thief.SendAsync("GET", "api/set-up")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    [Fact]
+    public async Task ACodeWorksOnce()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var code = app.GetCode();
+
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, code)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, code)).Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task FiveWrongAttemptsLockTheAccountForFiveMinutes(bool isPasswordWrong)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", isPasswordWrong ? OtherPassword : SignInHost.Password, isPasswordWrong ? app.GetCode() : app.GetWrongCode())).Status);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        host.Time.Now += TimeSpan.FromMinutes(4.9);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        host.Time.Now += TimeSpan.FromMinutes(0.2);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    [Fact]
+    public async Task ManyWrongAttemptsAtOnceAreAllCounted()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+
+        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => host.CreateVisitor().SignInAsync("admin", OtherPassword, null)));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        Assert.Equal(5L, await host.Database.ReadAsync<long>("SELECT count(*) FROM audit_entries WHERE \"Action\" = 'Sign-in refused, wrong password'"));
+    }
+
+    [Fact]
+    public async Task EveryRefusalLooksTheSame()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, app) = await host.SignInFirstAsync();
+        var (_, adaApp, ada) = await host.AddAsync(administrator, "ada", Role.Viewer);
+        var (_, _, bob) = await host.AddAsync(administrator, "bob", Role.Viewer);
+        await administrator.SendAsync("PATCH", $"api/accounts/{bob}", new AccountChange(null, true));
+        await administrator.SendAsync("POST", "api/accounts", new AccountRequest("never-opened", Role.Viewer));
+
+        var wrongPassword = await host.CreateVisitor().SignInAsync("admin", OtherPassword, app.GetCode());
+        for (var i = 0; i < 5; i++)
+        {
+            await host.CreateVisitor().SignInAsync("ada", OtherPassword, null);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, wrongPassword.Status);
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("nobody", OtherPassword, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, adaApp.GetCode()));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("bob", SignInHost.Password, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("never-opened", SignInHost.Password, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetWrongCode()));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", null, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", new string('x', 10_000), null));
+        Assert.NotEqual(Guid.Empty, ada);
+    }
+
+    [Fact]
+    public async Task ASessionEndsAfterEightHoursEvenWhenItIsUsed()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (visitor, _) = await host.SignInFirstAsync();
+
+        for (var hour = 0; hour < 7; hour++)
+        {
+            host.Time.Now += TimeSpan.FromHours(1);
+            Assert.Equal(HttpStatusCode.OK, (await visitor.SendAsync("GET", "api/session")).Status);
+        }
+
+        host.Time.Now += TimeSpan.FromMinutes(59);
+        Assert.Equal(HttpStatusCode.OK, (await visitor.SendAsync("GET", "api/session")).Status);
+        host.Time.Now += TimeSpan.FromMinutes(1);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await visitor.SendAsync("GET", "api/session")).Status);
+    }
+
+    [Fact]
+    public async Task AfterSigningOutTheCookieIsWorthNothing()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (visitor, _) = await host.SignInFirstAsync();
+        var cookie = visitor.Cookie;
+
+        Assert.Equal(HttpStatusCode.NoContent, (await visitor.SendAsync("DELETE", "api/session")).Status);
+
+        Assert.Null(visitor.Cookie);
+        visitor.Cookie = cookie;
+        Assert.Equal(HttpStatusCode.Unauthorized, await visitor.ReadAsync());
+    }
+
+    [Fact]
+    public async Task AChangeFromAnotherWebSiteIsRefused()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (visitor, _) = await host.SignInFirstAsync();
+        visitor.SendsHeader = false;
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("POST", "api/accounts", new AccountRequest("ada", Role.Administrator))).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("DELETE", "api/session")).Status);
+
+        visitor.SendsHeader = true;
+        Assert.Single(await visitor.GetAsync<IReadOnlyList<AccountInfo>>("GET", "api/accounts"));
+    }
+
+    [Fact]
+    public async Task AnotherProviderNeedsNoOtherAccount()
+    {
+        await using var host = await SignInHost.StartAsync("--sign-in", "local,invented");
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (local, app, id) = await host.AddAsync(administrator, "ada", Role.Editor);
+        await host.LinkAsync(id, "subject-1");
+        var visitor = host.CreateVisitor();
+
+        Assert.Equal(["local", "invented"], (await visitor.GetAsync<IReadOnlyList<SignInChoice>>("GET", "api/sign-in")).Select(x => x.Name));
+        Assert.Equal(HttpStatusCode.OK, (await visitor.SendAsync("POST", "api/sign-in/invented", new InventedProvider.InventedPerson("subject-1", "Ada", "new@example.com"))).Status);
+
+        var expected = await local.GetAsync<SessionInfo>("GET", "api/session");
+        Assert.Equal(expected, await visitor.GetAsync<SessionInfo>("GET", "api/session"));
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, app.GetCode())).Status);
+        Assert.Equal(["invented", "local"], (await administrator.GetAsync<IReadOnlyList<AccountInfo>>("GET", "api/accounts")).Single(x => x.Id == id).Providers);
+    }
+
+    [Fact]
+    public async Task SomebodyTheProviderKnowsButVardhallDoesNotIsRefused()
+    {
+        await using var host = await SignInHost.StartAsync("--sign-in", "local,invented");
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (_, _, id) = await host.AddAsync(administrator, "ada", Role.Administrator);
+        await host.LinkAsync(id, "subject-1");
+        var visitor = host.CreateVisitor();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await visitor.SendAsync("POST", "api/sign-in/invented", new InventedProvider.InventedPerson("subject-2", "ada", "ada@example.com"))).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await visitor.SendAsync("POST", "api/sign-in/invented", new InventedProvider.InventedPerson(id.ToString(), "ada", "ada@example.com"))).Status);
+
+        Assert.Null(visitor.Cookie);
+        Assert.Equal(2, (await administrator.GetAsync<IReadOnlyList<AccountInfo>>("GET", "api/accounts")).Count);
+    }
+
+    [Fact]
+    public async Task AProviderThatIsOffLetsNobodyIn()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        await host.LinkAsync(await SignInHost.GetIdAsync(administrator, "admin"), "subject-1");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/sign-in/invented", new InventedProvider.InventedPerson("subject-1", "", ""))).Status);
+    }
+
+    [Fact]
+    public async Task ABlockedAccountIsOutAtTheNextRequest()
+    {
+        await using var host = await SignInHost.StartAsync("--sign-in", "local,invented");
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (visitor, app, id) = await host.AddAsync(administrator, "ada", Role.Viewer);
+        await host.LinkAsync(id, "subject-1");
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+
+        Assert.Equal(HttpStatusCode.NoContent, (await administrator.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(null, true))).Status);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await visitor.ReadAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, app.GetCode())).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/sign-in/invented", new InventedProvider.InventedPerson("subject-1", "", ""))).Status);
+
+        await administrator.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(null, false));
+        Assert.Equal(HttpStatusCode.Unauthorized, await visitor.ReadAsync());
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    [Theory]
+    [InlineData("short but new")]
+    [InlineData("fourteen chars")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaa")]
+    [InlineData("PasswordPassword1!")]
+    [InlineData("adminADMIN-1234567")]
+    [InlineData("qwertzuiopVardhall")]
+    public async Task APasswordThatIsEasyToGuessIsRefused(string password)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var visitor = host.CreateVisitor();
+        await visitor.SignInAsync("admin", host.FirstPassword, null);
+        var info = await visitor.GetAsync<SetUpInfo>("GET", "api/set-up");
+
+        var (status, _) = await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(password, new AuthenticatorApp(info.Key).GetCode()));
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal(HttpStatusCode.Forbidden, await visitor.ReadAsync());
+    }
+
+    [Fact]
+    public async Task WithoutTheDatabaseNobodyGetsIn()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (visitor, app) = await host.SignInFirstAsync();
+        await host.UseAsync(x => x.GetRequiredService<VardhallDbContext>().Database.ExecuteSqlRawAsync("ALTER TABLE sessions RENAME TO sessions_gone; ALTER TABLE accounts RENAME TO accounts_gone", Token));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await visitor.ReadAsync());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        Assert.Empty(host.Hub.Paths);
+    }
+
+    [Fact]
+    public async Task NothingSecretIsStoredOrLogged()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, app) = await host.SignInFirstAsync();
+        var link = await administrator.GetAsync<PersonalLinkInfo>("POST", "api/accounts", new AccountRequest("ada", Role.Viewer));
+        var key = await administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("pipeline", KeyPurpose.Read, new DateOnly(2026, 6, 1)));
+        const string TypedInTheWrongField = "my own secret in the name field";
+        await host.CreateVisitor().SignInAsync(TypedInTheWrongField, OtherPassword, app.GetWrongCode());
+        await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(link.Address.Split('#')[1] + "x"));
+        await new Visitor(host.Client) { Key = key.Key }.ReadAsync();
+
+        var stored = await host.Database.ReadAsync<string>("""
+            SELECT string_agg(t, ' ') FROM (
+              SELECT accounts::text t FROM accounts UNION ALL SELECT sessions::text FROM sessions UNION ALL SELECT personal_links::text FROM personal_links
+              UNION ALL SELECT keys::text FROM keys UNION ALL SELECT audit_entries::text FROM audit_entries) x
+            """);
+        var logged = string.Join('\n', host.Lines);
+        foreach (var secret in new[] { host.FirstPassword, SignInHost.Password, OtherPassword, TypedInTheWrongField, administrator.Cookie!, link.Address.Split('#')[1], key.Key, key.Key[KeyService.Prefix.Length..] })
+        {
+            Assert.DoesNotContain(secret, stored, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, logged, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task TheMigrationsMatchTheModel()
+    {
+        await using var host = await SignInHost.StartAsync();
+
+        await host.UseAsync(x =>
+        {
+            Assert.False(x.GetRequiredService<VardhallDbContext>().Database.HasPendingModelChanges());
+            return Task.CompletedTask;
+        });
+    }
+}

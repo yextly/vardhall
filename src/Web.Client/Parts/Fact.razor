@@ -1,0 +1,9 @@
+<div class="fact"><dt>@Name</dt><dd>@ChildContent</dd></div>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Name { get; set; } = "";
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

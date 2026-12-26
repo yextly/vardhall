@@ -1,0 +1,45 @@
+namespace Yextly.Vardhall.Web.Client.Contracts;
+
+public sealed record Overview
+{
+    /// <summary>The findings in builds that an environment uses. Null when the findings could not be read.</summary>
+    public required int? FindingsInUse { get; init; }
+
+    /// <summary>The ones in the most environments.</summary>
+    public required IReadOnlyList<FindingSummary> Top { get; init; }
+
+    public required int Environments { get; init; }
+
+    public required int BuildsInUse { get; init; }
+
+    public required int ActiveBuilds { get; init; }
+
+    public required int ObsoleteBuilds { get; init; }
+
+    public required int ImportedInLastDay { get; init; }
+
+    /// <summary>Entries that a failed upload left behind.</summary>
+    public required IReadOnlyList<string> EmptyEntries { get; init; }
+
+    /// <summary>How many builds the bundles list and the hub has no SBOM for.</summary>
+    public required int MissingTotal { get; init; }
+
+    /// <summary>The first of them, those in the most environments before the others.</summary>
+    public required IReadOnlyList<MissingBuild> Missing { get; init; }
+
+    /// <summary>The different component versions in use that no source can check. Null when that could not be read.</summary>
+    public required int? NotCheckedComponents { get; init; }
+
+    /// <summary>The different component versions in use without a package name. Null when that could not be read.</summary>
+    public required int? NotIdentifiedComponents { get; init; }
+}
+
+public sealed record MissingBuild
+{
+    public required BuildLink Build { get; init; }
+
+    public required IReadOnlyList<BuildLink> Bundles { get; init; }
+
+    /// <summary>Where the containers that ship it are in use. Empty for a container, because the hub cannot say where it runs.</summary>
+    public required IReadOnlyList<string> Environments { get; init; }
+}

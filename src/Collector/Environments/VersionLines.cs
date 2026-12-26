@@ -1,5 +1,5 @@
 using System.Text.RegularExpressions;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Environments;
 

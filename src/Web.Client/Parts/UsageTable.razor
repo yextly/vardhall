@@ -1,0 +1,19 @@
+<LongTable Items="Rows" Label="@Label" Empty="@Empty">
+    <Header><th scope="col" class="w30">Environment</th><th scope="col" class="w35">Runs</th><th scope="col">In containers</th></Header>
+    <Row Context="row">
+        <th scope="row"><a href="@Text.EnvironmentAddress(row.Environment)">@row.Environment</a></th>
+        <td><BuildRefs Builds="row.Applications" Empty="No application is listed" /></td>
+        <td><BuildRefs Builds="row.Containers" Empty="Not known" /></td>
+    </Row>
+</LongTable>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<UsageRow> Rows { get; set; } = [];
+
+    [Parameter]
+    public string Label { get; set; } = "Where it runs";
+
+    [Parameter]
+    public string Empty { get; set; } = "No environment is marked as using it.";
+}

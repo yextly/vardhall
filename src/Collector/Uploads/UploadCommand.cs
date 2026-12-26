@@ -1,6 +1,6 @@
 using System.CommandLine;
 using System.Net;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Uploads;
 
@@ -25,7 +25,7 @@ internal static class UploadCommand
         };
         var name = new Option<string>("--name")
         {
-            Description = "The name in the hub. For a container, its repository with the registry",
+            Description = "The name in the hub. For a container, its repository with the registry. For a bundle, a name that no application has",
             Required = true,
         };
         var version = new Option<string>("--version")
@@ -41,7 +41,7 @@ internal static class UploadCommand
         {
             Description = "The version line of the build, such as 1.4. The newest build of each line stays checked. It has effect only the first time a version is uploaded",
         };
-        var hub = HubConnection.CreateOption();
+        var hub = DependencyTrackConnection.CreateOption();
 
         var command = new Command("upload", "Uploads an SBOM to the hub and waits until it is imported") { sbom, name, version, latest, line, hub };
         command.SetAction((result, cancellationToken) => RunAsync(
@@ -59,7 +59,7 @@ internal static class UploadCommand
     {
         try
         {
-            using var connection = HubConnection.Open(address);
+            using var connection = DependencyTrackConnection.Open(address);
             return await RunAsync(connection.Hub, sbom, name, version, isLatest, line, Task.Delay, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
@@ -129,6 +129,11 @@ internal static class UploadCommand
         {
             case ImportState.Completed:
                 output.WriteLine($"Uploaded {upload}, {upload.Type}, {upload.ComponentCount} components");
+                foreach (var container in upload.ContainersWithoutApplications)
+                {
+                    output.WriteLine($"The bundle lists no application in {container}");
+                }
+
                 return Done;
             case ImportState.Failed:
                 error.WriteLine($"{upload}: the hub accepted the SBOM but could not import it. Its log has the reason.");

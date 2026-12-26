@@ -18,6 +18,10 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Collector.Tests" />
+    <InternalsVisibleTo Include="Plugins.Tests" />
+    <InternalsVisibleTo Include="vardhall-dependency-track" />
+    <InternalsVisibleTo Include="vardhall-web" />
+    <InternalsVisibleTo Include="Web.Tests" />
   </ItemGroup>
 
 </Project>

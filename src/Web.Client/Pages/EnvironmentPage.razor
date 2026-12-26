@@ -1,0 +1,52 @@
+@page "/environment"
+
+<Loaded T="EnvironmentDetail" Address="@Text.EnvironmentAddress(Name ?? "")" Title="@(Name ?? "Environment")" Heading="@(x => x.Name)">
+    <Crumbs><a href="environments">Environments</a> / @Name</Crumbs>
+    <Lead Context="x">@Text.Count(x.Applications.Count, "application") in @Text.Count(x.Containers.Count, "container"). @(x.Findings is { } count ? $"The hub reports {Text.Count(count, "finding")}." : "The number of findings is not known.")</Lead>
+    <ChildContent Context="x">
+        <div class="columns">
+            <div class="wide-column">
+                <Card Title="What runs here" IsFlush="true">
+                    <Link><a href="findings?use=InUse&environment=@Uri.EscapeDataString(x.Name)">See findings</a></Link>
+                    <ChildContent><EnvironmentBuilds Items="x.Applications" Label="Applications" Empty="No application is known. A bundle has to say which ones the containers ship." /></ChildContent>
+                </Card>
+                @if (x.Missing.Count > 0)
+                {
+                    <Card Title="Applications without an SBOM" Note="They run here, and nothing about their content was checked." IsFlush="true"><MissingTable Items="x.Missing" /></Card>
+                }
+                <Card Title="Containers" IsFlush="true"><EnvironmentBuilds Items="x.Containers" Label="Containers" Empty="No container is marked as in use here." /></Card>
+            </div>
+            <div class="side-column">
+                <Card Title="What could not be checked">
+                    <dl class="facts">
+                        <Fact Name="Applications without an SBOM">@Text.Number(x.Missing.Count)</Fact>
+                        <Fact Name="Components not checked">@Text.Number(x.NotCheckedComponents)</Fact>
+                        <Fact Name="Components not identified">@Text.Number(x.NotIdentifiedComponents)</Fact>
+                    </dl>
+                    <p class="note">A container that runs here without an SBOM in the hub is not in this list. The hub cannot mark it, and only "vardhall mark" names it.</p>
+                </Card>
+                <Card Title="Bundles" Note="How many containers of each bundle are in use here. The hub does not know which bundle was installed.">
+                    @if (x.Bundles.Count == 0)
+                    {
+                        <p>No active bundle lists these containers.</p>
+                    }
+                    <ul class="lines">
+                        @foreach (var match in x.Bundles.Take(10))
+                        {
+                            <li><BuildRef Build="match.Bundle" /><small>@match.Used of @Text.Count(match.Total, "container")</small></li>
+                        }
+                    </ul>
+                    @if (x.Bundles.Count > 10)
+                    {
+                        <p class="note">And @Text.Number(x.Bundles.Count - 10) more with fewer of them.</p>
+                    }
+                </Card>
+            </div>
+        </div>
+    </ChildContent>
+</Loaded>
+
+@code {
+    [SupplyParameterFromQuery]
+    public string? Name { get; set; }
+}

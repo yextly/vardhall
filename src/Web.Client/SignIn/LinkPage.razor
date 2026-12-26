@@ -1,0 +1,35 @@
+@inject SessionState State
+@inject NavigationManager Navigation
+
+<GatePage Title="Personal link">
+    @if (_failure == null)
+    {
+        <p>This link lets you choose a password and an authenticator app. It works once.</p>
+        <button type="button" class="button primary" disabled="@_isBusy" @onclick="OpenAsync">Continue</button>
+    }
+    else
+    {
+        <p class="notice" role="alert">@_failure</p>
+        <a href="">Go to the sign-in</a>
+    }
+</GatePage>
+
+@code {
+    private string? _failure;
+    private bool _isBusy;
+
+    // Not by itself, because programs that check links in messages open them too
+    private async Task OpenAsync()
+    {
+        _isBusy = true;
+        var token = new Uri(Navigation.Uri).Fragment.TrimStart('#');
+        (var answer, _failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Post, "link", new LinkUse(token)).ConfigureAwait(true);
+        _isBusy = false;
+        if (answer != null)
+        {
+            await State.LoadAsync().ConfigureAwait(true);
+            // The link leaves the history of the browser
+            Navigation.NavigateTo("", replace: true);
+        }
+    }
+}

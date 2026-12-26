@@ -1,0 +1,82 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject HubApi Api
+@inject NavigationManager Navigation
+@inject SessionState State
+
+<header class="top">
+    <div class="top-row">
+        <a class="brand" href="" aria-label="Vardhall overview">
+            <svg aria-hidden="true" width="26" height="26" viewBox="0 0 26 26"><path d="M2 12 13 3l11 9"></path><path d="M6 11v12M20 11v12M11 23v-8h4v8"></path></svg>
+            <span>Vardhall</span>
+        </a>
+        <nav class="menu wide" aria-label="Main">@Links</nav>
+        @if (Api.ReadAt is { } time)
+        {
+            <span class="read-at">Read: @Text.Time(time)</span>
+        }
+        @if (State.Session is { IsSignInOn: true } session)
+        {
+            <button type="button" class="menu-button wide" @onclick="State.SignOutAsync">Sign out @session.Name</button>
+        }
+        <button type="button" class="menu-button narrow" aria-expanded="@(_isOpen ? "true" : "false")" @onclick="() => _isOpen = !_isOpen">Menu</button>
+    </div>
+    @if (_isOpen)
+    {
+        <nav class="menu narrow" aria-label="Main menu">
+            @Links
+            @if (State.Session is { IsSignInOn: true } current)
+            {
+                <button type="button" class="menu-button" @onclick="State.SignOutAsync">Sign out @current.Name</button>
+            }
+        </nav>
+    }
+</header>
+<main>@Body</main>
+
+@code {
+    private static readonly (string Address, string Name, string[] Pages)[] _pages =
+    [
+        ("", "Overview", [""]),
+        ("findings", "Findings", ["findings", "finding"]),
+        ("components", "Components", ["components"]),
+        ("products", "Products", ["products", "build"]),
+        ("environments", "Environments", ["environments", "environment"]),
+    ];
+
+    private static readonly (string Address, string Name, string[] Pages)[] _administration =
+    [
+        ("accounts", "Accounts", ["accounts"]),
+        ("keys", "Keys", ["keys"]),
+        ("audit", "Audit log", ["audit"]),
+    ];
+
+    private bool _isOpen;
+
+    private RenderFragment Links => @<text>
+        @foreach (var item in State.Session?.Role == Role.Administrator ? _pages.Concat(_administration) : _pages)
+        {
+            <a href="@item.Address" aria-current="@(item.Pages.Contains(Current) ? "page" : null)">@item.Name</a>
+        }
+    </text>;
+
+    private string Current => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#', '/')[0];
+
+    protected override void OnInitialized()
+    {
+        Api.ReadAtChanged += StateHasChanged;
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    public void Dispose()
+    {
+        Api.ReadAtChanged -= StateHasChanged;
+        Navigation.LocationChanged -= OnLocationChanged;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        _isOpen = false;
+        StateHasChanged();
+    }
+}

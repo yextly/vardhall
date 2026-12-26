@@ -1,4 +1,4 @@
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Vulnerabilities;
 
@@ -10,6 +10,12 @@ internal sealed record AffectedBuilds
 
     /// <summary>The active builds that contain it.</summary>
     public required IReadOnlyList<HubProject> Builds { get; init; }
+
+    /// <summary>The bundles that deliver each application in <see cref="Builds"/>, obsolete ones included.</summary>
+    public required ILookup<Guid, HubProject> Bundles { get; init; }
+
+    /// <summary>The environment tags of the containers that ship each application in <see cref="Builds"/>. The application itself gets them only at the next "vardhall mark".</summary>
+    public required ILookup<Guid, string> ContainerTags { get; init; }
 
     /// <summary>The obsolete builds that contain it. The hub does not check them any more, so there can be others.</summary>
     public required IReadOnlyList<HubProject> InactiveBuilds { get; init; }

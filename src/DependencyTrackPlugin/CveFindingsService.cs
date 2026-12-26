@@ -1,0 +1,141 @@
+using Google.Protobuf.WellKnownTypes;
+using Grpc.Core;
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Plugins;
+using Yextly.Vardhall.Plugins.V1;
+
+namespace Yextly.Vardhall.DependencyTrackPlugin;
+
+/// <summary>Offers what Dependency-Track found, and what it did not check.</summary>
+internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub, PluginList plugins, ILogger<CveFindingsService> logger) : CveFindings.CveFindingsBase
+{
+    public override async Task GetFindings(FindingsRequest request, IServerStreamWriter<FindingsPart> responseStream, ServerCallContext context)
+    {
+        plugins.Require(request.PluginId, PluginKind.CveFindings);
+
+        var projects = await ReadAsync("VIEW_PORTFOLIO", () => hub.GetProjectsAsync(context.CancellationToken)).ConfigureAwait(false);
+        var findings = await ReadAsync("VIEW_VULNERABILITY", () => FindingReader.ReadFindingsAsync(client, context.CancellationToken)).ConfigureAwait(false);
+        var (uncheckedComponents, problem) = await TryReadUncheckedAsync(context.CancellationToken).ConfigureAwait(false);
+
+        Task WriteAsync(FindingsPart part) => responseStream.WriteAsync(part, context.CancellationToken);
+
+        if (problem != null)
+        {
+            await WriteAsync(new FindingsPart { Problem = problem }).ConfigureAwait(false);
+        }
+
+        foreach (var project in projects)
+        {
+            await WriteAsync(new FindingsPart { Build = CreateResult(project, uncheckedComponents != null) }).ConfigureAwait(false);
+        }
+
+        // A build uploaded after the list of builds was read. It would otherwise disappear without a word
+        var known = projects.Select(x => x.Uuid).ToHashSet();
+        var added = findings.Select(x => x.Project).Where(x => !known.Contains(x)).Distinct().Count();
+        if (added > 0)
+        {
+            await WriteAsync(new FindingsPart { Problem = $"{added} builds were added while Dependency-Track was read. Their findings are missing here until the next reading." }).ConfigureAwait(false);
+        }
+
+        var sent = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var finding in findings.Where(x => known.Contains(x.Project)))
+        {
+            var id = $"{finding.Vulnerability.Source}/{finding.Vulnerability.Name}";
+            if (sent.Add(id))
+            {
+                await WriteAsync(new FindingsPart { Vulnerability = Create(id, finding.Vulnerability) }).ConfigureAwait(false);
+            }
+
+            await WriteAsync(new FindingsPart
+            {
+                Finding = new Plugins.V1.Finding
+                {
+                    BuildId = finding.Project.ToString(),
+                    VulnerabilityId = id,
+                    Component = InventoryService.Create(finding.Component),
+                    FoundBy = finding.Analyzer ?? "",
+                    FoundAt = finding.FoundAt?.ToTimestamp(),
+                },
+            }).ConfigureAwait(false);
+        }
+
+        foreach (var component in uncheckedComponents?.Where(x => known.Contains(x.Project)) ?? [])
+        {
+            await WriteAsync(new FindingsPart
+            {
+                Unchecked = new Plugins.V1.UncheckedComponent { BuildId = component.Project.ToString(), Component = InventoryService.Create(component.Component), IsIdentified = component.IsIdentified },
+            }).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<IReadOnlyList<T>> ReadAsync<T>(string permission, Func<Task<IReadOnlyList<T>>> read)
+    {
+        try
+        {
+            return await read().ConfigureAwait(false);
+        }
+        catch (HubException ex)
+        {
+            throw PluginWebHost.Explain(ex, permission);
+        }
+    }
+
+    // The findings are still true without this, so it is no reason to answer with nothing
+    private async Task<(IReadOnlyList<Collector.DependencyTrack.UncheckedComponent>? Components, string? Problem)> TryReadUncheckedAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await FindingReader.ReadUncheckedAsync(client, cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (HubException ex)
+        {
+            Log.PartlyRead(logger, DependencyTrackConnection.Redact(ex.Message));
+            return (null, $"Which components could not be checked is not known. {ex.Describe("VIEW_POLICY_VIOLATION")}");
+        }
+    }
+
+    private static BuildResult CreateResult(HubProject project, bool knowsUnchecked)
+    {
+        var reason = project.IsBundle ? "A bundle only lists other builds. Those are checked."
+            : project.LastImport == null ? "It has no SBOM."
+            : !project.IsActive ? "It is obsolete, so it is not checked any more."
+            : project.LastAnalysis == null ? "It was not checked yet."
+            : null;
+
+        return new BuildResult
+        {
+            BuildId = project.Uuid.ToString(),
+            Outcome = reason == null ? Outcome.Checked : Outcome.NotChecked,
+            Reason = reason ?? "",
+            KnowsUnchecked = knowsUnchecked,
+        };
+    }
+
+    private static Plugins.V1.Vulnerability Create(string id, Collector.DependencyTrack.Vulnerability vulnerability)
+    {
+        var result = new Plugins.V1.Vulnerability
+        {
+            Id = id,
+            Number = vulnerability.Name,
+            Numbers = { vulnerability.Names },
+            Source = vulnerability.Source,
+            Title = vulnerability.Title ?? "",
+            Description = vulnerability.Description ?? "",
+            Severity = vulnerability.Severity?.ToUpperInvariant() switch
+            {
+                "CRITICAL" => Severity.Critical,
+                "HIGH" => Severity.High,
+                "MEDIUM" => Severity.Medium,
+                "LOW" => Severity.Low,
+                "INFO" => Severity.Info,
+                _ => Severity.Unspecified,
+            },
+        };
+        if (vulnerability.Score is { } score)
+        {
+            result.Score = score;
+        }
+
+        return result;
+    }
+}
