@@ -171,6 +171,69 @@ public sealed class AccountTests
         await Assert.ThrowsAsync<WebHostException>(() => host.RunAsync(AccountCommands.Recover, "--account", "nobody"));
     }
 
+    /// <summary>Nobody can sign in with it until its link is used.</summary>
+    [Fact]
+    public async Task ARecoveredAdministratorIsNotTheOneThatIsLeft()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        await host.AddAsync(administrator, "ada", Role.Administrator);
+        await host.RunAsync(AccountCommands.Recover, "--account", "ada");
+        var id = await SignInHost.GetIdAsync(administrator, "admin");
+
+        Assert.Equal(HttpStatusCode.Conflict, (await administrator.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(null, true))).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await administrator.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(Role.Viewer, null))).Status);
+        Assert.Equal(HttpStatusCode.OK, await administrator.ReadAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARecoveredAccountOpensOnlyWithTheLink(bool isBlocked)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (session, app, id) = await host.AddAsync(administrator, "ada", Role.Administrator);
+        if (isBlocked)
+        {
+            await administrator.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(null, true));
+        }
+
+        var token = (await host.RunAsync(AccountCommands.Recover, "--account", "ada")).Split('#')[1].Trim();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await session.ReadAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, app.GetCode())).Status);
+        Assert.Equal(HttpStatusCode.OK, await administrator.ReadAsync());
+
+        var visitor = host.CreateVisitor();
+        await visitor.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(token));
+        await visitor.SetUpAsync(NewPassword);
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+    }
+
+    [Fact]
+    public async Task ASignInDuringTheRecoveryLeavesNoSession()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var visitor = host.CreateVisitor();
+        Task<(HttpStatusCode Status, string Body)> signIn;
+        Task<string> recovery;
+
+        await using (await host.Database.LockAsync("audit_entries"))
+        {
+            // The password was right, and only the entry is missing
+            signIn = visitor.SignInAsync("admin", SignInHost.Password, app.GetCode());
+            await host.Database.WaitForLocksAsync(1);
+            recovery = host.RunAsync(AccountCommands.Recover);
+            await host.Database.WaitForLocksAsync(2);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await signIn).Status);
+        await recovery;
+        Assert.Equal(HttpStatusCode.Unauthorized, await visitor.ReadAsync());
+    }
+
     [Theory]
     [InlineData(Role.Viewer)]
     [InlineData(Role.Editor)]

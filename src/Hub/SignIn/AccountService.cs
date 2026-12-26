@@ -89,20 +89,27 @@ internal sealed class AccountService(VardhallDbContext database, UserManager<Acc
     }
 
     /// <summary>The way back in when no administrator can sign in. It needs access to the container.</summary>
+    /// <remarks>It also unblocks the account, so whoever has the old password or a session must be out before that.</remarks>
     public async Task<PersonalLinkInfo?> RecoverAsync(string name, CancellationToken cancellationToken)
     {
         var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await using (transaction.ConfigureAwait(false))
         {
             await database.LockAccountsAsync(cancellationToken).ConfigureAwait(false);
+            // A sign-in that has just checked the old password ends first, so its session is deleted too
+            await database.LockAccountAsync(accounts.NormalizeName(name), cancellationToken).ConfigureAwait(false);
             var account = await accounts.FindByNameAsync(name).ConfigureAwait(false);
             if (account?.Role != Role.Administrator)
             {
                 return null;
             }
 
+            account.PasswordHash = null;
+            // Nobody can sign in with it until the link is used, so it does not count as an administrator that is left
+            account.LastSignIn = null;
             account.IsBlocked = false;
             account.LastActivity = clock.GetUtcNow();
+            await sessions.EndAllAsync(account.Id, cancellationToken).ConfigureAwait(false);
             var link = await AddLinkAsync(account, RecoveryLifetime, cancellationToken).ConfigureAwait(false);
             audit.Add(AuditLog.System, "Created a recovery link in the container", account.UserName);
             await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
