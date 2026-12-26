@@ -8,6 +8,7 @@ using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Images;
 using Yextly.Vardhall.Collector.Settings;
 using Yextly.Vardhall.Collector.Uploads;
+using Yextly.Vardhall.Collector.Vulnerabilities;
 
 var folderOption = new Option<DirectoryInfo>("--dotnet")
 {
@@ -31,7 +32,7 @@ var sbomOption = new Option<FileInfo>("--sbom")
 var complete = new Command("complete", "Adds the nuget.org names of the .NET runtimes to the SBOM of a container or server") { sbomOption, outputOption };
 complete.SetAction(result => Complete(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
 
-return await new RootCommand("Vardhall") { collect, complete, ConfigureCommand.Create(), UploadCommand.Create(), MarkCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
+return await new RootCommand("Vardhall") { collect, complete, ConfigureCommand.Create(), UploadCommand.Create(), MarkCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
 
 static int Collect(DirectoryInfo folder, FileInfo output)
 {
