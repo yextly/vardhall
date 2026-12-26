@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -11,6 +14,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     // Any number, as long as nothing else in the database uses it
     private const long AccountsLock = 7_305_811;
     private const long TablesLock = 7_305_812;
+    private const int NamesLock = 7_305_813;
 
     public DbSet<Session> Sessions => Set<Session>();
 
@@ -56,8 +60,14 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({AccountsLock})", cancellationToken);
 
     /// <summary>Lets one transaction at a time try a password. Many at once could otherwise all count as the first wrong one.</summary>
-    public Task LockAccountAsync(string normalizedName, CancellationToken cancellationToken) =>
-        Database.ExecuteSqlAsync($"""SELECT 1 FROM accounts WHERE "NormalizedUserName" = {normalizedName} FOR UPDATE""", cancellationToken);
+    /// <remarks>The name is locked too, because attempts would answer faster for a name that has no account.</remarks>
+    public async Task LockAccountAsync(string normalizedName, CancellationToken cancellationToken)
+    {
+        // Two names can have the same number. Then they only wait for each other
+        var number = BinaryPrimitives.ReadInt32BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedName)));
+        await Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({NamesLock}, {number})", cancellationToken).ConfigureAwait(false);
+        await Database.ExecuteSqlAsync($"""SELECT 1 FROM accounts WHERE "NormalizedUserName" = {normalizedName} FOR UPDATE""", cancellationToken).ConfigureAwait(false);
+    }
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

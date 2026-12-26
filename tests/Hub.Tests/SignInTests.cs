@@ -279,6 +279,28 @@ public sealed class SignInTests
         Assert.NotEqual(Guid.Empty, ada);
     }
 
+    // Otherwise many attempts at once would be faster for a name without an account
+    [Theory]
+    [InlineData("admin")]
+    [InlineData("nobody")]
+    public async Task AttemptsForOneNameTakeTurnsAlsoWithoutAnAccount(string name)
+    {
+        await using var host = await SignInHost.StartAsync();
+        await host.SignInFirstAsync();
+        Task<(HttpStatusCode Status, string Body)>[] attempts;
+
+        await using (await host.Database.LockAsync("audit_entries"))
+        {
+            attempts = [.. Enumerable.Range(0, 3).Select(_ => host.CreateVisitor().SignInAsync(name, OtherPassword, null))];
+            await host.Database.WaitForLocksAsync(3);
+
+            // Only the one that got as far as its entry has checked the password
+            Assert.Equal(1L, await host.Database.ReadAsync<long>("SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = (SELECT oid FROM pg_class WHERE relname = 'audit_entries')"));
+        }
+
+        Assert.All(await Task.WhenAll(attempts), x => Assert.Equal(HttpStatusCode.Unauthorized, x.Status));
+    }
+
     [Fact]
     public async Task ASessionEndsAfterEightHoursEvenWhenItIsUsed()
     {
