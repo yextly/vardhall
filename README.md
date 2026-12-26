@@ -64,6 +64,29 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 - The added entry has the property `vardhall:alias-of` with the original package URL. It is not a second runtime
 - Known limit: other packages of the distribution are not completed
 
+## Configure Dependency-Track
+
+**Do this before the first upload.** With its default settings, Dependency-Track asks public registries such as nuget.org about every package, and so sends them the
+names of your internal ones.
+
+```bash
+export VARDHALL_HUB_KEY=...
+vardhall configure --settings config/dependency-track.json --hub https://hub.example.com --dry-run
+```
+
+- [config/dependency-track.json](config/dependency-track.json) has the settings Vardhall recommends. Copy it, change it and keep it in version control
+- Remove `--dry-run` to apply them. A second run changes only what is different, so it also brings back what somebody changed by hand
+- **Run it again after every upgrade of Dependency-Track**, before the next upload, and best also every night. A new version can add a registry that is on, and it
+  adds back one that was deleted
+- A name that Dependency-Track does not know is an error, because it would be accepted there and do nothing
+- `registries` lists the package registries that may be asked, such as `npm/npm-public-registry`. All others are switched off
+- `properties`, `extensions` and `policies` change only what they name
+- **Obsolete entries are deleted after 30 days** with the recommended settings. On a hub that is already in use, look at its inactive entries first
+- It does not look at notifications, at other programs connected to Dependency-Track, or at plugins the file does not name. They can send names too
+- The file has no place for passwords. Dependency-Track keeps them as secrets, and its settings use their names
+- The API key needs the permissions `SYSTEM_CONFIGURATION_READ`, `SYSTEM_CONFIGURATION_UPDATE`, `POLICY_MANAGEMENT_READ`, `POLICY_MANAGEMENT_CREATE` and
+  `POLICY_MANAGEMENT_UPDATE`. Use another key than the one of the pipelines
+
 ## Upload an SBOM
 
 Send the SBOM of each build to Dependency-Track 5:
@@ -80,6 +103,7 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 - A build that is not the latest stays active until `vardhall mark` finds that nobody uses it
 - It waits until Dependency-Track has imported the SBOM, for about ten minutes at most. It ends with 0 only then, and with 1 in all other cases
 - It tries again when Dependency-Track is not reachable for a moment, or when uploads at the same time disturb each other
+- A failed upload can leave an empty entry, which looks safe and can count as the latest build. The message says so. Upload a valid SBOM under the same version
 - An SBOM without components is refused, because it would look safe
 - The API key needs the permissions `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`
 
@@ -99,8 +123,7 @@ vardhall mark --environments ./environments --hub https://hub.example.com --dry-
   it is in use
 - The API key needs the permissions `VIEW_PORTFOLIO` and `PORTFOLIO_MANAGEMENT_UPDATE`
 - `--remove <name>` confirms that an environment does not exist any more. It is needed once
-- Dependency-Track can remove an entry that stays inactive, permanently and with the decisions made about it. To do so, set `projects.retention.type` to `AGE` and `projects.retention.days` to 30 in its
-  maintenance settings
+- Dependency-Track can remove an entry that stays inactive, permanently and with the decisions made about it. `vardhall configure` sets that to 30 days
 - A file older than two days is not trusted. Change it with `--max-age-days`
 - It ends with 0 when it is done, with 1 when something failed, and with 2 when it is done but needs attention. Containers without an SBOM are listed, and
   do not change the result
@@ -118,6 +141,7 @@ dotnet publish src/Collector --runtime linux-x64
 
 ```
 src/      source code
+config/   recommended settings of the hub
 tests/    tests and synthetic samples
 docs/     documentation
 scripts/  build and release scripts

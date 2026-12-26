@@ -261,7 +261,7 @@ public sealed class MarkCommandTests : IDisposable
             : null;
 
     private Task<int> RunAsync(bool dryRun = false, string? folder = null) => MarkCommand.RunAsync(
-        new DependencyTrackHub(_client, new Uri("https://hub.example.com/"), _client.DefaultRequestHeaders.Contains("X-Api-Key") ? "" : "invented-key"),
+        new DependencyTrackHub(new DependencyTrackClient(_client, new Uri("https://hub.example.com/"), "invented-key")),
         new DirectoryInfo(folder ?? _folder.Directory.FullName), [], EnvironmentFile.Now, TimeSpan.FromDays(2), dryRun, _output, _error, TestContext.Current.CancellationToken);
 
     private void Write(string path, string name, string? cluster, params (string Name, string Version)[] containers) =>

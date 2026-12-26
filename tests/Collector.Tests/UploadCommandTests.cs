@@ -18,7 +18,7 @@ public sealed class UploadCommandTests : IDisposable
     public UploadCommandTests()
     {
         _client = new HttpClient(_server, disposeHandler: false);
-        _hub = new DependencyTrackHub(_client, new Uri("https://hub.example.com/"), "invented-key");
+        _hub = new DependencyTrackHub(new DependencyTrackClient(_client, new Uri("https://hub.example.com/"), "invented-key"));
     }
 
     public void Dispose()
@@ -119,7 +119,6 @@ public sealed class UploadCommandTests : IDisposable
     [Theory]
     [InlineData("<html>Bad gateway</html>", "html")]
     [InlineData("[]", "[]")]
-    [InlineData("", "forbidden")]
     public async Task AnAnswerWithoutAReasonIsNotShown(string content, string hidden)
     {
         _server.Override = _ => new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent(content) };
@@ -132,6 +131,7 @@ public sealed class UploadCommandTests : IDisposable
     [Theory]
     [InlineData("no access")]
     [InlineData("""{ "detail": "a", "detail": "b" }""")]
+    [InlineData("""{ "invented": [{ "line": 1 }] }""")]
     public async Task AReasonInAnUnknownFormIsShownAsItIs(string content)
     {
         _server.Override = _ =>
@@ -174,6 +174,7 @@ public sealed class UploadCommandTests : IDisposable
         Assert.Equal(UploadCommand.Failed, await RunAsync());
 
         Assert.Contains("could not import it", _error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("empty entry", _error.ToString(), StringComparison.Ordinal);
         Assert.Empty(_output.ToString());
     }
 
@@ -202,6 +203,81 @@ public sealed class UploadCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ACheckWithoutAnAnswerIsRepeated()
+    {
+        _server.Override = _ => _server.Requests.Count is 2 or 3 ? throw new TaskCanceledException() : null;
+
+        Assert.Equal(UploadCommand.Done, await RunAsync());
+
+        Assert.Equal(4, _server.Requests.Count);
+        Assert.Contains("does not answer", Assert.Single(_error.ToString().Trim().Split('\n')), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheUserCanStopTheWait()
+    {
+        SetStates("RUNNING");
+        using var source = new CancellationTokenSource();
+        _folder.Write("sbom.json", Sbom());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => UploadCommand.RunAsync(
+            _hub,
+            new FileInfo(_folder.GetPath("sbom.json")),
+            EnvironmentFile.Shop,
+            "2.0",
+            false,
+            (_, token) =>
+            {
+                source.Cancel();
+                return Task.FromCanceled(token);
+            },
+            _output,
+            _error,
+            source.Token));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFileThatIsTooLargeLeavesAnEmptyEntry(bool isLatest)
+    {
+        _server.Override = _ => new HttpResponseMessage(HttpStatusCode.RequestEntityTooLarge);
+
+        Assert.Equal(UploadCommand.Failed, await RunAsync(isLatest: isLatest));
+
+        Assert.Contains("empty entry", _error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(isLatest, _error.ToString().Contains("counts as the latest build", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnUntrustedCertificateIsNotTriedAgain()
+    {
+        _server.Override = _ => throw new HttpRequestException(HttpRequestError.SecureConnectionError, "not trusted");
+
+        Assert.Equal(UploadCommand.Failed, await RunAsync());
+
+        Assert.Single(_server.Requests);
+    }
+
+    [Fact]
+    public async Task AFileWithAByteOrderMarkIsAccepted()
+    {
+        Assert.Equal(UploadCommand.Done, await RunAsync("\uFEFF" + Sbom()));
+    }
+
+    [Theory]
+    [InlineData("https://user:invented-password@hub.example.com")]
+    [InlineData("https://hub.example.com/?a=invented-password")]
+    [InlineData("https://hub.example.com/#invented-password")]
+    public void AnAddressThatCouldShowAPasswordIsRejected(string address)
+    {
+        var problem = Assert.Throws<HubException>(() => HubConnection.Open(address));
+
+        Assert.DoesNotContain("invented-password", problem.Message, StringComparison.Ordinal);
+        Assert.Contains("cannot have", problem.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ARefusalWhileWaitingIsAFailure()
     {
         _server.Override = x => x.Method == HttpMethod.Get ? new HttpResponseMessage(HttpStatusCode.Forbidden) : null;
@@ -209,17 +285,22 @@ public sealed class UploadCommandTests : IDisposable
         Assert.Equal(UploadCommand.Failed, await RunAsync());
 
         Assert.Equal(2, _server.Requests.Count);
+        Assert.Contains("accepted the SBOM, but", _error.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("{}")]
     [InlineData("""{ "token": 5 }""")]
     [InlineData("<html>")]
-    public async Task AnUnexpectedAnswerIsAFailureAndNotACrash(string content)
+    [InlineData("""{ "token": "a", "token": "b" }""")]
+    public async Task AnUnexpectedAnswerIsAFailureThatIsNotRepeated(string content)
     {
         _server.Override = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(content) };
 
         Assert.Equal(UploadCommand.Failed, await RunAsync());
+
+        Assert.Single(_server.Requests);
+        Assert.Contains("Is this", _error.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]

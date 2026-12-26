@@ -27,6 +27,9 @@ internal sealed class HubException : Exception
     /// <summary>Only this project was refused, so the next one can still work.</summary>
     public bool ConcernsOneProject => StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.BadRequest;
 
+    // An untrusted certificate does not change by itself, and an answer that is not from Dependency-Track means a wrong address
+    private bool IsConnectionFailure => InnerException is HttpRequestException { HttpRequestError: not HttpRequestError.SecureConnectionError } or TaskCanceledException;
+
     /// <summary>The same request can work a moment later. A conflict is one of these, because uploads at the same time can disturb each other.</summary>
-    public bool CanPassByItself => StatusCode is null or HttpStatusCode.Conflict or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError;
+    public bool CanPassByItself => IsConnectionFailure || StatusCode is HttpStatusCode.Conflict or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError;
 }

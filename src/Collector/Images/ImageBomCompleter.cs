@@ -27,9 +27,14 @@ internal static class ImageBomCompleter
 
     public static JsonObject Read(byte[] content)
     {
+        ArgumentNullException.ThrowIfNull(content);
+
         try
         {
-            if ((JsonNode.Parse(content) is JsonObject bom) && (bom["bomFormat"]?.GetValue<string>() == "CycloneDX"))
+            // Tools on Windows often start a file with this mark
+            var json = content.AsSpan();
+            json = json.StartsWith("\uFEFF"u8) ? json[3..] : json;
+            if ((JsonNode.Parse(json) is JsonObject bom) && (bom["bomFormat"]?.GetValue<string>() == "CycloneDX"))
             {
                 return bom;
             }

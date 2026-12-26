@@ -18,6 +18,7 @@
     <ProjectReference Include="../../src/Collector/Collector.csproj" />
     <Using Include="Xunit" />
     <None Include="sample/**" Exclude="sample/**/bin/**;sample/**/obj/**" CopyToOutputDirectory="PreserveNewest" LinkBase="sample" />
+    <None Include="../../config/dependency-track.json" CopyToOutputDirectory="PreserveNewest" LinkBase="config" />
   </ItemGroup>
 
 </Project>
