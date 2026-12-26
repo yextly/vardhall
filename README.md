@@ -64,6 +64,22 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 - The added entry has the property `vardhall:alias-of` with the original package URL. It is not a second runtime
 - Known limit: other packages of the distribution are not completed
 
+## List the Kubernetes APIs of a Helm chart
+
+Kubernetes removes old API versions in new releases. A chart that still uses one can no longer be installed. This writes the APIs that a rendered chart uses to an SBOM:
+
+```bash
+helm template shop ./charts/shop > rendered.yaml
+vardhall apis --manifests rendered.yaml --name shop --version 1.4.0 --out shop-chart.cdx.json
+```
+
+- Each API is a component, such as `policy/v1beta1 PodDisruptionBudget`, with the property `vardhall:kind` set to `api`
+- **It sees only what was rendered.** Give `helm template` the values and the `--kube-version` that you install with. A chart can use another API for another version of Kubernetes
+- Something that is not a Kubernetes object is an error, because a missing API would not be noticed
+- It does not say which APIs are removed. Vardhall does not compare them yet
+- Vulnerabilities do not apply to an API, so the [recommended settings](#configure-dependency-track) do not report it as not checked. Run `vardhall configure` before the first upload of
+  such an SBOM
+
 ## Configure Dependency-Track
 
 **Do this before the first upload.** With its default settings, Dependency-Track asks public registries such as nuget.org about every package, and so sends them the
