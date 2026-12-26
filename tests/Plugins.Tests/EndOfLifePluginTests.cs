@@ -293,7 +293,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
             Requests++;
             if (_isBlocked)
             {
-                await using var registration = cancellationToken.Register(_isGivenUp.SetResult);
+                await using var registration = cancellationToken.Register(() => _isGivenUp.TrySetResult());
                 await Task.Delay(Timeout.Infinite, cancellationToken);
             }
 
