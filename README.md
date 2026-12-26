@@ -100,6 +100,7 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 - A build that is not the latest stays active until `vardhall mark` finds that nobody uses it
 - It waits until Dependency-Track has imported the SBOM, for about ten minutes at most. It ends with 0 only then, and with 1 in all other cases
 - It tries again when Dependency-Track is not reachable for a moment, or when uploads at the same time disturb each other
+- A failed upload can leave an empty entry, which looks safe and can count as the latest build. The message says so. Upload a valid SBOM under the same version
 - An SBOM without components is refused, because it would look safe
 - The API key needs the permissions `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`
 
