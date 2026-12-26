@@ -25,7 +25,7 @@ internal static class UploadCommand
         };
         var name = new Option<string>("--name")
         {
-            Description = "The name in the hub. For a container, its repository with the registry",
+            Description = "The name in the hub. For a container, its repository with the registry. For a bundle, a name that no application has",
             Required = true,
         };
         var version = new Option<string>("--version")
@@ -129,6 +129,11 @@ internal static class UploadCommand
         {
             case ImportState.Completed:
                 output.WriteLine($"Uploaded {upload}, {upload.Type}, {upload.ComponentCount} components");
+                foreach (var container in upload.ContainersWithoutApplications)
+                {
+                    output.WriteLine($"The bundle lists no application in {container}");
+                }
+
                 return Done;
             case ImportState.Failed:
                 error.WriteLine($"{upload}: the hub accepted the SBOM but could not import it. Its log has the reason.");
