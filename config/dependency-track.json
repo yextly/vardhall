@@ -1,0 +1,35 @@
+{
+  "registries": [],
+  "properties": {
+    "maintenance/metrics.retention.days": 7,
+    "maintenance/projects.retention.days": 30,
+    "maintenance/projects.retention.type": "AGE",
+    "telemetry/submission.enabled": false
+  },
+  "extensions": {
+    "vuln-data-source/nvd": { "enabled": true },
+    "vuln-data-source/osv": { "enabled": true, "ecosystems": ["NuGet", "npm"], "aliasSyncEnabled": true },
+    "vuln-data-source/github": { "enabled": false },
+    "vuln-data-source/jvn": { "enabled": false },
+    "vuln-analyzer/internal": { "enabled": true },
+    "vuln-analyzer/checkmarx": { "enabled": false },
+    "vuln-analyzer/oss-index": { "enabled": false },
+    "vuln-analyzer/snyk": { "enabled": false },
+    "vuln-analyzer/trivy": { "enabled": false },
+    "vuln-analyzer/vuln-db": { "enabled": false }
+  },
+  "policies": {
+    "Not checked: unidentified library": {
+      "state": "WARN",
+      "expression": "component.properties.exists(p, p.group == \"vardhall\" && p.name == \"identified\" && p.value == \"false\")"
+    },
+    "Not checked: no package URL and no CPE": {
+      "state": "WARN",
+      "expression": "component.purl == \"\" && component.cpe == \"\" && component.classifier != \"FILE\""
+    },
+    "Not checked: no vulnerability data for this type": {
+      "state": "WARN",
+      "expression": "component.purl.startsWith(\"pkg:generic/\")"
+    }
+  }
+}
