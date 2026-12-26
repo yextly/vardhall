@@ -268,3 +268,7 @@ dotnet_diagnostic.IDE0046.severity = silent
 dotnet_diagnostic.IDE0058.severity = none
 dotnet_diagnostic.IDE0061.severity = none
 dotnet_diagnostic.IDE0290.severity = silent
+
+# Written by a tool
+[**/Migrations/*.cs]
+generated_code = true
