@@ -1,0 +1,347 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Yextly.Vardhall.Web.Client.Contracts;
+using Yextly.Vardhall.Web.SignIn;
+
+namespace Yextly.Vardhall.Web.Tests;
+
+public sealed class AccountTests
+{
+    private const string NewPassword = "copper lantern beside orchard";
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task TheSetUpLeavesOneAdministratorHoweverOftenItRuns()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        File.Delete(host.PasswordFile);
+
+        var output = await host.RunSetUpAsync();
+
+        Assert.Contains("No password was created", output, StringComparison.Ordinal);
+        Assert.False(File.Exists(host.PasswordFile));
+        Assert.Equal(1L, await host.Database.ReadAsync<long>("SELECT count(*) FROM accounts"));
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    [Fact]
+    public async Task TwoSetUpsAtOnceLeaveOneAdministratorAndOnePassword()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var files = Enumerable.Range(0, 4).Select(_ => Path.Combine(Path.GetTempPath(), $"vardhall-{Guid.NewGuid():N}")).ToList();
+        try
+        {
+            await Task.WhenAll(files.Select(x => RunAsync(database, "setup", "--password-file", x)));
+
+            Assert.Single(files, File.Exists);
+            Assert.Equal(1L, await database.ReadAsync<long>("SELECT count(*) FROM accounts"));
+        }
+        finally
+        {
+            files.ForEach(File.Delete);
+        }
+    }
+
+    [Fact]
+    public async Task ASetUpThatStoppedHalfwayIsDoneAgain()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var folder = Directory.CreateTempSubdirectory("vardhall-").FullName;
+        try
+        {
+            // The password cannot be written, which is the last step before the account is saved
+            await Assert.ThrowsAnyAsync<IOException>(() => RunAsync(database, "setup", "--password-file", Path.Combine(folder, "missing", "password")));
+            Assert.Equal(0L, await database.ReadAsync<long>("SELECT count(*) FROM accounts"));
+
+            var file = Path.Combine(folder, "password");
+            await File.WriteAllTextAsync(file, "left by an earlier run", Token);
+            await RunAsync(database, "setup", "--password-file", file);
+
+            Assert.Equal(1L, await database.ReadAsync<long>("SELECT count(*) FROM accounts"));
+            Assert.DoesNotContain("earlier", await File.ReadAllTextAsync(file, Token), StringComparison.Ordinal);
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
+            }
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task WithoutASetUpTheHostDoesNotStart()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        Environment.SetEnvironmentVariable("VARDHALL_DEPENDENCY_TRACK_KEY", TestHost.Key);
+        await using var app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--dependency-track", TestHost.HubAddress, "--VARDHALL_DATABASE", database.ConnectionString]);
+
+        var failure = await Assert.ThrowsAsync<WebHostException>(() => app.StartAsync(Token));
+
+        Assert.Contains("setup", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task APersonalLinkWorksOnce()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var token = (await administrator.GetAsync<PersonalLinkInfo>("POST", "api/accounts", new AccountRequest("ada", Role.Viewer))).Address.Split('#')[1];
+        var (first, second) = (host.CreateVisitor(), host.CreateVisitor());
+        await first.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(token));
+        await second.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(token));
+
+        await first.SetUpAsync(SignInHost.Password);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await second.SendAsync("GET", "api/set-up")).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(token))).Status);
+        Assert.Equal(HttpStatusCode.OK, await first.ReadAsync());
+    }
+
+    [Fact]
+    public async Task APersonalLinkEndsAfterADay()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var token = (await administrator.GetAsync<PersonalLinkInfo>("POST", "api/accounts", new AccountRequest("ada", Role.Viewer))).Address.Split('#')[1];
+
+        host.Time.Now += TimeSpan.FromHours(24);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(token))).Status);
+    }
+
+    [Fact]
+    public async Task ANewLinkReplacesPasswordAppAndSessions()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (lost, oldApp, id) = await host.AddAsync(administrator, "ada", Role.Viewer);
+        var link = await administrator.GetAsync<PersonalLinkInfo>("POST", $"api/accounts/{id}/link");
+        Assert.Equal(HttpStatusCode.OK, await lost.ReadAsync());
+
+        var visitor = host.CreateVisitor();
+        await visitor.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(link.Address.Split('#')[1]));
+        var newApp = await visitor.SetUpAsync(NewPassword);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await lost.ReadAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, newApp.GetCode())).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("ada", NewPassword, oldApp.GetCode())).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("ada", NewPassword, newApp.GetCode())).Status);
+    }
+
+    [Fact]
+    public async Task TheContainerCanLetAnAdministratorBackIn()
+    {
+        await using var host = await SignInHost.StartAsync();
+        await host.SignInFirstAsync();
+
+        var output = await host.RunAsync(AccountCommands.Recover, "--account", "admin");
+        var token = output.Split('#')[1].Trim();
+        host.Time.Now += TimeSpan.FromMinutes(14);
+        var visitor = host.CreateVisitor();
+        await visitor.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(token));
+        await visitor.SetUpAsync(NewPassword);
+
+        Assert.Contains((await visitor.GetAsync<AuditPage>("GET", "api/audit")).Lines, x => x.Action.Contains("recovery link", StringComparison.Ordinal));
+
+        var late = (await host.RunAsync(AccountCommands.Recover)).Split('#')[1].Trim();
+        host.Time.Now += TimeSpan.FromMinutes(15);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(late))).Status);
+        await Assert.ThrowsAsync<WebHostException>(() => host.RunAsync(AccountCommands.Recover, "--account", "nobody"));
+    }
+
+    [Theory]
+    [InlineData(Role.Viewer)]
+    [InlineData(Role.Editor)]
+    public async Task OnlyAnAdministratorManagesAccountsAndKeys(Role role)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (visitor, _, id) = await host.AddAsync(administrator, "ada", role);
+
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/accounts")).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(Role.Administrator, null))).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("POST", "api/keys", new KeyRequest("x", KeyPurpose.Read, new DateOnly(2026, 6, 1)))).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/audit")).Status);
+    }
+
+    [Fact]
+    public async Task TheLastAdministratorStays()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var first = await SignInHost.GetIdAsync(administrator, "admin");
+        // This one never signed in, so it does not count
+        await administrator.SendAsync("POST", "api/accounts", new AccountRequest("later", Role.Administrator));
+
+        Assert.Equal(HttpStatusCode.Conflict, (await administrator.SendAsync("PATCH", $"api/accounts/{first}", new AccountChange(null, true))).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await administrator.SendAsync("PATCH", $"api/accounts/{first}", new AccountChange(Role.Viewer, null))).Status);
+
+        var (other, _, second) = await host.AddAsync(administrator, "ada", Role.Administrator);
+        var answers = await Task.WhenAll(
+            administrator.SendAsync("PATCH", $"api/accounts/{second}", new AccountChange(null, true)),
+            other.SendAsync("PATCH", $"api/accounts/{first}", new AccountChange(null, true)));
+
+        Assert.Single(answers, x => x.Status == HttpStatusCode.NoContent);
+        Assert.Equal(1L, await host.Database.ReadAsync<long>("SELECT count(*) FROM accounts WHERE NOT \"IsBlocked\" AND \"Role\" = 'Administrator' AND \"LastSignIn\" IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task AKeyDoesOnlyWhatItIsFor()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var read = new Visitor(host.Client) { Key = (await CreateKeyAsync(administrator, KeyPurpose.Read)).Key };
+        var upload = new Visitor(host.Client) { Key = (await CreateKeyAsync(administrator, KeyPurpose.Upload)).Key };
+
+        Assert.Equal(HttpStatusCode.OK, await read.ReadAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, await upload.ReadAsync());
+        foreach (var visitor in new[] { read, upload })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/session")).Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/keys")).Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("POST", "api/keys", new KeyRequest("x", KeyPurpose.Read, new DateOnly(2026, 6, 1)))).Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/accounts")).Status);
+
+            // A bad key does not fall back to the cookie of a person
+            visitor.Cookie = administrator.Cookie;
+            Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/accounts")).Status);
+        }
+    }
+
+    [Fact]
+    public async Task AKeyEndsOnItsDayOrWhenItIsRevoked()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, app) = await host.SignInFirstAsync();
+        var (first, second) = (await CreateKeyAsync(administrator, KeyPurpose.Read), await CreateKeyAsync(administrator, KeyPurpose.Read));
+        var (one, two) = (new Visitor(host.Client) { Key = first.Key }, new Visitor(host.Client) { Key = second.Key });
+        Assert.Equal(HttpStatusCode.OK, await one.ReadAsync());
+        Assert.Equal(HttpStatusCode.OK, await two.ReadAsync());
+
+        await administrator.SendAsync("DELETE", $"api/keys/{first.Info.Id}");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await one.ReadAsync());
+        Assert.Equal(HttpStatusCode.OK, await two.ReadAsync());
+        var infos = await administrator.GetAsync<IReadOnlyList<KeyInfo>>("GET", "api/keys");
+        Assert.NotNull(infos.Single(x => x.Id == second.Info.Id).LastUsedAt);
+        Assert.NotNull(infos.Single(x => x.Id == first.Info.Id).RevokedAt);
+
+        host.Time.Now = second.Info.ExpiresAt;
+        Assert.Equal(HttpStatusCode.Unauthorized, await two.ReadAsync());
+        Assert.NotNull(app);
+    }
+
+    [Theory]
+    [InlineData("2026-01-01")]
+    [InlineData("2025-06-01")]
+    [InlineData("2027-01-02")]
+    [InlineData("0001-01-01")]
+    public async Task AKeyNeedsAnEndWithinAYear(string end)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+
+        var (status, _) = await administrator.SendAsync("POST", "api/keys", new KeyRequest("pipeline", KeyPurpose.Upload, DateOnly.Parse(end, System.Globalization.CultureInfo.InvariantCulture)));
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Empty(await administrator.GetAsync<IReadOnlyList<KeyInfo>>("GET", "api/keys"));
+    }
+
+    [Theory]
+    [InlineData(null, 90)]
+    [InlineData("7", 7)]
+    public async Task TheAuditLogKeepsTheDaysThatWereSet(string? option, int days)
+    {
+        await using var host = await SignInHost.StartAsync(option == null ? [] : ["--audit-days", option]);
+        var (first, app) = await host.SignInFirstAsync();
+        Assert.Equal(days, (await first.GetAsync<AuditPage>("GET", "api/audit")).KeptDays);
+        var maintenance = host.Services.GetRequiredService<Maintenance>();
+        var old = await host.Database.ReadAsync<long>("SELECT count(*) FROM audit_entries");
+
+        host.Time.Now += TimeSpan.FromDays(days);
+        await maintenance.RunOnceAsync(Token);
+        Assert.Equal(old, await host.Database.ReadAsync<long>("SELECT count(*) FROM audit_entries"));
+
+        await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode());
+        host.Time.Now += TimeSpan.FromMinutes(1);
+        await maintenance.RunOnceAsync(Token);
+        Assert.Equal(1L, await host.Database.ReadAsync<long>("SELECT count(*) FROM audit_entries"));
+        Assert.Equal(1L, await host.Database.ReadAsync<long>("SELECT count(*) FROM sessions"));
+    }
+
+    [Fact]
+    public async Task AnAccountThatNobodyUsesIsBlockedButNotTheLastAdministrator()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        await host.AddAsync(administrator, "ada", Role.Viewer);
+        host.Time.Now += TimeSpan.FromDays(1);
+        await host.AddAsync((await SignInAgainAsync(host)).Visitor, "bob", Role.Viewer);
+
+        host.Time.Now += TimeSpan.FromDays(89.5);
+        await host.Services.GetRequiredService<Maintenance>().RunOnceAsync(Token);
+        Assert.Equal("ada", await host.Database.ReadAsync<string>("SELECT string_agg(\"UserName\", ',') FROM accounts WHERE \"IsBlocked\""));
+
+        // Unblocking gives it time to be used
+        var (again, _) = await SignInAgainAsync(host, "copper lantern under willow");
+        await again.SendAsync("PATCH", $"api/accounts/{await SignInHost.GetIdAsync(again, "ada")}", new AccountChange(null, false));
+        await host.Services.GetRequiredService<Maintenance>().RunOnceAsync(Token);
+        Assert.Equal(0L, await host.Database.ReadAsync<long>("SELECT count(*) FROM accounts WHERE \"IsBlocked\""));
+
+        host.Time.Now += TimeSpan.FromDays(500);
+        await host.Services.GetRequiredService<Maintenance>().RunOnceAsync(Token);
+        Assert.Equal("admin", await host.Database.ReadAsync<string>("SELECT string_agg(\"UserName\", ',') FROM accounts WHERE NOT \"IsBlocked\""));
+    }
+
+    [Fact]
+    public async Task WhatWasDoneIsInTheAuditLog()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (visitor, _, id) = await host.AddAsync(administrator, "ada", Role.Viewer);
+        await visitor.SendAsync("DELETE", "api/session");
+        await host.CreateVisitor().SignInAsync("ada", NewPassword, null);
+        await administrator.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(Role.Editor, true));
+        await administrator.SendAsync("DELETE", $"api/keys/{(await CreateKeyAsync(administrator, KeyPurpose.Upload)).Info.Id}");
+
+        var lines = (await administrator.GetAsync<AuditPage>("GET", "api/audit")).Lines;
+
+        Assert.Equal(
+            [
+                "Vardhall: Set up the database, with the first administrator admin",
+                "admin: Chose a password and an authenticator app ",
+                "admin: Signed in ",
+                "admin: Created an account, Viewer ada",
+                "ada: Chose a password and an authenticator app ",
+                "ada: Signed in ",
+                "ada: Signed out ",
+                "ada: Sign-in refused, wrong password ",
+                "admin: Changed the role from Viewer to Editor ada",
+                "admin: Blocked an account ada",
+                "admin: Created a key, Upload pipeline",
+                "admin: Revoked a key pipeline",
+            ],
+            lines.Reverse().Select(x => $"{x.Actor}: {x.Action} {x.Subject}"));
+        Assert.All(lines.Where(x => x.Action.StartsWith("Sign", StringComparison.Ordinal) && (x.Action != "Signed out")), x => Assert.Equal("local", x.Provider));
+    }
+
+    private static async Task<(Visitor Visitor, string Token)> SignInAgainAsync(SignInHost host, string password = NewPassword)
+    {
+        var token = (await host.RunAsync(AccountCommands.Recover)).Split('#')[1].Trim();
+        var visitor = host.CreateVisitor();
+        await visitor.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(token));
+        await visitor.SetUpAsync(password);
+        return (visitor, token);
+    }
+
+    private static Task<KeyCreated> CreateKeyAsync(Visitor administrator, KeyPurpose purpose) =>
+        administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("pipeline", purpose, new DateOnly(2026, 6, 1)));
+
+    private static Task RunAsync(TestDatabase database, params string[] args) =>
+        AccountCommands.RunAsync([.. args, "--VARDHALL_DATABASE", database.ConnectionString], TextWriter.Null, null, Token);
+}

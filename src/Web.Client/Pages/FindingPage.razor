@@ -1,0 +1,77 @@
+@page "/finding"
+
+<Loaded T="FindingDetail" Address="@Address" Title="Finding" Heading="@(x => $"{x.Summary.ComponentName} {x.Summary.ComponentVersion}")">
+    <Crumbs><a href="findings">Findings</a> / @Vulnerability</Crumbs>
+    <Lead Context="x">@x.Summary.Vulnerability@(x.OtherNames.Count > 0 ? $", also {string.Join(", ", x.OtherNames)}" : "")@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")</Lead>
+    <Aside Context="x"><RatingBadge Value="x.Summary.Rating" /></Aside>
+    <ChildContent Context="x">
+        <div class="columns">
+            <div class="wide-column">
+                <Card Title="How it reaches the environments">
+                    <div class="steps">
+                        <div class="step"><b>@Text.Number(x.Containers.Count)</b><span>@(x.Containers.Count == 1 ? "container" : "containers")</span><BuildRefs Builds="x.Containers" Empty="No container is known" /></div>
+                        <div class="step"><b>@Text.Number(x.Applications.Count)</b><span>@(x.Applications.Count == 1 ? "application" : "applications")</span><BuildRefs Builds="x.Applications" Empty="In no SBOM of an application" /></div>
+                        <div class="step"><b>@Text.Number(x.Bundles.Count)</b><span>@(x.Bundles.Count == 1 ? "bundle" : "bundles")</span><BuildRefs Builds="x.Bundles" Empty="No active bundle lists them" /></div>
+                        <div class="step"><b>@Text.Number(x.Usage.Count)</b><span>@(x.Usage.Count == 1 ? "environment" : "environments")</span></div>
+                    </div>
+                </Card>
+                <Card Title="Where it runs" IsFlush="true"><UsageTable Rows="x.Usage" /></Card>
+                <Card Title="What each source says" IsFlush="true">
+                    <LongTable Items="x.Sources" Label="Sources" Empty="The hub names no source.">
+                        <Header><th scope="col" class="w30">Source</th><th scope="col" class="w20">Severity</th><th scope="col">Matched by</th></Header>
+                        <Row Context="source">
+                            <th scope="row">@source.Source<small>@source.Name</small></th>
+                            <td><RatingBadge Value="source.Rating" /></td>
+                            <td>
+                                @if (source.Purl != null)
+                                {
+                                    <code>@source.Purl</code>
+                                }
+                                else
+                                {
+                                    <text>No package URL</text>
+                                }
+                                @if (source.FoundAt is { } time)
+                                {
+                                    <small>First found: @Text.Time(time)</small>
+                                }
+                            </td>
+                        </Row>
+                    </LongTable>
+                </Card>
+                @if (!string.IsNullOrWhiteSpace(x.Description))
+                {
+                    <Card Title="Description"><p class="description">@x.Description</p></Card>
+                }
+            </div>
+            <div class="side-column">
+                <Card Title="Newest builds" Note="Whether the next delivery would remove it.">
+                    <ul class="lines">
+                        @foreach (var newest in x.NewestBuilds)
+                        {
+                            <li>
+                                <b>@(newest.Build?.ShortName ?? newest.Name)</b>
+                                @if (newest.Build is { } build)
+                                {
+                                    <text>: </text><BuildRef Build="build" VersionOnly="true" />
+                                }
+                                <small>@(newest.IsAffected switch { true => "It has it too", false => "Not found there", _ => newest.Build == null ? "No build is marked as the newest" : Text.NotKnown })</small>
+                            </li>
+                        }
+                    </ul>
+                    <p class="note">"Not found" can also mean that the component could not be checked there, or that somebody suppressed the finding. Open the build to see.</p>
+                </Card>
+            </div>
+        </div>
+    </ChildContent>
+</Loaded>
+
+@code {
+    [SupplyParameterFromQuery]
+    public string? Vulnerability { get; set; }
+
+    [SupplyParameterFromQuery]
+    public string? Component { get; set; }
+
+    private string Address => Text.FindingAddress(Vulnerability ?? "", Component ?? "");
+}

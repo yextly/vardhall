@@ -10,7 +10,7 @@ it. Whatever needs that access, such as reading the digest of a container, is do
 
 - One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each environment, and one for each cluster
 - What all environments of a cluster share, such as the ingress, goes in the file of the cluster
-- It lists the containers only. What is inside each container comes from the SBOM of that container
+- It lists the containers only. What is inside each container comes from the SBOM of that container, and its applications from the [bundle SBOMs](Bundle-SBOMs.md)
 
 | Content | Field | Required |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ Without the digest, a container is found by its repository and tag. That is wron
 - Dependency-Track is set to remove an entry 30 days after it became inactive, together with the decisions made about it. The build itself is never deleted.
   An environment that goes back to such a build shows it as not checked, until its SBOM is uploaded again
 - After that, an older build of a closed line that is still in the hub becomes its newest. Mark that one too
-- Only containers are changed. Applications and other tags stay as they are
+- Applications follow their containers, as the [bundle SBOMs](Bundle-SBOMs.md) say. Applications that no bundle lists, and other tags, stay as they are
 
 A build in use must never stop being checked because of an error. So:
 

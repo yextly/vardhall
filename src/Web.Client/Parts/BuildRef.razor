@@ -1,0 +1,25 @@
+@if (Build.Id is { } id)
+{
+    <a href="build/@id" title="@FullName">@Shown</a>
+    @if (!Build.IsActive)
+    {
+        <text> </text><span class="badge unknown">Not checked any more</span>
+    }
+}
+else
+{
+    <span title="@FullName">@Shown</span><text> </text><span class="badge unknown">No SBOM</span>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public BuildLink Build { get; set; } = new() { Kind = BuildKind.Application, Name = "", Version = "" };
+
+    /// <summary>Without the name, where a title already says it.</summary>
+    [Parameter]
+    public bool VersionOnly { get; set; }
+
+    private string FullName => $"{Build.Name} {Build.Version}";
+
+    private string Shown => !VersionOnly ? $"{Build.ShortName} {Build.Version}" : Build.Version.Length > 0 ? Build.Version : "No version";
+}

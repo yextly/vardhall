@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Yextly.Vardhall.Plugins</RootNamespace>
+    <AssemblyName>Yextly.Vardhall.Plugins</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Grpc.AspNetCore" />
+    <Protobuf Include="Protos/plugins.proto" GrpcServices="Both" />
+  </ItemGroup>
+
+</Project>

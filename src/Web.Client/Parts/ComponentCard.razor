@@ -1,0 +1,34 @@
+<section class="card" aria-label="@Component.Name">
+    <div class="card-head"><div>
+        <h2 class="big-title">@Component.Name</h2>
+        <p>@(Component.Type == null ? "No package URL" : $"Package of type {Component.Type}"), @Text.Count(Component.Versions.Count, "version") in active builds</p>
+    </div></div>
+    <div role="group" aria-label="Version" class="segments">
+        @foreach (var version in Component.Versions)
+        {
+            <button type="button" aria-pressed="@(version == Selected ? "true" : "false")" @onclick="() => _selected = version">@(version.Version.Length > 0 ? version.Version : "No version")</button>
+        }
+    </div>
+    <p class="summary">
+        <b>@Text.Count(Selected.Usage.Count, "environment")</b>
+        @if (Selected.Rating is { } rating)
+        {
+            <RatingBadge Value="rating" />
+        }
+        <span>@(Selected.Vulnerabilities switch { null => "The findings are not known", { Count: 0 } => "The hub reports no finding", var names => Text.List(names) })</span>
+    </p>
+    <UsageTable Rows="Selected.Usage" Label="@($"Where {Component.Name} {Selected.Version} is used")" />
+    @if (Selected.Unused.Count > 0)
+    {
+        <div class="card-foot"><div>In active builds that no environment is marked as using: <BuildRefs Builds="Selected.Unused" /></div></div>
+    }
+</section>
+
+@code {
+    private ComponentVersion? _selected;
+
+    [Parameter, EditorRequired]
+    public ComponentHit Component { get; set; } = new() { Name = "", Versions = [] };
+
+    private ComponentVersion Selected => (_selected != null) && Component.Versions.Contains(_selected) ? _selected : Component.Versions[0];
+}

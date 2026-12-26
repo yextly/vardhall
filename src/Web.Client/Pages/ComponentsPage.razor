@@ -1,0 +1,90 @@
+@page "/components"
+
+<Loaded T="SearchResult" Address="@Address" Title="Where is it used?" Intro="Search for a package, a vulnerability, a container, an application or a bundle.">
+    <BeforeContent><SearchBox Query="@Query" /></BeforeContent>
+    <ChildContent Context="x">
+        @if (x.Vulnerability is { } hit)
+        {
+            <section class="card" aria-label="Vulnerability">
+                <div class="card-head"><div>
+                    <h2 class="big-title">@x.Query</h2>
+                    @if (hit.Names.Count > 1)
+                    {
+                        <p>Its names: @string.Join(", ", hit.Names)</p>
+                    }
+                </div></div>
+                @if (!hit.IsKnown)
+                {
+                    <p class="empty">The hub does not know this number. This does not mean that nothing is affected. Check the number, or search for another name of it.</p>
+                }
+                else
+                {
+                    <p class="summary"><b>@Text.Count(hit.Usage.Count, "environment")</b></p>
+                    <UsageTable Rows="hit.Usage" />
+                    <div class="card-foot">
+                        @if (hit.Unused.Count > 0)
+                        {
+                            <div>In active builds that no environment is marked as using: <BuildRefs Builds="hit.Unused" /></div>
+                        }
+                        @if (hit.ObsoleteBuilds > 0)
+                        {
+                            <p>@Text.Count(hit.ObsoleteBuilds, "obsolete build") had it too. They are not checked any more, so there can be others.</p>
+                        }
+                        <p>Findings that somebody suppressed are left out, and so is what the hub could not check.</p>
+                    </div>
+                }
+            </section>
+        }
+        else
+        {
+            @if (x.TooMany is { } count)
+            {
+                <section class="notice"><h2>Too many components</h2><p>@Text.Number(count) entries in the builds match "@x.Query". Type more of the name to see them.</p></section>
+            }
+            else if (x.Components.Count == 0)
+            {
+                <section class="card"><p class="empty">No active build lists a component with "@x.Query" in its name. A build without an SBOM can still contain it.</p></section>
+            }
+            @foreach (var component in x.Components.Take(_shown))
+            {
+                <ComponentCard @key="(component.Type, component.Name)" Component="component" />
+            }
+            @if (x.Components.Count > _shown)
+            {
+                <div class="more"><button type="button" class="button" @onclick="() => _shown += Step">Show more components</button><span>Showing @_shown of @Text.Number(x.Components.Count)</span></div>
+            }
+            @if (x.Builds.Count > 0)
+            {
+                <Card Title="Applications, containers and bundles" Note="@($"With \"{x.Query}\" in the name.")" IsFlush="true">
+                    <LongTable Items="x.Builds" Label="Applications, containers and bundles" Empty="">
+                        <Header><th scope="col" class="w45">Build</th><th scope="col">In use at</th></Header>
+                        <Row Context="build">
+                            <th scope="row"><BuildRef Build="build.Build" /><small>@Text.Kind(build.Build.Kind)</small></th>
+                            <td>@(build.Environments.Count > 0 ? Text.List(build.Environments) : build.Build.Kind == BuildKind.Bundle ? "See its containers" : "No known environment")</td>
+                        </Row>
+                    </LongTable>
+                </Card>
+            }
+        }
+    </ChildContent>
+</Loaded>
+
+@code {
+    private const int Step = 10;
+
+    private int _shown = Step;
+    private string? _previous;
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    private string? Address => string.IsNullOrWhiteSpace(Query) ? null : $"search?q={Uri.EscapeDataString(Query)}";
+
+    protected override void OnParametersSet()
+    {
+        if (Query != _previous)
+        {
+            (_previous, _shown) = (Query, Step);
+        }
+    }
+}

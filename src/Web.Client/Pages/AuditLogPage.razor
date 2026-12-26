@@ -1,0 +1,48 @@
+@page "/audit"
+@inject SessionState State
+
+<div class="head"><div><h1 tabindex="-1">Audit log</h1><p>@(_days == null ? "Who signed in, and who changed accounts and keys." : $"Who signed in, and who changed accounts and keys, in the last {Text.Count(_days.Value, "day")}. Older entries are deleted.")</p></div></div>
+<PageTitle>Audit log - Vardhall</PageTitle>
+@if (_failure != null)
+{
+    <p class="notice" role="alert">@_failure</p>
+}
+@if (_days != null)
+{
+    <Card Title="The newest first" IsFlush="true">
+        <LongTable Items="_lines" Label="Audit log" Empty="Nothing was recorded.">
+            <Header><th scope="col">Time</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">On</th><th scope="col">Sign-in with</th></Header>
+            <Row Context="line">
+                <td>@Text.Time(line.Time)</td>
+                <th scope="row">@line.Actor</th>
+                <td>@line.Action</td>
+                <td>@line.Subject</td>
+                <td>@line.Provider</td>
+            </Row>
+        </LongTable>
+    </Card>
+    @if (_hasMore)
+    {
+        <button type="button" class="button" @onclick="LoadAsync">Read older entries</button>
+    }
+}
+
+@code {
+    private readonly List<AuditLine> _lines = [];
+    private string? _failure;
+    private int? _days;
+    private bool _hasMore;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var address = _lines.Count == 0 ? "audit" : $"audit?before={_lines[^1].Id.ToString(CultureInfo.InvariantCulture)}";
+        (var page, _failure) = await State.AskAsync<AuditPage>(HttpMethod.Get, address).ConfigureAwait(true);
+        if (page != null)
+        {
+            _lines.AddRange(page.Lines);
+            (_days, _hasMore) = (page.KeptDays, page.HasMore);
+        }
+    }
+}

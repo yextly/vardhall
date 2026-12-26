@@ -1,0 +1,89 @@
+@page "/keys"
+@inject SessionState State
+@inject TimeProvider Clock
+
+<div class="head"><div><h1 tabindex="-1">Keys</h1><p>For pipelines and other programs. A key belongs to no person, and cannot manage accounts or keys.</p></div></div>
+<PageTitle>Keys - Vardhall</PageTitle>
+@if (_failure != null)
+{
+    <p class="notice" role="alert">@_failure</p>
+}
+@if (_created != null)
+{
+    <section class="notice" role="status">
+        <h2>The key for @_created.Info.Name</h2>
+        <p>It is shown only now. Keep it where the program reads its secrets.</p>
+        <p><code>@_created.Key</code></p>
+    </section>
+}
+<Card Title="New key">
+    <form class="form in-line" @onsubmit="AddAsync">
+        <label>Used by <input @bind="_name" autocomplete="off" required maxlength="100" /></label>
+        <label>
+            For
+            <select @bind="_purpose">
+                <option value="@KeyPurpose.Upload">Uploading SBOMs</option>
+                <option value="@KeyPurpose.Read">Reading</option>
+            </select>
+        </label>
+        <label>Ends on <input type="date" @bind="_expiresOn" required /></label>
+        <button type="submit" class="button primary">Create</button>
+    </form>
+</Card>
+@if (_keys != null)
+{
+    <Card Title="@Text.Count(_keys.Count, "key")" IsFlush="true">
+        <LongTable Items="_keys" Label="Keys" Empty="There is no key.">
+            <Header><th scope="col">Used by</th><th scope="col">For</th><th scope="col">State</th><th scope="col">Last used</th><th scope="col">Change</th></Header>
+            <Row Context="key">
+                <th scope="row">@key.Name</th>
+                <td>@(key.Purpose == KeyPurpose.Upload ? "Uploading SBOMs" : "Reading")</td>
+                <td>@(key.RevokedAt is { } revoked ? $"Revoked {Text.Time(revoked)}" : key.ExpiresAt <= Clock.GetUtcNow() ? "Ended" : $"Until {Text.Time(key.ExpiresAt)}")</td>
+                <td>@(key.LastUsedAt is { } used ? Text.Time(used) : "Never")</td>
+                <td>
+                    @if (key.RevokedAt == null)
+                    {
+                        <button type="button" class="button" @onclick="() => RevokeAsync(key)">Revoke</button>
+                    }
+                </td>
+            </Row>
+        </LongTable>
+    </Card>
+    <p class="note">Two keys for the same program can be active at once. Create the new one, change the program, and revoke the old one after that. "Last used" can be five minutes late.</p>
+}
+
+@code {
+    private IReadOnlyList<KeyInfo>? _keys;
+    private KeyCreated? _created;
+    private string? _failure;
+    private string? _name;
+    private KeyPurpose _purpose;
+    private DateOnly _expiresOn;
+
+    protected override Task OnInitializedAsync()
+    {
+        _expiresOn = DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime).AddMonths(6);
+        return LoadAsync(null);
+    }
+
+    private async Task LoadAsync(string? failure)
+    {
+        (var keys, var problem) = await State.AskAsync<IReadOnlyList<KeyInfo>>(HttpMethod.Get, "keys").ConfigureAwait(true);
+        _keys = keys;
+        _failure = failure ?? problem;
+    }
+
+    private async Task AddAsync()
+    {
+        (_created, var failure) = await State.AskAsync<KeyCreated>(HttpMethod.Post, "keys", new KeyRequest(_name, _purpose, _expiresOn)).ConfigureAwait(true);
+        _name = failure == null ? null : _name;
+        await LoadAsync(failure).ConfigureAwait(true);
+    }
+
+    private async Task RevokeAsync(KeyInfo key)
+    {
+        _created = null;
+        var (_, failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Delete, $"keys/{key.Id}").ConfigureAwait(true);
+        await LoadAsync(failure).ConfigureAwait(true);
+    }
+}

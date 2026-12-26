@@ -1,6 +1,6 @@
 using System.Net;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
-using Yextly.Vardhall.Collector.Hub;
 
 namespace Yextly.Vardhall.Collector.Tests;
 
@@ -80,6 +80,66 @@ public sealed class MarkCommandTests : IDisposable
 
         Assert.False(project["active"]!.GetValue<bool>());
         Assert.True(project["isLatest"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task AnApplicationFollowsTheContainerThatShipsIt()
+    {
+        _server.Add(EnvironmentFile.Shop, "2.0", tags: "env:" + Test);
+        var used = AddApplication("shop-service", "5.0");
+        var unused = AddApplication("shop-service", "4.0");
+        var other = AddApplication("desktop-client", "1.0");
+        var current = _server.AddBundle("suite", "7.1", (EnvironmentFile.Shop, "2.0", [("shop-service", "5.0"), ("shop-reports", "1.0")]));
+        var old = _server.AddBundle("suite", "7.0", (EnvironmentFile.Shop, "1.0", [("shop-service", "4.0")]));
+
+        Assert.Equal(MarkCommand.Done, await RunAsync());
+
+        Assert.Equal(["env:" + Test], FakeDependencyTrack.GetTags(used));
+        Assert.All(_server.Projects, x => Assert.True(x["active"]!.GetValue<bool>()));
+
+        Assert.Equal(MarkCommand.Done, await RunAsync(deactivateApplications: true));
+
+        Assert.Equal([true, false, true, true, false], new[] { used, unused, other, current, old }.Select(x => x["active"]!.GetValue<bool>()));
+        Assert.Contains($"Not checked, no SBOM in the hub: shop-reports:1.0, in {EnvironmentFile.Shop}:2.0", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("1 containers and 1 applications not checked", _output.ToString(), StringComparison.Ordinal);
+
+        _server.Requests.Clear();
+        Assert.Equal(MarkCommand.Done, await RunAsync(deactivateApplications: true));
+        Assert.All(_server.Requests, x => Assert.Equal(HttpMethod.Get, x.Method));
+    }
+
+    [Fact]
+    public async Task WhatHoldsTheApplicationsBackNeedsAttentionOnlyWhenTheyWereAskedFor()
+    {
+        _server.Add(EnvironmentFile.Shop, "2.0");
+        var unused = AddApplication("shop-service", "4.0");
+        _server.AddBundle("suite", "7.0", (EnvironmentFile.Shop, "1.0", [("shop-service", "4.0")]));
+        _server.Add("other-suite", "1.0").Remove("classifier");
+
+        Assert.Equal(MarkCommand.Done, await RunAsync());
+        Assert.Empty(_error.ToString());
+
+        Assert.Equal(MarkCommand.DoneWithProblems, await RunAsync(deactivateApplications: true));
+        Assert.True(unused["active"]!.GetValue<bool>());
+        Assert.Contains($"No bundle says which applications {EnvironmentFile.Shop}:2.0 ships", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("No SBOM was ever imported for other-suite:1.0", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""[{ "uuid": "3e671687-395b-41f5-a30f-a58921a69b79" }]""")]
+    [InlineData("[{}]")]
+    [InlineData("{}")]
+    [InlineData("<html>")]
+    public async Task ABundleThatCannotBeReadStopsTheRun(string links)
+    {
+        var unused = _server.Add(EnvironmentFile.Shop, "1.0");
+        var bundle = _server.AddBundle("suite", "7.0", (EnvironmentFile.Shop, "2.0", [("shop-service", "5.0")]));
+        _server.Components[Guid.Parse(bundle["uuid"]!.GetValue<string>())].Single(x => x["classifier"]!.GetValue<string>() == "CONTAINER")["directDependencies"] = links;
+
+        Assert.Equal(MarkCommand.Failed, await RunAsync());
+
+        Assert.True(unused["active"]!.GetValue<bool>());
+        Assert.Contains("Nothing was changed. The bundle suite:7.0", _error.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -268,12 +328,12 @@ public sealed class MarkCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData("--hub", "https://hub.example.com")]
-    [InlineData("--hub", "hub.example.com")]
+    [InlineData("--dependency-track", "https://hub.example.com")]
+    [InlineData("--dependency-track", "hub.example.com")]
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKeyOrAProperAddress(params string[] hub)
     {
-        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(HubConnection.KeyVariable)));
-        var result = MarkCommand.Create().Parse(["--environments", _folder.Directory.FullName, .. hub, "--remove", "a", "--remove", "b", "--max-age-days", "3", "--dry-run"]);
+        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DependencyTrackConnection.KeyVariable)));
+        var result = MarkCommand.Create().Parse(["--environments", _folder.Directory.FullName, .. hub, "--remove", "a", "--remove", "b", "--max-age-days", "3", "--deactivate-applications", "--dry-run"]);
 
         Assert.Empty(result.Errors);
         Assert.Equal(MarkCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));
@@ -285,7 +345,15 @@ public sealed class MarkCommandTests : IDisposable
     [InlineData("two")]
     public void AnImpossibleAgeIsRejected(string days)
     {
-        Assert.NotEmpty(MarkCommand.Create().Parse(["--environments", ".", "--hub", "https://hub.example.com", "--max-age-days", days]).Errors);
+        Assert.NotEmpty(MarkCommand.Create().Parse(["--environments", ".", "--dependency-track", "https://hub.example.com", "--max-age-days", days]).Errors);
+    }
+
+    private System.Text.Json.Nodes.JsonObject AddApplication(string name, string version)
+    {
+        var project = _server.Add(name, version);
+        project["classifier"] = "APPLICATION";
+        project["lastBomImport"] = 1;
+        return project;
     }
 
     private static HttpResponseMessage? Refuse(HttpRequestMessage request, System.Text.Json.Nodes.JsonObject project, HttpStatusCode status) =>
@@ -293,9 +361,9 @@ public sealed class MarkCommandTests : IDisposable
             ? new HttpResponseMessage(status)
             : null;
 
-    private Task<int> RunAsync(bool dryRun = false, string? folder = null) => MarkCommand.RunAsync(
+    private Task<int> RunAsync(bool dryRun = false, string? folder = null, bool deactivateApplications = false) => MarkCommand.RunAsync(
         new DependencyTrackHub(new DependencyTrackClient(_client, new Uri("https://hub.example.com/"), "invented-key")),
-        new DirectoryInfo(folder ?? _folder.Directory.FullName), [], EnvironmentFile.Now, TimeSpan.FromDays(2), dryRun, _output, _error, TestContext.Current.CancellationToken);
+        new DirectoryInfo(folder ?? _folder.Directory.FullName), [], EnvironmentFile.Now, TimeSpan.FromDays(2), deactivateApplications, dryRun, _output, _error, TestContext.Current.CancellationToken);
 
     private void Write(string path, string name, string? cluster, params (string Name, string Version)[] containers) =>
         _folder.Write(path, EnvironmentFile.Create(name, cluster, containers).ToBytes());
