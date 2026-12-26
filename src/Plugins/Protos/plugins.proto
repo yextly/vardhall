@@ -21,11 +21,15 @@ service Inventory {
   rpc GetBuilds(BuildsRequest) returns (stream Build);
   // NOT_FOUND when there is no such build.
   rpc GetComponents(ComponentsRequest) returns (stream BuildComponent);
+  // Searches the components of all the active builds.
+  rpc FindComponents(ComponentSearchRequest) returns (stream ComponentSearchPart);
 }
 
 // Vulnerabilities in the builds. For a plugin of the kind CVE_FINDINGS.
 service CveFindings {
   rpc GetFindings(FindingsRequest) returns (stream FindingsPart);
+  // Follows all the numbers of the same problem. A number that is not known is no error, and no proof that nothing is affected.
+  rpc FindVulnerability(VulnerabilityRequest) returns (AffectedBuilds);
 }
 
 message DescribeRequest {}
@@ -119,8 +123,44 @@ message BuildComponent {
   bool is_file = 3;
 }
 
+message ComponentSearchRequest {
+  string plugin_id = 1;
+  // A part of a name, a name with its group such as "@angular/core", or the start of a package URL.
+  string text = 2;
+  // At least 1.
+  int32 limit = 3;
+}
+
+message ComponentSearchPart {
+  oneof part {
+    // Comes first. When it is higher than the limit, nothing follows, because a part of the result would look like all of it.
+    int32 total = 1;
+    FoundComponent component = 2;
+  }
+}
+
+message FoundComponent {
+  string build_id = 1;
+  Component component = 2;
+}
+
 message FindingsRequest {
   string plugin_id = 1;
+}
+
+message VulnerabilityRequest {
+  string plugin_id = 1;
+  // In upper or lower case.
+  string number = 2;
+}
+
+message AffectedBuilds {
+  // False when the source has no such number.
+  bool is_known = 1;
+  // All the numbers of the same problem, the one that was asked included. Empty when it is not known.
+  repeated string numbers = 2;
+  // Obsolete builds included.
+  repeated string build_ids = 3;
 }
 
 // Small parts, because all findings together are too large for one message.

@@ -1,6 +1,7 @@
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Vulnerabilities;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Plugins.V1;
 
@@ -68,7 +69,21 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         }
     }
 
-    private static async Task<IReadOnlyList<T>> ReadAsync<T>(string permission, Func<Task<IReadOnlyList<T>>> read)
+    public override async Task<Plugins.V1.AffectedBuilds> FindVulnerability(VulnerabilityRequest request, ServerCallContext context)
+    {
+        plugins.Require(request.PluginId, PluginKind.CveFindings);
+        PluginList.RequireArgument(request.Number.Length > 0, "The number of the vulnerability is missing.");
+
+        var affected = await ReadAsync("VIEW_PORTFOLIO", () => new VulnerabilitySearch(client, hub).FindAsync(request.Number, context.CancellationToken)).ConfigureAwait(false);
+        return new Plugins.V1.AffectedBuilds
+        {
+            IsKnown = affected.Names.Count > 0,
+            Numbers = { affected.Names },
+            BuildIds = { affected.Builds.Concat(affected.InactiveBuilds).Select(x => x.Uuid.ToString()) },
+        };
+    }
+
+    private static async Task<T> ReadAsync<T>(string permission, Func<Task<T>> read)
     {
         try
         {

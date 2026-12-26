@@ -68,5 +68,14 @@ public sealed class InventedPluginTests : PluginContractTests
             await responseStream.WriteAsync(new FindingsPart { Vulnerability = new Vulnerability { Id = "a", Number = "CVE-2026-1", Numbers = { "CVE-2026-1" }, Source = "Invented" } });
             await responseStream.WriteAsync(new FindingsPart { Finding = new Finding { BuildId = "1", VulnerabilityId = "a", Component = new Component { Name = "log" }, FoundAt = new Timestamp() } });
         }
+
+        public override async Task<AffectedBuilds> FindVulnerability(VulnerabilityRequest request, ServerCallContext context)
+        {
+            plugins.Require(request.PluginId, PluginKind.CveFindings);
+            PluginList.RequireArgument(request.Number.Length > 0, "The number is missing.");
+            await source.Read(context.CancellationToken);
+
+            return request.Number.Equals("CVE-2026-1", StringComparison.OrdinalIgnoreCase) ? new AffectedBuilds { IsKnown = true, Numbers = { "CVE-2026-1" }, BuildIds = { "1" } } : new AffectedBuilds();
+        }
     }
 }

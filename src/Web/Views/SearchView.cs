@@ -50,25 +50,11 @@ internal static partial class SearchView
 
     private static async Task<(IReadOnlyList<ComponentHit> Components, int? TooMany)> FindComponentsAsync(DependencyTrackClient client, Snapshot snapshot, string query, CancellationToken cancellationToken)
     {
-        // The name of an npm package can have a scope, which the hub stores apart
-        var parts = query.StartsWith('@') ? query.Split('/', 2) : [query];
-        var filter = query.StartsWith("pkg:", StringComparison.OrdinalIgnoreCase) ? $"purl={Uri.EscapeDataString(query)}"
-            : parts.Length == 2 ? $"group={Uri.EscapeDataString(parts[0])}&name={Uri.EscapeDataString(parts[1])}"
-            : $"name={Uri.EscapeDataString(query)}";
-        var path = $"/v1/component/identity?excludeInactiveProjects=true&{filter}";
-
-        var (_, total) = await client.SendAsync(HttpMethod.Get, $"{path}&pageNumber=1&pageSize=1", null, cancellationToken).ConfigureAwait(false);
+        var (items, total) = await ComponentSearch.FindAsync(client, query, MaximumComponents, cancellationToken).ConfigureAwait(false);
         if (total > MaximumComponents)
         {
             return ([], total);
         }
-
-        var items = await PagedList.ReadAsync(
-            client,
-            path,
-            x => DependencyTrackClient.GetText(x, "uuid"),
-            x => (Component: ComponentName.Parse(x), Project: Guid.TryParse(DependencyTrackClient.GetText(x["project"], "uuid"), out var id) ? id : throw new HubException("A component has no build. Is this Dependency-Track 5?")),
-            cancellationToken).ConfigureAwait(false);
 
         // What a bundle lists is a build, and those are found by their own name
         var found = items
