@@ -1,0 +1,220 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.Settings;
+
+namespace Yextly.Vardhall.Collector.Tests;
+
+public sealed class ConfigureCommandTests : IDisposable
+{
+    private const string Settings = """
+        {
+          "registries": [],
+          "properties": { "maintenance/days": 7, "maintenance/type": "AGE" },
+          "extensions": { "source/osv": { "enabled": true, "ecosystems": ["NuGet", "npm"] } },
+          "policies": { "No name": { "state": "WARN", "expression": "component.purl == \"\"" } }
+        }
+        """;
+
+    private readonly TemporaryFolder _folder = new();
+    private readonly FakeHubSettings _server = new();
+    private readonly HttpClient _client;
+    private readonly StringWriter _output = new();
+    private readonly StringWriter _error = new();
+
+    public ConfigureCommandTests()
+    {
+        _client = new HttpClient(_server, disposeHandler: false);
+    }
+
+    public void Dispose()
+    {
+        _client.Dispose();
+        _server.Dispose();
+        _output.Dispose();
+        _error.Dispose();
+        _folder.Dispose();
+    }
+
+    [Fact]
+    public async Task TheHubGetsTheSettingsAndASecondRunChangesNothing()
+    {
+        Assert.Equal(ConfigureCommand.Done, await RunAsync(Settings));
+
+        Assert.All(_server.Registries, x => Assert.False(x["enabled"]!.GetValue<bool>()));
+        Assert.Equal(("7", "AGE"), (_server.Properties["maintenance/days"], _server.Properties["maintenance/type"]));
+        Assert.True(_server.Extensions["source/osv"]["enabled"]!.GetValue<bool>());
+        Assert.Equal("""["NuGet","npm"]""", _server.Extensions["source/osv"]["ecosystems"]!.ToJsonString());
+        var policy = Assert.Single(_server.Policies);
+        Assert.Equal("WARN", policy["violationState"]!.GetValue<string>());
+        Assert.Equal("component.purl == \"\"", Assert.Single(policy["policyConditions"]!.AsArray())!["value"]!.GetValue<string>());
+        Assert.Contains("maintenance/days: 90 -> 7", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(["invented-key"], _server.Keys);
+
+        _server.Changes.Clear();
+        Assert.Equal(ConfigureCommand.Done, await RunAsync(Settings));
+        Assert.Empty(_server.Changes);
+        Assert.Contains("already has these settings", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheRegistriesAreSwitchedOffBeforeAnythingElse()
+    {
+        await RunAsync(Settings);
+
+        Assert.Equal(["/v1/repository", "/v1/repository"], _server.Changes.Take(2).Select(x => x.Path));
+        Assert.DoesNotContain("/v1/repository", _server.Changes.Skip(2).Select(x => x.Path));
+    }
+
+    [Fact]
+    public async Task WhatTheFileDoesNotNameStaysAsItIs()
+    {
+        _server.Properties["other/value"] = "kept";
+        _server.Policies.Add(new JsonObject { ["uuid"] = "1", ["name"] = "By hand", ["violationState"] = "FAIL" });
+
+        await RunAsync(Settings);
+
+        Assert.Equal("kept", _server.Properties["other/value"]);
+        Assert.Equal("https://osv.example.com", _server.Extensions["source/osv"]["url"]!.GetValue<string>());
+        Assert.Equal("FAIL", _server.Policies[0]["violationState"]!.GetValue<string>());
+        Assert.All(_server.Registries, x => Assert.Equal(("reader", "name-of-a-secret", true), (x["username"]!.GetValue<string>(), x["password"]!.GetValue<string>(), x["authenticationRequired"]!.GetValue<bool>())));
+    }
+
+    [Fact]
+    public async Task OnlyTheRegistriesNamedAreOn()
+    {
+        _server.Registries[0]["enabled"] = false;
+
+        Assert.Equal(ConfigureCommand.Done, await RunAsync("""{ "registries": ["npm/npm-public-registry"] }"""));
+
+        Assert.Equal([true, false], _server.Registries.Select(x => x["enabled"]!.GetValue<bool>()));
+    }
+
+    [Fact]
+    public async Task ADryRunOnlyReads()
+    {
+        Assert.Equal(ConfigureCommand.Done, await RunAsync(Settings, dryRun: true));
+
+        Assert.Empty(_server.Changes);
+        Assert.Contains("6 settings would change", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnotherOrderOfAListIsNoChange()
+    {
+        Assert.Equal(ConfigureCommand.Done, await RunAsync("""{ "registries": ["npm/npm-public-registry", "nuget/nuget-gallery"], "extensions": { "source/osv": { "ecosystems": ["Go", "npm"] } } }"""));
+
+        Assert.Empty(_server.Changes);
+    }
+
+    [Fact]
+    public async Task APolicyChangedInTheHubIsBroughtBack()
+    {
+        await RunAsync(Settings);
+        _server.Policies[0]["violationState"] = "INFO";
+        _server.Policies[0]["policyConditions"]![0]!["value"] = "true";
+
+        Assert.Equal(ConfigureCommand.Done, await RunAsync(Settings));
+
+        Assert.Equal("WARN", _server.Policies[0]["violationState"]!.GetValue<string>());
+        Assert.Equal("component.purl == \"\"", _server.Policies[0]["policyConditions"]![0]!["value"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task APolicyLeftWithoutItsExpressionIsCompleted()
+    {
+        _server.Override = x => x.RequestUri!.AbsolutePath.EndsWith("/condition", StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.BadGateway) : null;
+        Assert.Equal(ConfigureCommand.Failed, await RunAsync(Settings));
+        Assert.Contains("Stopped after 5 of 6", _error.ToString(), StringComparison.Ordinal);
+
+        _server.Override = _ => null;
+        Assert.Equal(ConfigureCommand.Done, await RunAsync(Settings));
+
+        Assert.Single(Assert.Single(_server.Policies)["policyConditions"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task APolicyWithMoreConditionsIsNotTouched()
+    {
+        _server.Policies.Add(new JsonObject { ["uuid"] = "1", ["name"] = "No name", ["policyConditions"] = new JsonArray(new JsonObject(), new JsonObject()) });
+
+        await AssertNothingChangesAsync(Settings, "changed by hand");
+    }
+
+    [Theory]
+    [InlineData("""{ "registries": ["npm/invented"] }""", "no registry npm/invented")]
+    [InlineData("""{ "registries": [], "properties": { "maintenance/dais": 7 } }""", "no property maintenance/dais")]
+    [InlineData("""{ "registries": [], "extensions": { "source/invented": { "enabled": true } } }""", "404")]
+    public async Task ANameTheHubDoesNotKnowStopsTheRunBeforeAnyChange(string settings, string message)
+    {
+        await AssertNothingChangesAsync(settings, message);
+    }
+
+    [Theory]
+    [InlineData("not json", "cannot be read")]
+    [InlineData("[]", "not a JSON object")]
+    [InlineData("{}", "\"registries\" is missing")]
+    [InlineData("""{ "registries": {} }""", "\"registries\" is missing")]
+    [InlineData("""{ "registries": [null] }""", "cannot be read")]
+    [InlineData("""{ "registries": ["npm"] }""", "two parts")]
+    [InlineData("""{ "registries": [], "registries": [] }""", "cannot be read")]
+    [InlineData("""{ "registries": [], "polices": {} }""", "\"polices\" is not known")]
+    [InlineData("""{ "registries": [], "properties": [] }""", "not a JSON object")]
+    [InlineData("""{ "registries": [], "properties": { "maintenance/days": null } }""", "has to be a text")]
+    [InlineData("""{ "registries": [], "properties": { "maintenance/days": [7] } }""", "has to be a text")]
+    [InlineData("""{ "registries": [], "extensions": { "source/osv": true } }""", "not a JSON object")]
+    [InlineData("""{ "registries": [], "policies": { "a": { "state": "WARN" } } }""", "needs an expression")]
+    [InlineData("""{ "registries": [], "policies": { "a": { "state": "LOUD", "expression": "true" } } }""", "INFO, WARN, FAIL")]
+    public async Task AWrongFileIsRejectedBeforeTheHubIsUsed(string settings, string message)
+    {
+        await AssertNothingChangesAsync(settings, message);
+        Assert.Empty(_server.Keys);
+    }
+
+    [Theory]
+    [InlineData("<html>")]
+    [InlineData("{}")]
+    [InlineData("[{}]")]
+    [InlineData("""[{ "uuid": "1" }]""")]
+    public async Task AnUnexpectedAnswerIsAFailureAndNotACrash(string content)
+    {
+        _server.Override = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(content) };
+
+        await AssertNothingChangesAsync(Settings, "");
+    }
+
+    [Fact]
+    public async Task TheSettingsOfTheRepositoryAreValidAndAskNoRegistry()
+    {
+        var settings = HubSettings.Read(await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "config", "dependency-track.json"), TestContext.Current.CancellationToken));
+
+        Assert.Empty(settings.Registries);
+        Assert.Contains(KeyValuePair.Create("maintenance/projects.retention.days", "30"), settings.Properties);
+        Assert.Equal(3, settings.Policies.Count);
+    }
+
+    [Fact]
+    public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKey()
+    {
+        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(HubConnection.KeyVariable)));
+        var result = ConfigureCommand.Create().Parse(["--settings", "a.json", "--hub", "https://hub.example.com", "--dry-run"]);
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(ConfigureCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    private async Task AssertNothingChangesAsync(string settings, string message)
+    {
+        Assert.Equal(ConfigureCommand.Failed, await RunAsync(settings).ConfigureAwait(false));
+        Assert.Empty(_server.Changes);
+        Assert.StartsWith("Nothing was changed.", _error.ToString(), StringComparison.Ordinal);
+        Assert.Contains(message, _error.ToString(), StringComparison.Ordinal);
+    }
+
+    private Task<int> RunAsync(string settings, bool dryRun = false)
+    {
+        _folder.Write("settings.json", settings);
+        var configurator = new HubConfigurator(new DependencyTrackClient(_client, new Uri("https://hub.example.com/"), "invented-key"));
+        return ConfigureCommand.RunAsync(configurator, new FileInfo(_folder.GetPath("settings.json")), dryRun, _output, _error, TestContext.Current.CancellationToken);
+    }
+}
