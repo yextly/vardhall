@@ -29,7 +29,8 @@ internal sealed class LocalProvider : ISignInProvider
         PasswordSignIn request, HttpContext context, VardhallDbContext database, UserManager<Account> accounts, SessionService sessions, AuditLog audit, SignInSettings settings, TimeProvider clock)
     {
         var (name, password) = (request.UserName?.Trim() ?? "", request.Password ?? "");
-        if ((name.Length is 0 or > PasswordRules.MaximumLength) || (password.Length is 0 or > PasswordRules.MaximumLength))
+        // No account has such a name, and PostgreSQL does not take every character
+        if ((name.Length is 0 or > PasswordRules.MaximumLength) || name.Any(char.IsControl) || (password.Length is 0 or > PasswordRules.MaximumLength))
         {
             return Refuse();
         }

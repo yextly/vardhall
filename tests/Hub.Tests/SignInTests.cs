@@ -275,6 +275,9 @@ public sealed class SignInTests
         Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("never-opened", SignInHost.Password, null));
         Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetWrongCode()));
         Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", null, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("ad\0min", OtherPassword, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("ad\uFFFFmin", OtherPassword, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", "zero \0 character", null));
         Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", new string('x', 10_000), null));
         Assert.NotEqual(Guid.Empty, ada);
     }
