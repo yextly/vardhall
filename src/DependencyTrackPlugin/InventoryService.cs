@@ -104,7 +104,8 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
             SbomImportedAt = project.LastImport?.ToTimestamp(),
             CheckedAt = project.LastAnalysis?.ToTimestamp(),
             Environments = { GetTags(project, UsagePlanner.TagPrefix) },
-            VersionLine = GetTags(project, VersionLines.TagPrefix).FirstOrDefault() ?? "",
+            VersionLines = { GetTags(project, VersionLines.TagPrefix) },
+            IsClosed = VersionLines.IsMarkedForPruning(project),
         };
         foreach (var (container, applications) in bundle?.Containers ?? new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>())
         {

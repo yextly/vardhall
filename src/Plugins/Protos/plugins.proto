@@ -61,7 +61,7 @@ message BuildsRequest {
 }
 
 message Build {
-  // Given by the plugin, and the same in all its answers.
+  // A UUID given by the plugin, and the same in all its answers. Findings name a build with it.
   string id = 1;
   BuildKind kind = 2;
   string name = 3;
@@ -76,10 +76,12 @@ message Build {
   google.protobuf.Timestamp checked_at = 8;
   // Only those that are recorded for this build itself. An application also runs where its containers do.
   repeated string environments = 9;
-  // Such as "1.4". Empty when none was given.
-  string version_line = 10;
+  // Such as "1.4". Most builds have one at most.
+  repeated string version_lines = 10;
   // Only for a bundle.
   repeated BundledContainer containers = 11;
+  // Somebody said that this version is not supported any more.
+  bool is_closed = 12;
 }
 
 enum BuildKind {

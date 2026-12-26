@@ -70,7 +70,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         var builds = await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = Id }, TestedPlugin.Headers()));
 
         var shop = builds.Single(x => x.Id == FakeHub.GetId(_shop).ToString());
-        Assert.Equal((BuildKind.Container, "registry.example.com/shop", "1.4.0", true, true, "1.4"), (shop.Kind, shop.Name, shop.Version, shop.IsNewest, shop.IsActive, shop.VersionLine));
+        Assert.Equal((BuildKind.Container, "registry.example.com/shop", "1.4.0", true, true, "1.4"), (shop.Kind, shop.Name, shop.Version, shop.IsNewest, shop.IsActive, Assert.Single(shop.VersionLines)));
         Assert.Equal(["east/test", "west/test"], shop.Environments);
         Assert.NotNull(shop.CheckedAt);
 
