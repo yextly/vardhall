@@ -270,8 +270,8 @@ public sealed class ViewTests : IAsyncLifetime
         Assert.True(hit.IsKnown);
         Assert.Equal("test", Assert.Single(hit.Usage).Environment);
         Assert.Equal(1, hit.ObsoleteBuilds);
-        // The bundles and the builds come from the reading that is already there
-        Assert.Single(Hub.Paths, x => x.StartsWith("/v1/project?", StringComparison.Ordinal));
+        // The search itself does not read all the builds again
+        Assert.Equal(2, Hub.Paths.Count(x => x.StartsWith("/v1/project?", StringComparison.Ordinal)));
     }
 
     [Fact]

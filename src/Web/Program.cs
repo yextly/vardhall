@@ -1,4 +1,4 @@
-using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Web;
 using Yextly.Vardhall.Web.SignIn;
 
@@ -18,7 +18,7 @@ try
 
     return 0;
 }
-catch (Exception ex) when (ex is WebHostException or HubException or IOException or UnauthorizedAccessException)
+catch (Exception ex) when (ex is WebHostException or PluginException or IOException or UnauthorizedAccessException)
 {
     Console.Error.WriteLine(AccountCommands.IsCommand(args) ? $"Nothing was done. {ex.Message}" : $"The pages are not served. {ex.Message}");
     return 1;

@@ -15,7 +15,6 @@ internal static class BuildView
             return null;
         }
 
-        var analyzedAt = await reader.GetAnalysisTimeAsync(project, cancellationToken).ConfigureAwait(false);
         var components = project.IsBundle ? [] : await reader.GetComponentsAsync(snapshot, project, cancellationToken).ConfigureAwait(false);
         var other = project.IsBundle ? null : FindMostUsed(snapshot, project);
         var bundle = snapshot.Bundles.FirstOrDefault(x => x.Project.Uuid == id);
@@ -27,7 +26,7 @@ internal static class BuildView
             Lines = [.. project.Tags.Select(x => x.Trim()).Where(x => x.StartsWith(VersionLines.TagPrefix, StringComparison.OrdinalIgnoreCase)).Select(x => x[VersionLines.TagPrefix.Length..]).Order(StringComparer.Ordinal)],
             IsClosed = VersionLines.IsMarkedForPruning(project),
             ImportedAt = project.LastImport,
-            AnalyzedAt = analyzedAt,
+            AnalyzedAt = project.LastAnalysis,
             Environments = snapshot.GetEnvironments(project),
             Contents = [.. (bundle?.Containers ?? new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>())
                 .OrderBy(x => x.Key.Name, StringComparer.OrdinalIgnoreCase)
@@ -36,7 +35,7 @@ internal static class BuildView
             Related = project.IsBundle ? []
                 : project.IsContainer ? Snapshot.Sort(snapshot.Links.GetApplications(project.Name, project.Version).Select(snapshot.CreateLink))
                 : snapshot.CreateLinks(snapshot.GetContainers(project)),
-            Components = CreateRows(snapshot, project, components, analyzedAt != null),
+            Components = CreateRows(snapshot, project, components),
             Comparison = other == null ? null : Compare(snapshot, other, await reader.GetComponentsAsync(snapshot, other, cancellationToken).ConfigureAwait(false), project, components),
         };
     }
@@ -48,8 +47,10 @@ internal static class BuildView
         return most?.Uuid == project.Uuid ? null : most;
     }
 
-    private static List<ComponentRow> CreateRows(Snapshot snapshot, HubProject project, IReadOnlyList<BuildComponent> components, bool isAnalyzed)
+    private static List<ComponentRow> CreateRows(Snapshot snapshot, HubProject project, IReadOnlyList<BuildComponent> components)
     {
+        var isAnalyzed = (project.LastAnalysis != null) || snapshot.KnowsFindings(project);
+        var isComplete = snapshot.KnowsFindings(project);
         var findings = snapshot.GetFindings(project)?.ToLookup(x => x.Component.Key);
         var reported = snapshot.GetUnchecked(project)?.DistinctBy(x => x.Component).ToDictionary(x => x.Component, x => x.IsIdentified);
 
@@ -58,7 +59,7 @@ internal static class BuildView
             : !component.IsIdentified ? CheckResult.NotIdentified
             : reported?.GetValueOrDefault(component.Name, true) == false ? CheckResult.NotIdentified
             : !isAnalyzed || (reported?.ContainsKey(component.Name) == true) || (component.Name.Type == "generic") ? CheckResult.NotChecked
-            : (findings == null) || (reported == null) ? CheckResult.Unknown
+            : !isComplete || (reported == null) ? CheckResult.Unknown
             : CheckResult.Clean;
 
         return [.. components
@@ -89,9 +90,9 @@ internal static class BuildView
     {
         var oldVersions = GetVersions(old);
         var newVersions = GetVersions(current);
-        var oldFindings = snapshot.GetFindings(before)?.Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
-        var newFindings = snapshot.GetFindings(after)?.Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
-        var isKnown = (oldFindings != null) && (newFindings != null);
+        var oldFindings = (snapshot.GetFindings(before) ?? []).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
+        var newFindings = (snapshot.GetFindings(after) ?? []).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
+        var isKnown = snapshot.KnowsFindings(before) && snapshot.KnowsFindings(after);
 
         return new Comparison
         {
@@ -100,8 +101,8 @@ internal static class BuildView
                 .Order(StringComparer.OrdinalIgnoreCase)
                 .Select(x => new ChangedComponent { Name = x.Split('\n')[1], Before = oldVersions.GetValueOrDefault(x) ?? [], After = newVersions.GetValueOrDefault(x) ?? [] })
                 .Where(x => !x.Before.SequenceEqual(x.After))],
-            Fixed = isKnown ? [.. oldFindings!.Except(newFindings!).Order(StringComparer.Ordinal)] : null,
-            Introduced = isKnown ? [.. newFindings!.Except(oldFindings!).Order(StringComparer.Ordinal)] : null,
+            Fixed = isKnown ? [.. oldFindings.Except(newFindings).Order(StringComparer.Ordinal)] : null,
+            Introduced = isKnown ? [.. newFindings.Except(oldFindings).Order(StringComparer.Ordinal)] : null,
         };
     }
 

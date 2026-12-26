@@ -17,6 +17,7 @@ This is a first version. Apart from accounts and keys, it only reads. The [READM
 | Build | The content of a bundle, a container or an application, the result for each component, and the difference to the version most environments use |
 | Accounts, Keys, Audit log | Only for administrators. See [Sign-in](Sign-in.md) |
 | Environments, Environment | What runs there, what is newer, and which applications have no SBOM |
+| Plugins | Where the data comes from, whether each plugin works, and how old its data is |
 
 ## What the words mean
 
@@ -27,17 +28,18 @@ This is a first version. Apart from accounts and keys, it only reads. The [READM
 | No SBOM | A bundle lists it, but the hub has no SBOM for it. It can contain anything |
 | Not checked | A policy of the recommended settings reports the component, its type has no vulnerability data, or the hub never looked at the build |
 | Not identified | Nothing says which package the component is, so no source can find it |
-| Not known | It could not be read. **It is never shown as zero** |
+| Not known | It could not be read, or nobody looked at the build yet. **It is never shown as zero** |
 
 - The records of a vulnerability in several sources, such as a CVE and a GHSA number, are one finding. The highest severity counts
 - Whether the newest build still has a finding is decided by the vulnerability, not by the version of the component. "Not found" is no proof: the finding can be suppressed
   there, or the component not checked
 - For a bundle, the pages count the environments that use all its containers. The hub does not know which bundle was installed
 
-## When the hub cannot be read
+## When a plugin cannot be read
 
-- Without the list of builds or bundles, a page shows only the reason
-- Without the findings, or without what was not checked, the rest is shown with a warning, and those figures are "not known"
+- Its last complete answer stays, with a warning that says from when it is. [Plugins](Plugins.md#when-a-plugin-fails) has the details
+- When the list of builds was never read, a page shows only the reason
+- When the findings were never read, or what was not checked, the rest is shown with a warning, and those figures are "not known"
 - A list that changed while it was read is not used, because a short list looks like a complete one. A reading with a problem is repeated after 30 seconds
 
 ## What is left out
@@ -55,7 +57,7 @@ This is a first version. Apart from accounts and keys, it only reads. The [READM
 ## How it works
 
 - The pages are Blazor WebAssembly, in `src/Web.Client`. A small ASP.NET Core host in `src/Web` serves them, with a JSON API of its own
-- Only the host talks to Dependency-Track. The browser never gets the key, its address, or the text of its errors. Those are in the log of the host, without the key
+- Only the host talks to the [plugins](Plugins.md), and only a plugin talks to its source. The browser never gets a key or an address
 - The host reads all builds, bundles and findings at once, and keeps them for 5 minutes. Requests at the same time wait for one reading. The components of a build are read
   when somebody opens it
 - The pages load nothing from other servers, and the Content-Security-Policy forbids it. The fonts of the design are used only when they are installed

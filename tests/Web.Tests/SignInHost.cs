@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.SignIn;
 using Yextly.Vardhall.Web.Storage;
@@ -15,16 +14,13 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
 {
     public const string Password = "violet kettle drifts north";
 
-    private readonly HttpClient _hubClient;
     private readonly string _folder = Directory.CreateTempSubdirectory("vardhall-").FullName;
     private WebApplication? _app;
-
-    static SignInHost() => Environment.SetEnvironmentVariable(DependencyTrackConnection.KeyVariable, TestHost.Key);
+    private SourcePlugin? _plugin;
 
     private SignInHost(TestDatabase database)
     {
         Database = database;
-        _hubClient = new HttpClient(Hub, disposeHandler: false);
     }
 
     public FakeHub Hub { get; } = new();
@@ -127,7 +123,11 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
             await _app.DisposeAsync().ConfigureAwait(false);
         }
 
-        _hubClient.Dispose();
+        if (_plugin != null)
+        {
+            await _plugin.DisposeAsync().ConfigureAwait(false);
+        }
+
         Hub.Dispose();
         Directory.Delete(_folder, recursive: true);
         await Database.DisposeAsync().ConfigureAwait(false);
@@ -135,11 +135,9 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
 
     private async Task StartAsync(string[] options, CancellationToken cancellationToken)
     {
-        _app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--VARDHALL_DATABASE", Database.ConnectionString, .. options], services =>
+        _plugin = await SourcePlugin.StartAsync(Hub, this).ConfigureAwait(false);
+        _app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--plugins", _plugin.Address, "--VARDHALL_DATABASE", Database.ConnectionString, .. options], services =>
         {
-            var client = new DependencyTrackClient(_hubClient, new Uri(TestHost.HubAddress), TestHost.Key);
-            services.AddSingleton(client);
-            services.AddSingleton<IHub>(new DependencyTrackHub(client));
             services.AddSingleton<TimeProvider>(Time);
             services.AddSingleton<ISignInProvider, InventedProvider>();
             services.AddLogging(x => x.ClearProviders().AddProvider(this));

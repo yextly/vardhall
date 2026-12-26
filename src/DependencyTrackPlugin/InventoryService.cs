@@ -65,6 +65,30 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         }
     }
 
+    public override async Task FindComponents(ComponentSearchRequest request, IServerStreamWriter<ComponentSearchPart> responseStream, ServerCallContext context)
+    {
+        plugins.Require(request.PluginId, PluginKind.Inventory);
+        PluginList.RequireArgument(request.Text.Length > 0, "The text to search is missing.");
+        PluginList.RequireArgument(request.Limit > 0, "The limit has to be at least 1.");
+
+        IReadOnlyList<(ComponentName Component, Guid Project)> items;
+        int total;
+        try
+        {
+            (items, total) = await ComponentSearch.FindAsync(client, request.Text, request.Limit, context.CancellationToken).ConfigureAwait(false);
+        }
+        catch (HubException ex)
+        {
+            throw PluginWebHost.Explain(ex, Permission);
+        }
+
+        await responseStream.WriteAsync(new ComponentSearchPart { Total = total }, context.CancellationToken).ConfigureAwait(false);
+        foreach (var (component, project) in items)
+        {
+            await responseStream.WriteAsync(new ComponentSearchPart { Component = new FoundComponent { BuildId = project.ToString(), Component = Create(component) } }, context.CancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public static Component Create(ComponentName name) => new() { Name = name.Name, Version = name.Version, Purl = name.Purl ?? "" };
 
     private static Build Create(HubProject project, Bundle? bundle)
@@ -80,7 +104,8 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
             SbomImportedAt = project.LastImport?.ToTimestamp(),
             CheckedAt = project.LastAnalysis?.ToTimestamp(),
             Environments = { GetTags(project, UsagePlanner.TagPrefix) },
-            VersionLine = GetTags(project, VersionLines.TagPrefix).FirstOrDefault() ?? "",
+            VersionLines = { GetTags(project, VersionLines.TagPrefix) },
+            IsClosed = VersionLines.IsMarkedForPruning(project),
         };
         foreach (var (container, applications) in bundle?.Containers ?? new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>())
         {

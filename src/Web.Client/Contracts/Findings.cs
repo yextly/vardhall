@@ -83,6 +83,9 @@ public sealed record FindingDetail
 
 public sealed record FindingSource
 {
+    /// <summary>The name of the plugin that reported it.</summary>
+    public required string Plugin { get; init; }
+
     public required string Source { get; init; }
 
     public required string Name { get; init; }

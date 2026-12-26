@@ -16,4 +16,13 @@ public sealed class PluginList(IReadOnlyList<PluginDescription> plugins)
             throw new RpcException(new Status(StatusCode.NotFound, "There is no such plugin here."));
         }
     }
+
+    /// <summary>Refuses a request that cannot be answered, whatever the source has.</summary>
+    public static void RequireArgument(bool isValid, string message)
+    {
+        if (!isValid)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, message));
+        }
+    }
 }

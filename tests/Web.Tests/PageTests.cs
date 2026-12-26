@@ -75,6 +75,24 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void APluginThatFailedIsShownWithTheAgeOfItsData()
+    {
+        IReadOnlyList<PluginStatus> plugins =
+        [
+            new() { Name = "Dependency-Track", Contents = [PluginContent.Builds, PluginContent.Findings], State = PluginState.Failed, Reason = "It cannot be reached.", AnsweredAt = _readAt },
+            new() { Name = "Plugin container 2", Contents = [], State = PluginState.Failed },
+        ];
+        Answer("plugins", plugins);
+
+        var page = Render<PluginsPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("tbody tr").Count));
+        Assert.Contains("Failed", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains(Text.Time(_readAt), page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains("No data", page.FindAll("tbody tr")[1].TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AFailureSaysThatNothingIsKnown()
     {
         _host.Answers["overview"] = (HttpStatusCode.ServiceUnavailable, """{"reason":"Dependency-Track cannot be reached."}""");
@@ -288,7 +306,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
-        Assert.Equal(["Overview", "Findings", "Components", "Products", "Environments"], layout.FindAll("nav a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Findings", "Components", "Products", "Environments", "Plugins"], layout.FindAll("nav a").Select(x => x.TextContent));
     }
 
     [Fact]

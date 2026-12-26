@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Collector/Collector.csproj" />
+    <ProjectReference Include="../Plugins/Plugins.csproj" />
     <ProjectReference Include="../Web.Client/Web.Client.csproj" />
   </ItemGroup>
 

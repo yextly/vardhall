@@ -1,11 +1,10 @@
-using System.Collections.Concurrent;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Web.Reading;
 
-/// <summary>What the hub said at one moment, with the links between the entries.</summary>
+/// <summary>What the plugins said, with the links between the entries.</summary>
 internal sealed class Snapshot
 {
     private readonly Dictionary<Guid, HubProject> _byId;
@@ -15,15 +14,21 @@ internal sealed class Snapshot
     private readonly ILookup<(string Name, string? Version), Bundle> _bundlesOfContainer;
     private readonly Dictionary<Guid, IReadOnlyList<string>> _environments;
     private readonly ILookup<Guid, Finding>? _findings;
-    private readonly ILookup<Guid, UncheckedComponent>? _unchecked;
+    private readonly IReadOnlyList<FindingsAnswer> _answers;
 
-    public Snapshot(DateTimeOffset readAt, IReadOnlyList<HubProject> projects, IReadOnlyList<Bundle> bundles, IReadOnlyList<Finding>? findings, IReadOnlyList<UncheckedComponent>? uncheckedComponents, IReadOnlyList<string> problems)
+    /// <param name="readAt">When the builds were read.</param>
+    /// <param name="inventory">The builds.</param>
+    /// <param name="answers">One for each plugin that ever told its findings.</param>
+    /// <param name="isComplete">Whether that is every plugin that has findings.</param>
+    /// <param name="problems">What is missing or old, in words for the reader of a page.</param>
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<string> problems)
     {
+        var (projects, bundles) = inventory;
         ReadAt = readAt;
-        Projects = projects;
-        Bundles = bundles;
-        Findings = findings;
+        Inventory = inventory;
+        IsComplete = isComplete;
         Problems = problems;
+        _answers = answers;
         Links = new BundleLinks(projects, bundles);
 
         _byId = projects.ToDictionary(x => x.Uuid);
@@ -36,8 +41,8 @@ internal sealed class Snapshot
         _bundlesOfContainer = bundles
             .SelectMany(x => x.Containers.Keys.Select(c => (Key: BundleLinks.GetKey(c.Name, c.Version), Bundle: x)).DistinctBy(c => c.Key))
             .ToLookup(x => x.Key, x => x.Bundle);
-        _findings = findings?.ToLookup(x => x.Project);
-        _unchecked = uncheckedComponents?.ToLookup(x => x.Project);
+        Findings = answers.Count == 0 ? null : [.. answers.SelectMany(x => x.Findings).Where(x => _byId.ContainsKey(x.Project))];
+        _findings = Findings?.ToLookup(x => x.Project);
 
         // An application gets the tags of its containers only at the next "vardhall mark"
         _environments = projects.ToDictionary(
@@ -57,26 +62,25 @@ internal sealed class Snapshot
 
     public DateTimeOffset ReadAt { get; }
 
-    /// <summary>Everything in the hub, obsolete builds included.</summary>
-    public IReadOnlyList<HubProject> Projects { get; }
+    public InventoryAnswer Inventory { get; }
 
-    public IReadOnlyList<Bundle> Bundles { get; }
+    /// <summary>Everything in the hub, obsolete builds included.</summary>
+    public IReadOnlyList<HubProject> Projects => Inventory.Projects;
+
+    public IReadOnlyList<Bundle> Bundles => Inventory.Bundles;
 
     public BundleLinks Links { get; }
 
-    /// <summary>Null when they could not be read.</summary>
+    /// <summary>Of all the plugins together. Null when none of them ever answered.</summary>
     public IReadOnlyList<Finding>? Findings { get; }
+
+    /// <summary>Whether every plugin told its findings. Otherwise there can be more, so none is not zero.</summary>
+    public bool IsComplete { get; }
 
     /// <summary>What could not be read, in words for the reader of a page.</summary>
     public IReadOnlyList<string> Problems { get; }
 
-    /// <summary>Whether what the hub could not check was read.</summary>
-    public bool KnowsUnchecked => _unchecked != null;
-
     public IReadOnlyList<string> Environments { get; }
-
-    /// <summary>The components of the builds that somebody opened.</summary>
-    public ConcurrentDictionary<Guid, IReadOnlyList<BuildComponent>> Components { get; } = [];
 
     /// <summary>An entry without an import comes from a failed upload, and says nothing about the build.</summary>
     public static bool HasSbom(HubProject project) => project.LastImport != null;
@@ -103,24 +107,51 @@ internal sealed class Snapshot
 
     public HubProject? GetNewest(HubProject project) => GetVersions(project).FirstOrDefault(x => x.IsLatest);
 
-    /// <summary>Null when they are not known: they could not be read, or the hub does not check this build.</summary>
-    public IReadOnlyList<Finding>? GetFindings(HubProject project) =>
-        (_findings == null) || !project.IsActive || !HasSbom(project) ? null : [.. _findings[project.Uuid]];
+    /// <summary>Whether nothing more can be in this build than its findings: every plugin knows it, and at least one looked.</summary>
+    public bool KnowsFindings(HubProject project) =>
+        project.IsActive && HasSbom(project) && IsComplete && _answers.All(x => x.Builds.ContainsKey(project.Uuid)) && _answers.Any(x => x.Builds[project.Uuid].IsChecked);
+
+    /// <summary>Null when they are not known. Never empty because a plugin did not answer or did not look.</summary>
+    public IReadOnlyList<Finding>? GetFindings(HubProject project)
+    {
+        if ((_findings == null) || !project.IsActive || !HasSbom(project))
+        {
+            return null;
+        }
+
+        List<Finding> findings = [.. _findings[project.Uuid]];
+        return (findings.Count > 0) || KnowsFindings(project) ? findings : null;
+    }
 
     public int? CountFindings(HubProject project) => GetFindings(project)?.DistinctBy(FindingKey.Create).Count();
 
-    /// <summary>Null when they could not be read.</summary>
-    public IEnumerable<UncheckedComponent>? GetUnchecked(HubProject project) => _unchecked?[project.Uuid];
+    /// <summary>What no plugin checked. Null when no plugin can tell.</summary>
+    public IReadOnlyList<UncheckedComponent>? GetUnchecked(HubProject project)
+    {
+        var telling = _answers.Where(x => x.Builds.GetValueOrDefault(project.Uuid).KnowsUnchecked).ToList();
+        if (telling.Count == 0)
+        {
+            return null;
+        }
 
-    /// <summary>The different components of these builds that were not checked. Null when they could not be read.</summary>
+        // What one plugin checked is checked. A plugin that did not look at the build at all says nothing about its components
+        var looking = telling.Where(x => x.Builds[project.Uuid].IsChecked).ToList();
+        var reports = looking.Count > 0 ? looking : telling;
+        return reports.Count == 1
+            ? [.. reports[0].Unchecked[project.Uuid]]
+            : [.. reports.SelectMany(x => x.Unchecked[project.Uuid].DistinctBy(c => c.Component)).GroupBy(x => x.Component).Where(x => (looking.Count == 0) || (x.Count() == looking.Count)).Select(x => x.First())];
+    }
+
+    /// <summary>The different components of these builds that were not checked. Null when that is not known for one of them.</summary>
     public (int? NotChecked, int? NotIdentified) CountUnchecked(IEnumerable<HubProject> projects)
     {
-        if (_unchecked == null)
+        var reports = projects.Select(x => (Items: GetUnchecked(x), IsExpected: x.IsActive && HasSbom(x))).ToList();
+        if ((_answers.Count == 0) || reports.Exists(x => x.IsExpected && (x.Items == null)))
         {
             return (null, null);
         }
 
-        var components = projects.SelectMany(x => _unchecked[x.Uuid]).DistinctBy(x => x.Component).ToList();
+        var components = reports.SelectMany(x => x.Items ?? []).DistinctBy(x => x.Component).ToList();
         return (components.Count(x => x.IsIdentified), components.Count(x => !x.IsIdentified));
     }
 

@@ -5,31 +5,25 @@ using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Web.Tests;
 
-/// <summary>The real host on this computer, in front of a fake hub.</summary>
+/// <summary>The real host on this computer, which reads a real plugin in front of a fake Dependency-Track.</summary>
 internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
 {
-    public const string Key = "odt_secret-key-of-the-tests";
-    public const string HubAddress = "http://hub.internal.example.com";
-
     /// <summary>Only a test installation can do this. The tests of the sign-in use <see cref="SignInHost"/>.</summary>
     public static IReadOnlyList<string> WithoutSignIn { get; } = ["--environment", "Development", "--sign-in", "none"];
 
-    private readonly HttpClient _hubClient;
     private WebApplication? _app;
-
-    static TestHost() => Environment.SetEnvironmentVariable(DependencyTrackConnection.KeyVariable, Key);
 
     private TestHost()
     {
-        _hubClient = new HttpClient(Hub, disposeHandler: false);
     }
 
     public FakeHub Hub { get; } = new();
+
+    public SourcePlugin Plugin { get; private set; } = null!;
 
     public ManualTime Time { get; } = new();
 
@@ -37,14 +31,16 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
 
     public ConcurrentQueue<string> Lines { get; } = [];
 
-    public static async Task<TestHost> StartAsync(params string[] options)
+    public static Task<TestHost> StartAsync(params string[] options) => StartWithAsync([], options);
+
+    /// <param name="plugins">The addresses of more plugins.</param>
+    /// <param name="options">More options of the host.</param>
+    public static async Task<TestHost> StartWithAsync(IReadOnlyList<string> plugins, params string[] options)
     {
         var host = new TestHost();
-        var app = WebHost.Create(["--urls", "http://127.0.0.1:0", .. WithoutSignIn, .. options], services =>
+        host.Plugin = await SourcePlugin.StartAsync(host.Hub, host).ConfigureAwait(false);
+        var app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--plugins", string.Join(',', plugins.Prepend(host.Plugin.Address)), .. WithoutSignIn, .. options], services =>
         {
-            var client = new DependencyTrackClient(host._hubClient, new Uri(HubAddress), Key);
-            services.AddSingleton(client);
-            services.AddSingleton<IHub>(new DependencyTrackHub(client));
             services.AddSingleton<TimeProvider>(host.Time);
             services.AddLogging(x => x.ClearProviders().AddProvider(host));
         });
@@ -85,7 +81,7 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
     {
         Client.Dispose();
         await _app!.DisposeAsync().ConfigureAwait(false);
-        _hubClient.Dispose();
+        await Plugin.DisposeAsync().ConfigureAwait(false);
         Hub.Dispose();
     }
 }

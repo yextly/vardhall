@@ -20,7 +20,7 @@
                     <LongTable Items="x.Sources" Label="Sources" Empty="The hub names no source.">
                         <Header><th scope="col" class="w30">Source</th><th scope="col" class="w20">Severity</th><th scope="col">Matched by</th></Header>
                         <Row Context="source">
-                            <th scope="row">@source.Source<small>@source.Name</small></th>
+                            <th scope="row">@source.Source<small>@source.Name</small><small>Reported by: @source.Plugin</small></th>
                             <td><RatingBadge Value="source.Rating" /></td>
                             <td>
                                 @if (source.Purl != null)

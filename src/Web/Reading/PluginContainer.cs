@@ -1,0 +1,285 @@
+using Grpc.Core;
+using Grpc.Net.Client;
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
+using V1 = Yextly.Vardhall.Plugins.V1;
+
+namespace Yextly.Vardhall.Web.Reading;
+
+/// <summary>Asks the plugins in one container, and turns their answers into what the pages are made of.</summary>
+internal sealed partial class PluginContainer : IDisposable
+{
+    private const int MaximumReason = 500;
+
+    private static readonly TimeSpan _shortWait = TimeSpan.FromSeconds(15);
+
+    // Everything at once. A large source needs a while
+    private static readonly TimeSpan _longWait = TimeSpan.FromMinutes(5);
+
+    private readonly Uri _address;
+    private readonly string _key;
+    private readonly ILogger _logger;
+    private readonly GrpcChannel _channel;
+    private readonly V1.PluginHost.PluginHostClient _host;
+    private readonly V1.Inventory.InventoryClient _inventory;
+    private readonly V1.CveFindings.CveFindingsClient _findings;
+
+    public PluginContainer(Uri address, string key, int position, ILogger<PluginContainer> logger)
+    {
+        _address = address;
+        _key = key;
+        _logger = logger;
+        Label = $"Plugin container {position}";
+        _channel = GrpcChannel.ForAddress(address, new GrpcChannelOptions
+        {
+            // A redirect or a proxy could send the key to another server
+            HttpHandler = new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(10), EnableMultipleHttp2Connections = true },
+            DisposeHttpClient = true,
+            MaxReconnectBackoff = TimeSpan.FromSeconds(5),
+        });
+        _host = new V1.PluginHost.PluginHostClient(_channel);
+        _inventory = new V1.Inventory.InventoryClient(_channel);
+        _findings = new V1.CveFindings.CveFindingsClient(_channel);
+    }
+
+    /// <summary>Its place in the settings. A page or a log cannot say the address.</summary>
+    public string Label { get; }
+
+    public Task<IReadOnlyList<V1.PluginDescription>> DescribeAsync(CancellationToken cancellationToken) => AskAsync<IReadOnlyList<V1.PluginDescription>>(Label, async () =>
+    {
+        using var call = _host.DescribeAsync(new V1.DescribeRequest(), CreateOptions(_shortWait, cancellationToken));
+        var plugins = (await call.ConfigureAwait(false)).Plugins;
+        return plugins.Any(x => (x.Id.Length == 0) || (x.Name.Length == 0)) ? throw new FormatException("A plugin has no id or no name.") : plugins;
+    }, cancellationToken);
+
+    public Task<InventoryAnswer> ReadBuildsAsync(V1.PluginDescription plugin, CancellationToken cancellationToken) => AskAsync(plugin.Name, async () =>
+    {
+        var projects = new List<HubProject>();
+        var bundles = new List<Bundle>();
+
+        using var call = _inventory.GetBuilds(new V1.BuildsRequest { PluginId = plugin.Id }, CreateOptions(_longWait, cancellationToken));
+        await foreach (var build in call.ResponseStream.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var project = CreateProject(build);
+            projects.Add(project);
+            if (project.IsBundle)
+            {
+                bundles.Add(new Bundle
+                {
+                    Project = project,
+                    Containers = build.Containers.ToDictionary(
+                        x => new ContainerReference { Name = x.Name, Version = x.Version },
+                        x => (IReadOnlySet<ApplicationReference>)x.Applications.Select(a => new ApplicationReference { Name = a.Name, Version = a.Version }).ToHashSet()),
+                });
+            }
+        }
+
+        return projects.DistinctBy(x => x.Uuid).Count() == projects.Count ? new InventoryAnswer(projects, bundles) : throw new FormatException("Two builds have the same id.");
+    }, cancellationToken);
+
+    public Task<IReadOnlyList<BuildComponent>> ReadComponentsAsync(V1.PluginDescription plugin, Guid build, CancellationToken cancellationToken) => AskAsync<IReadOnlyList<BuildComponent>>(plugin.Name, async () =>
+    {
+        var components = new List<BuildComponent>();
+
+        using var call = _inventory.GetComponents(new V1.ComponentsRequest { PluginId = plugin.Id, BuildId = build.ToString() }, CreateOptions(_longWait, cancellationToken));
+        await foreach (var component in call.ResponseStream.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        {
+            components.Add(new BuildComponent(CreateName(component.Component), component.IsIdentified, component.IsFile));
+        }
+
+        return components;
+    }, cancellationToken);
+
+    /// <returns>No items when there are more than the limit.</returns>
+    public Task<(IReadOnlyList<(ComponentName Component, Guid Build)> Items, int Total)> FindComponentsAsync(V1.PluginDescription plugin, string text, int limit, CancellationToken cancellationToken) =>
+        AskAsync<(IReadOnlyList<(ComponentName Component, Guid Build)> Items, int Total)>(plugin.Name, async () =>
+        {
+            var items = new List<(ComponentName Component, Guid Build)>();
+            int? total = null;
+
+            using var call = _inventory.FindComponents(new V1.ComponentSearchRequest { PluginId = plugin.Id, Text = text, Limit = limit }, CreateOptions(_longWait, cancellationToken));
+            await foreach (var part in call.ResponseStream.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            {
+                switch (part.PartCase)
+                {
+                    case V1.ComponentSearchPart.PartOneofCase.Total:
+                        total = part.Total;
+                        break;
+                    case V1.ComponentSearchPart.PartOneofCase.Component:
+                        items.Add((CreateName(part.Component.Component), Guid.Parse(part.Component.BuildId)));
+                        break;
+                    default:
+                        // A newer plugin can send more
+                        break;
+                }
+            }
+
+            return (items, total ?? throw new FormatException("The search has no total."));
+        }, cancellationToken);
+
+    public Task<FindingsAnswer> ReadFindingsAsync(V1.PluginDescription plugin, CancellationToken cancellationToken) => AskAsync(plugin.Name, async () =>
+    {
+        var vulnerabilities = new Dictionary<string, Vulnerability>(StringComparer.Ordinal);
+        var findings = new List<Finding>();
+        var builds = new Dictionary<Guid, BuildCheck>();
+        var uncheckedComponents = new List<UncheckedComponent>();
+        var problems = new List<string>();
+
+        using var call = _findings.GetFindings(new V1.FindingsRequest { PluginId = plugin.Id }, CreateOptions(_longWait, cancellationToken));
+        await foreach (var part in call.ResponseStream.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+        {
+            switch (part.PartCase)
+            {
+                case V1.FindingsPart.PartOneofCase.Vulnerability:
+                    vulnerabilities.Add(part.Vulnerability.Id, CreateVulnerability(part.Vulnerability));
+                    break;
+                case V1.FindingsPart.PartOneofCase.Build:
+                    builds.Add(Guid.Parse(part.Build.BuildId), new BuildCheck(part.Build.Outcome == V1.Outcome.Checked, part.Build.KnowsUnchecked));
+                    break;
+                case V1.FindingsPart.PartOneofCase.Finding:
+                    findings.Add(new Finding
+                    {
+                        Project = Guid.Parse(part.Finding.BuildId),
+                        Component = CreateName(part.Finding.Component),
+                        Vulnerability = vulnerabilities[part.Finding.VulnerabilityId],
+                        Analyzer = part.Finding.FoundBy.Length == 0 ? null : part.Finding.FoundBy,
+                        FoundAt = part.Finding.FoundAt?.ToDateTimeOffset(),
+                        Plugin = plugin.Name,
+                    });
+                    break;
+                case V1.FindingsPart.PartOneofCase.Unchecked:
+                    uncheckedComponents.Add(new UncheckedComponent(Guid.Parse(part.Unchecked.BuildId), CreateName(part.Unchecked.Component), part.Unchecked.IsIdentified));
+                    break;
+                case V1.FindingsPart.PartOneofCase.Problem:
+                    problems.Add(Clean(part.Problem));
+                    break;
+                default:
+                    // A newer plugin can send more
+                    break;
+            }
+        }
+
+        return new FindingsAnswer { Findings = findings, Builds = builds, Unchecked = uncheckedComponents.Distinct().ToLookup(x => x.Project), Problems = problems };
+    }, cancellationToken);
+
+    /// <returns>No names when the plugin does not know the vulnerability.</returns>
+    public Task<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds)> FindVulnerabilityAsync(V1.PluginDescription plugin, string number, CancellationToken cancellationToken) =>
+        AskAsync<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds)>(plugin.Name, async () =>
+        {
+            using var call = _findings.FindVulnerabilityAsync(new V1.VulnerabilityRequest { PluginId = plugin.Id, Number = number }, CreateOptions(_longWait, cancellationToken));
+            var affected = await call.ConfigureAwait(false);
+            return (affected.IsKnown ? [.. affected.Numbers.DefaultIfEmpty(number)] : [], [.. affected.BuildIds.Select(Guid.Parse)]);
+        }, cancellationToken);
+
+    public void Dispose() => _channel.Dispose();
+
+    // The real time, because the answer comes from another process
+    private CallOptions CreateOptions(TimeSpan wait, CancellationToken cancellationToken) =>
+        new(new Metadata { { "authorization", $"Bearer {_key}" } }, DateTime.UtcNow.Add(wait), cancellationToken);
+
+    private async Task<T> AskAsync<T>(string name, Func<Task<T>> ask, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ask().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (cancellationToken.IsCancellationRequested && (ex is RpcException or OperationCanceledException))
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+        catch (RpcException ex)
+        {
+            LogFailure(Label, ex.StatusCode, FindConnectionError(ex)?.ToString() ?? Clean(ex.Status.Detail));
+            throw new PluginFailureException(Explain(name, ex));
+        }
+        catch (Exception ex) when (ex is FormatException or KeyNotFoundException or ArgumentException or InvalidOperationException)
+        {
+            LogFailure(Label, StatusCode.DataLoss, ex.GetType().Name);
+            throw new PluginFailureException($"The answer of {name} could not be used.");
+        }
+    }
+
+    private string Explain(string name, RpcException exception) => exception.StatusCode switch
+    {
+        StatusCode.DeadlineExceeded => $"{name} did not answer in time.",
+        StatusCode.Unauthenticated => $"{name} does not accept the key of Vardhall.",
+        _ when FindConnectionError(exception) is { } error => error == HttpRequestError.SecureConnectionError ? $"The certificate of {name} is not accepted." : $"{name} cannot be reached.",
+        // The words of the plugin are for people. The other codes are not from a plugin, or say nothing useful
+        StatusCode.Unavailable or StatusCode.FailedPrecondition when exception.Status is { DebugException: null, Detail.Length: > 0 } => Clean(exception.Status.Detail),
+        StatusCode.Unavailable => $"{name} cannot be reached.",
+        StatusCode.Unimplemented => $"{name} does not answer as a plugin.",
+        _ => $"{name} failed. Its log says why.",
+    };
+
+    // The message of such an error has the address in it
+    private static HttpRequestError? FindConnectionError(RpcException exception)
+    {
+        for (var inner = exception.Status.DebugException; inner != null; inner = inner.InnerException)
+        {
+            if (inner is HttpRequestException request)
+            {
+                return request.HttpRequestError;
+            }
+        }
+
+        return null;
+    }
+
+    // A plugin of somebody else can break the rules of the contract
+    private string Clean(string text)
+    {
+        var clean = new string([.. text.Take(MaximumReason).Select(x => char.IsControl(x) ? ' ' : x)]);
+        clean = clean.Replace(_key, "(key)", StringComparison.Ordinal);
+
+        // A host without a point can be the name of the plugin too, which belongs into the message
+        return new[] { _address.Authority, _address.Host }
+            .Where(x => x.Contains('.', StringComparison.Ordinal) || x.Contains(':', StringComparison.Ordinal))
+            .Aggregate(clean, (x, address) => x.Replace(address, "(address)", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static HubProject CreateProject(V1.Build build) => new()
+    {
+        Uuid = Guid.Parse(build.Id),
+        Name = build.Name,
+        Version = build.Version.Length == 0 ? null : build.Version,
+        IsContainer = build.Kind == V1.BuildKind.Container,
+        IsBundle = build.Kind == V1.BuildKind.Bundle,
+        IsLatest = build.IsNewest,
+        IsActive = build.IsActive,
+        LastImport = build.SbomImportedAt?.ToDateTimeOffset(),
+        LastAnalysis = build.CheckedAt?.ToDateTimeOffset(),
+        Tags =
+        [
+            .. build.Environments.Select(x => UsagePlanner.TagPrefix + x),
+            .. build.VersionLines.Select(x => VersionLines.TagPrefix + x),
+            .. build.IsClosed ? new[] { VersionLines.PruneTag } : [],
+        ],
+    };
+
+    private static ComponentName CreateName(V1.Component? component) => component == null ? throw new FormatException("A component is missing.") : new ComponentName
+    {
+        Name = component.Name,
+        Version = component.Version,
+        Purl = component.Purl.Length == 0 ? null : component.Purl,
+    };
+
+    private static Vulnerability CreateVulnerability(V1.Vulnerability vulnerability)
+    {
+        List<string> names = [.. vulnerability.Numbers.Prepend(vulnerability.Number).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+        return new Vulnerability
+        {
+            Id = Vulnerability.ChooseId(names),
+            Name = vulnerability.Number,
+            Names = names,
+            Source = vulnerability.Source,
+            Title = vulnerability.Title,
+            Description = vulnerability.Description,
+            Severity = vulnerability.Severity == V1.Severity.Unspecified ? null : vulnerability.Severity.ToString(),
+            Score = vulnerability.HasScore ? vulnerability.Score : null,
+        };
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Container} did not answer completely: {Code}. {Reason}")]
+    private partial void LogFailure(string container, StatusCode code, string reason);
+}

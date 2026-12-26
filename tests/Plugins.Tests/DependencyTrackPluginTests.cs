@@ -32,6 +32,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         _library = _source.AddComponent(_shop, "Example.Json", "1.0.0", $"{Purl}?arch=x64");
         _source.AddFinding(_shop, _library, "CVE-2026-1", "CRITICAL", 9.8, alias: new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" });
         _source.AddFinding(_shop, _source.AddComponent(_shop, "other", null, null), "CVE-2026-1", "CRITICAL", 9.8);
+        _source.Vulnerabilities["NVD/CVE-2026-1"] = ([new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" }], [_shop]);
     }
 
     public void Dispose()
@@ -69,7 +70,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         var builds = await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = Id }, TestedPlugin.Headers()));
 
         var shop = builds.Single(x => x.Id == FakeHub.GetId(_shop).ToString());
-        Assert.Equal((BuildKind.Container, "registry.example.com/shop", "1.4.0", true, true, "1.4"), (shop.Kind, shop.Name, shop.Version, shop.IsNewest, shop.IsActive, shop.VersionLine));
+        Assert.Equal((BuildKind.Container, "registry.example.com/shop", "1.4.0", true, true, "1.4"), (shop.Kind, shop.Name, shop.Version, shop.IsNewest, shop.IsActive, Assert.Single(shop.VersionLines)));
         Assert.Equal(["east/test", "west/test"], shop.Environments);
         Assert.NotNull(shop.CheckedAt);
 
@@ -89,6 +90,30 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         var components = await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = Id, BuildId = FakeHub.GetId(_shop).ToString() }, TestedPlugin.Headers()));
 
         Assert.Equal([(Purl, true), ("", false)], components.Select(x => (x.Component.Purl, x.IsIdentified)));
+    }
+
+    [Fact]
+    public async Task ASearchWithTooManyResultsSaysOnlyHowMany()
+    {
+        _source.AddComponent(_shop, "Example.Yaml", "1.0.0", "pkg:nuget/Example.Yaml@1.0.0");
+        await using var plugin = await StartAsync();
+
+        var parts = await TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest { PluginId = Id, Text = "example", Limit = 1 }, TestedPlugin.Headers()));
+
+        Assert.Equal(2, Assert.Single(parts).Total);
+    }
+
+    [Fact]
+    public async Task AVulnerabilityIsFoundUnderItsOtherNumberAndInObsoleteBuilds()
+    {
+        var old = _source.AddBuild("CONTAINER", "registry.example.com/shop", "1.3.0", active: false);
+        _source.Vulnerabilities["GITHUB/GHSA-aaaa-bbbb-cccc"] = ([new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" }], [old]);
+        await using var plugin = await StartAsync();
+
+        var affected = await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest { PluginId = Id, Number = "CVE-2026-1" }, TestedPlugin.Headers(), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["CVE-2026-1", "GHSA-aaaa-bbbb-cccc"], affected.Numbers);
+        Assert.Equal(new[] { FakeHub.GetId(_shop).ToString(), FakeHub.GetId(old).ToString() }.Order(), affected.BuildIds.Order());
     }
 
     [Fact]

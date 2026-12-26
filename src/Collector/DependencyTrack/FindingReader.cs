@@ -59,7 +59,7 @@ internal static class FindingReader
 
         return new Vulnerability
         {
-            Id = IsCve(name) ? name : names.Where(IsCve).Order(StringComparer.Ordinal).FirstOrDefault() ?? name,
+            Id = Vulnerability.ChooseId(names),
             Name = name,
             Names = names,
             Source = DependencyTrackClient.GetText(node, "source") ?? throw CreateException(),
@@ -84,8 +84,6 @@ internal static class FindingReader
     }
 
     public static bool IsIdentified(ComponentName component, JsonNode? node) => (component.Purl != null) || !string.IsNullOrEmpty(DependencyTrackClient.GetText(node, "cpe"));
-
-    private static bool IsCve(string name) => name.StartsWith("CVE-", StringComparison.OrdinalIgnoreCase);
 
     private static double? GetNumber(JsonNode node, string name) => (node[name] as JsonValue)?.TryGetValue<double>(out var number) == true ? number : null;
 

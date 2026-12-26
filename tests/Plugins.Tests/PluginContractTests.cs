@@ -45,7 +45,9 @@ public abstract class PluginContractTests
         var findings = kinds.Contains(PluginKind.CveFindings) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest(), headers)));
+        await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest(), headers)));
         await AssertFailsAsync(plugin, findings, () => TestedPlugin.ReadAsync(plugin.Findings.GetFindings(new FindingsRequest(), headers)));
+        await AssertFailsAsync(plugin, findings, async () => await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest(), headers));
     }
 
     [Fact]
@@ -162,6 +164,53 @@ public abstract class PluginContractTests
         }
     }
 
+    [Fact]
+    public async Task ASearchFindsWhatTheBuildsHaveAndNeverAPartOfIt()
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in (await DescribeAsync(plugin)).Where(x => x.Kinds.Contains(PluginKind.Inventory)).Select(x => x.Id))
+        {
+            var build = (await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = id }, TestedPlugin.Headers()))).First(x => x.IsActive && (x.SbomImportedAt != null) && (x.Kind != BuildKind.Bundle));
+            var component = (await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = id, BuildId = build.Id }, TestedPlugin.Headers()))).First(x => !x.IsFile).Component;
+
+            Task<List<ComponentSearchPart>> FindAsync(string text, int limit) =>
+                TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest { PluginId = id, Text = text, Limit = limit }, TestedPlugin.Headers()));
+
+            var parts = await FindAsync(component.Name, 1000);
+            Assert.Equal(parts.Count - 1, parts[0].Total);
+            Assert.All(parts.Skip(1), x => Assert.Equal(ComponentSearchPart.PartOneofCase.Component, x.PartCase));
+            Assert.Contains(parts.Skip(1), x => (x.Component.BuildId == build.Id) && x.Component.Component.Equals(component));
+
+            Assert.Equal(0, Assert.Single(await FindAsync("nothing-has-this-name", 1000)).Total);
+            await AssertFailsAsync(plugin, StatusCode.InvalidArgument, () => FindAsync("", 1000));
+            await AssertFailsAsync(plugin, StatusCode.InvalidArgument, () => FindAsync(component.Name, 0));
+        }
+    }
+
+    [Fact]
+    public async Task AnUnknownVulnerabilityIsSaidAndAKnownOneHasItsBuilds()
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in (await DescribeAsync(plugin)).Where(x => x.Kinds.Contains(PluginKind.CveFindings)).Select(x => x.Id))
+        {
+            async Task<AffectedBuilds> FindAsync(string number) => await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest { PluginId = id, Number = number }, TestedPlugin.Headers());
+
+            var known = await FindAsync("cve-2026-1");
+            Assert.True(known.IsKnown);
+            Assert.Contains("CVE-2026-1", known.Numbers);
+            Assert.NotEmpty(known.BuildIds);
+            Assert.Equal(known.BuildIds.Count, known.BuildIds.Distinct().Count());
+
+            var unknown = await FindAsync("CVE-2026-404");
+            Assert.False(unknown.IsKnown);
+            Assert.Empty(unknown.Numbers);
+            Assert.Empty(unknown.BuildIds);
+            await AssertFailsAsync(plugin, StatusCode.InvalidArgument, () => FindAsync(""));
+        }
+    }
+
     private static async Task<IReadOnlyList<PluginDescription>> DescribeAsync(TestedPlugin plugin) =>
         (await plugin.Host.DescribeAsync(new DescribeRequest(), TestedPlugin.Headers(), cancellationToken: TestContext.Current.CancellationToken)).Plugins;
 
@@ -177,11 +226,13 @@ public abstract class PluginContractTests
                 var build = (await TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = description.Id }, TestedPlugin.Headers()))).First(x => x.SbomImportedAt != null).Id;
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = id }, TestedPlugin.Headers(), x)));
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = id, BuildId = build }, TestedPlugin.Headers(), x)));
+                result.Add(x => TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest { PluginId = id, Text = "example", Limit = 10 }, TestedPlugin.Headers(), x)));
             }
 
             if (description.Kinds.Contains(PluginKind.CveFindings))
             {
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Findings.GetFindings(new FindingsRequest { PluginId = id }, TestedPlugin.Headers(), x)));
+                result.Add(async x => await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest { PluginId = id, Number = "CVE-2026-1" }, TestedPlugin.Headers(), x));
             }
         }
 
