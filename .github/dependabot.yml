@@ -19,6 +19,8 @@ updates:
       interval: "weekly"
   - package-ecosystem: "docker"
     directories:
+      - "/src/DependencyTrackPlugin"
+      - "/src/Hub"
       - "/tests/collectors/npm"
       - "/tests/collectors/python"
       - "/tests/collectors/syft"

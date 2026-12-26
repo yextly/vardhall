@@ -60,6 +60,21 @@ jobs:
         shell: pwsh
         run: Invoke-Pester tests/collectors -Output Detailed -CI
 
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The release builds them the same way, so a tag does not find the problem first
+      - name: Build images
+        run: |
+          for dockerfile in src/*/Dockerfile; do
+            docker build -f "$dockerfile" .
+          done
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
