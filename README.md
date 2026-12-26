@@ -93,11 +93,14 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
   stored in lower case
 - `--latest` says that this is the newest build of that name. Leave it out for a fix of an older version, or that one takes the place of the newest. It
   counts only the first time a version is uploaded, so repeating an old build is safe
-- A build that is not the latest stays active until `vardhall mark` finds that nobody uses it
+- `--line 1.4` says which version line the build belongs to. The newest build of each line stays checked, even when nobody uses it yet, so a fix of an
+  older version is not forgotten. It counts only the first time too, and adds the tag `line:1.4`
+- A build that is not the newest stays active until `vardhall mark` finds that nobody uses it
 - It waits until Dependency-Track has imported the SBOM, for about ten minutes at most. It ends with 0 only then, and with 1 in all other cases
 - It tries again when Dependency-Track is not reachable for a moment, or when uploads at the same time disturb each other
 - An SBOM without components is refused, because it would look safe
-- The API key needs the permissions `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`
+- The API key needs the permissions `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`. Give it no permission to change projects: with one, repeating an upload with
+  `--line` removes all the other tags of the build
 
 ## Mark the builds in use
 
@@ -111,8 +114,9 @@ vardhall mark --environments ./environments --hub https://hub.example.com --dry-
 
 - Read the containers listed as not checked first. One that is in the hub under another name looks unused there
 - Remove `--dry-run` to apply the changes. Running it again is safe. Do not run it while SBOMs are uploaded
-- The containers have to be in Dependency-Track 5 as `vardhall upload` stores them. Upload the newest build with `--latest`, or it becomes inactive until
-  it is in use
+- The containers have to be in Dependency-Track 5 as `vardhall upload` stores them. Upload the newest build with `--latest`, and each build
+  of a supported version with `--line`, or they become inactive until they are in use
+- When a version is not supported any more, add the tag `prune` to its newest build in Dependency-Track. It becomes inactive when nobody uses it
 - The API key needs the permissions `VIEW_PORTFOLIO` and `PORTFOLIO_MANAGEMENT_UPDATE`
 - `--remove <name>` confirms that an environment does not exist any more. It is needed once
 - Dependency-Track can remove an entry that stays inactive, permanently and with the decisions made about it. `vardhall configure` sets that to 30 days
