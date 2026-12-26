@@ -11,7 +11,7 @@ What does the checking are [plugins](Plugins.md). The hub knows only what a plug
 
 **Vardhall is the only entry point.** People, pipelines and scripts never get the address or a key of a plugin.
 
-This is not finished. Today the web pages read Dependency-Track, and the commands still send to it directly, with `--dependency-track`. The option `--hub` is kept for Vardhall.
+This is not finished. The web pages read only plugins, but the commands still send to Dependency-Track directly, with `--dependency-track`. The option `--hub` is kept for Vardhall.
 
 ## Settings of Dependency-Track
 

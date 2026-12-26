@@ -3,7 +3,7 @@
 Vardhall asks plugins for what it does not know itself. Each runs in a container of its own, and answers over [gRPC](https://grpc.io), so it can be written in any language.
 The contract is [plugins.proto](../../src/Plugins/Protos/plugins.proto).
 
-**Vardhall does not read plugins yet.** The contract and the first plugin are ready, and the pages still read Dependency-Track directly.
+The web pages read only plugins. The commands such as `vardhall upload` still use Dependency-Track directly.
 
 | Kind | Answers |
 | --- | --- |
@@ -21,6 +21,27 @@ A plugin says which kinds it has. Dependency-Track has both, because it keeps th
 - **A plugin that gives names of components to a service outside says so.** It is used only when somebody allows it
 - Only Vardhall reaches a plugin. It has no address outside the network
 
+## Use plugins
+
+```bash
+export VARDHALL_PLUGIN_KEY=...
+dotnet run --project src/Web -- --plugins http://127.0.0.1:5100,http://127.0.0.1:5200
+```
+
+- `--plugins` has the address of each container, with a comma between them. Nothing else is needed for a new source of findings
+- **Use only plugins you trust.** All of them get the same key, so a plugin that reaches another one could read it. Let only Vardhall reach them on the network
+- `--allow-names-outside <id>` turns on a plugin that gives names of components to a service outside, or several with a comma. Without it, Vardhall asks such a plugin for nothing
+- The builds come from one plugin. When several offer them, the first one in `--plugins` counts
+- A finding that several plugins report is one finding, and its page says which plugins report it. A component that one of them checked is checked
+
+## When a plugin fails
+
+- The part of an answer that arrived is dropped. **Its last complete answer stays,** and every page says from when it is. It is kept in memory, so after a restart there is none
+- While a plugin never answered, "no findings" is not known, and never zero. What the others found is shown
+- A plugin with another version of the contract is not used, and the pages say so
+- The page "Plugins" shows the state of each, and the age of its data. A container that never answered has only its place in `--plugins` there, because no page shows an address
+- After a failure the plugins are read again after 30 seconds, otherwise after 5 minutes
+
 ## The plugin for Dependency-Track
 
 ```bash
@@ -37,6 +58,8 @@ dotnet run --project src/DependencyTrackPlugin -- --dependency-track https://dep
 - There is no image of it yet
 
 ## Write a plugin
+
+A plugin with findings names each build by the id that the inventory gave it. The contract does not send it the list of builds yet.
 
 In .NET, start with `PluginServer` in `src/Plugins`. It checks the key, describes the plugin, and turns a failure into an answer without details. Then add a class to
 `tests/Plugins.Tests` that starts the plugin with some data and inherits `PluginContractTests`. Every plugin has to pass them, also with a source that fails or does not answer.

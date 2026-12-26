@@ -5,7 +5,7 @@
 Software security hub: collects SBOMs, tracks known vulnerabilities and end-of-life dates, and shows
 which products and environments are affected.
 
-> **Status:** early design. The `vardhall` command-line tool is usable. The [web pages](#look-at-the-web-pages) are a first version that only reads.
+> **Status:** early design. The `vardhall` command-line tool is usable. The [web pages](#run-the-web-pages) are a first version that only reads.
 
 ## Goals
 
@@ -217,13 +217,23 @@ It lists the active builds that contain the vulnerability, and the environments 
 ## Run the web pages
 
 They show which environments and bundles are affected, what is in use, and what could not be checked. [Web UI](docs/wiki/Web-UI.md) explains each page, and
-[Sign-in](docs/wiki/Sign-in.md) who gets in. There is no download yet, so run them from the source, with the .NET 11 SDK and a PostgreSQL database for the accounts:
+[Sign-in](docs/wiki/Sign-in.md) who gets in. There is no download yet, so run them from the source, with the .NET 11 SDK and a PostgreSQL database for the accounts.
+
+The builds and the findings come from [plugins](docs/wiki/Plugins.md). Start the one for Dependency-Track first. It is the only part that gets the key of Dependency-Track:
 
 ```bash
-export VARDHALL_DATABASE='Host=localhost;Database=vardhall;Username=vardhall;Password=...'
+export VARDHALL_PLUGIN_KEY=...              # the same for both, such as from "openssl rand -hex 32"
 export VARDHALL_DEPENDENCY_TRACK_KEY=...
+dotnet run --project src/DependencyTrackPlugin -- --dependency-track https://dependency-track.example.com --urls http://127.0.0.1:5100
+```
+
+Then the pages, in another terminal:
+
+```bash
+export VARDHALL_PLUGIN_KEY=...
+export VARDHALL_DATABASE='Host=localhost;Database=vardhall;Username=vardhall;Password=...'
 dotnet run --project src/Web -- setup --password-file ./first-password
-dotnet run --project src/Web -- --dependency-track https://dependency-track.example.com
+dotnet run --project src/Web -- --plugins http://127.0.0.1:5100
 ```
 
 Then open `http://localhost:5000`, and sign in as `admin` with the password in the file. Leave the code empty this one time. The page then asks for a new password and an
@@ -235,9 +245,10 @@ authenticator app. Delete the file after that.
 - Nobody can sign in as administrator any more? `dotnet run --project src/Web -- recover --account admin` prints a link that works for 15 minutes
 - The audit log is kept for 90 days. `--audit-days 365` changes that
 - The key of Dependency-Track needs the permissions `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`, and no other. Without one of the last two, the pages
-  say which figures are not known. It stays in the host, and is never sent to the browser
+  say which figures are not known. It stays in the plugin, and is never sent to the pages
 - If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
-- What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until Dependency-Track is read again
+- What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the plugins are read again
+- When a plugin stops, its last findings stay, and every page says from when they are. The page "Plugins" shows the state of each. After a restart nothing is kept
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 
 For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. Any address that other computers can reach then stops the start.
