@@ -133,6 +133,22 @@ public sealed class AccountTests
     }
 
     [Fact]
+    public async Task OnlyWhatCouldBeALinkIsRecorded()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var refused = "SELECT count(*) FROM audit_entries WHERE \"Action\" = 'Personal link refused'";
+
+        foreach (var token in new[] { null, "", "x", new string('x', 42), new string('é', 43) })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(token))).Status);
+        }
+
+        Assert.Equal(0L, await host.Database.ReadAsync<long>(refused));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(SecretToken.Create()))).Status);
+        Assert.Equal(1L, await host.Database.ReadAsync<long>(refused));
+    }
+
+    [Fact]
     public async Task OnlyTheNewestPersonalLinkWorks()
     {
         await using var host = await SignInHost.StartAsync();

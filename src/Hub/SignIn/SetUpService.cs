@@ -18,10 +18,16 @@ internal sealed class SetUpService(VardhallDbContext database, UserManager<Accou
     /// <returns>False when the link was used, is too old or never existed.</returns>
     public async Task<bool> OpenLinkAsync(HttpContext context, string? token)
     {
+        // What cannot be a link is not worth an entry
+        if (SecretToken.Hash(token) is not { } hash)
+        {
+            return false;
+        }
+
         var now = clock.GetUtcNow();
-        var link = SecretToken.Hash(token) is { } hash
-            ? await database.PersonalLinks.Include(x => x.Account).SingleOrDefaultAsync(x => (x.TokenHash == hash) && (x.ExpiresAt > now) && !x.Account.IsBlocked, context.RequestAborted).ConfigureAwait(false)
-            : null;
+        var link = await database.PersonalLinks.Include(x => x.Account)
+            .SingleOrDefaultAsync(x => (x.TokenHash == hash) && (x.ExpiresAt > now) && !x.Account.IsBlocked, context.RequestAborted)
+            .ConfigureAwait(false);
         if (link == null)
         {
             audit.Add(AuditLog.Unknown, "Personal link refused");
