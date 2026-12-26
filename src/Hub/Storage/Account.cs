@@ -18,6 +18,6 @@ internal sealed class Account : IdentityUser<Guid>
 
     public DateTimeOffset? LastSignIn { get; set; }
 
-    /// <summary>A code is valid for more than a minute, so somebody who saw it could use it again.</summary>
-    public string? LastCode { get; set; }
+    /// <summary>The time step of the last code that was used. A code is valid for more than a minute, so somebody who saw it could use it again.</summary>
+    public long? LastCodeStep { get; set; }
 }

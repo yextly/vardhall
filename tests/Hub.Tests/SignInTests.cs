@@ -1,6 +1,9 @@
+using System.Globalization;
 using System.Net;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
@@ -71,7 +74,7 @@ public sealed class SignInTests
         Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/session")).Status);
 
         var info = await visitor.GetAsync<SetUpInfo>("GET", "api/set-up");
-        var app = new AuthenticatorApp(info.Key);
+        var app = new AuthenticatorApp(info.Key, host.Time);
         Assert.Equal(HttpStatusCode.BadRequest, (await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(host.FirstPassword, app.GetCode()))).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(SignInHost.Password, null))).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(SignInHost.Password, app.GetWrongCode()))).Status);
@@ -124,6 +127,60 @@ public sealed class SignInTests
 
         Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, code)).Status);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, code)).Status);
+    }
+
+    [Theory]
+    [InlineData("+{0}")]
+    [InlineData("-{0}")]
+    [InlineData("0{0}")]
+    [InlineData("{0}\t")]
+    [InlineData("{0}\n")]
+    public async Task ACodeHasSixDigitsAndNothingElse(string format)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var code = app.GetCode();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, string.Format(CultureInfo.InvariantCulture, format, code))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, code.Insert(3, " "))).Status);
+    }
+
+    [Fact]
+    public async Task ACodeFromBeforeTheLastOneIsRefused()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode(1))).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode(2))).Status);
+    }
+
+    [Theory]
+    [InlineData(-3, false)]
+    [InlineData(-2, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public async Task ACodeWorksAMinuteBeforeAndAfterItsTime(int step, bool isAccepted)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        host.Time.Now += TimeSpan.FromHours(1);
+
+        Assert.Equal(isAccepted ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode(step))).Status);
+    }
+
+    // The examples of RFC 6238, appendix B, with the last six of their eight digits
+    [Theory]
+    [InlineData(59, "287082")]
+    [InlineData(1111111109, "081804")]
+    [InlineData(1111111111, "050471")]
+    [InlineData(1234567890, "005924")]
+    [InlineData(2000000000, "279037")]
+    [InlineData(20000000000, "353130")]
+    public void TheCodesAreTheOnesOfTheStandard(long time, string code)
+    {
+        Assert.Equal(time / 30, AuthenticatorCode.FindStep("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", code, DateTimeOffset.FromUnixTimeSeconds(time), null));
     }
 
     [Theory]
@@ -309,7 +366,7 @@ public sealed class SignInTests
         await visitor.SignInAsync("admin", host.FirstPassword, null);
         var info = await visitor.GetAsync<SetUpInfo>("GET", "api/set-up");
 
-        var (status, _) = await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(password, new AuthenticatorApp(info.Key).GetCode()));
+        var (status, _) = await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(password, new AuthenticatorApp(info.Key, host.Time).GetCode()));
 
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Equal(HttpStatusCode.Forbidden, await visitor.ReadAsync());
@@ -350,6 +407,26 @@ public sealed class SignInTests
             Assert.DoesNotContain(secret, stored, StringComparison.Ordinal);
             Assert.DoesNotContain(secret, logged, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task AnAccountFromBeforeTheStepsWereKeptStillWorks()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var used = app.GetCode();
+        await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, used);
+
+        await host.UseAsync(async x =>
+        {
+            var migrator = x.GetRequiredService<VardhallDbContext>().GetService<IMigrator>();
+            await migrator.MigrateAsync("20261226145148_Accounts", Token);
+            await migrator.MigrateAsync(cancellationToken: Token);
+        });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, used)).Status);
+        host.Time.Now += TimeSpan.FromMinutes(1);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode(1))).Status);
     }
 
     [Fact]

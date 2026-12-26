@@ -50,8 +50,7 @@ internal static class SignInSetup
                 x.Password.RequireNonAlphanumeric = false;
             })
             .AddEntityFrameworkStores<VardhallDbContext>()
-            .AddPasswordValidator<PasswordRules>()
-            .AddTokenProvider<AuthenticatorTokenProvider<Account>>(TokenOptions.DefaultAuthenticatorProvider);
+            .AddPasswordValidator<PasswordRules>();
         services.AddScoped<AuditLog>();
         services.AddScoped<SessionService>();
         services.AddScoped<AccountService>();

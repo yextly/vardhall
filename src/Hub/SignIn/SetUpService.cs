@@ -78,18 +78,19 @@ internal sealed class SetUpService(VardhallDbContext database, UserManager<Accou
                 return string.Join(' ', result.Errors.Select(x => x.Description));
             }
 
-            var code = LocalProvider.NormalizeCode(request.Code);
-            if (settings.NeedsSecondFactor || (code != null))
+            // The key is new, so none of its codes was used before
+            var step = AuthenticatorCode.FindStep(session.NewAuthenticatorKey, request.Code, clock.GetUtcNow(), null);
+            if (step != null)
             {
                 await accounts.SetAuthenticationTokenAsync(account, KeyProvider, KeyName, session.NewAuthenticatorKey!).ConfigureAwait(false);
-                if ((code == null) || !await accounts.VerifyTwoFactorTokenAsync(account, TokenOptions.DefaultAuthenticatorProvider, code).ConfigureAwait(false))
-                {
-                    return "This code is wrong. Type the one that the app shows now, and check the clock of your device.";
-                }
+            }
+            else if (settings.NeedsSecondFactor || !string.IsNullOrWhiteSpace(request.Code))
+            {
+                return "This code is wrong. Type the one that the app shows now, and check the clock of your device.";
             }
 
-            account.TwoFactorEnabled = code != null;
-            account.LastCode = code;
+            account.TwoFactorEnabled = step != null;
+            account.LastCodeStep = step;
             account.HasGeneratedPassword = false;
             account.AccessFailedCount = 0;
             account.LockoutEnd = null;

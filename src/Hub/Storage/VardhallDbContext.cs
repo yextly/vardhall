@@ -68,7 +68,6 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
         {
             x.ToTable("accounts");
             x.Property(a => a.Role).HasConversion<string>().HasMaxLength(20);
-            x.Property(a => a.LastCode).HasMaxLength(10);
         });
         builder.Entity<IdentityUserLogin<Guid>>().ToTable("account_links");
         builder.Entity<IdentityUserToken<Guid>>().ToTable("account_tokens");

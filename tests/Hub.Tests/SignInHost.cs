@@ -65,7 +65,7 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
         return output.ToString();
     }
 
-    public Visitor CreateVisitor() => new(Client);
+    public Visitor CreateVisitor() => new(Client, Time);
 
     /// <summary>The first administrator, after the first sign-in.</summary>
     public async Task<(Visitor Visitor, AuthenticatorApp App)> SignInFirstAsync()

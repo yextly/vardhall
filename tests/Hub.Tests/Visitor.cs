@@ -8,7 +8,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.Tests;
 
 /// <summary>A browser of one person. It keeps the cookie by itself, because the client of .NET sends a secure one only over HTTPS.</summary>
-internal sealed class Visitor(HttpClient client)
+internal sealed class Visitor(HttpClient client, TimeProvider? clock = null)
 {
     private static readonly JsonSerializerOptions _options = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
 
@@ -67,7 +67,7 @@ internal sealed class Visitor(HttpClient client)
     public async Task<AuthenticatorApp> SetUpAsync(string password)
     {
         var info = await GetAsync<SetUpInfo>("GET", "api/set-up").ConfigureAwait(false);
-        var app = new AuthenticatorApp(info.Key);
+        var app = new AuthenticatorApp(info.Key, clock ?? TimeProvider.System);
 
         // The code before the one of now, so the test can sign in with the next ones
         var answer = await GetAsync<SignInAnswer>("POST", "api/set-up", new SetUpRequest(password, app.GetCode(-1))).ConfigureAwait(false);

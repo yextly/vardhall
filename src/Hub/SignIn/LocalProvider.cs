@@ -24,8 +24,6 @@ internal sealed class LocalProvider : ISignInProvider
 
     public void Map(RouteGroupBuilder group) => group.MapPost("", SignInAsync);
 
-    public static string? NormalizeCode(string? code) => code?.Replace(" ", "", StringComparison.Ordinal).Trim() is { Length: > 0 and <= 10 } text ? text : null;
-
     private static async Task<IResult> SignInAsync(
         PasswordSignIn request, HttpContext context, VardhallDbContext database, UserManager<Account> accounts, SessionService sessions, AuditLog audit, SignInSettings settings, TimeProvider clock)
     {
@@ -57,12 +55,14 @@ internal sealed class LocalProvider : ISignInProvider
                 : account.LockoutEnd > clock.GetUtcNow() ? "Sign-in refused, locked"
                 : null;
             var needsSetUp = (account != null) && (account.HasGeneratedPassword || (settings.NeedsSecondFactor && !account.TwoFactorEnabled));
-            var code = NormalizeCode(request.Code);
+            var step = account is { TwoFactorEnabled: true }
+                ? AuthenticatorCode.FindStep(await accounts.GetAuthenticatorKeyAsync(account).ConfigureAwait(false), request.Code, clock.GetUtcNow(), account.LastCodeStep)
+                : null;
 
             if ((account != null) && (problem == null))
             {
                 // An authenticator app that is set up is never replaced with the password alone, so its code is needed first
-                if (!isRight || (account.TwoFactorEnabled && !await IsCodeRightAsync(accounts, account, code).ConfigureAwait(false)))
+                if (!isRight || (account.TwoFactorEnabled && (step == null)))
                 {
                     problem = isRight ? "Sign-in refused, wrong code" : "Sign-in refused, wrong password";
                     CountWrongAttempt(account, clock.GetUtcNow());
@@ -84,7 +84,7 @@ internal sealed class LocalProvider : ISignInProvider
             }
             else
             {
-                account.LastCode = code;
+                account.LastCodeStep = step ?? account.LastCodeStep;
                 await sessions.StartAsync(context, new ProvenIdentity(ProviderName, account.Id.ToString())).ConfigureAwait(false);
             }
 
@@ -103,9 +103,6 @@ internal sealed class LocalProvider : ISignInProvider
             account.LockoutEnd = now + _lockTime;
         }
     }
-
-    private static async Task<bool> IsCodeRightAsync(UserManager<Account> accounts, Account account, string? code) =>
-        (code != null) && (code != account.LastCode) && await accounts.VerifyTwoFactorTokenAsync(account, TokenOptions.DefaultAuthenticatorProvider, code).ConfigureAwait(false);
 
     private static IResult Refuse() => SignInApi.Fail(StatusCodes.Status401Unauthorized, Refused);
 }
