@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <AssemblyName>vardhall-end-of-life</AssemblyName>
+    <RootNamespace>Yextly.Vardhall.EndOfLifePlugin</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Plugins/Plugins.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Plugins.Tests" />
+    <InternalsVisibleTo Include="Hub.Tests" />
+  </ItemGroup>
+
+</Project>
