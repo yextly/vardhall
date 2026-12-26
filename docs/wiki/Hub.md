@@ -13,6 +13,22 @@ What does the checking are [plugins](Plugins.md). The hub knows only what a plug
 
 This is not finished. The web pages read only plugins, but the commands still send to Dependency-Track directly, with `--dependency-track`. The option `--hub` is kept for Vardhall.
 
+## Images
+
+The hub and the plugin for Dependency-Track have an image each. They have no shell, run with an ordinary account and answer on port 8080. No release has published them yet, so build
+them from the root of the repository:
+
+```bash
+docker build -t vardhall-hub -f src/Hub/Dockerfile .
+docker build -t vardhall-dependency-track-plugin -f src/DependencyTrackPlugin/Dockerfile .
+```
+
+- They take the same options and variables as the programs. The [README](../../README.md#run-the-web-pages) lists them
+- `vardhall-hub setup --password-file <file>` prepares the database. The file needs a folder that the account with the number 1654 can write to
+- They write nothing to their own file system, so it can be read-only, with an empty `/tmp`
+- Let only the hub reach the plugin, and only the plugin reach Dependency-Track
+- `/health` of the hub says whether it reaches its database
+
 ## Settings of Dependency-Track
 
 The settings of Dependency-Track are in [a file](../../config/dependency-track.json), and `vardhall configure` applies them.
