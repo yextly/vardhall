@@ -20,6 +20,7 @@ updates:
   - package-ecosystem: "docker"
     directories:
       - "/src/DependencyTrackPlugin"
+      - "/src/EndOfLifePlugin"
       - "/src/Hub"
       - "/tests/collectors/npm"
       - "/tests/collectors/python"
