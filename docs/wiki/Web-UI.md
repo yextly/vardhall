@@ -12,6 +12,7 @@ This is a first version. Apart from accounts and keys, the pages only read. The 
 | Overview | The findings in the most environments, the builds without an SBOM, and how much could not be checked |
 | Findings | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, high and critical, one environment |
 | Finding | How it reaches the environments, what each source says, and whether the newest builds still have it |
+| Support | Until when the products in the builds get security fixes. Filters: in use, newest builds only, other builds, and the state |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Products | Every application and container with its newest build and what is in use, and the bundles |
 | Build | The content of a bundle, a container or an application, the result for each component, and the difference to the version most environments use |
@@ -28,12 +29,27 @@ This is a first version. Apart from accounts and keys, the pages only read. The 
 | No SBOM | A bundle lists it, but the hub has no SBOM for it. It can contain anything |
 | Not checked | A policy of the recommended settings reports the component, its type has no vulnerability data, or the hub never looked at the build |
 | Not identified | Nothing says which package the component is, so no source can find it |
+| Ended, ends soon | The last day with security fixes has passed, or is in the next 90 days |
+| Extended support | Fixes that somebody has to buy or turn on. Its date is shown, but it does not change the state |
 | Not known | It could not be read, or nobody looked at the build yet. **It is never shown as zero** |
 
 - The records of a vulnerability in several sources, such as a CVE and a GHSA number, are one finding. The highest severity counts
 - Whether the newest build still has a finding is decided by the vulnerability, not by the version of the component. "Not found" is no proof: the finding can be suppressed
   there, or the component not checked
 - For a bundle, the pages count the environments that use all its containers. The hub does not know which bundle was installed
+
+## Support
+
+- Vardhall compares the components of each build with the dates that a [plugin](Plugins.md#the-plugin-for-support-dates) gives, and with [your own](Plugins.md#your-own-support-dates).
+  The plugin never learns what you use
+- **No date is not the same as supported.** Most libraries have none, and the page says how many components that are. A version that its product does not list is "not known"
+- Packages of a Linux distribution follow the distribution, because it fixes them until its own end, also when their first maker stopped. Only your own dates change that
+- When several release lines have the same version and other dates, such as the editions of Windows, it is "not known"
+- An image from a registry of your own is taken for the public product with the same name
+- A component is found by its package URL. A CPE name counts only when there is none, or for a container image or a server program, because scanners guess it for libraries
+- An operating system, and the shared .NET runtime, are found by their name
+- What a server or a cluster runs on is shown when its SBOM is in the inventory
+- The first time, and when the dates change, the content of every build has to be read. The page shows what is there after 10 seconds, and says how many builds are missing
 
 ## When a plugin cannot be read
 
@@ -46,7 +62,7 @@ This is a first version. Apart from accounts and keys, the pages only read. The 
 
 | Left out | Why |
 | --- | --- |
-| End of support, removed APIs, servers and platforms | The hub has no such data yet |
+| Removed APIs of Kubernetes | The hub has no such data yet |
 | Vulnerabilities used in attacks | The recommended settings load no source for it. A "no" would look like an answer |
 | "Fixed in" | The hub does not send it with the findings |
 | How much was checked without a finding | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
