@@ -1,4 +1,4 @@
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Vulnerabilities;
 

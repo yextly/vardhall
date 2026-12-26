@@ -1,15 +1,19 @@
 # Hub
 
-The hub imports SBOMs, checks every component for known vulnerabilities and end-of-life dates, and shows which products
-and environments are affected. It is not built yet.
+**Vardhall is the hub.** It imports SBOMs, has every component checked for known vulnerabilities and end-of-life dates, and shows which products and environments are affected.
+What does the checking are plugins. The hub knows only what a plugin can answer, not which product is behind it.
 
-**The hub is [Dependency-Track](https://dependencytrack.org) with small additions of ours.** It was tested on real SBOMs
-before the choice. The additions cover what it does not do, such as knowing which builds are in use from the
-[environment SBOMs](Environment-SBOMs.md).
+| Part | Does |
+| --- | --- |
+| The hub | Accounts and keys, products, bundles and environments, what is in use, the pages |
+| Plugins for vulnerabilities | Say which components have which vulnerabilities. [Dependency-Track](https://dependencytrack.org) is the first. It was tested on real SBOMs before the choice |
+| Plugins for end of life | Say until when a version is supported |
 
-A hub of our own is built only if this proves not to be enough. The choices below are for that case.
+**Vardhall is the only entry point.** People, pipelines and scripts never get the address or a key of a plugin.
 
-## Settings
+This is not finished. Today the web pages read Dependency-Track, and the commands still send to it directly, with `--dependency-track`. The option `--hub` is kept for Vardhall.
+
+## Settings of Dependency-Track
 
 The settings of Dependency-Track are in [a file](../../config/dependency-track.json), and `vardhall configure` applies them.
 
@@ -59,12 +63,12 @@ projects does not follow from the CVE to the GHSA number of the same problem. So
 
 - A bundle is a collection of products. A product is a collection of Helm charts and containers
 - SBOMs of containers and products are combined at every level
-- Every build is a release that can reach a customer, so no build is ever deleted. Only its entry in the hub is removed, 30 days after the
+- Every build is a release that can reach a customer, so no build is ever deleted. Only its entry in Dependency-Track is removed, 30 days after the
   [environment SBOMs](Environment-SBOMs.md) show that nobody uses it
 
 ## Vulnerabilities and end of life
 
-- Several plugins can look for vulnerabilities. [Grype](https://github.com/anchore/grype) is the first
+- Several plugins can look for vulnerabilities
 - Plugins run in containers separate from the hub. One container can host several
 - All requests to outside services go through one cache, so those services are not overloaded
 - What could not be checked is shown as such, never as safe

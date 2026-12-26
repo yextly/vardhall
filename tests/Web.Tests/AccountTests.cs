@@ -76,8 +76,8 @@ public sealed class AccountTests
     public async Task WithoutASetUpTheHostDoesNotStart()
     {
         await using var database = await TestDatabase.CreateAsync();
-        Environment.SetEnvironmentVariable("VARDHALL_HUB_KEY", TestHost.Key);
-        await using var app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--hub", TestHost.HubAddress, "--VARDHALL_DATABASE", database.ConnectionString]);
+        Environment.SetEnvironmentVariable("VARDHALL_DEPENDENCY_TRACK_KEY", TestHost.Key);
+        await using var app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--dependency-track", TestHost.HubAddress, "--VARDHALL_DATABASE", database.ConnectionString]);
 
         var failure = await Assert.ThrowsAsync<WebHostException>(() => app.StartAsync(Token));
 

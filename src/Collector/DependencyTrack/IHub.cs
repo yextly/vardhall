@@ -1,7 +1,7 @@
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
 
-namespace Yextly.Vardhall.Collector.Hub;
+namespace Yextly.Vardhall.Collector.DependencyTrack;
 
 internal interface IHub
 {

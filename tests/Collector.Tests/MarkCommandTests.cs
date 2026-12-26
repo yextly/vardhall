@@ -1,6 +1,6 @@
 using System.Net;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
-using Yextly.Vardhall.Collector.Hub;
 
 namespace Yextly.Vardhall.Collector.Tests;
 
@@ -328,11 +328,11 @@ public sealed class MarkCommandTests : IDisposable
     }
 
     [Theory]
-    [InlineData("--hub", "https://hub.example.com")]
-    [InlineData("--hub", "hub.example.com")]
+    [InlineData("--dependency-track", "https://hub.example.com")]
+    [InlineData("--dependency-track", "hub.example.com")]
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKeyOrAProperAddress(params string[] hub)
     {
-        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(HubConnection.KeyVariable)));
+        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DependencyTrackConnection.KeyVariable)));
         var result = MarkCommand.Create().Parse(["--environments", _folder.Directory.FullName, .. hub, "--remove", "a", "--remove", "b", "--max-age-days", "3", "--deactivate-applications", "--dry-run"]);
 
         Assert.Empty(result.Errors);
@@ -345,7 +345,7 @@ public sealed class MarkCommandTests : IDisposable
     [InlineData("two")]
     public void AnImpossibleAgeIsRejected(string days)
     {
-        Assert.NotEmpty(MarkCommand.Create().Parse(["--environments", ".", "--hub", "https://hub.example.com", "--max-age-days", days]).Errors);
+        Assert.NotEmpty(MarkCommand.Create().Parse(["--environments", ".", "--dependency-track", "https://hub.example.com", "--max-age-days", days]).Errors);
     }
 
     private System.Text.Json.Nodes.JsonObject AddApplication(string name, string version)

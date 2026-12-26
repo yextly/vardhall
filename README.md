@@ -66,12 +66,15 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 
 ## Configure Dependency-Track
 
+[Dependency-Track](https://dependencytrack.org) finds the vulnerabilities for Vardhall. The commands below still talk to it directly. Later they send to Vardhall, and nothing else
+has to know its address or a key of it. The option `--hub` is kept for that.
+
 **Do this before the first upload.** With its default settings, Dependency-Track asks public registries such as nuget.org about every package, and so sends them the
 names of your internal ones.
 
 ```bash
-export VARDHALL_HUB_KEY=...
-vardhall configure --settings config/dependency-track.json --hub https://hub.example.com --dry-run
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+vardhall configure --settings config/dependency-track.json --dependency-track https://dependency-track.example.com --dry-run
 ```
 
 - [config/dependency-track.json](config/dependency-track.json) has the settings Vardhall recommends. Copy it, change it and keep it in version control
@@ -81,7 +84,7 @@ vardhall configure --settings config/dependency-track.json --hub https://hub.exa
 - A name that Dependency-Track does not know is an error, because it would be accepted there and do nothing
 - `registries` lists the package registries that may be asked, such as `npm/npm-public-registry`. All others are switched off
 - `properties`, `extensions` and `policies` change only what they name
-- **Obsolete entries are deleted after 30 days** with the recommended settings. On a hub that is already in use, look at its inactive entries first
+- **Obsolete entries are deleted after 30 days** with the recommended settings. On a Dependency-Track that is already in use, look at its inactive entries first
 - It does not look at notifications, at other programs connected to Dependency-Track, or at plugins the file does not name. They can send names too
 - The file has no place for passwords. Dependency-Track keeps them as secrets, and its settings use their names
 - The API key needs the permissions `SYSTEM_CONFIGURATION_READ`, `SYSTEM_CONFIGURATION_UPDATE`, `POLICY_MANAGEMENT_READ`, `POLICY_MANAGEMENT_CREATE` and
@@ -92,8 +95,8 @@ vardhall configure --settings config/dependency-track.json --hub https://hub.exa
 Send the SBOM of each build to Dependency-Track 5:
 
 ```bash
-export VARDHALL_HUB_KEY=...
-vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest --hub https://hub.example.com
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest --dependency-track https://dependency-track.example.com
 ```
 
 - For a container, `--name` is the repository with its registry, and `--version` is the tag. `vardhall mark` finds the build only that way. The name is
@@ -115,7 +118,7 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 A [bundle SBOM](docs/wiki/Bundle-SBOMs.md) says which applications each container ships. Upload it the same way, under the name and version of the bundle:
 
 ```bash
-vardhall upload --sbom suite.cdx.json --name contoso-suite --version 7.0 --latest --hub https://hub.example.com
+vardhall upload --sbom suite.cdx.json --name contoso-suite --version 7.0 --latest --dependency-track https://dependency-track.example.com
 ```
 
 - Without it, Vardhall does not know where an application runs
@@ -128,8 +131,8 @@ Dependency-Track does not know which builds run somewhere. Give Vardhall one [en
 cluster, and it tags the containers in use, with the applications inside them, and stops the checks of those nobody uses:
 
 ```bash
-export VARDHALL_HUB_KEY=...
-vardhall mark --environments ./environments --hub https://hub.example.com --dry-run
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+vardhall mark --environments ./environments --dependency-track https://dependency-track.example.com --dry-run
 ```
 
 - Read the containers listed as not checked first. One that is in the hub under another name looks unused there
@@ -151,8 +154,8 @@ vardhall mark --environments ./environments --hub https://hub.example.com --dry-
 ## Find what a vulnerability affects
 
 ```bash
-export VARDHALL_HUB_KEY=...
-vardhall affected CVE-2026-1000 --hub https://hub.example.com
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+vardhall affected CVE-2026-1000 --dependency-track https://dependency-track.example.com
 ```
 
 It lists the active builds that contain the vulnerability, and the environments where they are in use.
@@ -177,9 +180,9 @@ They show which environments and bundles are affected, what is in use, and what 
 
 ```bash
 export VARDHALL_DATABASE='Host=localhost;Database=vardhall;Username=vardhall;Password=...'
-export VARDHALL_HUB_KEY=...
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
 dotnet run --project src/Web -- setup --password-file ./first-password
-dotnet run --project src/Web -- --hub https://hub.example.com
+dotnet run --project src/Web -- --dependency-track https://dependency-track.example.com
 ```
 
 Then open `http://localhost:5000`, and sign in as `admin` with the password in the file. Leave the code empty this one time. The page then asks for a new password and an
@@ -193,7 +196,7 @@ authenticator app. Delete the file after that.
 - The key of Dependency-Track needs the permissions `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`, and no other. Without one of the last two, the pages
   say which figures are not known. It stays in the host, and is never sent to the browser
 - If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
-- What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the hub is read again
+- What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until Dependency-Track is read again
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 
 For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. Any address that other computers can reach then stops the start.

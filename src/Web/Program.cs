@@ -1,4 +1,4 @@
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web;
 using Yextly.Vardhall.Web.SignIn;
 

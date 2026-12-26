@@ -5,7 +5,7 @@ using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Web.Tests;
@@ -22,7 +22,7 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
     private readonly HttpClient _hubClient;
     private WebApplication? _app;
 
-    static TestHost() => Environment.SetEnvironmentVariable(HubConnection.KeyVariable, Key);
+    static TestHost() => Environment.SetEnvironmentVariable(DependencyTrackConnection.KeyVariable, Key);
 
     private TestHost()
     {

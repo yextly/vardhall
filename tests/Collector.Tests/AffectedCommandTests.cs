@@ -1,6 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
-using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Vulnerabilities;
 
 namespace Yextly.Vardhall.Collector.Tests;
@@ -302,8 +302,8 @@ public sealed class AffectedCommandTests : IDisposable
     [Fact]
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKey()
     {
-        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(HubConnection.KeyVariable)));
-        var result = AffectedCommand.Create().Parse([Cve, "--hub", "https://hub.example.com"]);
+        Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(DependencyTrackConnection.KeyVariable)));
+        var result = AffectedCommand.Create().Parse([Cve, "--dependency-track", "https://hub.example.com"]);
 
         Assert.Empty(result.Errors);
         Assert.Equal(AffectedCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));

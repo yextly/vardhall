@@ -9,7 +9,7 @@ Documentation of this repository. It holds only what has been decided.
 | [Bundle SBOMs](Bundle-SBOMs.md) | How an organization tells Vardhall which applications each container ships |
 | [Web UI](Web-UI.md) | What the web pages show, what they leave out, and why |
 | [Sign-in](Sign-in.md) | Who gets in, how, and how to add another way to sign in |
-| [Hub](Hub.md) | The product chosen as the hub, and the choices for a hub of our own |
+| [Hub](Hub.md) | What Vardhall does itself, what its plugins do, and the choices behind both |
 
 To use the tools or build the code, start from the [README](../../README.md).
 

@@ -1,7 +1,7 @@
 # Web UI
 
-The pages answer what the interface of Dependency-Track does not: which environments and bundles are affected, what is in use, and what could **not** be checked. They do
-not replace it. Decisions about findings, settings and accounts stay there.
+The pages show which environments and bundles are affected, what is in use, and what could **not** be checked. They are the only pages people use. Dependency-Track stays behind
+them, as a [plugin](Hub.md). Until the pages can do it, decisions about findings and its settings are still made there, by administrators.
 
 This is a first version. Apart from accounts and keys, it only reads. The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
 
@@ -55,7 +55,7 @@ This is a first version. Apart from accounts and keys, it only reads. The [READM
 ## How it works
 
 - The pages are Blazor WebAssembly, in `src/Web.Client`. A small ASP.NET Core host in `src/Web` serves them, with a JSON API of its own
-- Only the host talks to Dependency-Track. The browser never gets the key, the address of the hub, or the text of its errors. Those are in the log of the host, without the key
+- Only the host talks to Dependency-Track. The browser never gets the key, its address, or the text of its errors. Those are in the log of the host, without the key
 - The host reads all builds, bundles and findings at once, and keeps them for 5 minutes. Requests at the same time wait for one reading. The components of a build are read
   when somebody opens it
 - The pages load nothing from other servers, and the Content-Security-Policy forbids it. The fonts of the design are used only when they are installed
