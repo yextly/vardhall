@@ -1,5 +1,7 @@
 using System.CommandLine;
 using System.Globalization;
+using System.Net;
+using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Environments;
@@ -19,7 +21,7 @@ internal static class MarkCommand
             Description = "The folder with one SBOM for each environment and cluster",
             Required = true,
         };
-        var hub = DependencyTrackConnection.CreateOption();
+        var hub = VardhallConnection.CreateOption("Marking builds in use");
         var remove = new Option<string[]>("--remove")
         {
             Description = "An environment that does not exist any more. Can be repeated",
@@ -33,9 +35,9 @@ internal static class MarkCommand
         maximumAge.Validators.Add(result =>
         {
             // Reading the value would throw when it is not a number
-            if ((result.Tokens.Count == 1) && (!int.TryParse(result.Tokens[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var days) || (days is < 1 or > 365)))
+            if ((result.Tokens.Count == 1) && (!int.TryParse(result.Tokens[0].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var days) || (days is < 1 or > MarkRequest.MaximumDays)))
             {
-                result.AddError("--max-age-days has to be from 1 to 365.");
+                result.AddError($"--max-age-days has to be from 1 to {MarkRequest.MaximumDays}.");
             }
         });
         var deactivateApplications = new Option<bool>("--deactivate-applications")
@@ -52,19 +54,19 @@ internal static class MarkCommand
             result.GetRequiredValue(environments),
             result.GetRequiredValue(hub),
             result.GetRequiredValue(remove),
-            TimeSpan.FromDays(result.GetRequiredValue(maximumAge)),
+            result.GetRequiredValue(maximumAge),
             result.GetValue(deactivateApplications),
             result.GetValue(dryRun),
             cancellationToken));
         return command;
     }
 
-    private static async Task<int> RunAsync(DirectoryInfo folder, string hub, IReadOnlyList<string> removed, TimeSpan maximumAge, bool deactivateApplications, bool dryRun, CancellationToken cancellationToken)
+    private static async Task<int> RunAsync(DirectoryInfo folder, string hub, IReadOnlyList<string> removed, int maximumAgeDays, bool deactivateApplications, bool dryRun, CancellationToken cancellationToken)
     {
         try
         {
-            using var connection = DependencyTrackConnection.Open(hub);
-            return await RunAsync(connection.Hub, folder, removed, DateTimeOffset.UtcNow, maximumAge, deactivateApplications, dryRun, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
+            using var connection = VardhallConnection.Open(hub);
+            return await RunAsync(connection.Client, folder, removed, maximumAgeDays, deactivateApplications, dryRun, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
         {
@@ -73,125 +75,106 @@ internal static class MarkCommand
         }
     }
 
-    public static async Task<int> RunAsync(IHub hub, DirectoryInfo folder, IReadOnlyList<string> removed, DateTimeOffset now, TimeSpan maximumAge, bool deactivateApplications, bool dryRun, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(VardhallClient hub, DirectoryInfo folder, IReadOnlyList<string> removed, int maximumAgeDays, bool deactivateApplications, bool dryRun, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(hub);
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(error);
 
-        UsagePlan plan;
-        int files;
+        MarkRequest request;
         try
         {
-            // The files come first, so a bad one stops the run before the hub is used
-            var environments = EnvironmentSbomReader.ReadFolder(folder);
-            var projects = await hub.GetProjectsAsync(cancellationToken).ConfigureAwait(false);
-            var bundles = await hub.GetBundlesAsync(projects, cancellationToken).ConfigureAwait(false);
-            plan = UsagePlanner.Create(projects, bundles, environments, removed, now, maximumAge, deactivateApplications);
-            files = environments.Count;
+            // One bad file stops the run before the hub is used
+            request = new MarkRequest { Environments = EnvironmentSbomReader.ReadFolder(folder), Removed = removed, MaximumAgeDays = maximumAgeDays, DeactivateApplications = deactivateApplications, IsDryRun = dryRun };
         }
-        catch (Exception ex) when (ex is CollectionException or HubException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is CollectionException or IOException or UnauthorizedAccessException)
         {
             error.WriteLine($"Nothing was changed. {ex.Message}");
             return Failed;
         }
 
-        var (changed, isComplete) = dryRun ? (0, true) : await ApplyAsync(hub, plan.Changes, output, error, cancellationToken).ConfigureAwait(false);
-        if (dryRun)
+        MarkResult result;
+        try
         {
-            foreach (var change in plan.Changes)
-            {
-                output.WriteLine(Describe(change));
-            }
+            result = await hub.MarkAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        // The hub says 503 with a reason, and before it changes something. A proxy says it too, and then nobody knows how far the hub came
+        catch (HubException ex) when (!dryRun && ((ex.StatusCode is null or >= HttpStatusCode.InternalServerError) && !((ex.StatusCode == HttpStatusCode.ServiceUnavailable) && (ex.Reason.Length > 0))))
+        {
+            error.WriteLine($"{ex.Message} Some builds may have been changed. It is safe to run it again.");
+            return Failed;
+        }
+        catch (HubException ex)
+        {
+            error.WriteLine($"Nothing was changed. {ex.Message}");
+            return Failed;
         }
 
-        foreach (var container in plan.Unknown)
+        return Write(request, result, output, error);
+    }
+
+    private static int Write(MarkRequest request, MarkResult result, TextWriter output, TextWriter error)
+    {
+        foreach (var change in result.Changes)
+        {
+            output.WriteLine(Describe(change));
+        }
+
+        foreach (var failure in result.Failures)
+        {
+            error.WriteLine(failure);
+        }
+
+        foreach (var container in result.Unknown)
         {
             output.WriteLine($"Not checked, no SBOM in the hub: {container}");
         }
 
-        foreach (var (application, container) in plan.UnknownApplications)
+        foreach (var unknown in result.UnknownApplications)
         {
-            output.WriteLine($"Not checked, no SBOM in the hub: {application}, in {container}");
+            output.WriteLine($"Not checked, no SBOM in the hub: {unknown.Application}, in {unknown.Container}");
         }
 
-        foreach (var container in plan.Unlinked)
+        foreach (var container in result.Unlinked)
         {
             output.WriteLine($"No bundle says which applications {container} ships");
         }
 
-        foreach (var project in plan.Empty)
+        foreach (var build in result.Empty)
         {
-            output.WriteLine($"No SBOM was ever imported for {project}. Upload it again, or delete the entry");
+            output.WriteLine($"No SBOM was ever imported for {build}. Upload it again, or delete the entry");
         }
 
         // Without the option nothing was asked of the applications, so there is nothing to attend to
-        var isHeldBack = deactivateApplications && (plan.Unlinked.Count + plan.Empty.Count > 0);
+        var isHeldBack = request.DeactivateApplications && (result.Unlinked.Count + result.Empty.Count > 0);
         if (isHeldBack)
         {
             error.WriteLine("Attention: no application and no bundle became inactive, because the applications in use are not fully known.");
         }
 
-        foreach (var name in plan.AlreadyRemoved)
+        foreach (var name in result.AlreadyRemoved)
         {
             output.WriteLine($"Nothing to remove, the hub does not know the environment {name}");
         }
 
-        foreach (var problem in plan.Problems)
+        foreach (var problem in result.Problems)
         {
             error.WriteLine($"Attention: {problem}");
         }
 
-        if (plan.Problems.Count > 0)
+        if (result.Problems.Count > 0)
         {
             error.WriteLine("Attention: no build became inactive, because what is in use is not fully known.");
         }
 
-        output.WriteLine($"{files} files, {(dryRun ? $"{plan.Changes.Count} builds would change" : $"{changed} of {plan.Changes.Count} builds changed")}, {plan.Unknown.Count} containers and {plan.UnknownApplications.Select(x => x.Application).Distinct().Count()} applications not checked");
+        output.WriteLine($"{request.Environments.Count} files, {(request.IsDryRun ? $"{result.Planned} builds would change" : $"{result.Changes.Count} of {result.Planned} builds changed")}, {result.Unknown.Count} containers and {result.UnknownApplications.Select(x => x.Application).Distinct().Count()} applications not checked");
 
-        return !isComplete ? Failed : (plan.Problems.Count > 0) || isHeldBack ? DoneWithProblems : Done;
+        return result.Failures.Count > 0 ? Failed : (result.Problems.Count > 0) || isHeldBack ? DoneWithProblems : Done;
     }
 
-    private static async Task<(int Changed, bool IsComplete)> ApplyAsync(IHub hub, IReadOnlyList<ProjectChange> changes, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    private static string Describe(MarkedBuild change)
     {
-        var changed = 0;
-        var isComplete = true;
-        var isUsageApplied = true;
-
-        foreach (var change in changes)
-        {
-            if (!change.IsActive && !isUsageApplied)
-            {
-                error.WriteLine("Stopped before making builds inactive, because a build in use could not be changed.");
-                break;
-            }
-
-            try
-            {
-                await hub.UpdateAsync(change.Project.Uuid, change.Tags, UsagePlanner.IsEnvironmentTag, change.IsActive, cancellationToken).ConfigureAwait(false);
-                changed++;
-                output.WriteLine(Describe(change));
-            }
-            catch (HubException ex)
-            {
-                isComplete = false;
-                isUsageApplied &= !change.IsActive;
-                error.WriteLine($"{change.Project}: {ex.Message}");
-
-                if (!ex.ConcernsOneProject)
-                {
-                    error.WriteLine("Stopped. This last build may have been changed. It is safe to run it again.");
-                    break;
-                }
-            }
-        }
-
-        return (changed, isComplete);
-    }
-
-    private static string Describe(ProjectChange change)
-    {
-        var usage = change.Tags.Count == 0 ? "not in use" : string.Join(", ", change.Tags.Order(StringComparer.Ordinal));
-        return $"{change.Project}: {(change.IsActive ? "active" : "inactive")}, {usage}";
+        var usage = change.Environments.Count == 0 ? "not in use" : string.Join(", ", change.Environments.Select(x => UsagePlanner.TagPrefix + x));
+        return $"{change.Build}: {(change.IsActive ? "active" : "inactive")}, {usage}";
     }
 }

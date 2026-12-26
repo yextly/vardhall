@@ -2,7 +2,7 @@ using System.Net;
 
 namespace Yextly.Vardhall.Collector.DependencyTrack;
 
-/// <summary>Dependency-Track did not do what was asked. The message is shown to the user as it is.</summary>
+/// <summary>Dependency-Track, or Vardhall in front of it, did not do what was asked. The message is shown to the user as it is.</summary>
 internal sealed class HubException : Exception
 {
     public HubException(string message)

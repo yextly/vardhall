@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -34,6 +35,9 @@ internal sealed class CommandHost : IAsyncDisposable
         new(await TestHost.StartWithAsync(plugins, services => services
             .AddTransient<AnyKeyHandler>()
             .PostConfigure<AuthenticationOptions>(x => x.Schemes.Single().HandlerType = typeof(AnyKeyHandler))).ConfigureAwait(false));
+
+    /// <summary>What the commands use to talk to the hub.</summary>
+    public VardhallClient CreateClient() => new(Client, Client.BaseAddress!, "invented-key");
 
     public ValueTask DisposeAsync() => _host.DisposeAsync();
 

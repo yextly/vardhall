@@ -117,6 +117,8 @@ public sealed class CommandApiTests
     [InlineData("api/uploads")]
     [InlineData("api/uploads?name=shop")]
     [InlineData("api/uploads?name=shop&version=2.0&line=a,b")]
+    [InlineData("api/uploads?name=shop%01&version=2.0&line=9")]
+    [InlineData("api/uploads?name=shop&version=2.0%7F")]
     public async Task AnUploadNeedsANameAndAVersion(string address)
     {
         await using var host = await CommandHost.StartAsync();
@@ -145,6 +147,93 @@ public sealed class CommandApiTests
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, status);
         Assert.Contains("100 MB", GetReason(body), StringComparison.Ordinal);
         Assert.Empty(host.Hub.Paths);
+    }
+
+    /// <summary>Each entry needs far more memory than its two characters.</summary>
+    [Theory]
+    [InlineData("components", "0,", "not an object")]
+    [InlineData("dependencies", "0,", "entries")]
+    [InlineData("components", "{},", "entries")]
+    public async Task ASmallFileThatBecomesManyEntriesIsRefused(string property, string entry, string reason)
+    {
+        await using var host = await CommandHost.StartAsync();
+        using var compressed = new MemoryStream();
+        using (var gzip = new GZipStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            gzip.Write(Encoding.UTF8.GetBytes($$"""{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "library" } }, "{{property}}": ["""));
+            var block = Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(entry, 100_000)));
+            for (var written = 0; written < 101; written++)
+            {
+                gzip.Write(block);
+            }
+
+            gzip.Write(Encoding.UTF8.GetBytes($"{entry.TrimEnd(',')}] }}"));
+        }
+
+        var (status, body) = await SendAsync(host.Client, "POST", UploadAddress, "x", compressed.ToArray(), "gzip");
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains(reason, GetReason(body), StringComparison.Ordinal);
+        Assert.Empty(host.Hub.Paths);
+    }
+
+    [Fact]
+    public async Task ASlowSenderDoesNotKeepTheOthersWaiting()
+    {
+        await using var host = await CommandHost.StartAsync();
+        var gate = new TaskCompletionSource();
+        var slow = Enumerable.Range(0, 3).Select(async _ =>
+        {
+            using var request = CreateRequest("POST", UploadAddress, "x");
+            request.Content = new SlowContent(Encoding.UTF8.GetBytes(Sbom), gate.Task);
+            using var response = await host.Client.SendAsync(request, Token);
+            return response.StatusCode;
+        }).ToList();
+        await Task.Delay(TimeSpan.FromMilliseconds(500), Token);
+
+        Assert.Equal(HttpStatusCode.Accepted, (await SendAsync(host.Client, "POST", UploadAddress, "x", Sbom).WaitAsync(TimeSpan.FromSeconds(10), Token)).Status);
+
+        gate.SetResult();
+        Assert.All(await Task.WhenAll(slow), x => Assert.Equal(HttpStatusCode.Accepted, x));
+    }
+
+    /// <summary>The rest would otherwise stay as it was, and nobody would know.</summary>
+    [Fact]
+    public async Task AMarkGoesOnWhenItsSenderIsGone()
+    {
+        await using var host = await CommandHost.StartAsync();
+        host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1");
+        var (started, gate) = (new TaskCompletionSource(), new ManualResetEventSlim());
+        host.Hub.Override = x =>
+        {
+            if (x.Method == HttpMethod.Patch)
+            {
+                started.TrySetResult();
+                gate.Wait(TimeSpan.FromSeconds(10), CancellationToken.None);
+            }
+
+            return null;
+        };
+        using var gone = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        using var request = CreateRequest("POST", "api/marks", "x");
+        request.Content = new StringContent(Marks, Encoding.UTF8, "application/json");
+        var sending = host.Client.SendAsync(request, gone.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        var (status, body) = await SendAsync(host.Client, "POST", "api/marks", "x", Marks);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
+        Assert.Contains("still changing", GetReason(body), StringComparison.Ordinal);
+
+        await gone.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
+        gate.Set();
+
+        for (var i = 0; (i < 100) && !host.Lines.Any(x => x.Contains("1 of 1 builds were changed", StringComparison.Ordinal)); i++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100), Token);
+        }
+
+        Assert.Contains(host.Lines, x => x.Contains("1 of 1 builds were changed", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -272,6 +361,7 @@ public sealed class CommandApiTests
     [Fact]
     public async Task ASearchWithoutTheAnswerOfOnePluginIsNoResult()
     {
+        SourcePlugin.SetKey();
         await using var other = new InventedPlugin { FailsAfter = 0 };
         await other.StartAsync();
         await using var host = await CommandHost.StartAsync(other.Address);
@@ -287,6 +377,27 @@ public sealed class CommandApiTests
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(["desk:1", "shop:1"], JsonNode.Parse(body)!["builds"]!.AsArray().Select(x => x!["build"]!.GetValue<string>()));
         Assert.Equal(["CVE-2026-1", "GHSA-aaaa-bbbb-cccc"], JsonNode.Parse(body)!["names"]!.AsArray().Select(x => x!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task ASearchNamesThePluginsThatItMayNotAsk()
+    {
+        SourcePlugin.SetKey();
+        await using var other = new InventedPlugin();
+        other.Description.SendsNamesOutside = true;
+        await other.StartAsync();
+        await using var host = await CommandHost.StartAsync(other.Address);
+
+        var (status, body) = await SendAsync(host.Client, "GET", "api/affected?number=CVE-2026-1", "x");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(other.Description.Name, Assert.Single(JsonNode.Parse(body)!["notAsked"]!.AsArray())!.GetValue<string>());
+
+        other.Description.SendsNamesOutside = false;
+        other.Description.Id = "dependency-track";
+        (status, body) = await SendAsync(host.Client, "GET", "api/affected?number=CVE-2026-1", "x");
+        Assert.Equal(HttpStatusCode.FailedDependency, status);
+        Assert.Contains("same id", GetReason(body), StringComparison.Ordinal);
     }
 
     private static void AssertHasNoSecret(CommandHost host, string body)
@@ -332,5 +443,22 @@ public sealed class CommandApiTests
         }
 
         return request;
+    }
+
+    private sealed class SlowContent(byte[] content, Task gate) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync(content.AsMemory(0, 10), Token);
+            await stream.FlushAsync(Token);
+            await gate;
+            await stream.WriteAsync(content.AsMemory(10), Token);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 }

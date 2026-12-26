@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -37,6 +38,17 @@ internal sealed partial record SbomUpload
     public required ReadOnlyMemory<byte> Content { get; init; }
 
     public override string ToString() => $"{Name}:{Version}";
+
+    public byte[] Compress()
+    {
+        using var compressed = new MemoryStream();
+        using (var gzip = new GZipStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            gzip.Write(Content.Span);
+        }
+
+        return compressed.ToArray();
+    }
 
     /// <summary>Refuses what the hub would store, but show as safe or never match with an environment.</summary>
     public static SbomUpload Create(byte[] content, string name, string version, bool isLatest, string? line)

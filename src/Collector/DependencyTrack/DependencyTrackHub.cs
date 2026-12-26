@@ -1,4 +1,3 @@
-using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -67,13 +66,6 @@ internal sealed class DependencyTrackHub : IHub
     {
         ArgumentNullException.ThrowIfNull(upload);
 
-        // Compressed, because a proxy in front of the hub often limits the size of a request
-        using var compressed = new MemoryStream();
-        using (var gzip = new GZipStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
-        {
-            gzip.Write(upload.Content.Span);
-        }
-
         using var form = new MultipartFormDataContent
         {
             { new StringContent("true"), "autoCreate" },
@@ -87,7 +79,8 @@ internal sealed class DependencyTrackHub : IHub
             form.Add(new StringContent(VersionLines.TagPrefix + upload.Line), "projectTags");
         }
 
-        var file = new ByteArrayContent(compressed.ToArray());
+        // A proxy in front of the hub often limits the size of a request
+        var file = new ByteArrayContent(upload.Compress());
         file.Headers.ContentType = new MediaTypeHeaderValue("application/gzip");
         form.Add(file, "bom", "sbom.json.gz");
 
