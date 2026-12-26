@@ -298,6 +298,38 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("personal_links");
             });
 
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.PluginAnswer", b =>
+            {
+                b.Property<string>("Source")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Plugin")
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("Question")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<DateTimeOffset>("ConfirmedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<byte[]>("Content")
+                    .IsRequired()
+                    .HasColumnType("bytea");
+
+                b.Property<int>("Format")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset>("ValidUntil")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Source", "Plugin", "Question");
+
+                b.ToTable("plugin_answers");
+            });
+
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.Session", b =>
             {
                 b.Property<byte[]>("TokenHash")

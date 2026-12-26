@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Yextly.Vardhall.Collector.Connection;
 
 namespace Yextly.Vardhall.Collector.DependencyTrack;
 
@@ -26,25 +27,7 @@ internal sealed class DependencyTrackConnection : IDisposable
         Required = true,
     };
 
-    public static DependencyTrackConnection Open(string address)
-    {
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || (uri.Scheme is not ("https" or "http")))
-        {
-            throw new HubException("The address of Dependency-Track has to start with https:// or http://.");
-        }
-
-        // The address is part of the messages, so a password in it would end in a log
-        if ((uri.UserInfo.Length > 0) || (uri.Query.Length > 0) || (uri.Fragment.Length > 0))
-        {
-            throw new HubException("The address of Dependency-Track cannot have a user name, a password, a query or a fragment.");
-        }
-
-        // A key read from a file often ends with a new line
-        var key = Environment.GetEnvironmentVariable(KeyVariable)?.Trim();
-        return !string.IsNullOrEmpty(key) && key.All(x => x is > ' ' and <= '~')
-            ? new DependencyTrackConnection(uri, key)
-            : throw new HubException($"The environment variable {KeyVariable} has no valid API key.");
-    }
+    public static DependencyTrackConnection Open(string address) => new(ConnectionSettings.ParseAddress("Dependency-Track", address), ConnectionSettings.ReadKey(KeyVariable));
 
     /// <summary>The words of a server are part of a message, and it can repeat what it was sent.</summary>
     public static string Redact(string message) =>

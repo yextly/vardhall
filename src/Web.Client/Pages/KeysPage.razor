@@ -22,8 +22,10 @@
         <label>
             For
             <select @bind="_purpose">
-                <option value="@KeyPurpose.Upload">Uploading SBOMs</option>
-                <option value="@KeyPurpose.Read">Reading</option>
+                @foreach (var purpose in Enum.GetValues<KeyPurpose>())
+                {
+                    <option value="@purpose">@Describe(purpose)</option>
+                }
             </select>
         </label>
         <label>Ends on <input type="date" @bind="_expiresOn" required /></label>
@@ -37,7 +39,7 @@
             <Header><th scope="col">Used by</th><th scope="col">For</th><th scope="col">State</th><th scope="col">Last used</th><th scope="col">Change</th></Header>
             <Row Context="key">
                 <th scope="row">@key.Name</th>
-                <td>@(key.Purpose == KeyPurpose.Upload ? "Uploading SBOMs" : "Reading")</td>
+                <td>@Describe(key.Purpose)</td>
                 <td>@(key.RevokedAt is { } revoked ? $"Revoked {Text.Time(revoked)}" : key.ExpiresAt <= Clock.GetUtcNow() ? "Ended" : $"Until {Text.Time(key.ExpiresAt)}")</td>
                 <td>@(key.LastUsedAt is { } used ? Text.Time(used) : "Never")</td>
                 <td>
@@ -79,6 +81,13 @@
         _name = failure == null ? null : _name;
         await LoadAsync(failure).ConfigureAwait(true);
     }
+
+    private static string Describe(KeyPurpose purpose) => purpose switch
+    {
+        KeyPurpose.Upload => "Uploading SBOMs",
+        KeyPurpose.Mark => "Marking builds in use",
+        _ => "Reading",
+    };
 
     private async Task RevokeAsync(KeyInfo key)
     {

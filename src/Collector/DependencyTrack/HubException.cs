@@ -2,7 +2,7 @@ using System.Net;
 
 namespace Yextly.Vardhall.Collector.DependencyTrack;
 
-/// <summary>Dependency-Track did not do what was asked. The message is shown to the user as it is.</summary>
+/// <summary>Dependency-Track, or Vardhall in front of it, did not do what was asked. The message is shown to the user as it is.</summary>
 internal sealed class HubException : Exception
 {
     public HubException(string message)
@@ -10,10 +10,11 @@ internal sealed class HubException : Exception
     {
     }
 
-    public HubException(string message, HttpStatusCode statusCode)
+    public HubException(string message, HttpStatusCode statusCode, string reason = "")
         : base(message)
     {
         StatusCode = statusCode;
+        Reason = reason;
     }
 
     public HubException(string message, Exception innerException)
@@ -23,6 +24,9 @@ internal sealed class HubException : Exception
 
     /// <summary>What Dependency-Track answered. Null when there was no usable answer.</summary>
     public HttpStatusCode? StatusCode { get; }
+
+    /// <summary>The words of Dependency-Track alone, without its address and the key. Empty when it gave no reason.</summary>
+    public string Reason { get; } = "";
 
     /// <summary>Only this project was refused, so the next one can still work.</summary>
     public bool ConcernsOneProject => StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.BadRequest;

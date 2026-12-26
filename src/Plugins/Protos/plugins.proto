@@ -7,6 +7,7 @@ syntax = "proto3";
 
 package vardhall.plugins.v1;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 option csharp_namespace = "Yextly.Vardhall.Plugins.V1";
@@ -18,11 +19,17 @@ service PluginHost {
 
 // Builds with their content, and where they run. For a plugin of the kind INVENTORY.
 service Inventory {
-  rpc GetBuilds(BuildsRequest) returns (stream Build);
+  rpc GetBuilds(BuildsRequest) returns (stream BuildsPart);
   // NOT_FOUND when there is no such build.
-  rpc GetComponents(ComponentsRequest) returns (stream BuildComponent);
+  rpc GetComponents(ComponentsRequest) returns (stream ComponentsPart);
   // Searches the components of all the active builds.
   rpc FindComponents(ComponentSearchRequest) returns (stream ComponentSearchPart);
+  // Stores the SBOM of a build, and creates the build when there is none. A repeated upload replaces the content, and nothing else.
+  // The import can go on after the answer.
+  rpc Upload(stream UploadPart) returns (UploadResult);
+  rpc GetUpload(UploadStateRequest) returns (UploadStateResult);
+  // Records where one build runs, and whether it is still checked. Everything else of the build stays as it is.
+  rpc MarkBuild(MarkBuildRequest) returns (MarkBuildResult);
 }
 
 // Vulnerabilities in the builds. For a plugin of the kind CVE_FINDINGS.
@@ -30,6 +37,21 @@ service CveFindings {
   rpc GetFindings(FindingsRequest) returns (stream FindingsPart);
   // Follows all the numbers of the same problem. A number that is not known is no error, and no proof that nothing is affected.
   rpc FindVulnerability(VulnerabilityRequest) returns (AffectedBuilds);
+}
+
+// Until when versions are supported. For a plugin of the kind LIFECYCLE.
+service Lifecycle {
+  // Everything the plugin knows. It is never told which products somebody uses.
+  rpc GetProducts(ProductsRequest) returns (stream LifecyclePart);
+}
+
+// Says how long Vardhall can use its copy of an answer, instead of asking again. There is one at most in each answer.
+// Without it, Vardhall asks at every reading, and uses its copy only when the plugin fails.
+message Validity {
+  // When the source last said that this is current. Missing when that is now.
+  google.protobuf.Timestamp confirmed_at = 1;
+  // From now on, and 30 days at most. Not a time, because the clocks of two computers can differ.
+  google.protobuf.Duration valid_for = 2;
 }
 
 message DescribeRequest {}
@@ -54,10 +76,18 @@ enum PluginKind {
   PLUGIN_KIND_UNSPECIFIED = 0;
   PLUGIN_KIND_INVENTORY = 1;
   PLUGIN_KIND_CVE_FINDINGS = 2;
+  PLUGIN_KIND_LIFECYCLE = 3;
 }
 
 message BuildsRequest {
   string plugin_id = 1;
+}
+
+message BuildsPart {
+  oneof part {
+    Validity validity = 1;
+    Build build = 2;
+  }
 }
 
 message Build {
@@ -85,6 +115,7 @@ message Build {
 }
 
 enum BuildKind {
+  // Only when no SBOM was ever imported, so nobody knows what it is.
   BUILD_KIND_UNSPECIFIED = 0;
   BUILD_KIND_APPLICATION = 1;
   BUILD_KIND_CONTAINER = 2;
@@ -117,12 +148,77 @@ message Component {
   string purl = 3;
 }
 
+message ComponentsPart {
+  oneof part {
+    // Vardhall asks again anyway when the build gets a new SBOM.
+    Validity validity = 1;
+    BuildComponent component = 2;
+  }
+}
+
 message BuildComponent {
   Component component = 1;
   // False when nothing says which package it is, so no source can find it.
   bool is_identified = 2;
   // A single file. Nobody looks for vulnerabilities in it.
   bool is_file = 3;
+}
+
+message UploadPart {
+  oneof part {
+    // Comes first, and once.
+    UploadHeader header = 1;
+    // The next bytes of the SBOM, a CycloneDX file in JSON.
+    bytes content = 2;
+  }
+}
+
+message UploadHeader {
+  string plugin_id = 1;
+  string name = 2;
+  string version = 3;
+  // The newest build of its name. Counts only for a new build.
+  bool is_newest = 4;
+  // Such as "1.4", or empty. Counts only for a new build.
+  string version_line = 5;
+}
+
+message UploadResult {
+  // A UUID given by the plugin, to ask for the end of the import.
+  string upload_id = 1;
+  // Why this SBOM is refused, whenever it is sent again. Then there is no upload_id, but there can be a build without an SBOM.
+  string refusal = 2;
+}
+
+message UploadStateRequest {
+  string plugin_id = 1;
+  string upload_id = 2;
+}
+
+message UploadStateResult {
+  UploadState state = 1;
+}
+
+enum UploadState {
+  // Also for an upload that the plugin does not know. Never counts as a success.
+  UPLOAD_STATE_UNSPECIFIED = 0;
+  UPLOAD_STATE_RUNNING = 1;
+  UPLOAD_STATE_IMPORTED = 2;
+  UPLOAD_STATE_FAILED = 3;
+}
+
+message MarkBuildRequest {
+  string plugin_id = 1;
+  string build_id = 2;
+  // All of them. The others that are recorded for this build are removed.
+  repeated string environments = 3;
+  // The newest build of its name stays active, unless it is closed.
+  bool is_active = 4;
+}
+
+message MarkBuildResult {
+  // Why this build stays as it was, although others can still be marked. Empty when it was marked.
+  string refusal = 1;
 }
 
 message ComponentSearchRequest {
@@ -175,6 +271,8 @@ message FindingsPart {
     UncheckedComponent unchecked = 4;
     // What is missing in this answer, in words for the reader of a page. Without an address or a key.
     string problem = 5;
+    // Better short. A build with a newer SBOM than this answer is shown as not known until the next one.
+    Validity validity = 6;
   }
 }
 
@@ -234,4 +332,55 @@ message UncheckedComponent {
   string build_id = 1;
   Component component = 2;
   bool is_identified = 3;
+}
+
+message ProductsRequest {
+  string plugin_id = 1;
+}
+
+message LifecyclePart {
+  oneof part {
+    Validity validity = 1;
+    LifecycleProduct product = 2;
+    // What is missing or old in this answer, in words for the reader of a page. Without an address or a key.
+    string problem = 3;
+  }
+}
+
+message LifecycleProduct {
+  // Its name at the source, such as "ubuntu". Never changes, and is there once.
+  string id = 1;
+  // For people.
+  string name = 2;
+  // As the source writes them, and without a version. Two products can have the same one.
+  repeated string purls = 3;
+  // With the kind, the vendor and the product, such as "cpe:2.3:o:vendor:product" or "cpe:/a:vendor:product".
+  repeated string cpes = 4;
+  bool is_operating_system = 5;
+  repeated LifecycleRelease releases = 6;
+  // Other names at the source, such as "alpine" for "alpine-linux".
+  repeated string aliases = 7;
+}
+
+// A line of versions that is supported together, such as "8" for 8.0.34.
+message LifecycleRelease {
+  // Its name at the source, once in each product. Usually the versions of the line start with it, but not always: "2022" can stand for 10.0.20348.
+  string version = 1;
+  // For people, such as "2022" for 16.0.
+  string name = 2;
+  // Fixes of every kind. Missing when the source does not tell it apart from security support.
+  SupportEnd active_support = 3;
+  // Security fixes for everybody. This one decides whether the line is supported, so it is always there.
+  SupportEnd security_support = 4;
+  // Support that has to be bought or turned on. Missing when the source knows none.
+  SupportEnd extended_support = 5;
+  // The newest version of this line. Empty when the source does not say it.
+  string latest_version = 6;
+}
+
+message SupportEnd {
+  // The last day, such as "2026-11-10". Empty when it is not known, or not decided yet.
+  string last_day = 1;
+  // Only counts without a day, because the day says it better: support has ended, and nobody says when.
+  bool has_ended = 2;
 }

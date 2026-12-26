@@ -11,22 +11,25 @@ What does the checking are [plugins](Plugins.md). The hub knows only what a plug
 
 **Vardhall is the only entry point.** People, pipelines and scripts never get the address or a key of a plugin.
 
-This is not finished. The web pages read only plugins, but the commands still send to Dependency-Track directly, with `--dependency-track`. The option `--hub` is kept for Vardhall.
+The commands `upload`, `mark` and `affected` talk to the hub, with `--hub` and a [key](Sign-in.md#keys). Only `vardhall configure` talks to Dependency-Track, because it prepares it.
+When the hub is down, nobody can upload, so a pipeline has to be able to repeat it.
 
 ## Images
 
-The hub and the plugin for Dependency-Track have an image each. They have no shell, run with an ordinary account and answer on port 8080. No release has published them yet, so build
+The hub and its plugins have an image each. They have no shell, run with an ordinary account and answer on port 8080. No release has published them yet, so build
 them from the root of the repository:
 
 ```bash
 docker build -t vardhall-hub -f src/Hub/Dockerfile .
 docker build -t vardhall-dependency-track-plugin -f src/DependencyTrackPlugin/Dockerfile .
+docker build -t vardhall-end-of-life-plugin -f src/EndOfLifePlugin/Dockerfile .
 ```
 
 - They take the same options and variables as the programs. The [README](../../README.md#run-the-web-pages) lists them
-- `vardhall-hub setup --password-file <file>` prepares the database. The file needs a folder that the account with the number 1654 can write to
+- `vardhall-hub setup --password-file <file>` prepares the database, and brings its tables up to date for a new version. It needs a direct connection, not a
+  pooler such as PgBouncer that shares connections between transactions. The file needs a folder that the account with the number 1654 can write to
 - They write nothing to their own file system, so it can be read-only, with an empty `/tmp`
-- Let only the hub reach the plugin, and only the plugin reach Dependency-Track
+- Let only the hub reach the plugins, and only its plugin reach Dependency-Track. The plugin for support dates reaches only endoflife.date
 - `/alive` of the hub says whether it runs, and `/health` whether it reaches its database. [Sign-in](Sign-in.md#is-it-running) says which one is for what
 
 ## Settings of Dependency-Track
@@ -53,7 +56,8 @@ A name that is not the one a vulnerability source uses is not reported by any po
 - **A bundle keeps its links.** Dependency-Track drops which container ships an application when the [bundle SBOM](Bundle-SBOMs.md) is not written the right way
 - **The build knows which one is the newest.** Only the pipeline can tell a new version from a fix of an old one, so it has to say it
 - **Accepted is not imported.** Dependency-Track imports after it answered. The upload succeeds only when the import does
-- **What looks safe but was not checked is refused**, such as an SBOM without components
+- **What looks safe but was not checked is refused**, such as an SBOM without components. The command checks it before it sends the file, and the hub checks it again
+- **A repeated upload replaces only the content.** The tags that say where the build is in use stay
 
 ## Search
 

@@ -87,7 +87,7 @@ internal sealed class DependencyTrackClient
             if (!response.IsSuccessStatusCode)
             {
                 var reason = GetReason(Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false)));
-                throw new HubException($"Dependency-Track answered {(int)response.StatusCode} to {method} {uri}.{reason}", response.StatusCode);
+                throw new HubException($"Dependency-Track answered {(int)response.StatusCode} to {method} {uri}.{reason}", response.StatusCode, Hide(reason));
             }
 
             var total = response.Headers.TryGetValues("X-Total-Count", out var values) ? int.Parse(values.First(), CultureInfo.InvariantCulture) : 0;
@@ -103,6 +103,8 @@ internal sealed class DependencyTrackClient
             throw new HubException($"Dependency-Track could not be used: {ex.Message}", ex);
         }
     }
+
+    private string Hide(string reason) => reason.Trim().Replace(_key, "(key)", StringComparison.Ordinal).Replace(new Uri(_root).Authority, "(address)", StringComparison.OrdinalIgnoreCase);
 
     public static string? GetText(JsonNode? node, string name) => ((node as JsonObject)?[name] as JsonValue)?.TryGetValue<string>(out var text) == true ? text : null;
 

@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
+using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
@@ -49,10 +50,16 @@ internal static class WebHost
         builder.Services.AddSingleton(TimeProvider.System);
         // Fails now and not at the first page, when an address or the key is missing
         builder.Services.AddSingleton(PluginSettings.Read(builder.Configuration));
-        builder.Services.AddSingleton<HubReader>();
+        builder.Services.AddSingleton<SbomReceiver>();
+        builder.Services.AddSingleton<BuildMarker>();
 
         var signIn = SignInSettings.Read(builder.Configuration, builder.Environment);
         SignInSetup.AddServices(builder.Services, signIn);
+
+        // Without a sign-in there is no database
+        builder.Services.AddSingleton(typeof(IAnswerStore), signIn.IsOn ? typeof(DatabaseAnswerStore) : typeof(MemoryAnswerStore));
+        builder.Services.AddSingleton<AnswerCache>();
+        builder.Services.AddSingleton<HubReader>();
 
         // Without a sign-in, another web site must not reach the pages through a name that leads to this computer
         var hosts = signIn.IsOn ? builder.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries) ?? ["*"] : ["localhost", "127.0.0.1", "[::1]"];
@@ -88,6 +95,7 @@ internal static class WebHost
 
         var group = app.MapGroup("/api");
         SignInApi.Map(group, signIn, app.Services.GetServices<ISignInProvider>());
+        CommandApi.Map(group);
         Api.Map(group);
         app.MapGet("/health", GetHealthAsync).AllowAnonymous();
         // Before the session is looked up, so it never needs the database

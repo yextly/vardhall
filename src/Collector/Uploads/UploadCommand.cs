@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.Net;
+using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Uploads;
@@ -41,7 +42,7 @@ internal static class UploadCommand
         {
             Description = "The version line of the build, such as 1.4. The newest build of each line stays checked. It has effect only the first time a version is uploaded",
         };
-        var hub = DependencyTrackConnection.CreateOption();
+        var hub = VardhallConnection.CreateOption("Uploading SBOMs");
 
         var command = new Command("upload", "Uploads an SBOM to the hub and waits until it is imported") { sbom, name, version, latest, line, hub };
         command.SetAction((result, cancellationToken) => RunAsync(
@@ -59,8 +60,8 @@ internal static class UploadCommand
     {
         try
         {
-            using var connection = DependencyTrackConnection.Open(address);
-            return await RunAsync(connection.Hub, sbom, name, version, isLatest, line, Task.Delay, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
+            using var connection = VardhallConnection.Open(address);
+            return await RunAsync(connection.Client, sbom, name, version, isLatest, line, Task.Delay, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
         {
@@ -79,7 +80,7 @@ internal static class UploadCommand
     /// <param name="output">Receives the result.</param>
     /// <param name="error">Receives the problems.</param>
     /// <param name="cancellationToken">Stops the run.</param>
-    public static async Task<int> RunAsync(IHub hub, FileInfo sbom, string name, string version, bool isLatest, string? line, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(VardhallClient hub, FileInfo sbom, string name, string version, bool isLatest, string? line, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(hub);
         ArgumentNullException.ThrowIfNull(sbom);
@@ -106,7 +107,8 @@ internal static class UploadCommand
         catch (HubException ex)
         {
             error.WriteLine($"{upload}: {ex.Message}");
-            if (ex.StatusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound))
+            // The hub answers with this when Dependency-Track refused the file. After the others nothing reached it
+            if (ex.CanPassByItself || (ex.StatusCode is null or HttpStatusCode.UnprocessableEntity))
             {
                 WriteEmptyEntry(upload, error);
             }
@@ -150,7 +152,7 @@ internal static class UploadCommand
         error.WriteLine($"The hub may have an empty entry for it now, which looks safe{(upload.IsLatest ? " and counts as the latest build" : "")}. Upload a valid SBOM with the same name and version.");
 
     // An upload can be repeated: the second one finds the entry of the first and replaces its content
-    private static async Task<Guid> SendAsync(IHub hub, SbomUpload upload, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)
+    private static async Task<Guid> SendAsync(VardhallClient hub, SbomUpload upload, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -170,7 +172,7 @@ internal static class UploadCommand
         }
     }
 
-    private static async Task<ImportState> WaitForImportAsync(IHub hub, Guid token, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)
+    private static async Task<ImportState> WaitForImportAsync(VardhallClient hub, Guid token, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)
     {
         // The checks alone are no limit, because a hub that does not answer makes each of them slow
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

@@ -1,0 +1,31 @@
+using Yextly.Vardhall.Collector.DependencyTrack;
+
+namespace Yextly.Vardhall.Collector.Connection;
+
+/// <summary>Reads the address and the key of a server, from what the user gave to the command.</summary>
+internal static class ConnectionSettings
+{
+    /// <param name="server">Its name, for the messages.</param>
+    /// <param name="address">What the user typed.</param>
+    public static Uri ParseAddress(string server, string address)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || (uri.Scheme is not ("https" or "http")))
+        {
+            throw new HubException($"The address of {server} has to start with https:// or http://.");
+        }
+
+        // The address is part of the messages, so a password in it would end in a log
+        return (uri.UserInfo.Length > 0) || (uri.Query.Length > 0) || (uri.Fragment.Length > 0)
+            ? throw new HubException($"The address of {server} cannot have a user name, a password, a query or a fragment.")
+            : uri;
+    }
+
+    public static string ReadKey(string variable)
+    {
+        // A key read from a file often ends with a new line
+        var key = Environment.GetEnvironmentVariable(variable)?.Trim();
+        return !string.IsNullOrEmpty(key) && key.All(x => x is > ' ' and <= '~')
+            ? key
+            : throw new HubException($"The environment variable {variable} has no valid API key.");
+    }
+}

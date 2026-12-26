@@ -1,0 +1,8 @@
+namespace Yextly.Vardhall.Collector.Connection;
+
+/// <summary>The hub took an SBOM. Whether it was imported is another question.</summary>
+internal sealed record UploadReceipt
+{
+    /// <summary>To ask for the end of the import.</summary>
+    public required Guid Id { get; init; }
+}
