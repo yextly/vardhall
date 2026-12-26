@@ -1,0 +1,71 @@
+using System.Text.RegularExpressions;
+
+namespace Yextly.Vardhall.Collector.Images;
+
+/// <summary>
+/// The source package that an installed one was built from. Ubuntu and Debian publish vulnerabilities for the source, such as dotnet10, and Syft
+/// names what is installed, such as dotnet-runtime-10.0.
+/// </summary>
+internal sealed partial record SourcePackageName
+{
+    /// <summary>Such as ubuntu.</summary>
+    public required string Distribution { get; init; }
+
+    public required string Name { get; init; }
+
+    public required string Version { get; init; }
+
+    /// <summary>Such as ubuntu-24.04. Null when Syft did not know it.</summary>
+    public string? Release { get; init; }
+
+    public string Purl =>
+        $"pkg:deb/{Distribution}/{Uri.EscapeDataString(Name)}@{Uri.EscapeDataString(Version)}?arch=source{(Release == null ? "" : $"&distro={Uri.EscapeDataString(Release)}")}";
+
+    /// <summary>The installed package as if it were its own source. That is how it is searched without an addition.</summary>
+    /// <returns>Null for a package that is not from Ubuntu or Debian.</returns>
+    public static SourcePackageName? FindInstalled(string purl) => Parse(purl)?.Installed;
+
+    /// <returns>Null for a package that is not from Ubuntu or Debian, or without a source of another name.</returns>
+    public static SourcePackageName? FindSource(string purl)
+    {
+        if (Parse(purl) is not ({ } installed, { Length: > 0 } source))
+        {
+            return null;
+        }
+
+        // The version is there only when it is not the one of the installed package
+        var separator = source.IndexOf('@', StringComparison.Ordinal);
+        return separator < 0
+            ? installed with { Name = source }
+            : (separator > 0) && (separator < source.Length - 1) ? installed with { Name = source[..separator], Version = source[(separator + 1)..] } : null;
+    }
+
+    private static (SourcePackageName Installed, string? Source)? Parse(string purl)
+    {
+        ArgumentNullException.ThrowIfNull(purl);
+
+        var match = PackageUrl().Match(purl);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        string? Get(string name) => match.Groups["qualifiers"].Value
+            .Split('&')
+            .Where(x => x.StartsWith($"{name}=", StringComparison.Ordinal))
+            .Select(x => Uri.UnescapeDataString(x[(name.Length + 1)..]))
+            .FirstOrDefault(x => x.Length > 0);
+
+        var installed = new SourcePackageName
+        {
+            Distribution = match.Groups["distribution"].Value,
+            Name = Uri.UnescapeDataString(match.Groups["name"].Value),
+            Version = Uri.UnescapeDataString(match.Groups["version"].Value),
+            Release = Get("distro"),
+        };
+        return (installed, Get("upstream"));
+    }
+
+    [GeneratedRegex(@"\Apkg:deb/(?<distribution>ubuntu|debian)/(?<name>[^/@?#]+)@(?<version>[^?#]+)(\?(?<qualifiers>[^#]*))?", RegexOptions.CultureInvariant)]
+    private static partial Regex PackageUrl();
+}
