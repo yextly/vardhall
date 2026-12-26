@@ -122,8 +122,11 @@ internal static class ImageBomCompleter
         return [.. sources.Select(x => x.Key)];
     }
 
-    private static IEnumerable<JsonObject> Flatten(JsonArray components)
+    /// <summary>Lists the components, also the ones inside others.</summary>
+    public static IEnumerable<JsonObject> Flatten(JsonArray components)
     {
+        ArgumentNullException.ThrowIfNull(components);
+
         foreach (var component in components.OfType<JsonObject>())
         {
             yield return component;

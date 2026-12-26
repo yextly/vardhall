@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Yextly.Vardhall.Collector;
+using Yextly.Vardhall.Collector.Clusters;
 using Yextly.Vardhall.Collector.CycloneDx;
 using Yextly.Vardhall.Collector.DotNet;
 using Yextly.Vardhall.Collector.Environments;
@@ -27,10 +28,10 @@ collect.SetAction(result => Collect(result.GetRequiredValue(folderOption), resul
 
 var sbomOption = new Option<FileInfo>("--sbom")
 {
-    Description = "The CycloneDX file that Syft wrote",
+    Description = "The CycloneDX file that Syft or Trivy wrote",
     Required = true,
 };
-var complete = new Command("complete", "Adds the names under which vulnerabilities are published to the SBOM of a container or server") { sbomOption, outputOption };
+var complete = new Command("complete", "Adds the names under which vulnerabilities are published to the SBOM of a container, a server or a cluster") { sbomOption, outputOption };
 complete.SetAction(result => Complete(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
 
 return await new RootCommand("Vardhall") { collect, complete, ApisCommand.Create(), ConfigureCommand.Create(), UploadCommand.Create(), MarkCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
@@ -74,6 +75,7 @@ static int Complete(FileInfo sbom, FileInfo output)
 
         var bom = ImageBomCompleter.Read(content);
         var added = ImageBomCompleter.AddRuntimeNames(bom);
+        var cluster = ClusterBomCompleter.AddPublishedNames(bom);
         var sources = ImageBomCompleter.AddSourcePackages(bom);
 
         using (var stream = output.Create())
@@ -86,6 +88,20 @@ static int Complete(FileInfo sbom, FileInfo output)
         foreach (var purl in added)
         {
             Console.WriteLine($"Added: {purl}");
+        }
+
+        if (cluster != null)
+        {
+            Console.WriteLine($"{cluster.Added.Count} names of the cluster added");
+            foreach (var purl in cluster.Added)
+            {
+                Console.WriteLine($"Added: {purl}");
+            }
+
+            foreach (var purl in cluster.NotTranslated)
+            {
+                Console.WriteLine($"Not translated, so nothing is found for it: {purl}");
+            }
         }
 
         if (sources.Count > 0)
