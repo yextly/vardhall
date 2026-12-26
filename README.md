@@ -66,8 +66,8 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 Ubuntu and Debian publish vulnerabilities for the source of a package, such as `glibc`, and Syft lists what is installed, such as `libc6` and `libc-bin`. So the command adds each source
 package once. It has the property `vardhall:alias-of` for every installed package that was built from it.
 
-**Nothing is found for them until Dependency-Track has the data of the distribution.** The recommended settings do not load it. To do so, add `Ubuntu` or `Debian` to `ecosystems` of
-`vuln-data-source/osv` in [the settings](#configure-dependency-track). Each has all releases, and Ubuntu is about 1 GB.
+**Nothing is found for them until Dependency-Track has the data of the distribution.** The recommended settings load `Ubuntu`, with all its releases. The first download is about 1 GB.
+For Debian, add `Debian` to `ecosystems` of `vuln-data-source/osv` in [the settings](#configure-dependency-track).
 
 Do not add a single release, such as `Ubuntu:24.04:LTS`. [OSV](https://osv.dev) has not updated those files since October 2024, and has none for newer releases. A missing file also
 stops Dependency-Track 5.2.3 from loading the other data of OSV.
