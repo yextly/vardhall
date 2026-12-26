@@ -4,6 +4,8 @@ using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Tests;
+using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.DependencyTrackPlugin;
 using Yextly.Vardhall.Hub.Tests;
 using Yextly.Vardhall.Plugins.V1;
@@ -79,7 +81,104 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         Assert.Equal(["Shop 2.0"], suite.Containers.Single(x => x.Name == "registry.example.com/shop").Applications.Select(x => $"{x.Name} {x.Version}"));
         Assert.Empty(suite.Containers.Single(x => x.Name == "registry.example.com/empty").Applications);
 
-        Assert.Null(builds.Single(x => x.Name == "failed-upload").SbomImportedAt);
+        var empty = builds.Single(x => x.Name == "failed-upload");
+        Assert.Null(empty.SbomImportedAt);
+        Assert.Equal(BuildKind.Unspecified, empty.Kind);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, StatusCode.FailedPrecondition, "BOM_UPLOAD and PROJECT_CREATION_UPLOAD")]
+    [InlineData(HttpStatusCode.Forbidden, StatusCode.FailedPrecondition, "BOM_UPLOAD and PROJECT_CREATION_UPLOAD")]
+    [InlineData(HttpStatusCode.NotFound, StatusCode.FailedPrecondition, "error 404")]
+    [InlineData(HttpStatusCode.Conflict, StatusCode.Unavailable, "error 409")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, StatusCode.Unavailable, "error 503")]
+    public async Task AnUploadThatDependencyTrackDoesNotTakeIsAFailure(HttpStatusCode answer, StatusCode expected, string reason)
+    {
+        _source.Override = _ => FakeHub.Refuse(answer, $"The key {SourceKey} is wrong");
+        await using var plugin = await StartAsync();
+
+        var failure = await Assert.ThrowsAsync<RpcException>(() => UploadAsync(plugin, TestedPlugin.Sbom));
+
+        Assert.Equal(expected, failure.StatusCode);
+        Assert.Contains(reason, failure.Status.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(_log.All, x => x.Contains(SourceKey, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge)]
+    public async Task ARefusedSbomHasTheReasonWithoutTheKeyAndTheAddress(HttpStatusCode answer)
+    {
+        _source.Override = _ => FakeHub.Refuse(answer, $"The schema is wrong, says {Address} to {SourceKey}");
+        await using var plugin = await StartAsync();
+
+        var result = await UploadAsync(plugin, TestedPlugin.Sbom);
+
+        Assert.Empty(result.UploadId);
+        Assert.Contains($"error {(int)answer}. The schema is wrong", result.Refusal, StringComparison.Ordinal);
+        Assert.DoesNotContain("internal.example.com", result.Refusal, StringComparison.Ordinal);
+        Assert.DoesNotContain(SourceKey, result.Refusal + string.Join('\n', _log.All), StringComparison.Ordinal);
+        Assert.Contains(_log.All, x => x.Contains("The schema is wrong", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ALargeSbomPassesAndOneOverTheLimitDoesNot()
+    {
+        // More than the usual limits of a message and of a request
+        var large = new byte[40_000_000];
+        Array.Fill(large, (byte)' ');
+        TestedPlugin.Sbom.CopyTo(large, 0);
+        await using var plugin = await StartAsync();
+
+        Assert.NotEmpty((await UploadAsync(plugin, large)).UploadId);
+        Assert.Equal(large.Length, Assert.Single(_source.Server.Uploads).Length);
+
+        var failure = await Assert.ThrowsAsync<RpcException>(() => UploadAsync(plugin, new byte[SbomUpload.MaximumSize + 1]));
+        Assert.Equal(StatusCode.InvalidArgument, failure.StatusCode);
+        Assert.Single(_source.Server.Uploads);
+    }
+
+    [Theory]
+    [InlineData("PENDING", UploadState.Running)]
+    [InlineData("FAILED", UploadState.Failed)]
+    [InlineData(null, UploadState.Running)]
+    public async Task AnImportCountsOnlyWhenDependencyTrackSaysThatItIsDone(string? answer, UploadState expected)
+    {
+        _source.Server.ImportStates.Clear();
+        _source.Server.ImportStates.Enqueue(answer);
+        await using var plugin = await StartAsync();
+
+        var state = await plugin.Inventory.GetUploadAsync(new UploadStateRequest { PluginId = Id, UploadId = FakeDependencyTrack.Token.ToString() }, TestedPlugin.Headers(), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, state.State);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.Conflict)]
+    public async Task ABuildThatCannotBeMarkedSaysWhyAndKeepsItsTags(HttpStatusCode answer)
+    {
+        _source.Override = x => x.Method == HttpMethod.Patch ? FakeHub.Refuse(answer, $"It has active children, {SourceKey}") : null;
+        await using var plugin = await StartAsync();
+
+        var result = await MarkAsync(plugin);
+
+        Assert.Contains("It has active children", result.Refusal, StringComparison.Ordinal);
+        Assert.DoesNotContain(SourceKey, result.Refusal + string.Join('\n', _log.All), StringComparison.Ordinal);
+        Assert.Contains("other", FakeDependencyTrack.GetTags(_shop));
+    }
+
+    [Fact]
+    public async Task AMarkKeepsTheOtherTagsAndNeedsItsPermission()
+    {
+        await using var plugin = await StartAsync();
+
+        Assert.Empty((await MarkAsync(plugin)).Refusal);
+        Assert.Equal(["line:1.4", "other", "env:south/test"], FakeDependencyTrack.GetTags(_shop));
+
+        _source.Override = x => x.Method == HttpMethod.Patch ? FakeHub.Refuse(HttpStatusCode.Forbidden) : null;
+        var failure = await Assert.ThrowsAsync<RpcException>(() => MarkAsync(plugin));
+        Assert.Contains("PORTFOLIO_MANAGEMENT_UPDATE", failure.Status.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -201,6 +300,11 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
     {
         Assert.Contains("--dependency-track", Assert.Throws<PluginException>(() => PluginWebHost.Create(TestedPlugin.Options)).Message, StringComparison.Ordinal);
     }
+
+    private static Task<UploadResult> UploadAsync(TestedPlugin plugin, byte[] content) => plugin.UploadAsync(new UploadHeader { PluginId = Id, Name = "invented", Version = "1" }, content, TestedPlugin.Headers());
+
+    private async Task<MarkBuildResult> MarkAsync(TestedPlugin plugin) =>
+        await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest { PluginId = Id, BuildId = FakeHub.GetId(_shop).ToString(), Environments = { "south/test" }, IsActive = true }, TestedPlugin.Headers());
 
     private async Task GivenUp()
     {

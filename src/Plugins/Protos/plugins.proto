@@ -23,6 +23,12 @@ service Inventory {
   rpc GetComponents(ComponentsRequest) returns (stream BuildComponent);
   // Searches the components of all the active builds.
   rpc FindComponents(ComponentSearchRequest) returns (stream ComponentSearchPart);
+  // Stores the SBOM of a build, and creates the build when there is none. A repeated upload replaces the content, and nothing else.
+  // The import can go on after the answer.
+  rpc Upload(stream UploadPart) returns (UploadResult);
+  rpc GetUpload(UploadStateRequest) returns (UploadStateResult);
+  // Records where one build runs, and whether it is still checked. Everything else of the build stays as it is.
+  rpc MarkBuild(MarkBuildRequest) returns (MarkBuildResult);
 }
 
 // Vulnerabilities in the builds. For a plugin of the kind CVE_FINDINGS.
@@ -85,6 +91,7 @@ message Build {
 }
 
 enum BuildKind {
+  // Only when no SBOM was ever imported, so nobody knows what it is.
   BUILD_KIND_UNSPECIFIED = 0;
   BUILD_KIND_APPLICATION = 1;
   BUILD_KIND_CONTAINER = 2;
@@ -123,6 +130,63 @@ message BuildComponent {
   bool is_identified = 2;
   // A single file. Nobody looks for vulnerabilities in it.
   bool is_file = 3;
+}
+
+message UploadPart {
+  oneof part {
+    // Comes first, and once.
+    UploadHeader header = 1;
+    // The next bytes of the SBOM, a CycloneDX file in JSON.
+    bytes content = 2;
+  }
+}
+
+message UploadHeader {
+  string plugin_id = 1;
+  string name = 2;
+  string version = 3;
+  // The newest build of its name. Counts only for a new build.
+  bool is_newest = 4;
+  // Such as "1.4", or empty. Counts only for a new build.
+  string version_line = 5;
+}
+
+message UploadResult {
+  // A UUID given by the plugin, to ask for the end of the import.
+  string upload_id = 1;
+  // Why this SBOM is refused, whenever it is sent again. Then there is no upload_id, but there can be a build without an SBOM.
+  string refusal = 2;
+}
+
+message UploadStateRequest {
+  string plugin_id = 1;
+  string upload_id = 2;
+}
+
+message UploadStateResult {
+  UploadState state = 1;
+}
+
+enum UploadState {
+  // Also for an upload that the plugin does not know. Never counts as a success.
+  UPLOAD_STATE_UNSPECIFIED = 0;
+  UPLOAD_STATE_RUNNING = 1;
+  UPLOAD_STATE_IMPORTED = 2;
+  UPLOAD_STATE_FAILED = 3;
+}
+
+message MarkBuildRequest {
+  string plugin_id = 1;
+  string build_id = 2;
+  // All of them. The others that are recorded for this build are removed.
+  repeated string environments = 3;
+  // The newest build of its name stays active, unless it is closed.
+  bool is_active = 4;
+}
+
+message MarkBuildResult {
+  // Why this build stays as it was, although others can still be marked. Empty when it was marked.
+  string refusal = 1;
 }
 
 message ComponentSearchRequest {

@@ -48,6 +48,38 @@ internal sealed class TestedPlugin : IAsyncDisposable
         return new TestedPlugin(app) { Fail = fail, Block = block, Secrets = [Key, .. secrets] };
     }
 
+    /// <summary>An SBOM of an application with one component.</summary>
+    public static byte[] Sbom { get; } = """{ "bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": { "component": { "type": "application", "name": "a" } }, "components": [{ "type": "library", "name": "b" }] }"""u8.ToArray();
+
+    /// <param name="header">Null to leave it out.</param>
+    /// <param name="content">The SBOM.</param>
+    /// <param name="headers">With the key.</param>
+    /// <param name="deadline">When the call is given up.</param>
+    public async Task<UploadResult> UploadAsync(UploadHeader? header, byte[] content, Metadata headers, DateTime? deadline = null)
+    {
+        using var call = Inventory.Upload(headers, deadline, TestContext.Current.CancellationToken);
+        try
+        {
+            if (header != null)
+            {
+                await call.RequestStream.WriteAsync(new UploadPart { Header = header });
+            }
+
+            foreach (var part in content.Chunk(1_000_000))
+            {
+                await call.RequestStream.WriteAsync(new UploadPart { Content = Google.Protobuf.ByteString.CopyFrom(part) });
+            }
+
+            await call.RequestStream.CompleteAsync();
+        }
+        catch (Exception ex) when (ex is RpcException or InvalidOperationException)
+        {
+            // The plugin refused before it had everything. The answer says why
+        }
+
+        return await call;
+    }
+
     public static async Task<List<T>> ReadAsync<T>(AsyncServerStreamingCall<T> call)
     {
         using (call)

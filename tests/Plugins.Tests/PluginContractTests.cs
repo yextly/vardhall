@@ -46,6 +46,9 @@ public abstract class PluginContractTests
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest(), headers)));
+        await AssertFailsAsync(plugin, inventory, () => plugin.UploadAsync(new UploadHeader(), [1], headers));
+        await AssertFailsAsync(plugin, inventory, async () => await plugin.Inventory.GetUploadAsync(new UploadStateRequest(), headers));
+        await AssertFailsAsync(plugin, inventory, async () => await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest(), headers));
         await AssertFailsAsync(plugin, findings, () => TestedPlugin.ReadAsync(plugin.Findings.GetFindings(new FindingsRequest(), headers)));
         await AssertFailsAsync(plugin, findings, async () => await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest(), headers));
     }
@@ -149,7 +152,7 @@ public abstract class PluginContractTests
             Assert.All(builds, x =>
             {
                 Assert.NotEmpty(x.Name);
-                Assert.NotEqual(BuildKind.Unspecified, x.Kind);
+                Assert.True((x.Kind != BuildKind.Unspecified) || (x.SbomImportedAt == null));
                 Assert.True((x.Kind == BuildKind.Bundle) || (x.Containers.Count == 0));
             });
             foreach (var build in builds.Where(x => x.SbomImportedAt != null))
@@ -189,6 +192,99 @@ public abstract class PluginContractTests
     }
 
     [Fact]
+    public async Task AnUploadedBuildIsThereWithWhatWasSaid()
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in await GetInventoriesAsync(plugin))
+        {
+            var header = new UploadHeader { PluginId = id, Name = "invented-upload", Version = "2.0", IsNewest = true, VersionLine = "2" };
+            var result = await plugin.UploadAsync(header, TestedPlugin.Sbom, TestedPlugin.Headers());
+
+            Assert.Empty(result.Refusal);
+            Assert.True(Guid.TryParse(result.UploadId, out _));
+            var build = Assert.Single(await GetBuildsAsync(plugin, id), x => x.Name == header.Name);
+            Assert.Equal((header.Version, true, true), (build.Version, build.IsNewest, build.IsActive));
+            Assert.Equal(["2"], build.VersionLines);
+            Assert.Equal(UploadState.Imported, (await plugin.Inventory.GetUploadAsync(new UploadStateRequest { PluginId = id, UploadId = result.UploadId }, TestedPlugin.Headers())).State);
+        }
+    }
+
+    [Fact]
+    public async Task ARepeatedUploadChangesOnlyTheContent()
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in await GetInventoriesAsync(plugin))
+        {
+            var header = new UploadHeader { PluginId = id, Name = "invented-upload", Version = "2.0", VersionLine = "2" };
+            await plugin.UploadAsync(header, TestedPlugin.Sbom, TestedPlugin.Headers());
+            var build = Assert.Single(await GetBuildsAsync(plugin, id), x => x.Name == header.Name);
+            await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest { PluginId = id, BuildId = build.Id, Environments = { "test" }, IsActive = true }, TestedPlugin.Headers());
+
+            await plugin.UploadAsync(new UploadHeader(header) { IsNewest = true, VersionLine = "3" }, TestedPlugin.Sbom, TestedPlugin.Headers());
+
+            var repeated = Assert.Single(await GetBuildsAsync(plugin, id), x => x.Name == header.Name);
+            Assert.False(repeated.IsNewest);
+            Assert.Equal(["2"], repeated.VersionLines);
+            Assert.Equal(["test"], repeated.Environments);
+        }
+    }
+
+    [Theory]
+    [InlineData("not an SBOM")]
+    [InlineData("""{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "application" } }, "components": [] }""")]
+    public async Task AnSbomThatSaysNothingIsRefused(string content)
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in await GetInventoriesAsync(plugin))
+        {
+            var result = await plugin.UploadAsync(new UploadHeader { PluginId = id, Name = "invented-upload", Version = "2.0" }, System.Text.Encoding.UTF8.GetBytes(content), TestedPlugin.Headers());
+
+            Assert.NotEmpty(result.Refusal);
+            Assert.Empty(result.UploadId);
+        }
+    }
+
+    [Fact]
+    public async Task AnUploadWithoutAHeaderIsAnErrorAndAnUnknownOneIsNoSuccess()
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in await GetInventoriesAsync(plugin))
+        {
+            await AssertFailsAsync(plugin, StatusCode.InvalidArgument, () => plugin.UploadAsync(null, TestedPlugin.Sbom, TestedPlugin.Headers()));
+            Assert.NotEqual(UploadState.Imported, (await plugin.Inventory.GetUploadAsync(new UploadStateRequest { PluginId = id, UploadId = "x" }, TestedPlugin.Headers())).State);
+        }
+    }
+
+    [Fact]
+    public async Task AMarkReplacesTheEnvironmentsAndNothingElse()
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in await GetInventoriesAsync(plugin))
+        {
+            await plugin.UploadAsync(new UploadHeader { PluginId = id, Name = "invented-upload", Version = "2.0", VersionLine = "2" }, TestedPlugin.Sbom, TestedPlugin.Headers());
+            var build = Assert.Single(await GetBuildsAsync(plugin, id), x => x.Name == "invented-upload");
+
+            foreach (var (environments, isActive) in new (string[], bool)[] { (["prod", "test"], true), (["test"], true), ([], false) })
+            {
+                var result = await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest { PluginId = id, BuildId = build.Id, Environments = { environments }, IsActive = isActive }, TestedPlugin.Headers());
+
+                Assert.Empty(result.Refusal);
+                var marked = Assert.Single(await GetBuildsAsync(plugin, id), x => x.Id == build.Id);
+                Assert.Equal(environments, marked.Environments.Order());
+                Assert.Equal(isActive, marked.IsActive);
+                Assert.Equal(["2"], marked.VersionLines);
+            }
+
+            await AssertFailsAsync(plugin, StatusCode.InvalidArgument, async () => await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest { PluginId = id, BuildId = "../project" }, TestedPlugin.Headers()));
+        }
+    }
+
+    [Fact]
     public async Task AnUnknownVulnerabilityIsSaidAndAKnownOneHasItsBuilds()
     {
         await using var plugin = await StartAsync();
@@ -214,7 +310,11 @@ public abstract class PluginContractTests
     private static async Task<IReadOnlyList<PluginDescription>> DescribeAsync(TestedPlugin plugin) =>
         (await plugin.Host.DescribeAsync(new DescribeRequest(), TestedPlugin.Headers(), cancellationToken: TestContext.Current.CancellationToken)).Plugins;
 
-    /// <summary>Every call that reads the source, for the kinds that the plugins in this container have.</summary>
+    private static async Task<IReadOnlyList<string>> GetInventoriesAsync(TestedPlugin plugin) => [.. (await DescribeAsync(plugin)).Where(x => x.Kinds.Contains(PluginKind.Inventory)).Select(x => x.Id)];
+
+    private static Task<List<Build>> GetBuildsAsync(TestedPlugin plugin, string id) => TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = id }, TestedPlugin.Headers()));
+
+    /// <summary>Every call that uses the source, for the kinds that the plugins in this container have.</summary>
     private static async Task<IReadOnlyList<Func<DateTime?, Task>>> GetCallsAsync(TestedPlugin plugin, string? otherId = null)
     {
         var result = new List<Func<DateTime?, Task>>();
@@ -227,6 +327,9 @@ public abstract class PluginContractTests
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest { PluginId = id }, TestedPlugin.Headers(), x)));
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = id, BuildId = build }, TestedPlugin.Headers(), x)));
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest { PluginId = id, Text = "example", Limit = 10 }, TestedPlugin.Headers(), x)));
+                result.Add(x => plugin.UploadAsync(new UploadHeader { PluginId = id, Name = "invented", Version = "1" }, TestedPlugin.Sbom, TestedPlugin.Headers(), x));
+                result.Add(async x => await plugin.Inventory.GetUploadAsync(new UploadStateRequest { PluginId = id, UploadId = Guid.NewGuid().ToString() }, TestedPlugin.Headers(), x));
+                result.Add(async x => await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest { PluginId = id, BuildId = build, IsActive = true }, TestedPlugin.Headers(), x));
             }
 
             if (description.Kinds.Contains(PluginKind.CveFindings))

@@ -39,10 +39,22 @@ internal sealed partial class PluginInterceptor(PluginKey key, ILogger<PluginInt
         }
     }
 
-    // The contract has no call of these kinds. Without this, a plugin that adds one would answer without a key
-    public override Task<TResponse> ClientStreamingServerHandler<TRequest, TResponse>(IAsyncStreamReader<TRequest> requestStream, ServerCallContext context, ClientStreamingServerMethod<TRequest, TResponse> continuation) =>
-        throw new RpcException(new Status(StatusCode.Unimplemented, ""));
+    public override async Task<TResponse> ClientStreamingServerHandler<TRequest, TResponse>(IAsyncStreamReader<TRequest> requestStream, ServerCallContext context, ClientStreamingServerMethod<TRequest, TResponse> continuation)
+    {
+        ArgumentNullException.ThrowIfNull(continuation);
 
+        CheckKey(context);
+        try
+        {
+            return await continuation(requestStream, context).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not RpcException && !context.CancellationToken.IsCancellationRequested)
+        {
+            throw Translate(ex, context.Method);
+        }
+    }
+
+    // The contract has no call of this kind. Without this, a plugin that adds one would answer without a key
     public override Task DuplexStreamingServerHandler<TRequest, TResponse>(IAsyncStreamReader<TRequest> requestStream, IServerStreamWriter<TResponse> responseStream, ServerCallContext context, DuplexStreamingServerMethod<TRequest, TResponse> continuation) =>
         throw new RpcException(new Status(StatusCode.Unimplemented, ""));
 

@@ -91,7 +91,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         }
         catch (HubException ex)
         {
-            throw PluginWebHost.Explain(ex, permission);
+            throw PluginWebHost.Explain(ex, ex.Describe(permission));
         }
     }
 
