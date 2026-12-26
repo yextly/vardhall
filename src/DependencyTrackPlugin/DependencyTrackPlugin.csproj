@@ -14,7 +14,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Plugins.Tests" />
-    <InternalsVisibleTo Include="Web.Tests" />
+    <InternalsVisibleTo Include="Hub.Tests" />
   </ItemGroup>
 
 </Project>

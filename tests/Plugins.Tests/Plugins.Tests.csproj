@@ -20,7 +20,7 @@
     <Using Include="Xunit" />
     <!-- The same fakes as in the other tests -->
     <Compile Include="../Collector.Tests/FakeDependencyTrack.cs" LinkBase="Shared" />
-    <Compile Include="../Web.Tests/FakeHub.cs" LinkBase="Shared" />
+    <Compile Include="../Hub.Tests/FakeHub.cs" LinkBase="Shared" />
   </ItemGroup>
 
 </Project>

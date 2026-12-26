@@ -25,7 +25,7 @@ A plugin says which kinds it has. Dependency-Track has both, because it keeps th
 
 ```bash
 export VARDHALL_PLUGIN_KEY=...
-dotnet run --project src/Web -- --plugins http://127.0.0.1:5100,http://127.0.0.1:5200
+dotnet run --project src/Hub -- --plugins http://127.0.0.1:5100,http://127.0.0.1:5200
 ```
 
 - `--plugins` has the address of each container, with a comma between them. Nothing else is needed for a new source of findings
@@ -55,7 +55,7 @@ dotnet run --project src/DependencyTrackPlugin -- --dependency-track https://dep
 - It only reads. Findings that somebody suppressed in Dependency-Track are left out
 - Without a certificate, the key and the answers are not encrypted. That is only for the same computer, or a network that nobody else reads. The settings of
   [Kestrel](https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel/endpoints) add a certificate
-- There is no image of it yet
+- It has an [image](Hub.md#images) too
 
 ## Write a plugin
 

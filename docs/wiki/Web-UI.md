@@ -56,7 +56,7 @@ This is a first version. Apart from accounts and keys, it only reads. The [READM
 
 ## How it works
 
-- The pages are Blazor WebAssembly, in `src/Web.Client`. A small ASP.NET Core host in `src/Web` serves them, with a JSON API of its own
+- The pages are Blazor WebAssembly, in `src/Web.Client`. A small ASP.NET Core host in `src/Hub` serves them, with a JSON API of its own
 - Only the host talks to the [plugins](Plugins.md), and only a plugin talks to its source. The browser never gets a key or an address
 - The host reads all builds, bundles and findings at once, and keeps them for 5 minutes. Requests at the same time wait for one reading. The components of a build are read
   when somebody opens it

@@ -232,8 +232,8 @@ Then the pages, in another terminal:
 ```bash
 export VARDHALL_PLUGIN_KEY=...
 export VARDHALL_DATABASE='Host=localhost;Database=vardhall;Username=vardhall;Password=...'
-dotnet run --project src/Web -- setup --password-file ./first-password
-dotnet run --project src/Web -- --plugins http://127.0.0.1:5100
+dotnet run --project src/Hub -- setup --password-file ./first-password
+dotnet run --project src/Hub -- --plugins http://127.0.0.1:5100
 ```
 
 Then open `http://localhost:5000`, and sign in as `admin` with the password in the file. Leave the code empty this one time. The page then asks for a new password and an
@@ -242,7 +242,7 @@ authenticator app. Delete the file after that.
 - **Run `setup` again after every update,** before the pages start. It brings the tables up to date, and never creates a second administrator
 - **Use HTTPS for every address but `localhost`.** Browsers do not keep the session without it. The pages do not speak HTTPS themselves without a certificate, so put them
   behind something that does. `--AllowedHosts vardhall.example.com` limits the names they answer to
-- Nobody can sign in as administrator any more? `dotnet run --project src/Web -- recover --account admin` prints a link that works for 15 minutes
+- Nobody can sign in as administrator any more? `dotnet run --project src/Hub -- recover --account admin` prints a link that works for 15 minutes
 - The audit log is kept for 90 days. `--audit-days 365` changes that
 - The key of Dependency-Track needs the permissions `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`, and no other. Without one of the last two, the pages
   say which figures are not known. It stays in the plugin, and is never sent to the pages
