@@ -85,7 +85,7 @@ public sealed class AffectedCommandTests : IDisposable
 
         Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
 
-        Assert.Contains("no active build. What the hub could not check is not included.", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("no active build.", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -98,6 +98,97 @@ public sealed class AffectedCommandTests : IDisposable
         Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
 
         Assert.Contains("shop-service:1.0: where it runs is not known", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("NVD")]
+    [InlineData("GITHUB")]
+    [InlineData("OSV")]
+    [InlineData("INTERNAL")]
+    [InlineData("OSSINDEX")]
+    [InlineData("SNYK")]
+    [InlineData("VULNDB")]
+    [InlineData("CX")]
+    [InlineData("JVN")]
+    [InlineData("UNKNOWN")]
+    public async Task EverySourceIsSearched(string source)
+    {
+        Record(source, "X-1", null, _server.Add(EnvironmentFile.Shop, "1.0"));
+
+        Assert.Equal(AffectedCommand.Done, await RunAsync("X-1"));
+        Assert.Contains("1 builds", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("cveId")]
+    [InlineData("ghsaId")]
+    [InlineData("osvId")]
+    [InlineData("internalId")]
+    [InlineData("sonatypeId")]
+    [InlineData("snykId")]
+    [InlineData("vulnDbId")]
+    [InlineData("cxId")]
+    [InlineData("gsdId")]
+    public async Task EveryKindOfNameIsFollowed(string field)
+    {
+        Record("NVD", Cve, new JsonObject { [field] = "X-1" });
+        Record("INTERNAL", "X-1", null, _server.Add(EnvironmentFile.Shop, "1.0"));
+
+        Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
+        Assert.Contains("1 builds", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[{}]")]
+    [InlineData("[null]")]
+    [InlineData("""[{ "ghsaId": "GHSA-aaaa-bbbb-cccc" }, {}]""")]
+    [InlineData("""{ "ghsaId": "GHSA-aaaa-bbbb-cccc" }""")]
+    public async Task ANameThatCannotBeFollowedIsAFailure(string aliases)
+    {
+        _server.Override = x => x.RequestUri!.AbsolutePath.EndsWith($"NVD/vuln/{Cve}", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($$"""{ "vulnId": "{{Cve}}", "aliases": {{aliases}} }""") }
+            : Answer(x);
+
+        Assert.Equal(AffectedCommand.Failed, await RunAsync(Cve));
+        Assert.Empty(_output.ToString());
+    }
+
+    [Fact]
+    public async Task AWrongAddressIsAFailureAndNotAnUnknownNumber()
+    {
+        _server.Override = _ => new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("<html>Not found</html>") };
+
+        Assert.Equal(AffectedCommand.Failed, await RunAsync(Cve));
+    }
+
+    [Fact]
+    public async Task ANumberInLowerCaseIsFoundToo()
+    {
+        Record("OSV", "MAL-2026-1", null, _server.Add(EnvironmentFile.Shop, "1.0"));
+
+        Assert.Equal(AffectedCommand.Done, await RunAsync("mal-2026-1"));
+        Assert.Contains("1 builds", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ObsoleteBuildsAreMentionedButNotCountedAsActive()
+    {
+        Record("NVD", Cve, null, _server.Add(EnvironmentFile.Shop, "1.0", active: false));
+
+        Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
+
+        Assert.Contains("no active build", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"1 obsolete builds contain it too: {EnvironmentFile.Shop}:1.0", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Not included: findings that somebody suppressed", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AllPagesOfTheProjectsAreRead()
+    {
+        Record("NVD", Cve, null, [.. Enumerable.Range(1, 101).Select(x => _server.Add(EnvironmentFile.Shop, $"{x}.0"))]);
+
+        Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
+        Assert.Contains("101 builds", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -185,7 +276,7 @@ public sealed class AffectedCommandTests : IDisposable
         // The hub compares the number with its exact case
         if (!_records.TryGetValue($"{parts[0]}/{parts[2]}", out var record))
         {
-            return new HttpResponseMessage(HttpStatusCode.NotFound);
+            return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("The vulnerability could not be found.") };
         }
 
         if (parts.Length == 3)
@@ -193,8 +284,11 @@ public sealed class AffectedCommandTests : IDisposable
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(new JsonObject { ["vulnId"] = parts[2], ["aliases"] = record.Aliases.DeepClone() }.ToJsonString()) };
         }
 
-        Assert.Contains("excludeInactive=true", request.RequestUri.Query, StringComparison.Ordinal);
-        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(new JsonArray([.. record.Projects.Select(x => new JsonObject { ["uuid"] = x["uuid"]!.DeepClone() })]).ToJsonString()) };
+        var query = request.RequestUri.Query.TrimStart('?').Split('&').Select(x => x.Split('=')).ToDictionary(x => x[0], x => x[1]);
+        Assert.Equal("false", query["excludeInactive"]);
+        var size = int.Parse(query["pageSize"], null);
+        var page = record.Projects.Skip((int.Parse(query["pageNumber"], null) - 1) * size).Take(size);
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(new JsonArray([.. page.Select(x => new JsonObject { ["uuid"] = x["uuid"]!.DeepClone() })]).ToJsonString()) };
         response.Headers.Add("X-Total-Count", record.Projects.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return response;
     }

@@ -10,4 +10,7 @@ internal sealed record AffectedBuilds
 
     /// <summary>The active builds that contain it.</summary>
     public required IReadOnlyList<HubProject> Builds { get; init; }
+
+    /// <summary>The obsolete builds that contain it. The hub does not check them any more, so there can be others.</summary>
+    public required IReadOnlyList<HubProject> InactiveBuilds { get; init; }
 }

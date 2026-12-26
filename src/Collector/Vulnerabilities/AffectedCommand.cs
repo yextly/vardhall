@@ -12,6 +12,8 @@ internal static class AffectedCommand
     /// <summary>The hub does not know the vulnerability, so nothing can be said about it.</summary>
     public const int Unknown = 2;
 
+    private const int MaximumObsolete = 10;
+
     public static Command Create()
     {
         var name = new Argument<string>("vulnerability")
@@ -82,9 +84,15 @@ internal static class AffectedCommand
 
         var environments = result.Builds.SelectMany(GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
         output.WriteLine(result.Builds.Count == 0
-            ? "It was found in no active build. What the hub could not check is not included."
+            ? "It was found in no active build."
             : $"{result.Builds.Count} builds, {environments.Count} environments{(environments.Count == 0 ? "" : $": {string.Join(", ", environments)}")}");
 
+        if (result.InactiveBuilds.Count > 0)
+        {
+            output.WriteLine($"{result.InactiveBuilds.Count} obsolete builds contain it too: {string.Join(", ", result.InactiveBuilds.Take(MaximumObsolete))}{(result.InactiveBuilds.Count > MaximumObsolete ? ", ..." : "")}");
+        }
+
+        output.WriteLine("Not included: findings that somebody suppressed, what the hub could not check, and projects that this key may not see.");
         return Done;
     }
 
