@@ -1,0 +1,105 @@
+using System.Net;
+using Google.Protobuf.WellKnownTypes;
+using Grpc.Core;
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Plugins;
+using Yextly.Vardhall.Plugins.V1;
+
+namespace Yextly.Vardhall.DependencyTrackPlugin;
+
+/// <summary>Offers the projects of Dependency-Track as builds.</summary>
+internal sealed class InventoryService(DependencyTrackClient client, IHub hub, PluginList plugins) : Inventory.InventoryBase
+{
+    private const string Permission = "VIEW_PORTFOLIO";
+
+    public override async Task GetBuilds(BuildsRequest request, IServerStreamWriter<Build> responseStream, ServerCallContext context)
+    {
+        plugins.Require(request.PluginId, PluginKind.Inventory);
+
+        IReadOnlyList<HubProject> projects;
+        Dictionary<Guid, Bundle> bundles;
+        try
+        {
+            projects = await hub.GetProjectsAsync(context.CancellationToken).ConfigureAwait(false);
+            bundles = (await hub.GetBundlesAsync(projects, context.CancellationToken).ConfigureAwait(false)).ToDictionary(x => x.Project.Uuid);
+        }
+        catch (HubException ex)
+        {
+            throw PluginWebHost.Explain(ex, Permission);
+        }
+
+        foreach (var project in projects)
+        {
+            await responseStream.WriteAsync(Create(project, bundles.GetValueOrDefault(project.Uuid)), context.CancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public override async Task GetComponents(ComponentsRequest request, IServerStreamWriter<Plugins.V1.BuildComponent> responseStream, ServerCallContext context)
+    {
+        plugins.Require(request.PluginId, PluginKind.Inventory);
+        if (!Guid.TryParse(request.BuildId, out var id))
+        {
+            throw CreateNotFound();
+        }
+
+        List<Collector.DependencyTrack.BuildComponent> components;
+        try
+        {
+            components = [.. (await client.GetListAsync($"/v1/component/project/{id}", context.CancellationToken).ConfigureAwait(false)).Select(Collector.DependencyTrack.BuildComponent.Parse)];
+        }
+        catch (HubException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw CreateNotFound();
+        }
+        catch (HubException ex)
+        {
+            throw PluginWebHost.Explain(ex, Permission);
+        }
+
+        foreach (var component in components)
+        {
+            await responseStream.WriteAsync(
+                new Plugins.V1.BuildComponent { Component = Create(component.Name), IsIdentified = component.IsIdentified, IsFile = component.IsFile },
+                context.CancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public static Component Create(ComponentName name) => new() { Name = name.Name, Version = name.Version, Purl = name.Purl ?? "" };
+
+    private static Build Create(HubProject project, Bundle? bundle)
+    {
+        var build = new Build
+        {
+            Id = project.Uuid.ToString(),
+            Kind = project.IsBundle ? BuildKind.Bundle : project.IsContainer ? BuildKind.Container : BuildKind.Application,
+            Name = project.Name,
+            Version = project.Version ?? "",
+            IsNewest = project.IsLatest,
+            IsActive = project.IsActive,
+            SbomImportedAt = project.LastImport?.ToTimestamp(),
+            CheckedAt = project.LastAnalysis?.ToTimestamp(),
+            Environments = { GetTags(project, UsagePlanner.TagPrefix) },
+            VersionLine = GetTags(project, VersionLines.TagPrefix).FirstOrDefault() ?? "",
+        };
+        foreach (var (container, applications) in bundle?.Containers ?? new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>())
+        {
+            build.Containers.Add(new BundledContainer
+            {
+                Name = container.Name,
+                Version = container.Version,
+                Applications = { applications.Select(x => new BundledApplication { Name = x.Name, Version = x.Version }) },
+            });
+        }
+
+        return build;
+    }
+
+    private static IEnumerable<string> GetTags(HubProject project, string prefix) => project.Tags
+        .Where(x => x.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        .Select(x => x[prefix.Length..].Trim())
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .Order(StringComparer.OrdinalIgnoreCase);
+
+    private static RpcException CreateNotFound() => new(new Status(StatusCode.NotFound, "There is no such build."));
+}

@@ -35,6 +35,9 @@ internal sealed class FakeHub : DelegatingHandler
     /// <summary>Every request waits for this.</summary>
     public Task Gate { get; set; } = Task.CompletedTask;
 
+    /// <summary>A request that was waiting was stopped.</summary>
+    public bool IsGivenUp { get; set; }
+
     public JsonObject AddBuild(string classifier, string name, string version, bool latest = false, bool active = true, params string[] tags)
     {
         var project = Server.Add(name, version, latest, active, tags);
@@ -91,7 +94,16 @@ internal sealed class FakeHub : DelegatingHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            IsGivenUp = true;
+            throw;
+        }
+
         await _oneAtATime.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
