@@ -53,10 +53,13 @@ Linux distribution gets a name that does not exist on nuget.org, such as
 Add that name:
 
 ```bash
+export SYFT_FILE_METADATA_SELECTION=none
 syft my-image --output cyclonedx-json=image.cdx.json
 vardhall complete --sbom image.cdx.json --out image.cdx.json
 ```
 
+- `SYFT_FILE_METADATA_SELECTION=none` leaves out the list of every single file. The packages stay the same. Dependency-Track finds no
+  vulnerabilities in single files, and stores figures for each one every day
 - The original entry stays, because other vulnerability data uses it
 - The added entry has the property `vardhall:alias-of` with the original package URL. It is not a second runtime
 - Known limit: other packages of the distribution are not completed
