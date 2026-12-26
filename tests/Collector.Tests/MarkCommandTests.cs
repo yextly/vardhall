@@ -50,6 +50,39 @@ public sealed class MarkCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task AnUnusedFixStaysCheckedUntilSomebodyMarksItForPruning()
+    {
+        _server.Add(EnvironmentFile.Shop, "2.0", latest: true);
+        var original = _server.Add(EnvironmentFile.Shop, "1.4.0", tags: "line:1.4");
+        var correction = _server.Add(EnvironmentFile.Shop, "1.4.1", tags: "line:1.4");
+        original["lastBomImport"] = EnvironmentFile.Now.AddDays(-9).ToUnixTimeMilliseconds();
+        correction["lastBomImport"] = EnvironmentFile.Now.AddDays(-1).ToUnixTimeMilliseconds();
+
+        Assert.Equal(MarkCommand.Done, await RunAsync());
+        Assert.False(original["active"]!.GetValue<bool>());
+        Assert.True(correction["active"]!.GetValue<bool>());
+
+        correction["tags"]!.AsArray().Add((System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject { ["name"] = "prune" });
+
+        Assert.Equal(MarkCommand.Done, await RunAsync());
+        Assert.False(original["active"]!.GetValue<bool>());
+        Assert.False(correction["active"]!.GetValue<bool>());
+        Assert.Equal(["line:1.4", "prune"], FakeDependencyTrack.GetTags(correction));
+    }
+
+    [Fact]
+    public async Task TheLatestBuildMarkedForPruningBecomesInactive()
+    {
+        _server.Add(EnvironmentFile.Shop, "2.0");
+        var project = _server.Add("registry.example.com/web/old", "1.0", latest: true, tags: "prune");
+
+        Assert.Equal(MarkCommand.Done, await RunAsync());
+
+        Assert.False(project["active"]!.GetValue<bool>());
+        Assert.True(project["isLatest"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public async Task ADryRunOnlyReads()
     {
         _server.Add(EnvironmentFile.Shop, "2.0");

@@ -56,6 +56,26 @@ public sealed class UploadCommandTests : IDisposable
         Assert.False(_server.Projects[1]["isLatest"]!.GetValue<bool>());
     }
 
+    [Fact]
+    public async Task ANewBuildGetsTheTagOfItsLine()
+    {
+        Assert.Equal(UploadCommand.Done, await RunAsync(line: " 2.0 "));
+
+        Assert.Equal(["line:2.0"], FakeDependencyTrack.GetTags(Assert.Single(_server.Projects)));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("2.0,prune")]
+    [InlineData("2.0 beta")]
+    [InlineData("line:2.0")]
+    public async Task ALineThatIsNoSimpleNameIsRejected(string line)
+    {
+        Assert.Equal(UploadCommand.Failed, await RunAsync(line: line));
+
+        Assert.Empty(_server.Requests);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Conflict)]
     [InlineData(HttpStatusCode.TooManyRequests)]
@@ -293,7 +313,7 @@ public sealed class UploadCommandTests : IDisposable
     [Fact]
     public async Task AMissingFileIsRejected()
     {
-        Assert.Equal(UploadCommand.Failed, await UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("missing.json")), "a", "1", false, WaitAsync, _output, _error, TestContext.Current.CancellationToken));
+        Assert.Equal(UploadCommand.Failed, await UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("missing.json")), "a", "1", false, null, WaitAsync, _output, _error, TestContext.Current.CancellationToken));
         Assert.Empty(_server.Requests);
     }
 
@@ -303,7 +323,7 @@ public sealed class UploadCommandTests : IDisposable
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKeyOrAProperAddress(string hub)
     {
         Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(HubConnection.KeyVariable)));
-        var result = UploadCommand.Create().Parse(["--sbom", "a.json", "--name", "a", "--version", "1", "--latest", "--hub", hub]);
+        var result = UploadCommand.Create().Parse(["--sbom", "a.json", "--name", "a", "--version", "1", "--latest", "--line", "1.4", "--hub", hub]);
 
         Assert.Empty(result.Errors);
         Assert.Equal(UploadCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));
@@ -328,10 +348,10 @@ public sealed class UploadCommandTests : IDisposable
         Assert.StartsWith("Nothing was uploaded.", _error.ToString(), StringComparison.Ordinal);
     }
 
-    private Task<int> RunAsync(string? content = null, string name = EnvironmentFile.Shop, string version = "2.0", bool isLatest = false)
+    private Task<int> RunAsync(string? content = null, string name = EnvironmentFile.Shop, string version = "2.0", bool isLatest = false, string? line = null)
     {
         _folder.Write("sbom.json", content ?? Sbom());
-        return UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("sbom.json")), name, version, isLatest, WaitAsync, _output, _error, TestContext.Current.CancellationToken);
+        return UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("sbom.json")), name, version, isLatest, line, WaitAsync, _output, _error, TestContext.Current.CancellationToken);
     }
 
     private Task WaitAsync(TimeSpan time, CancellationToken cancellationToken)

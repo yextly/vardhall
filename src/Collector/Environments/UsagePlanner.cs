@@ -97,12 +97,13 @@ internal static class UsagePlanner
             }
         }
 
+        var newest = VersionLines.FindNewest(containers);
         var tags = wanted.ToLookup(x => x.Project, x => x.Tag);
 
         return new UsagePlan
         {
             Changes = [.. containers
-                .Select(x => FindChange(x, tags[x.Uuid], canDeactivate: problems.Count == 0))
+                .Select(x => FindChange(x, tags[x.Uuid], newest.Contains(x.Uuid), canDeactivate: problems.Count == 0))
                 .OfType<ProjectChange>()
                 .OrderByDescending(x => x.IsActive)
                 .ThenBy(x => x.Project.ToString(), StringComparer.Ordinal)],
@@ -134,11 +135,12 @@ internal static class UsagePlanner
         return environment.IsComplete ? null : "the file is incomplete. Its builds stay in use.";
     }
 
-    private static ProjectChange? FindChange(HubProject project, IEnumerable<string> tags, bool canDeactivate)
+    private static ProjectChange? FindChange(HubProject project, IEnumerable<string> tags, bool isNewestOfLine, bool canDeactivate)
     {
         var wanted = tags.ToHashSet(StringComparer.Ordinal);
         var current = project.Tags.Where(IsEnvironmentTag).Select(Normalize).ToHashSet(StringComparer.Ordinal);
-        var isActive = (wanted.Count > 0) || project.IsLatest || (project.IsActive && !canDeactivate);
+        var isNewest = isNewestOfLine || (project.IsLatest && !VersionLines.IsMarkedForPruning(project));
+        var isActive = (wanted.Count > 0) || isNewest || (project.IsActive && !canDeactivate);
 
         return (isActive == project.IsActive) && wanted.SetEquals(current)
             ? null
