@@ -7,19 +7,20 @@ namespace Yextly.Vardhall.Hub.Views;
 
 internal static class BuildView
 {
-    /// <returns>Null when the hub has no such build.</returns>
-    public static async Task<BuildDetail?> CreateAsync(HubReader reader, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
+    /// <returns>Null when the hub has no such build. With what is missing in the support dates.</returns>
+    public static async Task<(BuildDetail? Build, IReadOnlyList<string> Problems)> CreateAsync(HubReader reader, SupportReader support, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
     {
         if (snapshot.Find(id) is not { } project)
         {
-            return null;
+            return (null, []);
         }
 
         var components = project.IsBundle ? [] : await reader.GetComponentsAsync(snapshot, project, cancellationToken).ConfigureAwait(false);
         var other = project.IsBundle ? null : FindMostUsed(snapshot, project);
+        var (calendar, problems) = project.IsBundle ? (null, []) : await support.GetCalendarAsync(snapshot, cancellationToken).ConfigureAwait(false);
         var bundle = snapshot.Bundles.FirstOrDefault(x => x.Project.Uuid == id);
 
-        return new BuildDetail
+        return (new BuildDetail
         {
             Build = snapshot.CreateLink(project),
             IsLatest = project.IsLatest,
@@ -36,8 +37,9 @@ internal static class BuildView
                 : project.IsContainer ? Snapshot.Sort(snapshot.Links.GetApplications(project.Name, project.Version).Select(snapshot.CreateLink))
                 : snapshot.CreateLinks(snapshot.GetContainers(project)),
             Components = CreateRows(snapshot, project, components),
+            Support = calendar == null ? null : SupportViews.CreateForBuild(SupportReader.Compare(calendar, components), support.Today),
             Comparison = other == null ? null : Compare(snapshot, other, await reader.GetComponentsAsync(snapshot, other, cancellationToken).ConfigureAwait(false), project, components),
-        };
+        }, problems);
     }
 
     // Only when it is another one, because that is what a delivery would replace

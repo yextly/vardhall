@@ -14,6 +14,8 @@ internal sealed class HubReader : IDisposable
     /// <summary>A reading with a problem is not kept long, because many pass by themselves.</summary>
     public static readonly TimeSpan IncompleteLifetime = TimeSpan.FromSeconds(30);
 
+    private static readonly TimeSpan _statusWait = TimeSpan.FromSeconds(2);
+
     private readonly PluginSettings _settings;
     private readonly TimeProvider _clock;
     private readonly IHostApplicationLifetime _lifetime;
@@ -22,6 +24,7 @@ internal sealed class HubReader : IDisposable
     private Task<Reading>? _current;
 
     private volatile IReadOnlyList<Source> _sources = [];
+    private volatile Task _support = Task.CompletedTask;
 
     public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
     {
@@ -61,6 +64,15 @@ internal sealed class HubReader : IDisposable
             // The list says it
         }
 
+        try
+        {
+            await _support.WaitAsync(_statusWait, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // The list says it. This is the page that shows which source is slow
+        }
+
         return [.. _sources.Select(x => x.CreateStatus())];
     }
 
@@ -71,9 +83,19 @@ internal sealed class HubReader : IDisposable
             return known;
         }
 
+        return snapshot.Inventory.Components.GetOrAdd(project.Uuid, await ReadComponentsAsync(snapshot, project, cancellationToken).ConfigureAwait(false));
+    }
+
+    /// <summary>Does not keep them in the memory, for who reads the components of all the builds.</summary>
+    public async Task<IReadOnlyList<BuildComponent>> ReadComponentsAsync(Snapshot snapshot, HubProject project, CancellationToken cancellationToken)
+    {
+        if (snapshot.Inventory.Components.TryGetValue(project.Uuid, out var known))
+        {
+            return known;
+        }
+
         var source = FindInventory();
-        var components = await source.Container.ReadComponentsAsync(source.Plugin!, project, cancellationToken).ConfigureAwait(false);
-        return snapshot.Inventory.Components.GetOrAdd(project.Uuid, components);
+        return await source.Container.ReadComponentsAsync(source.Plugin!, project, cancellationToken).ConfigureAwait(false);
     }
 
     /// <returns>No items when there are more than the limit.</returns>
@@ -162,6 +184,7 @@ internal sealed class HubReader : IDisposable
         var sources = await DescribeAsync(cancellationToken).ConfigureAwait(false);
         var inventories = Task.WhenAll(sources.Where(x => x.HasBuilds).Select(x => ReadAsync(x, x.Container.ReadBuildsAsync(x.Plugin!, x.Failure, cancellationToken))));
         var findings = Task.WhenAll(sources.Where(x => x.HasFindings).Select(x => ReadAsync(x, x.Container.ReadFindingsAsync(x.Plugin!, x.Failure, cancellationToken))));
+        var support = ReadSupportAsync([.. sources.Where(x => x.HasSupport)], cancellationToken);
         await Task.WhenAll(inventories, findings).ConfigureAwait(false);
 
         foreach (var (source, answer, failure) in await inventories.ConfigureAwait(false))
@@ -174,7 +197,7 @@ internal sealed class HubReader : IDisposable
             (source.Findings, source.FindingsFailure) = (answer, failure);
         }
 
-        _sources = sources;
+        (_sources, _support) = (sources, support);
         var inventory = sources.Find(x => x.HasBuilds);
         if (inventory?.Builds is not { } builds)
         {
@@ -199,7 +222,18 @@ internal sealed class HubReader : IDisposable
             problems.Add($"The findings of {other} builds are missing here until the next reading, because the list of builds changed meanwhile.");
         }
 
-        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems), _clock.GetUtcNow());
+        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, support), _clock.GetUtcNow());
+    }
+
+    private static async Task<SupportReading> ReadSupportAsync(IReadOnlyList<Source> sources, CancellationToken cancellationToken)
+    {
+        foreach (var (source, answer, failure) in await Task.WhenAll(sources.Select(x => ReadAsync(x, x.Container.ReadSupportAsync(x.Plugin!, x.Failure, cancellationToken)))).ConfigureAwait(false))
+        {
+            (source.Support, source.SupportFailure, source.IsSupportRead) = (answer, failure, true);
+        }
+
+        List<Dated<SupportAnswer>> answers = [.. sources.Select(x => x.Support).OfType<Dated<SupportAnswer>>()];
+        return new SupportReading([.. answers.Select(x => x.Content)], answers.Count == 0 ? null : answers.Min(x => x.ReadAt), [.. sources.SelectMany(x => x.CreateSupportProblems())]);
     }
 
     private async Task<List<Source>> DescribeAsync(CancellationToken cancellationToken)
@@ -247,7 +281,8 @@ internal sealed class HubReader : IDisposable
             source.HasFindings = plugin.Kinds.Contains(V1.PluginKind.CveFindings);
             source.HasBuilds = plugin.Kinds.Contains(V1.PluginKind.Inventory) && !hasInventory;
             hasInventory |= source.HasBuilds;
-            if (!source.HasFindings && !source.HasBuilds)
+            source.HasSupport = plugin.Kinds.Contains(V1.PluginKind.Lifecycle);
+            if (!source.HasFindings && !source.HasBuilds && !source.HasSupport)
             {
                 source.Refusal = plugin.Kinds.Contains(V1.PluginKind.Inventory) ? "Another plugin already gives the builds." : "It has nothing that this version of Vardhall can use.";
             }
@@ -308,11 +343,19 @@ internal sealed class HubReader : IDisposable
 
         public string? BuildsFailure { get; set; }
 
+        public bool HasSupport { get; set; }
+
         public string? FindingsFailure { get; set; }
+
+        public string? SupportFailure { get; set; }
+
+        public bool IsSupportRead { get; set; }
 
         public Dated<InventoryAnswer>? Builds { get; set; }
 
         public Dated<FindingsAnswer>? Findings { get; set; }
+
+        public Dated<SupportAnswer>? Support { get; set; }
 
         public bool IsUsed => (plugin != null) && (Refusal == null) && !IsOtherVersion;
 
@@ -327,24 +370,31 @@ internal sealed class HubReader : IDisposable
             return failures
                 .GroupBy(x => (x.Reason, IsKept: x.ReadAt != null))
                 .Select(x => (Contents: string.Join(" and ", x.Select(f => f.Content)), x.Key.Reason, ReadAt: x.Min(f => f.ReadAt)))
-                .Select(x => x.ReadAt is { } time
-                    ? $"{x.Reason} The {x.Contents} of {plugin.Name} are from {time.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, so they are not current."
-                    : $"The {x.Contents} of {plugin.Name} are not known. {x.Reason}")
+                .Select(x => Describe(x.Contents, x.Reason!, x.ReadAt))
                 .Concat(Findings?.Content.Problems ?? []);
         }
 
+        /// <summary>Only for the pages that show support dates.</summary>
+        public IEnumerable<string> CreateSupportProblems() => [.. SupportFailure != null ? new[] { Describe("support dates", SupportFailure, Support?.ReadAt) } : [], .. Support?.Content.Problems ?? []];
+
+        private string Describe(string contents, string reason, DateTimeOffset? readAt) => readAt is { } time
+            ? $"{reason} The {contents} of {plugin!.Name} are from {time.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, so they are not current."
+            : $"The {contents} of {plugin!.Name} are not known. {reason}";
+
         public PluginStatus CreateStatus()
         {
-            var reasons = new[] { Refusal, Failure, BuildsFailure, FindingsFailure }.OfType<string>().Distinct().ToList();
+            var reasons = new[] { Refusal, Failure, BuildsFailure, FindingsFailure, SupportFailure }.OfType<string>().Distinct().ToList();
 
             return new PluginStatus
             {
                 Name = plugin?.Name ?? container.Label,
-                Contents = [.. HasBuilds ? new[] { PluginContent.Builds } : [], .. HasFindings ? new[] { PluginContent.Findings } : []],
+                Contents = [.. HasBuilds ? new[] { PluginContent.Builds } : [], .. HasFindings ? new[] { PluginContent.Findings } : [], .. HasSupport ? new[] { PluginContent.SupportDates } : []],
                 State = (Refusal != null) || IsOtherVersion ? PluginState.NotUsed : reasons.Count > 0 ? PluginState.Failed : PluginState.Working,
-                Reason = reasons.Count > 0 ? string.Join(' ', reasons) : Findings?.Content.Problems is { Count: > 0 } problems ? string.Join(' ', problems) : null,
-                // The older one, because a page needs both
-                AnsweredAt = Builds == null ? Findings?.ReadAt : Findings == null ? Builds.ReadAt : Builds.ReadAt < Findings.ReadAt ? Builds.ReadAt : Findings.ReadAt,
+                Reason = reasons.Count > 0 ? string.Join(' ', reasons)
+                    : HasSupport && !IsSupportRead ? "Its support dates are still being read."
+                    : (Findings?.Content.Problems ?? []).Concat(Support?.Content.Problems ?? []).ToList() is { Count: > 0 } problems ? string.Join(' ', problems) : null,
+                // The oldest one, because a page can need all of them
+                AnsweredAt = new[] { Builds?.ReadAt, Findings?.ReadAt, Support?.ReadAt }.Min(),
             };
         }
     }

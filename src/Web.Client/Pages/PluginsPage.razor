@@ -1,12 +1,12 @@
 @page "/plugins"
 
-<Loaded T="IReadOnlyList<PluginStatus>" Address="plugins" Title="Plugins" Intro="Where the builds and the findings on the other pages come from.">
+<Loaded T="IReadOnlyList<PluginStatus>" Address="plugins" Title="Plugins" Intro="Where the builds, the findings and the support dates on the other pages come from.">
     <ChildContent Context="x">
         <Card Title="@Text.Count(x.Count, "plugin")" IsFlush="true">
             <LongTable Items="x" Label="Plugins" Empty="There is no plugin.">
                 <Header><th scope="col" class="w30">Plugin</th><th scope="col" class="w20">State</th><th scope="col" class="w20">Data from</th><th scope="col">What it says</th></Header>
                 <Row Context="plugin">
-                    <th scope="row">@plugin.Name<small>@(plugin.Contents.Count == 0 ? "Gives nothing to the pages" : string.Join(" and ", plugin.Contents))</small></th>
+                    <th scope="row">@plugin.Name<small>@(plugin.Contents.Count == 0 ? "Gives nothing to the pages" : string.Join(" and ", plugin.Contents.Select(Text.Content)))</small></th>
                     <td>
                         @if (plugin.State == PluginState.Working)
                         {

@@ -21,10 +21,29 @@ internal static class Api
         group.MapGet("/finding", (HubReader reader, string vulnerability, string component, CancellationToken token) =>
             FindAsync(reader, x => Task.FromResult(FindingViews.GetDetail(x, vulnerability, component)), token));
         group.MapGet("/products", (HubReader reader, CancellationToken token) => AnswerAsync(reader, ProductView.Create, token));
-        group.MapGet("/builds/{id:guid}", (HubReader reader, Guid id, CancellationToken token) => FindAsync(reader, x => BuildView.CreateAsync(reader, x, id, token), token));
+        group.MapGet("/builds/{id:guid}", async (HubReader reader, SupportReader support, Guid id, CancellationToken token) =>
+        {
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            var (build, problems) = await BuildView.CreateAsync(reader, support, snapshot, id, token).ConfigureAwait(false);
+            return build == null ? FailNotFound(snapshot.Problems) : Results.Ok(CreateAnswer(snapshot, build, problems));
+        });
         group.MapGet("/environments", (HubReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
         group.MapGet("/environment", (HubReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
         group.MapGet("/search", SearchAsync);
+        group.MapGet("/support", async (HubReader reader, SupportReader support, FindingUse? use, SupportState? state, int? take, CancellationToken token) =>
+        {
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, use, state, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
+        });
+        group.MapGet("/support-line", async (HubReader reader, SupportReader support, string product, string? line, string? version, CancellationToken token) =>
+        {
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
+            return SupportViews.GetDetail(snapshot, report, new SupportKey(product, line, line == null ? version ?? "" : null)) is { } detail
+                ? Results.Ok(CreateAnswer(snapshot, detail, report.Problems))
+                : FailNotFound(snapshot.Problems.Concat(report.Problems));
+        });
         group.MapGet("/plugins", async (HubReader reader, TimeProvider clock, CancellationToken token) =>
         {
             var plugins = await reader.GetPluginsAsync(token).ConfigureAwait(false);
@@ -45,7 +64,7 @@ internal static class Api
 
         var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
         var (result, problems) = await SearchView.CreateAsync(reader, snapshot, query, token).ConfigureAwait(false);
-        return Results.Ok(CreateAnswer(snapshot, result) with { Problems = [.. snapshot.Problems, .. problems] });
+        return Results.Ok(CreateAnswer(snapshot, result, problems));
     }
 
     private static async Task<IResult> AnswerAsync<T>(HubReader reader, Func<Snapshot, T> create, CancellationToken token)
@@ -60,11 +79,13 @@ internal static class Api
         var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
         return await find(snapshot).ConfigureAwait(false) is { } content
             ? Results.Ok(CreateAnswer(snapshot, content))
-            // Something that could not be read must not look like something that is not there
-            : SignInApi.Fail(StatusCodes.Status404NotFound, string.Join(' ', snapshot.Problems.Prepend("The hub had no such entry when it was read.")));
+            : FailNotFound(snapshot.Problems);
     }
 
-    private static Answer<T> CreateAnswer<T>(Snapshot snapshot, T content) => new() { ReadAt = snapshot.ReadAt, Problems = snapshot.Problems, Content = content };
+    // Something that could not be read must not look like something that is not there
+    private static IResult FailNotFound(IEnumerable<string> problems) => SignInApi.Fail(StatusCodes.Status404NotFound, string.Join(' ', problems.Prepend("The hub had no such entry when it was read.")));
+
+    private static Answer<T> CreateAnswer<T>(Snapshot snapshot, T content, IEnumerable<string>? problems = null) => new() { ReadAt = snapshot.ReadAt, Problems = [.. snapshot.Problems, .. problems ?? []], Content = content };
 
     private static async ValueTask<object?> HandleAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {

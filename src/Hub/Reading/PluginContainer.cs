@@ -33,6 +33,7 @@ internal sealed partial class PluginContainer : IDisposable
     private readonly V1.PluginHost.PluginHostClient _host;
     private readonly V1.Inventory.InventoryClient _inventory;
     private readonly V1.CveFindings.CveFindingsClient _findings;
+    private readonly V1.Lifecycle.LifecycleClient _lifecycle;
 
     public PluginContainer(Uri address, string key, int position, AnswerCache cache, ILogger<PluginContainer> logger)
     {
@@ -52,6 +53,7 @@ internal sealed partial class PluginContainer : IDisposable
         _host = new V1.PluginHost.PluginHostClient(_channel);
         _inventory = new V1.Inventory.InventoryClient(_channel);
         _findings = new V1.CveFindings.CveFindingsClient(_channel);
+        _lifecycle = new V1.Lifecycle.LifecycleClient(_channel);
     }
 
     /// <summary>Its place in the settings. A page or a log cannot say the address.</summary>
@@ -92,7 +94,8 @@ internal sealed partial class PluginContainer : IDisposable
     public async Task<IReadOnlyList<BuildComponent>> ReadComponentsAsync(V1.PluginDescription plugin, HubProject build, CancellationToken cancellationToken)
     {
         // With the time of the import, because a new SBOM has other components. The old ones stay true for the old one, also when the plugin fails
-        var question = $"components/{build.Uuid}/{build.LastImport?.UtcTicks}";
+        // The 2 is for what an answer has. One from before the operating systems would hide them for a month
+        var question = $"components/2/{build.Uuid}/{build.LastImport?.UtcTicks}";
         var (answer, failure) = await ReadAsync(
             plugin,
             question,
@@ -100,7 +103,7 @@ internal sealed partial class PluginContainer : IDisposable
             V1.ComponentsPart.Parser,
             x => _inventory.GetComponents(new V1.ComponentsRequest { PluginId = plugin.Id, BuildId = build.Uuid.ToString() }, x),
             x => x.Validity,
-            x => (IReadOnlyList<BuildComponent>)[.. x.Where(c => c.PartCase == V1.ComponentsPart.PartOneofCase.Component).Select(c => new BuildComponent(CreateName(c.Component.Component), c.Component.IsIdentified, c.Component.IsFile))],
+            x => (IReadOnlyList<BuildComponent>)[.. x.Where(c => c.PartCase == V1.ComponentsPart.PartOneofCase.Component).Select(c => new BuildComponent(CreateName(c.Component.Component), c.Component.IsIdentified, c.Component.IsFile, c.Component.Cpe.Length == 0 ? null : c.Component.Cpe, c.Component.IsOperatingSystem))],
             cancellationToken).ConfigureAwait(false);
         return answer?.Content ?? throw new PluginFailureException(failure!);
     }
@@ -137,6 +140,13 @@ internal sealed partial class PluginContainer : IDisposable
     /// <param name="cancellationToken">Stops the waiting.</param>
     public Task<CachedAnswer<FindingsAnswer>> ReadFindingsAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
         plugin, "findings", refusal, V1.FindingsPart.Parser, x => _findings.GetFindings(new V1.FindingsRequest { PluginId = plugin.Id }, x), x => x.Validity, x => CreateFindings(plugin.Name, x), cancellationToken);
+
+    /// <summary>All the support dates that a plugin knows.</summary>
+    /// <param name="plugin">The plugin to ask.</param>
+    /// <param name="refusal">Why it cannot be asked now. Null when it can.</param>
+    /// <param name="cancellationToken">Stops the waiting.</param>
+    public Task<CachedAnswer<SupportAnswer>> ReadSupportAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
+        plugin, "products", refusal, V1.LifecyclePart.Parser, x => _lifecycle.GetProducts(new V1.ProductsRequest { PluginId = plugin.Id }, x), x => x.Validity, CreateSupport, cancellationToken);
 
     /// <returns>No names when the plugin does not know the vulnerability.</returns>
     public Task<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds)> FindVulnerabilityAsync(V1.PluginDescription plugin, string number, CancellationToken cancellationToken) =>
@@ -224,6 +234,11 @@ internal sealed partial class PluginContainer : IDisposable
                     {
                         // Before it is kept, and not only before it is shown
                         findings.Problem = Clean(findings.Problem);
+                    }
+
+                    if (part is V1.LifecyclePart { PartCase: V1.LifecyclePart.PartOneofCase.Problem } support)
+                    {
+                        support.Problem = Clean(support.Problem);
                     }
 
                     parts.Add(part);
@@ -375,6 +390,16 @@ internal sealed partial class PluginContainer : IDisposable
         }
 
         return new FindingsAnswer { Findings = findings, Builds = builds, Unchecked = uncheckedComponents.Distinct().ToLookup(x => x.Project), Problems = problems };
+    }
+
+    private static SupportAnswer CreateSupport(IReadOnlyList<V1.LifecyclePart> parts)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        List<V1.LifecycleProduct> products = [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.Product).Select(x => x.Product)];
+        products.ForEach(x => hash.AppendData(x.ToByteArray()));
+        return products.DistinctBy(x => x.Id).Count() == products.Count
+            ? new SupportAnswer([.. products.Select(SupportProduct.Create)], [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.Problem).Select(x => x.Problem)], Convert.ToHexString(hash.GetHashAndReset()))
+            : throw new FormatException("Two products have the same id.");
     }
 
     private static HubProject CreateProject(V1.Build build) => new()
