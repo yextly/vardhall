@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Collector.Hub;
+using Yextly.Vardhall.Web.SignIn;
 
 namespace Yextly.Vardhall.Web.Tests;
 
@@ -22,8 +23,7 @@ public sealed class HostTests
 
         var failure = await Assert.ThrowsAnyAsync<Exception>(() => app.StartAsync(Token));
 
-        Assert.Contains("no sign-in", failure.ToString(), StringComparison.Ordinal);
-        Assert.Contains("--behind-sign-in true", failure.ToString(), StringComparison.Ordinal);
+        Assert.Contains("without a sign-in", failure.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -35,30 +35,57 @@ public sealed class HostTests
 
         var failure = await Assert.ThrowsAnyAsync<Exception>(() => app.StartAsync(Token));
 
-        Assert.Contains("no sign-in", failure.ToString(), StringComparison.Ordinal);
+        Assert.Contains("without a sign-in", failure.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task ASignInInFrontAllowsOtherAddresses()
+    public async Task WithASignInOtherAddressesAreAllowed()
     {
         // Not started on such an address, because that asks for a permission on some computers
-        await using var app = Create("--behind-sign-in", "true");
+        await using var app = CreateWith("--VARDHALL_DATABASE", "Host=database.example.com");
 
         Assert.DoesNotContain(app.Services.GetServices<IConnectionListenerFactory>(), x => x is LoopbackListenerFactory);
     }
 
-    [Fact]
-    public void AnUnclearAnswerAboutTheSignInStopsTheStart()
+    [Theory]
+    [InlineData("a second factor", "--second-factor", "false")]
+    [InlineData("a second factor", "--sign-in", "none")]
+    [InlineData("a second factor", "--environment", "Staging", "--sign-in", "none")]
+    [InlineData("no way to sign in", "--sign-in", ",")]
+    [InlineData("together", "--environment", "Development", "--sign-in", "none,local")]
+    [InlineData("Known: local", "--sign-in", "local,unknown")]
+    [InlineData("true or false", "--second-factor", "maybe")]
+    [InlineData("--audit-days", "--audit-days", "0")]
+    [InlineData("--audit-days", "--audit-days", "-5")]
+    [InlineData("--audit-days", "--audit-days", "many")]
+    public void AnUnsafeOrUnclearSignInStopsTheStart(string reason, params string[] options)
     {
-        var failure = Assert.Throws<WebHostException>(() => Create("--behind-sign-in", "maybe"));
+        var failure = Assert.Throws<WebHostException>(() => CreateWith(["--VARDHALL_DATABASE", "Host=database.example.com", .. options]));
 
-        Assert.Contains("true or false", failure.Message, StringComparison.Ordinal);
+        Assert.Contains(reason, failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WithoutADatabaseThereAreNoAccounts()
+    {
+        var failure = Assert.Throws<WebHostException>(() => CreateWith());
+
+        Assert.Contains("VARDHALL_DATABASE", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATestInstallationCanGoWithoutTheSecondFactor()
+    {
+        await using var app = CreateWith("--VARDHALL_DATABASE", "Host=database.example.com", "--environment", "Development", "--second-factor", "false");
+
+        Assert.False(app.Services.GetRequiredService<SignInSettings>().NeedsSecondFactor);
+        Assert.Equal(90, app.Services.GetRequiredService<SignInSettings>().AuditDays);
     }
 
     [Fact]
     public void WithoutAHubTheHostDoesNotStart()
     {
-        var failure = Assert.Throws<WebHostException>(() => WebHost.Create([]));
+        var failure = Assert.Throws<WebHostException>(() => WebHost.Create([.. TestHost.WithoutSignIn]));
 
         Assert.Contains("--hub", failure.Message, StringComparison.Ordinal);
     }
@@ -66,7 +93,7 @@ public sealed class HostTests
     [Fact]
     public void AnAddressWithAPasswordIsRefusedWithoutRepeatingIt()
     {
-        var failure = Assert.Throws<HubException>(() => WebHost.Create(["--hub", "https://user:hidden@hub.example.com"]));
+        var failure = Assert.Throws<HubException>(() => WebHost.Create(["--hub", "https://user:hidden@hub.example.com", .. TestHost.WithoutSignIn]));
 
         Assert.DoesNotContain("hidden", failure.Message, StringComparison.Ordinal);
     }
@@ -82,18 +109,6 @@ public sealed class HostTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(host.Hub.Paths);
-    }
-
-    [Fact]
-    public async Task BehindASignInAnyNameIsAccepted()
-    {
-        await using var host = await TestHost.StartAsync("--behind-sign-in", "true");
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("api/overview", UriKind.Relative));
-        request.Headers.Host = "vardhall.example.com";
-
-        using var response = await host.Client.SendAsync(request, Token);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [Theory]
@@ -156,7 +171,9 @@ public sealed class HostTests
         Assert.Empty(host.Hub.Paths);
     }
 
-    private static WebApplication Create(params string[] options)
+    private static WebApplication Create(params string[] options) => CreateWith([.. TestHost.WithoutSignIn, .. options]);
+
+    private static WebApplication CreateWith(params string[] options)
     {
         Environment.SetEnvironmentVariable(HubConnection.KeyVariable, TestHost.Key);
         return WebHost.Create(["--hub", TestHost.HubAddress, .. options]);

@@ -3,7 +3,7 @@
 The pages answer what the interface of Dependency-Track does not: which environments and bundles are affected, what is in use, and what could **not** be checked. They do
 not replace it. Decisions about findings, settings and accounts stay there.
 
-This is a first version. It only reads, and there is no sign-in yet. The [README](../../README.md#look-at-the-web-pages) shows how to run it.
+This is a first version. Apart from accounts and keys, it only reads. The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
 
 ## The pages
 
@@ -15,6 +15,7 @@ This is a first version. It only reads, and there is no sign-in yet. The [README
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Products | Every application and container with its newest build and what is in use, and the bundles |
 | Build | The content of a bundle, a container or an application, the result for each component, and the difference to the version most environments use |
+| Accounts, Keys, Audit log | Only for administrators. See [Sign-in](Sign-in.md) |
 | Environments, Environment | What runs there, what is newer, and which applications have no SBOM |
 
 ## What the words mean
@@ -49,14 +50,14 @@ This is a first version. It only reads, and there is no sign-in yet. The [README
 | How much was checked without a finding | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
 | Containers in use without an SBOM | They have no entry that could get a tag. Only `vardhall mark` lists them |
-| Decisions, rules, sources, accounts | They would save something, and that needs a sign-in |
+| Decisions, rules, sources | Not built yet |
 
 ## How it works
 
-- The pages are Blazor WebAssembly, in `src/Web.Client`. A small ASP.NET Core host in `src/Web` serves them, with a JSON API of its own that only reads
+- The pages are Blazor WebAssembly, in `src/Web.Client`. A small ASP.NET Core host in `src/Web` serves them, with a JSON API of its own
 - Only the host talks to Dependency-Track. The browser never gets the key, the address of the hub, or the text of its errors. Those are in the log of the host, without the key
 - The host reads all builds, bundles and findings at once, and keeps them for 5 minutes. Requests at the same time wait for one reading. The components of a build are read
   when somebody opens it
 - The pages load nothing from other servers, and the Content-Security-Policy forbids it. The fonts of the design are used only when they are installed
-- Until the sign-in is decided, the host listens only on the computer it runs on, and answers only to the names of that computer. So another web site cannot read the pages
-  through the browser either
+- Without a sign-in, which only a test installation can have, the host listens only on the computer it runs on, and answers only to the names of that computer. So another web
+  site cannot read the pages through the browser either

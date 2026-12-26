@@ -1,0 +1,18 @@
+<select value="@Value" @onchange="OnChangeAsync" aria-label="@Label">
+    <option value="@Role.Viewer">Viewer: reads</option>
+    <option value="@Role.Editor">Editor: also decides about findings</option>
+    <option value="@Role.Administrator">Administrator: also manages accounts and keys</option>
+</select>
+
+@code {
+    [Parameter]
+    public Role Value { get; set; }
+
+    [Parameter]
+    public EventCallback<Role> ValueChanged { get; set; }
+
+    [Parameter]
+    public string? Label { get; set; }
+
+    private Task OnChangeAsync(ChangeEventArgs e) => ValueChanged.InvokeAsync(Enum.Parse<Role>((string)e.Value!));
+}

@@ -12,5 +12,5 @@ internal sealed class LoopbackListenerFactory(SocketTransportFactory factory) : 
     public ValueTask<IConnectionListener> BindAsync(EndPoint endpoint, CancellationToken cancellationToken = default) =>
         (endpoint is UnixDomainSocketEndPoint) || (endpoint is IPEndPoint address && IPAddress.IsLoopback(address.Address))
             ? factory.BindAsync(endpoint, cancellationToken)
-            : throw new WebHostException($"The pages have no sign-in, so they are served on this computer only and not on {endpoint}. When something in front of them does the sign-in, add --{WebHost.SignInOption} true.");
+            : throw new WebHostException($"The pages were started without a sign-in, so they are served on this computer only and not on {endpoint}.");
 }
