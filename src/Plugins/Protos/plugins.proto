@@ -1,0 +1,195 @@
+// What Vardhall asks its plugins. A plugin can be written in any language.
+//
+// Every call needs the metadata "authorization: Bearer <key of the plugin>".
+// A list is complete only when the call ends with the status OK. A plugin never
+// ends a list early without an error, because a short list looks like a good result.
+syntax = "proto3";
+
+package vardhall.plugins.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option csharp_namespace = "Yextly.Vardhall.Plugins.V1";
+
+// Every container offers this. It can hold several plugins.
+service PluginHost {
+  rpc Describe(DescribeRequest) returns (HostDescription);
+}
+
+// Builds with their content, and where they run. For a plugin of the kind INVENTORY.
+service Inventory {
+  rpc GetBuilds(BuildsRequest) returns (stream Build);
+  // NOT_FOUND when there is no such build.
+  rpc GetComponents(ComponentsRequest) returns (stream BuildComponent);
+}
+
+// Vulnerabilities in the builds. For a plugin of the kind CVE_FINDINGS.
+service CveFindings {
+  rpc GetFindings(FindingsRequest) returns (stream FindingsPart);
+}
+
+message DescribeRequest {}
+
+message HostDescription {
+  repeated PluginDescription plugins = 1;
+}
+
+message PluginDescription {
+  // Never changes, because Vardhall stores it with each finding.
+  string id = 1;
+  // For people.
+  string name = 2;
+  // 1 for this file. A field can be added without a new version.
+  int32 contract_version = 3;
+  repeated PluginKind kinds = 4;
+  // The plugin gives names of components to a service outside. Vardhall uses such a plugin only when somebody allowed it.
+  bool sends_names_outside = 5;
+}
+
+enum PluginKind {
+  PLUGIN_KIND_UNSPECIFIED = 0;
+  PLUGIN_KIND_INVENTORY = 1;
+  PLUGIN_KIND_CVE_FINDINGS = 2;
+}
+
+message BuildsRequest {
+  string plugin_id = 1;
+}
+
+message Build {
+  // Given by the plugin, and the same in all its answers.
+  string id = 1;
+  BuildKind kind = 2;
+  string name = 3;
+  string version = 4;
+  // The newest build of its name.
+  bool is_newest = 5;
+  // False for an obsolete build, which nobody checks any more.
+  bool is_active = 6;
+  // Missing when there is no SBOM. Then nothing is known about the content.
+  google.protobuf.Timestamp sbom_imported_at = 7;
+  // Missing when nobody ever looked for vulnerabilities in it.
+  google.protobuf.Timestamp checked_at = 8;
+  // Only those that are recorded for this build itself. An application also runs where its containers do.
+  repeated string environments = 9;
+  // Such as "1.4". Empty when none was given.
+  string version_line = 10;
+  // Only for a bundle.
+  repeated BundledContainer containers = 11;
+}
+
+enum BuildKind {
+  BUILD_KIND_UNSPECIFIED = 0;
+  BUILD_KIND_APPLICATION = 1;
+  BUILD_KIND_CONTAINER = 2;
+  // Lists what is delivered together.
+  BUILD_KIND_BUNDLE = 3;
+}
+
+// Named, and not linked, because there can be no SBOM for it.
+message BundledContainer {
+  string name = 1;
+  string version = 2;
+  repeated BundledApplication applications = 3;
+}
+
+message BundledApplication {
+  string name = 1;
+  string version = 2;
+}
+
+message ComponentsRequest {
+  string plugin_id = 1;
+  string build_id = 2;
+}
+
+message Component {
+  // With its group, such as "@angular/core".
+  string name = 1;
+  string version = 2;
+  // Without qualifiers. Empty when there is none.
+  string purl = 3;
+}
+
+message BuildComponent {
+  Component component = 1;
+  // False when nothing says which package it is, so no source can find it.
+  bool is_identified = 2;
+  // A single file. Nobody looks for vulnerabilities in it.
+  bool is_file = 3;
+}
+
+message FindingsRequest {
+  string plugin_id = 1;
+}
+
+// Small parts, because all findings together are too large for one message.
+// A vulnerability and the result of a build come before the first finding that names them.
+message FindingsPart {
+  oneof part {
+    Vulnerability vulnerability = 1;
+    BuildResult build = 2;
+    Finding finding = 3;
+    UncheckedComponent unchecked = 4;
+    // What is missing in this answer, in words for the reader of a page. Without an address or a key.
+    string problem = 5;
+  }
+}
+
+message Vulnerability {
+  // Given by the plugin, and valid only in this answer.
+  string id = 1;
+  // Its number at this source, such as a CVE or GHSA number.
+  string number = 2;
+  // All the numbers of the same problem that this source knows, its own included.
+  repeated string numbers = 3;
+  // Such as "NVD".
+  string source = 4;
+  string title = 5;
+  string description = 6;
+  Severity severity = 7;
+  // The CVSS score. Missing when there is none.
+  optional double score = 8;
+}
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_LOW = 2;
+  SEVERITY_MEDIUM = 3;
+  SEVERITY_HIGH = 4;
+  SEVERITY_CRITICAL = 5;
+}
+
+// There is one for each build, so "nothing was found" and "nobody looked" are different answers.
+message BuildResult {
+  string build_id = 1;
+  Outcome outcome = 2;
+  // Why it was not checked, for people.
+  string reason = 3;
+  // False when the plugin cannot tell which components it did not check.
+  bool knows_unchecked = 4;
+}
+
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  // Without a finding, nothing was found.
+  OUTCOME_CHECKED = 1;
+  OUTCOME_NOT_CHECKED = 2;
+}
+
+message Finding {
+  string build_id = 1;
+  string vulnerability_id = 2;
+  Component component = 3;
+  // What found it, when the plugin uses several tools.
+  string found_by = 4;
+  google.protobuf.Timestamp found_at = 5;
+}
+
+// The build was checked, and this component in it was not.
+message UncheckedComponent {
+  string build_id = 1;
+  Component component = 2;
+  bool is_identified = 3;
+}
