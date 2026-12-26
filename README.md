@@ -73,9 +73,13 @@ vardhall configure --settings config/dependency-track.json --hub https://hub.exa
 
 - [config/dependency-track.json](config/dependency-track.json) has the settings Vardhall recommends. Copy it, change it and keep it in version control
 - Remove `--dry-run` to apply them. A second run changes only what is different, so it also brings back what somebody changed by hand
+- **Run it again after every upgrade of Dependency-Track**, before the next upload, and best also every night. A new version can add a registry that is on, and it
+  adds back one that was deleted
+- A name that Dependency-Track does not know is an error, because it would be accepted there and do nothing
 - `registries` lists the package registries that may be asked, such as `npm/npm-public-registry`. All others are switched off
 - `properties`, `extensions` and `policies` change only what they name
 - **Obsolete entries are deleted after 30 days** with the recommended settings. On a hub that is already in use, look at its inactive entries first
+- It does not look at notifications, at other programs connected to Dependency-Track, or at plugins the file does not name. They can send names too
 - The file has no place for passwords. Dependency-Track keeps them as secrets, and its settings use their names
 - The API key needs the permissions `SYSTEM_CONFIGURATION_READ`, `SYSTEM_CONFIGURATION_UPDATE`, `POLICY_MANAGEMENT_READ`, `POLICY_MANAGEMENT_CREATE` and
   `POLICY_MANAGEMENT_UPDATE`. Use another key than the one of the pipelines
