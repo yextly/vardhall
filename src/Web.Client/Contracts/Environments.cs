@@ -1,0 +1,54 @@
+namespace Yextly.Vardhall.Web.Client.Contracts;
+
+public sealed record EnvironmentSummary
+{
+    public required string Name { get; init; }
+
+    public required IReadOnlyList<BuildLink> Applications { get; init; }
+
+    public required int Containers { get; init; }
+
+    public required int? Findings { get; init; }
+
+    /// <summary>Applications in its containers without an SBOM in the hub.</summary>
+    public required int Missing { get; init; }
+
+    /// <summary>The different components that were not checked or not identified. Null when that could not be read.</summary>
+    public required int? UncheckedComponents { get; init; }
+}
+
+public sealed record EnvironmentDetail
+{
+    public required string Name { get; init; }
+
+    public required IReadOnlyList<EnvironmentBuild> Applications { get; init; }
+
+    public required IReadOnlyList<EnvironmentBuild> Containers { get; init; }
+
+    public required int? Findings { get; init; }
+
+    public required IReadOnlyList<MissingBuild> Missing { get; init; }
+
+    public required IReadOnlyList<BundleMatch> Bundles { get; init; }
+
+    public required int? NotCheckedComponents { get; init; }
+
+    public required int? NotIdentifiedComponents { get; init; }
+}
+
+public sealed record EnvironmentBuild
+{
+    public required BuildLink Build { get; init; }
+
+    public BuildLink? Newest { get; init; }
+
+    /// <summary>Null when they are not known, or the build is not checked any more.</summary>
+    public required int? Findings { get; init; }
+
+    public Rating? Worst { get; init; }
+}
+
+/// <param name="Bundle">A bundle that lists containers in use here.</param>
+/// <param name="Used">How many of its containers are in use here.</param>
+/// <param name="Total">How many containers it has.</param>
+public sealed record BundleMatch(BuildLink Bundle, int Used, int Total);

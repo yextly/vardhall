@@ -1,0 +1,17 @@
+<span class="badge @_style">@Text.Rating(Value)</span>
+
+@code {
+    private string _style = "";
+
+    [Parameter, EditorRequired]
+    public Rating Value { get; set; } = new(Severity.Unassigned, null);
+
+    protected override void OnParametersSet() => _style = Value.Severity switch
+    {
+        Severity.Critical => "critical",
+        Severity.High => "high",
+        Severity.Medium => "medium",
+        Severity.Unassigned => "unknown",
+        _ => "low",
+    };
+}

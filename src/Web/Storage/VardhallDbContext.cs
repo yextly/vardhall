@@ -1,0 +1,81 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+
+namespace Yextly.Vardhall.Web.Storage;
+
+internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> options) : IdentityUserContext<Account, Guid>(options)
+{
+    // Any number, as long as nothing else in the database uses it
+    private const long AccountsLock = 7_305_811;
+
+    public DbSet<Session> Sessions => Set<Session>();
+
+    public DbSet<PersonalLink> PersonalLinks => Set<PersonalLink>();
+
+    public DbSet<ApiKey> Keys => Set<ApiKey>();
+
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
+
+    public DbSet<Installation> Installations => Set<Installation>();
+
+    /// <summary>Lets one transaction at a time change who is an administrator. Two of them could otherwise remove the last two.</summary>
+    public Task LockAccountsAsync(CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({AccountsLock})", cancellationToken);
+
+    /// <summary>Lets one transaction at a time try a password. Many at once could otherwise all count as the first wrong one.</summary>
+    public Task LockAccountAsync(string normalizedName, CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"""SELECT 1 FROM accounts WHERE "NormalizedUserName" = {normalizedName} FOR UPDATE""", cancellationToken);
+
+    protected override void OnModelCreating(ModelBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        base.OnModelCreating(builder);
+
+        builder.Entity<Account>(x =>
+        {
+            x.ToTable("accounts");
+            x.Property(a => a.Role).HasConversion<string>().HasMaxLength(20);
+            x.Property(a => a.LastCode).HasMaxLength(10);
+        });
+        builder.Entity<IdentityUserLogin<Guid>>().ToTable("account_links");
+        builder.Entity<IdentityUserToken<Guid>>().ToTable("account_tokens");
+        builder.Entity<IdentityUserClaim<Guid>>().ToTable("account_claims");
+
+        builder.Entity<Session>(x =>
+        {
+            x.ToTable("sessions");
+            x.HasKey(s => s.TokenHash);
+            x.HasOne(s => s.Account).WithMany().HasForeignKey(s => s.AccountId).OnDelete(DeleteBehavior.Cascade);
+            x.Property(s => s.Provider).HasMaxLength(50);
+            x.Property(s => s.NewAuthenticatorKey).HasMaxLength(100);
+        });
+        builder.Entity<PersonalLink>(x =>
+        {
+            x.ToTable("personal_links");
+            x.HasIndex(l => l.TokenHash).IsUnique();
+            x.HasOne(l => l.Account).WithMany().HasForeignKey(l => l.AccountId).OnDelete(DeleteBehavior.Cascade);
+        });
+        builder.Entity<ApiKey>(x =>
+        {
+            x.ToTable("keys");
+            x.HasIndex(k => k.TokenHash).IsUnique();
+            x.Property(k => k.Name).HasMaxLength(100);
+            x.Property(k => k.Purpose).HasConversion<string>().HasMaxLength(20);
+        });
+        builder.Entity<AuditEntry>(x =>
+        {
+            x.ToTable("audit_entries");
+            x.HasIndex(a => a.Time);
+            x.Property(a => a.Actor).HasMaxLength(300);
+            x.Property(a => a.Action).HasMaxLength(100);
+            x.Property(a => a.Subject).HasMaxLength(300);
+            x.Property(a => a.Provider).HasMaxLength(50);
+        });
+        builder.Entity<Installation>(x =>
+        {
+            x.ToTable("installation");
+            x.Property(i => i.Id).ValueGeneratedNever();
+        });
+    }
+}

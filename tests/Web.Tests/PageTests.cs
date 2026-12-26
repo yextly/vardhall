@@ -1,0 +1,361 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Bunit;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Yextly.Vardhall.Web.Client;
+using Yextly.Vardhall.Web.Client.Contracts;
+using Yextly.Vardhall.Web.Client.Layout;
+using Yextly.Vardhall.Web.Client.Pages;
+using Yextly.Vardhall.Web.Client.SignIn;
+
+namespace Yextly.Vardhall.Web.Tests;
+
+/// <summary>What the pages show for an answer of the host.</summary>
+public sealed class PageTests : BunitContext
+{
+    private static readonly DateTimeOffset _readAt = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly BuildLink _orders = new() { Id = new Guid("018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11"), Kind = BuildKind.Application, Name = "Orders", Version = "4.2.96", IsActive = true };
+
+    private readonly AnswerHandler _host = new();
+
+    public PageTests()
+    {
+        Services.AddSingleton(new HubApi(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
+        Services.AddSingleton(new SessionState(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _host.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    [Fact]
+    public void TheOverviewShowsTheFindingsInUse()
+    {
+        Answer("overview", CreateOverview() with { FindingsInUse = 1, Top = [CreateFinding()] });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("1 finding in use", page.Find("h1").TextContent));
+        Assert.Equal("Newtonsoft.Json 12.0.1", page.Find(".findings a").TextContent);
+        Assert.Equal("High 7.5", page.Find(".findings .badge").TextContent);
+        Assert.Contains("Not found in the newest build", page.Find(".findings").TextContent, StringComparison.Ordinal);
+        Assert.Equal(_readAt, Services.GetRequiredService<HubApi>().ReadAt);
+    }
+
+    [Fact]
+    public void UnknownFindingsAreNotAZero()
+    {
+        Answer("overview", CreateOverview() with { FindingsInUse = null, NotCheckedComponents = null }, "The findings are not known. The API key of this host needs the permission VIEW_VULNERABILITY.");
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("The findings are not known", page.Find("h1").TextContent));
+        Assert.Contains("VIEW_VULNERABILITY", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+        Assert.Contains("Components in use, not checkedNot known", page.Markup.Replace("</dt><dd>", "", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.DoesNotContain("reports no finding", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WithoutEnvironmentsNothingIsCalledUnused()
+    {
+        Answer("overview", CreateOverview() with { Environments = 0 });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("No build is marked as in use", page.Find("h1").TextContent));
+        Assert.Contains("vardhall mark", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AFailureSaysThatNothingIsKnown()
+    {
+        _host.Answers["overview"] = (HttpStatusCode.ServiceUnavailable, """{"reason":"Dependency-Track cannot be reached."}""");
+        var page = Render<OverviewPage>();
+        page.WaitForAssertion(() => Assert.Contains("Dependency-Track cannot be reached.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal));
+        Assert.Contains("does not mean that nothing was found", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+        Assert.Null(Services.GetRequiredService<HubApi>().ReadAt);
+
+        Answer("overview", CreateOverview());
+        page.Find("[role=alert] button").Click();
+
+        page.WaitForAssertion(() => Assert.Equal("0 findings in use", page.Find("h1").TextContent));
+        Assert.Empty(page.FindAll("[role=alert]"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.OK, "<html></html>")]
+    [InlineData(HttpStatusCode.OK, "{}")]
+    [InlineData(HttpStatusCode.BadGateway, "<html></html>")]
+    public void AnAnswerThatIsNotFromTheHostIsAFailure(HttpStatusCode status, string body)
+    {
+        _host.Answers["overview"] = (status, body);
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("This page has no data", page.Find("[role=alert]").TextContent, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void HtmlInANameIsShownAsText()
+    {
+        const string Name = "<img src=x onerror=alert(1)>";
+        var environment = new UsageRow { Environment = Name, Applications = [_orders with { Name = Name }], Containers = [] };
+        Answer("finding?vulnerability=CVE-2026-1&component=x", CreateDetail() with
+        {
+            Summary = CreateFinding() with { ComponentName = Name, Title = Name },
+            Description = Name,
+            Usage = [environment],
+        });
+        Go("finding?vulnerability=CVE-2026-1&component=x");
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Equal($"{Name} 12.0.1", page.Find("h1").TextContent));
+        Assert.Empty(page.FindAll("img"));
+        Assert.Equal(Name, page.Find(".description").TextContent);
+        Assert.Equal($"environment?name={Uri.EscapeDataString(Name)}", page.Find("tbody th a").GetAttribute("href"));
+    }
+
+    [Fact]
+    public void ABuildWithoutAnSbomIsMarkedAndHasNoLink()
+    {
+        Answer("overview", CreateOverview() with { MissingTotal = 101, Missing = [new MissingBuild { Build = _orders with { Id = null, IsActive = false }, Bundles = [], Environments = ["test"] }] });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("No SBOM", page.Find("tbody th").TextContent, StringComparison.Ordinal));
+        Assert.Empty(page.FindAll("tbody th a"));
+        Assert.Contains("only the first 1 of 101", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnEmptySearchAsksNothing()
+    {
+        Go("components");
+
+        var page = Render<ComponentsPage>();
+        page.Find("input").Input("ab");
+        page.Find("form").Submit();
+
+        Assert.Empty(_host.Paths);
+        Assert.Contains("at least 3", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASearchGoesToItsOwnAddress()
+    {
+        Answer("search?q=a%26b%20c", new SearchResult { Query = "a&b c", Components = [], Builds = [] });
+        Go("components");
+        var page = Render<ComponentsPage>();
+
+        page.Find("input").Input(" a&b c ");
+        page.Find("form").Submit();
+
+        Assert.EndsWith("components?q=a%26b%20c", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Contains("No active build lists a component with \"a&b c\"", page.Find(".empty").TextContent, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnotherVersionOfAComponentCanBeChosen()
+    {
+        Answer("search?q=quill", new SearchResult
+        {
+            Query = "quill",
+            Builds = [],
+            Components =
+            [
+                new ComponentHit
+                {
+                    Name = "Quill",
+                    Type = "nuget",
+                    Versions =
+                    [
+                        new ComponentVersion { Version = "1.0", Vulnerabilities = ["CVE-2026-1"], Rating = new Rating(Severity.Critical, 9.8), Usage = [new UsageRow { Environment = "test", Applications = [_orders], Containers = [] }], Unused = [] },
+                        new ComponentVersion { Version = "2.0", Vulnerabilities = null, Usage = [], Unused = [_orders] },
+                    ],
+                },
+            ],
+        });
+        Go("components?q=quill");
+        var page = Render<ComponentsPage>();
+        page.WaitForAssertion(() => Assert.Contains("1 environment", page.Find(".summary").TextContent, StringComparison.Ordinal));
+
+        page.FindAll(".segments button")[1].Click();
+
+        Assert.Equal("true", page.FindAll(".segments button")[1].GetAttribute("aria-pressed"));
+        Assert.Contains("The findings are not known", page.Find(".summary").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnUnknownVulnerabilityIsNotCalledSafe()
+    {
+        Answer("search?q=CVE-2026-404", new SearchResult { Query = "CVE-2026-404", Components = [], Builds = [], Vulnerability = new VulnerabilityHit { IsKnown = false, Names = [], Usage = [], Unused = [], ObsoleteBuilds = 0 } });
+        Go("components?q=CVE-2026-404");
+
+        var page = Render<ComponentsPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("does not mean that nothing is affected", page.Markup, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheFiltersOfTheFindingsAreInTheAddress()
+    {
+        Answer("findings?use=InUse&severe=false&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
+        Answer("findings?use=Newest&severe=false&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [], Total = 0 });
+        Go("findings?environment=a%2Fb");
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
+
+        page.FindAll(".segments button")[1].Click();
+
+        Assert.EndsWith("findings?use=Newest&severe=false&environment=a%2Fb", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Contains("nothing that matches", page.Markup, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void MoreFindingsAreAskedForWhenTheListIsCut()
+    {
+        Answer("findings?use=InUse&severe=false&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 2 });
+        Answer("findings?use=InUse&severe=false&take=100", new FindingList { Counts = CreateCounts(), Items = [CreateFinding(), CreateFinding() with { Vulnerability = "CVE-2026-2" }], Total = 2 });
+        Go("findings");
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Contains("Showing 1 of 2", page.Find(".more").TextContent, StringComparison.Ordinal));
+
+        page.Find(".more button").Click();
+
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("tbody tr").Count));
+        Assert.Empty(page.FindAll(".more"));
+    }
+
+    [Fact]
+    public void ALongTableIsShownInParts()
+    {
+        Answer("environments", (IReadOnlyList<EnvironmentSummary>)[.. Enumerable.Range(0, 120).Select(x => new EnvironmentSummary { Name = $"env-{x}", Applications = [], Containers = 1, Findings = null, Missing = 0, UncheckedComponents = 0 })]);
+        var page = Render<EnvironmentsPage>();
+        page.WaitForAssertion(() => Assert.Equal(50, page.FindAll("tbody tr").Count));
+        Assert.Contains("Showing 50 of 120", page.Find(".more").TextContent, StringComparison.Ordinal);
+        Assert.Equal("Not known", page.Find("tbody .number").TextContent);
+
+        page.Find(".more button").Click();
+        page.Find(".more button").Click();
+
+        Assert.Equal(120, page.FindAll("tbody tr").Count);
+        Assert.Empty(page.FindAll(".more"));
+    }
+
+    [Fact]
+    public void ABuildShowsWhatWasNotChecked()
+    {
+        var address = $"builds/{_orders.Id}";
+        Answer(address, new BuildDetail
+        {
+            Build = _orders,
+            IsLatest = false,
+            Lines = ["4.2"],
+            IsClosed = true,
+            Environments = [],
+            Contents = [],
+            Bundles = [],
+            Related = [],
+            Components = [new ComponentRow { Name = "Acme.Labels", Version = "", Result = CheckResult.NotIdentified, Findings = [] }],
+        });
+
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
+
+        page.WaitForAssertion(() => Assert.Equal("Orders 4.2.96", page.Find("h1").TextContent));
+        Assert.Contains("The hub never checked this build.", page.Markup, StringComparison.Ordinal);
+        Assert.Equal("Not identified", page.Find("tbody .badge").TextContent);
+        Assert.Equal(["Line 4.2", "Line closed"], page.FindAll(".head .badge").Select(x => x.TextContent));
+    }
+
+    [Theory]
+    [InlineData("", "Overview")]
+    [InlineData("finding?vulnerability=a", "Findings")]
+    [InlineData("build/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11", "Products")]
+    [InlineData("environment?name=a", "Environments")]
+    public void TheMenuShowsWhereTheReaderIs(string address, string expected)
+    {
+        Go(address);
+
+        var layout = Render<MainLayout>();
+
+        Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
+        Assert.Equal(["Overview", "Findings", "Components", "Products", "Environments"], layout.FindAll("nav a").Select(x => x.TextContent));
+    }
+
+    [Fact]
+    public void TheMenuOfASmallScreenOpensAndClosesAfterAChoice()
+    {
+        var layout = Render<MainLayout>();
+        Assert.Equal("false", layout.Find(".menu-button").GetAttribute("aria-expanded"));
+
+        layout.Find(".menu-button").Click();
+        Assert.Equal("true", layout.Find(".menu-button").GetAttribute("aria-expanded"));
+        Assert.Equal(2, layout.FindAll("nav").Count);
+
+        Go("findings");
+        layout.WaitForAssertion(() => Assert.Single(layout.FindAll("nav")));
+    }
+
+    private void Go(string address) => Services.GetRequiredService<NavigationManager>().NavigateTo(address);
+
+    private void Answer<T>(string address, T content, params string[] problems) =>
+        _host.Answers[address] = (HttpStatusCode.OK, JsonSerializer.Serialize(new Answer<T> { ReadAt = _readAt, Problems = problems, Content = content }, ApiJsonContext.Default.GetTypeInfo(typeof(Answer<T>))!));
+
+    private static Overview CreateOverview() => new()
+    {
+        FindingsInUse = 0,
+        Top = [],
+        Environments = 2,
+        BuildsInUse = 3,
+        ActiveBuilds = 4,
+        ObsoleteBuilds = 5,
+        ImportedInLastDay = 1,
+        EmptyEntries = [],
+        MissingTotal = 0,
+        Missing = [],
+        NotCheckedComponents = 0,
+        NotIdentifiedComponents = 0,
+    };
+
+    private static FindingSummary CreateFinding() => new()
+    {
+        Vulnerability = "CVE-2026-1",
+        Component = "pkg:nuget/Newtonsoft.Json@12.0.1",
+        ComponentName = "Newtonsoft.Json",
+        ComponentVersion = "12.0.1",
+        Rating = new Rating(Severity.High, 7.5),
+        Environments = 2,
+        Products = ["Orders"],
+        Use = FindingUse.InUse,
+        Newest = NewestState.Free,
+    };
+
+    private static FindingDetail CreateDetail() => new() { Summary = CreateFinding(), OtherNames = [], Containers = [], Applications = [], Bundles = [], Usage = [], Sources = [], NewestBuilds = [] };
+
+    private static Dictionary<FindingUse, int> CreateCounts() => Enum.GetValues<FindingUse>().ToDictionary(x => x, _ => 1);
+
+    private sealed class AnswerHandler : HttpMessageHandler
+    {
+        /// <summary>By what follows "/api/".</summary>
+        public Dictionary<string, (HttpStatusCode Status, string Body)> Answers { get; } = [];
+
+        public List<string> Paths { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.PathAndQuery["/api/".Length..];
+            Paths.Add(path);
+            var (status, body) = Answers.TryGetValue(path, out var answer) ? answer : (HttpStatusCode.NotFound, $$"""{"reason":"No answer for {{path}}"}""");
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, body.StartsWith('<') ? "text/html" : "application/json") });
+        }
+    }
+}
