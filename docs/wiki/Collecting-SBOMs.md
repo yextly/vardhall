@@ -18,6 +18,8 @@ The hub can only find problems in components it knows about, so the collectors c
 - **The format is [CycloneDX](https://cyclonedx.org).**
 - **Tool versions are fixed.** The tests are repeated before moving to a new version.
 - **Kubernetes, Ubuntu and Azure are described with SBOMs too,** so the hub has one kind of input.
+- **[Trivy](https://github.com/aquasecurity/trivy) describes a cluster.** Our collector then adds the published names of Kubernetes and containerd, in the same way as for the .NET runtime.
+  Vardhall never connects to a cluster itself.
 
 ## What a complete SBOM contains
 

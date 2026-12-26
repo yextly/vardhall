@@ -64,6 +64,22 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 - The added entry has the property `vardhall:alias-of` with the original package URL. It is not a second runtime
 - Known limit: other packages of the distribution are not completed
 
+## Complete the SBOM of a Kubernetes cluster
+
+[Trivy](https://github.com/aquasecurity/trivy) lists the version of Kubernetes, and the container runtime and operating system of each node. It gives them names of its own, such as
+`pkg:k8s/k8s.io%2Fkubelet`, so nothing is found for them. **An old Kubernetes would look free of vulnerabilities.** Add the published names:
+
+```bash
+trivy k8s --format cyclonedx --output cluster.cdx.json
+vardhall complete --sbom cluster.cdx.json --out cluster.cdx.json
+```
+
+- Kubernetes and containerd get their name on GitHub and their CPE name, once for each version in the cluster. Nodes can be older than the rest
+- What has no published name is listed as not translated, such as etcd. Nothing is found for it, which does not mean that it is safe
+- It fails, and writes no file, when the version of Kubernetes cannot be translated. EKS, GKE and OpenShift fix problems without changing the version, so their clusters are not supported
+- A hotfix of AKS counts as the version it is based on. So a problem that the hotfix solved can still be reported
+- `vardhall upload` does not accept the SBOM of a cluster yet
+
 ## Configure Dependency-Track
 
 **Do this before the first upload.** With its default settings, Dependency-Track asks public registries such as nuget.org about every package, and so sends them the
