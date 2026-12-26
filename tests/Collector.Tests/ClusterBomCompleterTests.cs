@@ -1,0 +1,133 @@
+using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Clusters;
+
+namespace Yextly.Vardhall.Collector.Tests;
+
+public sealed class ClusterBomCompleterTests
+{
+    private const string Kubernetes = "pkg:github/kubernetes/kubernetes@v1.34.2";
+    private const string Containerd = "pkg:github/containerd/containerd@v1.7.25";
+
+    [Theory]
+    [InlineData("pkg:k8s/k8s.io%2Fkubernetes@v1.34.2", Kubernetes)]
+    [InlineData("pkg:k8s/k8s.io%2Fkubelet@1.34.2", Kubernetes)]
+    [InlineData("pkg:k8s/k8s.io/kube-proxy@1.34.2", Kubernetes)]
+    [InlineData("pkg:k8s/upstream/k8s.io%2Fapiserver@1.34.2", Kubernetes)]
+    [InlineData("pkg:k8s/k8s.io%2Fkubelet@1.34.2%2Brke2r1", Kubernetes)]
+    [InlineData("pkg:k8s/aks/k8s.io%2Fkubelet@1.34.2-hotfix.20260110", Kubernetes)]
+    [InlineData("pkg:k8s/k8s.io%2Fkubelet@1.34.2-rc.1", null)]
+    [InlineData("pkg:k8s/k8s.io%2Fkubelet@1.34", null)]
+    [InlineData("pkg:k8s/eks/k8s.io%2Fkubelet@1.34.2-eks-8ccc7ba", null)]
+    [InlineData("pkg:k8s/gke/k8s.io%2Fkubelet@1.34.2-gke.2300", null)]
+    [InlineData("pkg:k8s/ocp/k8s.io%2Fkubelet@1.34.2%2Bc7ee51f", null)]
+    // These have versions of their own, which would be taken for one of Kubernetes
+    [InlineData("pkg:k8s/k8s.io%2Fingress-nginx@1.34.2", null)]
+    [InlineData("pkg:k8s/k8s.io%2Fcloud-provider@1.34.2", null)]
+    [InlineData("pkg:k8s/go.etcd.io%2Fetcd%2Fv3@3.5.21", null)]
+    [InlineData("pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25", Containerd)]
+    [InlineData("pkg:golang/github.com/containerd/containerd@1.7.25-1", Containerd)]
+    [InlineData("pkg:golang/github.com/containerd/containerd@2.0.0-rc.1", null)]
+    [InlineData("pkg:golang/github.com/cri-o/cri-o@1.34.2", null)]
+    public void OnlyWhatIsPublishedUnderAnotherNameIsTranslated(string purl, string? expected)
+    {
+        Assert.Equal(expected, PublishedClusterPart.Find(purl)?.Purl);
+    }
+
+    [Fact]
+    public void ThePublishedNamesAreAddedOnceForEachVersion()
+    {
+        var bom = CreateCluster(
+            "v1.34.2", "pkg:k8s/k8s.io%2Fapiserver@v1.34.2", "pkg:k8s/k8s.io%2Fkubelet@v1.34.2", "pkg:k8s/k8s.io%2Fkubelet@v1.33.6", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25", "pkg:k8s/go.etcd.io%2Fetcd%2Fv3@3.5.21");
+        var before = bom["components"]!.AsArray().Select(x => x!.ToJsonString()).ToList();
+
+        var result = ClusterBomCompleter.AddPublishedNames(bom)!;
+
+        Assert.Equal([Kubernetes, "pkg:github/kubernetes/kubernetes@v1.33.6", Containerd], result.Added);
+        Assert.Equal(["pkg:k8s/go.etcd.io%2Fetcd%2Fv3@3.5.21"], result.NotTranslated);
+        var components = bom["components"]!.AsArray();
+        Assert.Equal(before, components.Take(before.Count).Select(x => x!.ToJsonString()));
+        var added = components[before.Count]!;
+        Assert.Equal("cpe:2.3:a:kubernetes:kubernetes:1.34.2:*:*:*:*:*:*:*", added["cpe"]!.GetValue<string>());
+        Assert.Equal("1.34.2", added["version"]!.GetValue<string>());
+        Assert.Equal("pkg:k8s/k8s.io%2Fkubernetes@v1.34.2", added["properties"]![0]!["value"]!.GetValue<string>());
+        Assert.Equal("cpe:2.3:a:linuxfoundation:containerd:1.7.25:*:*:*:*:*:*:*", components[^1]!["cpe"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void TheClusterItselfIsEnough()
+    {
+        Assert.Equal([Kubernetes], ClusterBomCompleter.AddPublishedNames(CreateCluster("v1.34.2"))!.Added);
+    }
+
+    [Fact]
+    public void ASecondRunAddsNothing()
+    {
+        var bom = CreateCluster("v1.34.2", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25");
+        ClusterBomCompleter.AddPublishedNames(bom);
+        var before = bom.ToJsonString();
+
+        Assert.Empty(ClusterBomCompleter.AddPublishedNames(bom)!.Added);
+        Assert.Equal(before, bom.ToJsonString());
+    }
+
+    [Fact]
+    public void ContainerdInAContainerIsOnlyALibrary()
+    {
+        var bom = CreateCluster("v1.34.2", "pkg:golang/github.com/containerd/containerd@v1.7.25");
+        bom["metadata"]!["component"]!["purl"] = "pkg:oci/shop@sha256:00";
+        var before = bom.ToJsonString();
+
+        Assert.Null(ClusterBomCompleter.AddPublishedNames(bom));
+        Assert.Equal(before, bom.ToJsonString());
+    }
+
+    [Fact]
+    public void AClusterWhoseVersionSaysNothingFails()
+    {
+        var bom = CreateCluster("v1.34.2", "pkg:k8s/eks/k8s.io%2Fkubelet@1.34.2-eks-8ccc7ba", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25");
+        bom["metadata"]!["component"]!["purl"] = "pkg:k8s/eks/k8s.io%2Fkubernetes@1.34.2-eks-8ccc7ba";
+
+        var failure = Assert.Throws<CollectionException>(() => ClusterBomCompleter.AddPublishedNames(bom));
+
+        Assert.Contains("eks", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheResultIsValidCycloneDx()
+    {
+        var bom = CreateCluster("v1.34.2", "pkg:k8s/k8s.io%2Fkubelet@v1.33.6", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25");
+
+        ClusterBomCompleter.AddPublishedNames(bom);
+
+        var result = CycloneDX.Json.Validator.Validate(bom.ToJsonString(), CycloneDX.SpecificationVersion.v1_6);
+        Assert.True(result.Valid, string.Join('\n', result.Messages ?? []));
+    }
+
+    [Theory]
+    [InlineData("""{"bomFormat":"CycloneDX"}""")]
+    [InlineData("""{"bomFormat":"CycloneDX","components":[{"purl":7}]}""")]
+    public void ABrokenFileFails(string content)
+    {
+        Assert.Throws<CollectionException>(() => ClusterBomCompleter.AddPublishedNames(JsonNode.Parse(content)!.AsObject()));
+    }
+
+    // In the form that Trivy writes: the cluster is the subject, and each node is a component without a package URL
+    private static JsonObject CreateCluster(string version, params string[] purls)
+    {
+        var cluster = $"pkg:k8s/k8s.io%2Fkubernetes@{version}";
+        return new JsonObject
+        {
+            ["bomFormat"] = "CycloneDX",
+            ["specVersion"] = "1.6",
+            ["version"] = 1,
+            ["metadata"] = new JsonObject
+            {
+                ["component"] = new JsonObject { ["type"] = "platform", ["bom-ref"] = cluster, ["name"] = "k8s.io/kubernetes", ["version"] = version, ["purl"] = cluster },
+            },
+            ["components"] = new JsonArray([
+                new JsonObject { ["type"] = "platform", ["bom-ref"] = "node-1", ["name"] = "node-1" },
+                .. purls.Select((x, i) => (JsonNode)new JsonObject { ["type"] = "application", ["bom-ref"] = $"component-{i}", ["name"] = "component", ["purl"] = x }),
+            ]),
+        };
+    }
+}
