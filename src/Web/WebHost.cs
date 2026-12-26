@@ -1,7 +1,6 @@
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
-using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Reading;
 using Yextly.Vardhall.Web.SignIn;
@@ -11,8 +10,6 @@ namespace Yextly.Vardhall.Web;
 
 internal static class WebHost
 {
-    public const string DependencyTrackOption = "dependency-track";
-
     // Blazor needs wasm-unsafe-eval to start WebAssembly. It does not allow eval of JavaScript
     private const string ContentSecurityPolicy =
         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; "
@@ -38,6 +35,9 @@ internal static class WebHost
         builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
         // A refused request is the normal start of every visit
         builder.Logging.AddFilter(typeof(SessionHandler).FullName, LogLevel.Warning);
+        // The reader says which plugin failed. These lines have its address in them
+        builder.Logging.AddFilter("Grpc", LogLevel.None);
+        builder.Logging.AddFilter("System.Net.Http", LogLevel.None);
         // Whoever asked the database reports what went wrong
         builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.None);
         builder.Services.ConfigureHttpJsonOptions(x =>
@@ -47,9 +47,8 @@ internal static class WebHost
             x.SerializerOptions.Encoder = JavaScriptEncoder.Default;
         });
         builder.Services.AddSingleton(TimeProvider.System);
-        builder.Services.AddSingleton(x => DependencyTrackConnection.Open(x.GetRequiredService<IConfiguration>()[DependencyTrackOption] ?? throw new WebHostException($"The address of Dependency-Track is missing. Add --{DependencyTrackOption} https://hub.example.com.")));
-        builder.Services.AddSingleton(x => x.GetRequiredService<DependencyTrackConnection>().Client);
-        builder.Services.AddSingleton(x => x.GetRequiredService<DependencyTrackConnection>().Hub);
+        // Fails now and not at the first page, when an address or the key is missing
+        builder.Services.AddSingleton(PluginSettings.Read(builder.Configuration));
         builder.Services.AddSingleton<HubReader>();
 
         var signIn = SignInSettings.Read(builder.Configuration, builder.Environment);
@@ -70,9 +69,6 @@ internal static class WebHost
 
         configure?.Invoke(builder.Services);
         var app = builder.Build();
-
-        // Fails now and not at the first page, when the address or the key is missing
-        app.Services.GetRequiredService<DependencyTrackClient>();
 
         app.UseHostFiltering();
         app.Use(AddHeadersAsync);

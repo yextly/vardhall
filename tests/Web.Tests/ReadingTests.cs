@@ -27,7 +27,8 @@ public sealed class ReadingTests
         gate.SetResult();
         await Task.WhenAll(requests);
 
-        Assert.Single(host.Hub.Paths, x => x.StartsWith("/v1/project?", StringComparison.Ordinal));
+        // Once for the builds and once for the findings
+        Assert.Equal(2, host.Hub.Paths.Count(x => x.StartsWith("/v1/project?", StringComparison.Ordinal)));
         Assert.Single(host.Hub.Paths, x => x.StartsWith("/v1/finding?", StringComparison.Ordinal));
     }
 
@@ -47,7 +48,7 @@ public sealed class ReadingTests
         gate.SetResult();
 
         Assert.Empty((await second).Problems);
-        Assert.Single(host.Hub.Paths, x => x.StartsWith("/v1/project?", StringComparison.Ordinal));
+        Assert.Single(host.Hub.Paths, x => x.StartsWith("/v1/finding?", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -118,12 +119,12 @@ public sealed class ReadingTests
         {
             var (_, body) = await host.SendAsync(address);
 
-            Assert.DoesNotContain(TestHost.Key, body, StringComparison.Ordinal);
+            Assert.DoesNotContain(SourcePlugin.SourceKey, body, StringComparison.Ordinal);
             Assert.DoesNotContain("internal.example.com", body, StringComparison.Ordinal);
         }
 
         Assert.Contains(host.Lines, x => x.Contains("Refused: (key)", StringComparison.Ordinal));
-        Assert.DoesNotContain(host.Lines, x => x.Contains(TestHost.Key, StringComparison.Ordinal));
+        Assert.DoesNotContain(host.Lines, x => x.Contains(SourcePlugin.SourceKey, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -147,7 +148,7 @@ public sealed class ReadingTests
 
         var (status, body) = await host.SendAsync("api/finding?vulnerability=CVE-2026-1&component=x");
         Assert.Equal(HttpStatusCode.NotFound, status);
-        Assert.Contains("The findings are not known.", body, StringComparison.Ordinal);
+        Assert.Contains("The findings of Dependency-Track are not known.", body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -201,7 +202,7 @@ public sealed class ReadingTests
 
         Assert.Null(overview.Content.FindingsInUse);
         Assert.Empty(overview.Content.Top);
-        Assert.Contains("The findings are not known.", Assert.Single(overview.Problems), StringComparison.Ordinal);
+        Assert.Contains("The findings of Dependency-Track are not known.", Assert.Single(overview.Problems), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -225,7 +226,7 @@ public sealed class ReadingTests
         var overview = await host.GetAsync<Overview>("overview");
 
         Assert.Equal(0, overview.Content.FindingsInUse);
-        Assert.Contains("1 builds were added while the hub was read", Assert.Single(overview.Problems), StringComparison.Ordinal);
+        Assert.Contains("1 builds were added while Dependency-Track was read", Assert.Single(overview.Problems), StringComparison.Ordinal);
     }
 
     [Fact]

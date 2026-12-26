@@ -21,7 +21,8 @@ internal static class OverviewView
 
         return new Overview
         {
-            FindingsInUse = snapshot.Findings == null ? null : findings.Count,
+            // None is not zero while a build in use was not looked at
+            FindingsInUse = (snapshot.Findings == null) || ((findings.Count == 0) && (!snapshot.IsComplete || used.Exists(x => x.IsActive && !snapshot.KnowsFindings(x)))) ? null : findings.Count,
             Top = [.. findings.Take(TopFindings)],
             Environments = snapshot.Environments.Count,
             BuildsInUse = used.Count,

@@ -26,13 +26,7 @@ public static class PluginServer
         ArgumentNullException.ThrowIfNull(addServices);
         ArgumentNullException.ThrowIfNull(mapServices);
 
-        // A key read from a file often ends with a new line
-        var key = Environment.GetEnvironmentVariable(KeyVariable)?.Trim();
-        if ((key == null) || (key.Length < PluginKey.MinimumLength) || !key.All(x => x is > ' ' and <= '~'))
-        {
-            throw new PluginException($"The environment variable {KeyVariable} needs a random key of at least {PluginKey.MinimumLength} characters. Vardhall gets the same one.");
-        }
-
+        var key = ReadKey();
         var builder = WebApplication.CreateSlimBuilder(args);
         builder.WebHost.UseKestrelHttpsConfiguration();
         builder.WebHost.ConfigureKestrel(x =>
@@ -57,6 +51,17 @@ public static class PluginServer
         app.MapGrpcService<PluginHostService>();
         mapServices(app);
         return app;
+    }
+
+    /// <summary>The key that Vardhall and its plugins share.</summary>
+    /// <exception cref="PluginException">There is no usable key.</exception>
+    public static string ReadKey()
+    {
+        // A key read from a file often ends with a new line
+        var key = Environment.GetEnvironmentVariable(KeyVariable)?.Trim();
+        return (key?.Length >= PluginKey.MinimumLength) && key.All(x => x is > ' ' and <= '~')
+            ? key
+            : throw new PluginException($"The environment variable {KeyVariable} needs a random key of at least {PluginKey.MinimumLength} characters. Vardhall and its plugins get the same one.");
     }
 
     private sealed class PluginHostService(PluginList plugins) : PluginHost.PluginHostBase

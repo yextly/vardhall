@@ -2,7 +2,6 @@ using System.Net;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.DependencyInjection;
-using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.SignIn;
 
 namespace Yextly.Vardhall.Web.Tests;
@@ -83,23 +82,29 @@ public sealed class HostTests
     }
 
     [Fact]
-    public void WithoutDependencyTrackTheHostDoesNotStart()
+    public void WithoutAPluginTheHostDoesNotStart()
     {
         var failure = Assert.Throws<WebHostException>(() => WebHost.Create([.. TestHost.WithoutSignIn]));
 
-        Assert.Contains("--dependency-track", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("--plugins", failure.Message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void TheOptionForVardhallItselfIsNotTakenForDependencyTrack()
+    public void TheOptionForVardhallItselfIsNotTakenForAPlugin()
     {
-        Assert.Throws<WebHostException>(() => WebHost.Create(["--hub", TestHost.HubAddress, .. TestHost.WithoutSignIn]));
+        Assert.Throws<WebHostException>(() => WebHost.Create(["--hub", "http://127.0.0.1:1", .. TestHost.WithoutSignIn]));
     }
 
-    [Fact]
-    public void AnAddressWithAPasswordIsRefusedWithoutRepeatingIt()
+    [Theory]
+    [InlineData("https://user:hidden@plugin.example.com")]
+    [InlineData("https://plugin.example.com/hidden")]
+    [InlineData("https://plugin.example.com?key=hidden")]
+    [InlineData("hidden:5100")]
+    [InlineData("http://hidden.example.com,http://hidden.example.com/")]
+    public void AWrongAddressOfAPluginIsRefusedWithoutRepeatingIt(string address)
     {
-        var failure = Assert.Throws<HubException>(() => WebHost.Create(["--dependency-track", "https://user:hidden@hub.example.com", .. TestHost.WithoutSignIn]));
+        SourcePlugin.SetKey();
+        var failure = Assert.Throws<WebHostException>(() => WebHost.Create(["--plugins", address, .. TestHost.WithoutSignIn]));
 
         Assert.DoesNotContain("hidden", failure.Message, StringComparison.Ordinal);
     }
@@ -181,7 +186,7 @@ public sealed class HostTests
 
     private static WebApplication CreateWith(params string[] options)
     {
-        Environment.SetEnvironmentVariable(DependencyTrackConnection.KeyVariable, TestHost.Key);
-        return WebHost.Create(["--dependency-track", TestHost.HubAddress, .. options]);
+        SourcePlugin.SetKey();
+        return WebHost.Create(["--plugins", "http://127.0.0.1:1", .. options]);
     }
 }

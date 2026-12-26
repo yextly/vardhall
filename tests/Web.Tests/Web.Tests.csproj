@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../src/DependencyTrackPlugin/DependencyTrackPlugin.csproj" />
     <ProjectReference Include="../../src/Web/Web.csproj" />
     <Using Include="Xunit" />
     <!-- The same fake as in the tests of the collector -->

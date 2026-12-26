@@ -12,4 +12,7 @@ internal sealed record Finding
     public string? Analyzer { get; init; }
 
     public DateTimeOffset? FoundAt { get; init; }
+
+    /// <summary>The name of the plugin that reported it. Null when Dependency-Track was read directly.</summary>
+    public string? Plugin { get; init; }
 }

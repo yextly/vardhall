@@ -1,4 +1,3 @@
-using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Reading;
 using Yextly.Vardhall.Web.SignIn;
@@ -7,7 +6,7 @@ using Yextly.Vardhall.Web.Views;
 namespace Yextly.Vardhall.Web;
 
 /// <summary>What the pages ask. It only reads.</summary>
-internal static partial class Api
+internal static class Api
 {
     private const int MaximumItems = 1000;
     private const int MaximumQuery = 200;
@@ -26,6 +25,11 @@ internal static partial class Api
         group.MapGet("/environments", (HubReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
         group.MapGet("/environment", (HubReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
         group.MapGet("/search", SearchAsync);
+        group.MapGet("/plugins", async (HubReader reader, TimeProvider clock, CancellationToken token) =>
+        {
+            var plugins = await reader.GetPluginsAsync(token).ConfigureAwait(false);
+            return Results.Ok(new Answer<IReadOnlyList<PluginStatus>> { ReadAt = clock.GetUtcNow(), Problems = [], Content = plugins });
+        });
 
         // Otherwise a wrong address would answer with the start page
         group.Map("/{**rest}", () => SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such address."));
@@ -34,9 +38,14 @@ internal static partial class Api
     private static async Task<IResult> SearchAsync(HubReader reader, string? q, CancellationToken token)
     {
         var query = q?.Trim() ?? "";
-        return query.Length is < SearchView.MinimumLength or > MaximumQuery
-            ? SignInApi.Fail(StatusCodes.Status400BadRequest, $"Type {SearchView.MinimumLength} to {MaximumQuery} characters.")
-            : await FindAsync(reader, async x => (SearchResult?)await SearchView.CreateAsync(reader, x, query, token).ConfigureAwait(false), token).ConfigureAwait(false);
+        if (query.Length is < SearchView.MinimumLength or > MaximumQuery)
+        {
+            return SignInApi.Fail(StatusCodes.Status400BadRequest, $"Type {SearchView.MinimumLength} to {MaximumQuery} characters.");
+        }
+
+        var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+        var (result, problems) = await SearchView.CreateAsync(reader, snapshot, query, token).ConfigureAwait(false);
+        return Results.Ok(CreateAnswer(snapshot, result) with { Problems = [.. snapshot.Problems, .. problems] });
     }
 
     private static async Task<IResult> AnswerAsync<T>(HubReader reader, Func<Snapshot, T> create, CancellationToken token)
@@ -64,13 +73,10 @@ internal static partial class Api
         {
             return await next(context).ConfigureAwait(false);
         }
-        catch (HubException ex)
+        catch (PluginFailureException ex)
         {
-            LogFailure(context.HttpContext.RequestServices.GetRequiredService<ILogger<HubReader>>(), DependencyTrackConnection.Redact(ex.Message));
-            return SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, ex.Describe("VIEW_PORTFOLIO"));
+            // Whoever asked the plugin wrote it to the log
+            return SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, ex.Message);
         }
     }
-
-    [LoggerMessage(Level = LogLevel.Error, Message = "Dependency-Track could not be read. {Reason}")]
-    private static partial void LogFailure(ILogger logger, string reason);
 }

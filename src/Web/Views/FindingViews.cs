@@ -14,12 +14,13 @@ internal static class FindingViews
     /// <param name="take">The longest list to return.</param>
     public static FindingList GetList(Snapshot snapshot, FindingUse? use, bool isSevere, string? environment, int take)
     {
-        if (snapshot.Findings == null)
+        var all = Summarize(snapshot, environment).ToList();
+        if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete))
         {
             return new FindingList { Counts = null, Items = [], Total = 0 };
         }
 
-        var summaries = Summarize(snapshot, environment).Where(x => !isSevere || (x.Rating.Severity >= Severity.High)).ToList();
+        var summaries = all.Where(x => !isSevere || (x.Rating.Severity >= Severity.High)).ToList();
         var matching = summaries.Where(x => (use == null) || (x.Use == use)).ToList();
 
         return new FindingList
@@ -58,7 +59,7 @@ internal static class FindingViews
 
         var affected = GetAffectedVulnerabilities(snapshot);
         var projects = GetProjects(snapshot, findings);
-        var records = findings.OrderByDescending(x => x.Vulnerability.GetRating().Severity).DistinctBy(x => (x.Vulnerability.Source, x.Vulnerability.Name)).ToList();
+        var records = findings.OrderByDescending(x => x.Vulnerability.GetRating().Severity).DistinctBy(GetSource).ToList();
 
         return new FindingDetail
         {
@@ -71,12 +72,13 @@ internal static class FindingViews
             Usage = GetUsage(snapshot, projects),
             Sources = [.. records.Select(x => new FindingSource
             {
+                Plugin = x.Plugin ?? "",
                 Source = x.Vulnerability.Source,
                 Name = x.Vulnerability.Name,
                 Rating = x.Vulnerability.GetRating(),
                 Purl = x.Component.Purl,
                 Analyzer = x.Analyzer,
-                FoundAt = findings.Where(f => (f.Vulnerability.Source, f.Vulnerability.Name) == (x.Vulnerability.Source, x.Vulnerability.Name)).Min(f => f.FoundAt),
+                FoundAt = findings.Where(f => GetSource(f) == GetSource(x)).Min(f => f.FoundAt),
             })],
             NewestBuilds = [.. projects
                 .DistinctBy(x => (x.IsContainer, x.Name.ToUpperInvariant()))
@@ -104,6 +106,8 @@ internal static class FindingViews
                     Containers = snapshot.CreateLinks(here.Where(x => x.IsContainer).Concat(applications.SelectMany(snapshot.GetContainers).Where(x => snapshot.IsUsedIn(x, name)))),
                 };
             })];
+
+    private static (string? Plugin, string Source, string Name) GetSource(Finding finding) => (finding.Plugin, finding.Vulnerability.Source, finding.Vulnerability.Name);
 
     private static List<HubProject> GetProjects(Snapshot snapshot, IEnumerable<Finding> findings) => [.. findings.Select(x => snapshot.Find(x.Project)!).DistinctBy(x => x.Uuid)];
 
@@ -147,7 +151,10 @@ internal static class FindingViews
             Name = project.Name,
             Kind = project.IsContainer ? BuildKind.Container : BuildKind.Application,
             Build = newest == null ? null : snapshot.CreateLink(newest),
-            IsAffected = newest is { IsActive: true } ? affected.Contains((newest.Uuid, vulnerability)) : null,
+            IsAffected = newest is not { IsActive: true } ? null
+                : affected.Contains((newest.Uuid, vulnerability)) ? true
+                : snapshot.KnowsFindings(newest) ? false
+                : null,
         };
     }
 }
