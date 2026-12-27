@@ -66,6 +66,41 @@ public sealed class ImageBomCompleterTests
     }
 
     [Theory]
+    [InlineData("pkg:nuget/Contoso%20Tools%20for%20.NET@1.0", true)]
+    [InlineData("pkg:nuget/%D0%9F%D1%80%D0%B8%D0%BC%D0%B5%D1%80@1.0", true)]
+    [InlineData("pkg:nuget/Contoso.Unterst%C3%BCtzung@1.0", true)]
+    [InlineData("pkg:nuget/Contoso%40Tools@1.0", true)]
+    [InlineData("pkg:nuget/Contoso..Tools@1.0", true)]
+    [InlineData("PKG:NuGet/Contoso%20Tools", true)]
+    [InlineData("pkg:nuget/Contoso.Tools_2-x64@1.0%2Bbuild%20one", false)]
+    [InlineData("pkg:nuget/Contoso.Tools?checksum=sha1:%20a", false)]
+    [InlineData(UbuntuRuntime, false)]
+    [InlineData("pkg:generic/Contoso%20Tools@1.0", false)]
+    [InlineData("pkg:npm/%40contoso/tools@1.0", false)]
+    public void OnlyANameThatNuGetRefusesIsImpossible(string purl, bool expected)
+    {
+        Assert.Equal(expected, NuGetPackageName.IsImpossible(purl));
+    }
+
+    [Fact]
+    public void AComponentWithAnImpossibleNameStaysWithoutItsPackageUrl()
+    {
+        const string Real = "pkg:nuget/Contoso.Tools@1.0";
+        const string Translated = "pkg:nuget/%D0%9F%D1%80%D0%B8%D0%BC%D0%B5%D1%80@1.0";
+        var bom = CreateBom(Real, Translated);
+        bom["components"]![0]!["components"] = CreateBom(Translated)["components"]!.DeepClone();
+        bom["components"]![0]!["components"]![0]!["bom-ref"] = "inside";
+
+        Assert.Equal(["component", "component"], ImageBomCompleter.RemoveImpossibleNames(bom));
+
+        var components = ImageBomCompleter.Flatten(bom["components"]!.AsArray()).ToList();
+        Assert.Equal(["component-0", "inside", "component-1"], components.Select(x => x["bom-ref"]!.GetValue<string>()));
+        Assert.Equal([Real, null, null], components.Select(x => x["purl"]?.GetValue<string>()));
+        Assert.True(CycloneDX.Json.Validator.Validate(bom.ToJsonString(), CycloneDX.SpecificationVersion.v1_6).Valid);
+        Assert.Empty(ImageBomCompleter.RemoveImpossibleNames(bom));
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("[]")]
     [InlineData("""{"spdxVersion":"SPDX-2.3"}""")]
