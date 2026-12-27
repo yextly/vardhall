@@ -89,6 +89,7 @@ public sealed class GateTests : BunitContext
         var page = RenderGate();
         page.WaitForElement("form");
         Assert.Contains("ABCD EFGH", page.Markup, StringComparison.Ordinal);
+        Assert.StartsWith("M", page.Find("svg.qr path:last-child").GetAttribute("d"), StringComparison.Ordinal);
 
         page.Find("input[name=password]").Change("violet kettle drifts north");
         page.Find("input[name=again]").Change("something else");
@@ -108,6 +109,7 @@ public sealed class GateTests : BunitContext
         page.WaitForElement("form");
 
         Assert.Empty(page.FindAll("input[name=code]"));
+        Assert.Empty(page.FindAll("svg.qr"));
         Assert.DoesNotContain("authenticator app:", page.Markup, StringComparison.Ordinal);
         Assert.DoesNotContain("ABCD", page.Markup, StringComparison.Ordinal);
     }

@@ -157,6 +157,7 @@ td .button + .button { margin-left: 8px; }
 .form label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
 .form label small { font-weight: 400; }
 .form input, .form textarea, select { min-height: 44px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 5px; background: #FFFFFF; font: inherit; font-weight: 400; max-width: 100%; }
+.qr { display: block; width: 200px; height: 200px; margin: 12px 0; }
 .form textarea { padding: 10px 12px; resize: vertical; }
 .menu a, .menu-button { white-space: nowrap; }
 /* A long user name must not push the page wider than the screen */

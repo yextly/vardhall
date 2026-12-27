@@ -19,7 +19,9 @@
             @if (_info.NeedsCode)
             {
                 <div>
-                    <p>Add an account to your authenticator app, by typing this key or <a href="@_info.Address">by opening the app on this device</a>:</p>
+                    <p>Scan this with your authenticator app:</p>
+                    <QrImage Content="@_info.Address" Label="QR code for your authenticator app" />
+                    <p>Or type this key, or <a href="@_info.Address">open the app on this device</a>:</p>
                     <p><code>@string.Join(' ', _info.Key.Chunk(4).Select(x => new string(x)))</code></p>
                 </div>
                 <label>
