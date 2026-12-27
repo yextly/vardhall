@@ -14,4 +14,7 @@ internal sealed class AuditEntry
     public string? Subject { get; init; }
 
     public string? Provider { get; init; }
+
+    /// <summary>Where a refused sign-in came from. It is about a person, so nothing else has it.</summary>
+    public string? Address { get; init; }
 }

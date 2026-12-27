@@ -21,7 +21,7 @@ internal sealed class SessionService(VardhallDbContext database, UserManager<Acc
         var account = await accounts.FindByLoginAsync(identity.Provider, identity.Subject).ConfigureAwait(false);
         if (account is not { IsBlocked: false })
         {
-            audit.Add(account?.UserName ?? AuditLog.Unknown, account == null ? "Sign-in refused, no account" : "Sign-in refused, blocked", provider: identity.Provider);
+            audit.AddRefusedSignIn(context, account, account == null ? "Sign-in refused, no account" : "Sign-in refused, blocked", identity.Provider);
             await database.SaveChangesAsync(context.RequestAborted).ConfigureAwait(false);
             return false;
         }

@@ -66,7 +66,7 @@ internal static class WebHost
         // Without a sign-in, another web site must not reach the pages through a name that leads to this computer
         var hosts = signIn.IsOn ? builder.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries) ?? ["*"] : ["localhost", "127.0.0.1", "[::1]"];
         builder.Services.AddHostFiltering(x => x.AllowedHosts = hosts);
-        if (!signIn.IsOn)
+        if (signIn.IsOnlyForThisComputer)
         {
             foreach (var other in builder.Services.Where(x => (x.ServiceType == typeof(IConnectionListenerFactory)) || (x.ServiceType == typeof(IMultiplexedConnectionListenerFactory))).ToList())
             {
@@ -79,6 +79,7 @@ internal static class WebHost
         configure?.Invoke(builder.Services);
         var app = builder.Build();
 
+        SignInSetup.UseProxy(app, signIn);
         app.UseHostFiltering();
         app.Use(AddHeadersAsync);
         app.UseWhen(x => x.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase), api =>
@@ -86,6 +87,11 @@ internal static class WebHost
             api.Use((context, next) => SignInSetup.ReportDatabaseAsync(context, next, app.Logger));
             api.Use(SignInSetup.RefuseForgedAsync);
         });
+        if (signIn.IsOn)
+        {
+            app.UseRateLimiter();
+        }
+
         app.UseAuthentication();
         app.UseAuthorization();
 
@@ -94,6 +100,8 @@ internal static class WebHost
         CommandApi.Map(group);
         Api.Map(group);
         app.MapGet("/health", GetHealthAsync).AllowAnonymous();
+        // Before the session is looked up, so it never needs the database
+        app.MapGet("/alive", () => Results.Ok()).ShortCircuit();
         // The files of the pages are the same for everybody. What they show comes from the addresses above
         app.MapStaticAssets().AllowAnonymous();
         app.MapFallbackToFile("index.html").AllowAnonymous();

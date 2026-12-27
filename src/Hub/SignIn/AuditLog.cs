@@ -16,4 +16,7 @@ internal sealed class AuditLog(VardhallDbContext database, TimeProvider clock)
 
     public void Add(string actor, string action, string? subject = null, string? provider = null) =>
         database.AuditEntries.Add(new AuditEntry { Time = clock.GetUtcNow(), Actor = actor, Action = action, Subject = subject, Provider = provider });
+
+    public void AddRefusedSignIn(HttpContext context, Account? account, string action, string provider) =>
+        database.AuditEntries.Add(new AuditEntry { Time = clock.GetUtcNow(), Actor = account?.UserName ?? Unknown, Action = action, Provider = provider, Address = ClientAddress.Read(context) });
 }

@@ -16,7 +16,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226221818_PluginAnswers";
+    public override string LastMigrationId => "20261226222707_AuditAddresses";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -120,9 +120,8 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("LastActivity")
                     .HasColumnType("timestamp with time zone");
 
-                b.Property<string>("LastCode")
-                    .HasMaxLength(10)
-                    .HasColumnType("character varying(10)");
+                b.Property<long?>("LastCodeStep")
+                    .HasColumnType("bigint");
 
                 b.Property<DateTimeOffset?>("LastSignIn")
                     .HasColumnType("timestamp with time zone");
@@ -164,6 +163,9 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("UserName")
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)");
+
+                b.Property<int>("WrongCodes")
+                    .HasColumnType("integer");
 
                 b.HasKey("Id");
 
@@ -234,6 +236,10 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(300)
                     .HasColumnType("character varying(300)");
+
+                b.Property<string>("Address")
+                    .HasMaxLength(60)
+                    .HasColumnType("character varying(60)");
 
                 b.Property<string>("Provider")
                     .HasMaxLength(50)

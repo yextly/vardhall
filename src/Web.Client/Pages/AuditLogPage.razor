@@ -11,13 +11,14 @@
 {
     <Card Title="The newest first" IsFlush="true">
         <LongTable Items="_lines" Label="Audit log" Empty="Nothing was recorded.">
-            <Header><th scope="col">Time</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">On</th><th scope="col">Sign-in with</th></Header>
+            <Header><th scope="col">Time</th><th scope="col">Who</th><th scope="col">What</th><th scope="col">On</th><th scope="col">Sign-in with</th><th scope="col">Refused from</th></Header>
             <Row Context="line">
                 <td>@Text.Time(line.Time)</td>
                 <th scope="row">@line.Actor</th>
                 <td>@line.Action</td>
                 <td>@line.Subject</td>
                 <td>@line.Provider</td>
+                <td>@line.Address</td>
             </Row>
         </LongTable>
     </Card>
