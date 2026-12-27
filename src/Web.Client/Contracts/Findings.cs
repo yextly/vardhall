@@ -30,6 +30,9 @@ public sealed record FindingList
 
     /// <summary>How many match all the filters. More than the items when the list is cut.</summary>
     public required int Total { get; init; }
+
+    /// <summary>How many findings with a decision match the same filters.</summary>
+    public int Decided { get; init; }
 }
 
 /// <summary>One vulnerability in one version of a component.</summary>
@@ -57,6 +60,9 @@ public sealed record FindingSummary
 
     /// <summary>Whether the newest builds of the same products still have the vulnerability.</summary>
     public required NewestState Newest { get; init; }
+
+    /// <summary>What was decided for these builds. Empty for an open finding.</summary>
+    public IReadOnlyList<DecisionMark> Decisions { get; init; } = [];
 }
 
 public sealed record FindingDetail
@@ -79,6 +85,12 @@ public sealed record FindingDetail
     public required IReadOnlyList<FindingSource> Sources { get; init; }
 
     public required IReadOnlyList<NewestBuild> NewestBuilds { get; init; }
+
+    /// <summary>The active builds that have it themselves.</summary>
+    public IReadOnlyList<FindingBuild> Builds { get; init; } = [];
+
+    /// <summary>The ones that count first.</summary>
+    public IReadOnlyList<DecisionInfo> Decisions { get; init; } = [];
 }
 
 public sealed record FindingSource

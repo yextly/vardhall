@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Yextly.Vardhall.Hub.Commands;
+using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
@@ -60,6 +61,7 @@ internal static class WebHost
         builder.Services.AddSingleton(typeof(IAnswerStore), signIn.IsOn ? typeof(DatabaseAnswerStore) : typeof(MemoryAnswerStore));
         builder.Services.AddSingleton<AnswerCache>();
         builder.Services.AddSingleton<HubReader>();
+        builder.Services.AddScoped<DecisionReader>();
         builder.Services.AddSingleton(SupportSettings.Read(builder.Configuration));
         builder.Services.AddSingleton<SupportReader>();
 
@@ -98,6 +100,7 @@ internal static class WebHost
         var group = app.MapGroup("/api");
         SignInApi.Map(group, signIn, app.Services.GetServices<ISignInProvider>());
         CommandApi.Map(group);
+        DecisionApi.Map(group, signIn);
         Api.Map(group);
         app.MapGet("/health", GetHealthAsync).AllowAnonymous();
         // Before the session is looked up, so it never needs the database

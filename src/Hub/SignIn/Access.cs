@@ -9,6 +9,7 @@ internal static class Access
 {
     public const string Person = nameof(Person);
     public const string Administrator = nameof(Administrator);
+    public const string Decide = nameof(Decide);
     public const string SetUp = nameof(SetUp);
     public const string Upload = nameof(Upload);
     public const string Mark = nameof(Mark);
@@ -34,6 +35,8 @@ internal static class Access
         options.AddPolicy(Person, x => x.RequireClaim(KindClaim, PersonKind));
         // Never a key, so a stolen one cannot create another
         options.AddPolicy(Administrator, x => x.RequireClaim(KindClaim, PersonKind).RequireRole(nameof(Role.Administrator)));
+        // Never a key, because a person has to take responsibility
+        options.AddPolicy(Decide, x => x.RequireClaim(KindClaim, PersonKind).RequireRole(nameof(Role.Editor), nameof(Role.Administrator)));
         // Only a key for exactly this. A person has no program that sends files
         options.AddPolicy(Upload, x => x.RequireClaim(KindClaim, KeyKind).RequireClaim(PurposeClaim, nameof(KeyPurpose.Upload)));
         options.AddPolicy(Mark, x => x.RequireClaim(KindClaim, KeyKind).RequireClaim(PurposeClaim, nameof(KeyPurpose.Mark)));
