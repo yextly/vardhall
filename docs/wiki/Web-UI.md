@@ -10,15 +10,20 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Page | Shows |
 | --- | --- |
 | Overview | The vulnerabilities in the most environments, the builds without an SBOM, and how much could not be checked |
-| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, high and critical, one environment, with a decision |
-| Vulnerability | How it reaches the environments, what each source says, whether the newest builds still have it, and what was decided |
-| End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, and the state |
+| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, the severity, one environment, with a decision |
+| Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
+| End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, and the state. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
+| Kubernetes | The APIs that charts use and that Kubernetes removes |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
-| Products | Every application and container with its newest build and what is in use, and the bundles |
-| Build | The content of a bundle, a container or an application, the result for each component, and the difference to the version most environments use |
+| Applications, Containers | Each one with its newest build and what is in use |
+| Bundles | What each one contains |
+| Build | A summary, the result for each component, what stops getting fixes, the difference to the version most environments use, and where it is used. For a bundle, what is inside |
 | Accounts, Keys, Audit log | Only for administrators. See [Sign-in](Sign-in.md) |
-| Environments, Environment | What runs there, what is newer, and which applications have no SBOM |
+| Environments, Environment | What runs there, what is newer, and what was not checked |
 | Plugins | Where the data comes from, whether each plugin works, and how old its data is |
+
+A page about one thing has tabs, and each one has an address of its own. A question mark explains a word or a number. What is missing, or not known, is always in plain sight. The menu shows the version of
+Vardhall.
 
 ## What the words mean
 
@@ -27,6 +32,7 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Open | Found, and no decision counts for it. All the numbers of vulnerabilities are open ones |
 | In use | The build, or a container that ships it, has a tag `env:<name>` from `vardhall mark` |
 | Newest build | The build uploaded with `--latest` |
+| Not found, still there, in some | Whether the newest builds of the same products still have it |
 | No SBOM | A bundle lists it, but the hub has no SBOM for it. It can contain anything |
 | Not checked | A policy of the recommended settings reports the component, its type has no vulnerability data, or the hub never looked at the build |
 | Not identified | Nothing says which package the component is, so no source can find it |
@@ -42,6 +48,19 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 - Whether the newest build still has a vulnerability is decided by its number, not by the version of the component. "Not found" is no proof: the vulnerability can be suppressed
   there, or the component not checked
 - For a bundle, the pages count the environments that use all its containers. The hub does not know which bundle was installed
+
+## Links to other sites
+
+| Link | Goes to |
+| --- | --- |
+| The number of a vulnerability | `cve.org` for a CVE number, and the GitHub Advisory Database for a GHSA number |
+| The entry of a source | The page of that number in the NVD, OSV or the GitHub Advisory Database. The other sources have no public address that is known, so a CVE number leads to `cve.org`, and anything else has no link |
+| Support policy, release notes | The pages of the maker, as the [plugin](Plugins.md#the-plugin-for-support-dates) gives them |
+| Guide | The deprecation guide of Kubernetes, at the release that removes the API |
+
+- A link opens a new tab, and the other site does not learn from which page it was opened
+- Vardhall never asks these sites for anything itself
+- Data of others can hold any text. So only a number with a known form, and only an address with `https`, becomes a link
 
 ## Dates and times
 
@@ -92,9 +111,9 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 - What a server or a cluster runs on is shown when its SBOM is in the inventory
 - The first time, and when the dates change, the content of every build has to be read. The page shows what is there after 10 seconds, and says how many builds are missing
 
-## Kubernetes APIs
+## Kubernetes
 
-The page "Kubernetes APIs", behind the button on "End of life", lists the APIs that charts use and that Kubernetes removes. The page of a build shows its own.
+The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes. The page of a build shows its own.
 
 | State | Means |
 | --- | --- |
