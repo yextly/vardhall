@@ -5,7 +5,7 @@ using Yextly.Vardhall.Hub.Reading;
 namespace Yextly.Vardhall.Hub.Commands;
 
 /// <summary>Reads an SBOM that somebody sent, and passes it on to the plugin that knows the builds.</summary>
-internal sealed class SbomReceiver(HubReader reader) : IDisposable
+internal sealed class SbomReceiver(HubReader reader, IHostApplicationLifetime lifetime) : IDisposable
 {
     // An SBOM needs several times its size in memory while it is checked, so the others wait
     private const int MaximumAtOnce = 2;
@@ -49,7 +49,9 @@ internal sealed class SbomReceiver(HubReader reader) : IDisposable
             // The command checked it too, but anybody with a key can send something else
             var upload = SbomUpload.Create(isCompressed ? Decompress(received) : received, name, version, isLatest, line);
             var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
-            return await source.Container.UploadAsync(source.Plugin, upload, cancellationToken).ConfigureAwait(false);
+            // Not with the token of the request. The SBOM can be stored although the sender is gone, and then nobody would know who sent it
+            cancellationToken.ThrowIfCancellationRequested();
+            return await source.Container.UploadAsync(source.Plugin, upload, lifetime.ApplicationStopping).ConfigureAwait(false);
         }
         finally
         {
