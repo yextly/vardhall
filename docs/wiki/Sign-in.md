@@ -47,10 +47,11 @@ There are no limits for single environments yet. **Everybody who can sign in see
 `--test-mode true` is for an installation that is made only for tests, and often made again. Nobody has to add it to an authenticator app.
 
 - **It is for the whole installation.** Every account without an authenticator app needs only its password, and new accounts are not asked to add one
-- An account that already has an authenticator app still needs its code
+- An account that already has an authenticator app still needs its code, until a personal link sets it up again
 - Everything else stays, such as long passwords, the lock after five wrong ones, and the audit log
 - **Never use it for real data.** A password is then all that protects it. The log has a warning at every start
-- After it is turned off, everybody without an authenticator app adds one at the next sign-in
+- After it is turned off, the sessions of everybody without an authenticator app end. The next sign-in asks for a new password and an authenticator app
+- **Set it up again before it holds real data.** Whoever knows a password from the test could add an authenticator app first, and accounts and keys from the test stay
 
 ## Limits
 
