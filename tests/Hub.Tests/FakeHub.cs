@@ -124,7 +124,7 @@ internal sealed class FakeHub : DelegatingHandler
         return path switch
         {
             "/v1/finding" => GetPage(Findings, query),
-            "/v1/violation" => GetPage(Violations, query),
+            "/v1/violation" => GetPage(Violations, query, x => (x["project"]?["uuid"]?.GetValue<string>(), x["component"]?["name"]?.GetValue<string>(), x["component"]?["version"]?.GetValue<string>())),
             "/v1/component/identity" => GetPage(Search(query), query),
             _ when path.StartsWith("/v1/vulnerability/source/", StringComparison.Ordinal) => GetVulnerability(path.Split('/'), query),
             _ => null,
@@ -153,10 +153,11 @@ internal sealed class FakeHub : DelegatingHandler
         : parts.Length > 7 ? GetPage([.. record.Projects.Where(x => (query["excludeInactive"] == "false") || x["active"]!.GetValue<bool>())], query)
         : Answer(new JsonObject { ["vulnId"] = parts[6], ["aliases"] = record.Aliases.DeepClone() });
 
-    private static HttpResponseMessage GetPage(List<JsonObject> items, System.Collections.Specialized.NameValueCollection query)
+    private static HttpResponseMessage GetPage(List<JsonObject> items, System.Collections.Specialized.NameValueCollection query, Func<JsonObject, object?>? getOrder = null)
     {
         var size = int.Parse(query["pageSize"]!, CultureInfo.InvariantCulture);
-        var page = items.Skip((int.Parse(query["pageNumber"]!, CultureInfo.InvariantCulture) - 1) * size).Take(size);
+        // Without a function, the order of the hub is always the same
+        var page = FakeDependencyTrack.GetPage(items, int.Parse(query["pageNumber"]!, CultureInfo.InvariantCulture), size, (getOrder == null) || (query["sortName"] != null), getOrder ?? (x => x));
         var response = Answer(new JsonArray([.. page.Select(x => x.DeepClone())]));
         response.Headers.Add("X-Total-Count", items.Count.ToString(CultureInfo.InvariantCulture));
         return response;

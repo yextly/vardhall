@@ -58,6 +58,11 @@ internal sealed class DependencyTrackClient
         }
     }
 
+    /// <summary>Reads the components of one project.</summary>
+    public Task<IReadOnlyList<JsonObject>> GetComponentsAsync(Guid project, CancellationToken cancellationToken) =>
+        // Without a name to sort by, Dependency-Track 5.2.3 does not also sort by the id, and two components with the same name and version can change places between two pages
+        GetListAsync($"/v1/component/project/{project}?sortName=name&sortOrder=asc", cancellationToken);
+
     public async Task<JsonNode?> SendJsonAsync(HttpMethod method, string path, JsonObject content, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(content);

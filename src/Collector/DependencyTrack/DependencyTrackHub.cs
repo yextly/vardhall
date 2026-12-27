@@ -35,7 +35,7 @@ internal sealed class DependencyTrackHub : IHub
         var result = new List<Bundle>();
         foreach (var project in projects.Where(x => x.IsBundle))
         {
-            var components = await _client.GetListAsync($"/v1/component/project/{project.Uuid}", cancellationToken).ConfigureAwait(false);
+            var components = await _client.GetComponentsAsync(project.Uuid, cancellationToken).ConfigureAwait(false);
             result.Add(ParseBundle(project, components));
         }
 

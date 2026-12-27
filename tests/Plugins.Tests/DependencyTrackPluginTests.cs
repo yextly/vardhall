@@ -191,6 +191,24 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         Assert.Equal([(Purl, true), ("", false)], components.Select(x => (x.Component.Purl, x.IsIdentified)));
     }
 
+    /// <summary>Dependency-Track sorts only by name and version when nobody says how.</summary>
+    [Fact]
+    public async Task ComponentsWithTheSameNameAndVersionAreAllRead()
+    {
+        var before = _source.Server.Components[FakeHub.GetId(_shop)].Count;
+        for (var i = before; i < 201; i++)
+        {
+            _source.AddComponent(_shop, "Twin", "1.0.0", $"pkg:nuget/Twin{i}@1.0.0");
+        }
+
+        await using var plugin = await StartAsync();
+
+        var components = (await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = Id, BuildId = FakeHub.GetId(_shop).ToString() }, TestedPlugin.Headers()))).Select(x => x.Component).OfType<Plugins.V1.BuildComponent>().ToList();
+
+        Assert.Equal(201, components.Count);
+        Assert.Equal(201 - before, components.Where(x => x.Component.Name == "Twin").Select(x => x.Component.Purl).Distinct().Count());
+    }
+
     /// <summary>The support dates are found with them.</summary>
     [Fact]
     public async Task AComponentSaysWhetherItIsAnOperatingSystemAndItsCpeName()
