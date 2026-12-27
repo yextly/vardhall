@@ -30,9 +30,13 @@ internal static class CommandApi
     private static async Task<IResult> UploadAsync(SbomReceiver receiver, HttpRequest request, string? name, string? version, bool? latest, string? line, CancellationToken token)
     {
         var (id, refusal) = await receiver.ReceiveAsync(request, name ?? "", version ?? "", latest == true, line, token).ConfigureAwait(false);
-        return id is { } accepted
-            ? Results.Json(new UploadReceipt { Id = accepted }, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted)
-            : SignInApi.Fail(StatusCodes.Status422UnprocessableEntity, refusal);
+        if (id is not { } accepted)
+        {
+            return SignInApi.Fail(StatusCodes.Status422UnprocessableEntity, refusal);
+        }
+
+        await RecordAsync(request.HttpContext, "Sent an SBOM", $"{name?.Trim()}:{version?.Trim()}").ConfigureAwait(false);
+        return Results.Json(new UploadReceipt { Id = accepted }, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted);
     }
 
     private static async Task<IResult> MarkAsync(BuildMarker marker, HttpRequest request, CancellationToken token)
@@ -44,8 +48,20 @@ internal static class CommandApi
 
         var content = await request.ReadFromJsonAsync(VardhallJsonContext.Default.MarkRequest, token).ConfigureAwait(false) ?? throw new CollectionException("There is no environment.");
         content.Check();
-        return Results.Json(await marker.MarkAsync(content, token).ConfigureAwait(false), VardhallJsonContext.Default.MarkResult);
+        var result = await marker.MarkAsync(content, token).ConfigureAwait(false);
+        // Most of them change nothing, because they run every night
+        if (!content.IsDryRun && (result.Planned > 0))
+        {
+            var environments = content.Environments.Select(x => x.Name.Trim()).Concat(content.Removed.Select(x => $"{x.Trim()} (removed)"));
+            await RecordAsync(request.HttpContext, $"Marked builds in use, {result.Changes.Count} of {result.Planned} changed", string.Join(", ", environments)).ConfigureAwait(false);
+        }
+
+        return Results.Json(result, VardhallJsonContext.Default.MarkResult);
     }
+
+    // Without a sign-in there is no audit log, and no key either
+    private static Task RecordAsync(HttpContext context, string action, string subject) =>
+        context.RequestServices.GetService<AuditLog>()?.SaveAsync(context.User, action, subject) ?? Task.CompletedTask;
 
     private static async Task<IResult> FindAffectedAsync(HubReader reader, TimeProvider clock, string? number, CancellationToken token)
     {

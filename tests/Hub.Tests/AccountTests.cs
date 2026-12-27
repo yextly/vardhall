@@ -118,17 +118,96 @@ public sealed class AccountTests
         await using var host = await SignInHost.StartAsync();
         var (administrator, _) = await host.SignInFirstAsync();
         var (lost, oldApp, id) = await host.AddAsync(administrator, "ada", Role.Viewer);
-        var link = await administrator.GetAsync<PersonalLinkInfo>("POST", $"api/accounts/{id}/link");
         Assert.Equal(HttpStatusCode.OK, await lost.ReadAsync());
+
+        var link = await administrator.GetAsync<PersonalLinkInfo>("POST", $"api/accounts/{id}/link");
+        // Before anybody opens the link
+        Assert.Equal(HttpStatusCode.Unauthorized, await lost.ReadAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, oldApp.GetCode())).Status);
+        Assert.Equal(HttpStatusCode.OK, await administrator.ReadAsync());
 
         var visitor = host.CreateVisitor();
         await visitor.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(link.Address.Split('#')[1]));
         var newApp = await visitor.SetUpAsync(NewPassword);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, await lost.ReadAsync());
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, newApp.GetCode())).Status);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("ada", NewPassword, oldApp.GetCode())).Status);
         Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("ada", NewPassword, newApp.GetCode())).Status);
+    }
+
+    /// <summary>Otherwise the page could not show the link.</summary>
+    [Fact]
+    public async Task ALinkForTheOwnAccountKeepsTheSessionUntilItIsUsed()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, app) = await host.SignInFirstAsync();
+        var (_, _, other) = await host.AddAsync(administrator, "ada", Role.Administrator);
+        var link = await administrator.GetAsync<PersonalLinkInfo>("POST", $"api/accounts/{await SignInHost.GetIdAsync(administrator, "admin")}/link");
+
+        Assert.Equal(HttpStatusCode.OK, await administrator.ReadAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        // The other one is the only administrator who can sign in now
+        Assert.Equal(HttpStatusCode.Conflict, (await administrator.SendAsync("PATCH", $"api/accounts/{other}", new AccountChange(null, true))).Status);
+
+        var visitor = host.CreateVisitor();
+        await visitor.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(link.Address.Split('#')[1]));
+        await visitor.SetUpAsync(NewPassword);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await administrator.ReadAsync());
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+    }
+
+    [Fact]
+    public async Task ASignInWhileALinkIsMadeLeavesNoSession()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (_, app, id) = await host.AddAsync(administrator, "ada", Role.Viewer);
+        var visitor = host.CreateVisitor();
+        Task<(HttpStatusCode Status, string Body)> signIn;
+        Task<PersonalLinkInfo> link;
+
+        await using (await host.Database.LockAsync("audit_entries"))
+        {
+            signIn = visitor.SignInAsync("ada", SignInHost.Password, app.GetCode());
+            await host.Database.WaitForLocksAsync(1);
+            link = administrator.GetAsync<PersonalLinkInfo>("POST", $"api/accounts/{id}/link");
+            await host.Database.WaitForLocksAsync(2);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await signIn).Status);
+        await link;
+        Assert.Equal(HttpStatusCode.Unauthorized, await visitor.ReadAsync());
+        Assert.False((await administrator.GetAsync<IReadOnlyList<AccountInfo>>("GET", "api/accounts")).Single(x => x.Id == id).IsSetUp);
+    }
+
+    [Fact]
+    public async Task TheContainerLetsALockedAdministratorBackIn()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        await LockAsync();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+
+        var token = (await host.RunAsync(AccountCommands.Recover)).Split('#')[1].Trim();
+        // Somebody goes on typing wrong passwords
+        await LockAsync();
+        var visitor = host.CreateVisitor();
+        await visitor.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(token));
+        await visitor.SetUpAsync(NewPassword);
+        await LockAsync();
+
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+
+        async Task LockAsync()
+        {
+            for (var i = 0; i < 5; i++)
+            {
+                await host.CreateVisitor().SignInAsync("admin", "somebody guesses this one", null);
+            }
+
+            Assert.True(await host.Database.ReadAsync<bool>("SELECT \"LockoutEnd\" IS NOT NULL FROM accounts"));
+        }
     }
 
     [Fact]

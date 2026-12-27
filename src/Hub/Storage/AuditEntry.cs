@@ -2,6 +2,8 @@ namespace Yextly.Vardhall.Hub.Storage;
 
 internal sealed class AuditEntry
 {
+    public const int MaximumSubject = 300;
+
     public long Id { get; init; }
 
     public required DateTimeOffset Time { get; init; }
@@ -10,7 +12,7 @@ internal sealed class AuditEntry
 
     public required string Action { get; init; }
 
-    /// <summary>The account or key that it was done to.</summary>
+    /// <summary>The account, key, build or environments that it was done to.</summary>
     public string? Subject { get; init; }
 
     public string? Provider { get; init; }

@@ -1,10 +1,11 @@
 using System.Security.Claims;
+using Microsoft.EntityFrameworkCore;
 using Yextly.Vardhall.Hub.Storage;
 
 namespace Yextly.Vardhall.Hub.SignIn;
 
 /// <summary>Adds entries. They are saved together with the change that they describe.</summary>
-internal sealed class AuditLog(VardhallDbContext database, TimeProvider clock)
+internal sealed partial class AuditLog(VardhallDbContext database, TimeProvider clock, ILogger<AuditLog> logger)
 {
     /// <summary>What Vardhall does by itself, or somebody with access to its container.</summary>
     public const string System = "Vardhall";
@@ -17,6 +18,40 @@ internal sealed class AuditLog(VardhallDbContext database, TimeProvider clock)
     public void Add(string actor, string action, string? subject = null, string? provider = null) =>
         database.AuditEntries.Add(new AuditEntry { Time = clock.GetUtcNow(), Actor = actor, Action = action, Subject = subject, Provider = provider });
 
+    /// <summary>Records what a key did in another system. That is done already, so a failure here must not look like one there.</summary>
+    /// <remarks>Without the token of the request, because the entry counts also when the sender is gone.</remarks>
+    public async Task SaveAsync(ClaimsPrincipal key, string action, string subject)
+    {
+        // No user name has a space, so a key cannot look like a person
+        var actor = $"Key {key.Identity?.Name}";
+        subject = Clean(subject);
+        try
+        {
+            Add(actor, action, subject);
+            await database.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when ((ex is DbUpdateException) || SignInSetup.IsFromDatabase(ex))
+        {
+            LogMissing(ex, actor, action, subject);
+        }
+    }
+
     public void AddRefusedSignIn(HttpContext context, Account? account, string action, string provider) =>
         database.AuditEntries.Add(new AuditEntry { Time = clock.GetUtcNow(), Actor = account?.UserName ?? Unknown, Action = action, Provider = provider, Address = ClientAddress.Read(context) });
+
+    // PostgreSQL does not take every character, and nobody may keep an entry away with one
+    private static string Clean(string subject)
+    {
+        var text = string.Create(Math.Min(subject.Length, AuditEntry.MaximumSubject), subject, static (target, source) =>
+        {
+            for (var i = 0; i < target.Length; i++)
+            {
+                target[i] = char.IsControl(source[i]) || char.IsSurrogate(source[i]) ? '?' : source[i];
+            }
+        });
+        return subject.Length > text.Length ? $"{text.AsSpan(0, text.Length - 1)}…" : text;
+    }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The audit log has no entry for this, because the database did not take it: {Actor}, {Action}, {Subject}")]
+    private partial void LogMissing(Exception exception, string actor, string action, string subject);
 }
