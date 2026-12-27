@@ -138,11 +138,11 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
     }
 
     /// <summary>As if the container was replaced. The database and the plugin stay.</summary>
-    public async Task RestartAsync()
+    public async Task RestartAsync(params string[] options)
     {
         Client.Dispose();
         await _app!.DisposeAsync().ConfigureAwait(false);
-        await StartAsync([], TestContext.Current.CancellationToken).ConfigureAwait(false);
+        await StartAsync(options, TestContext.Current.CancellationToken).ConfigureAwait(false);
     }
 
     public Task StopPluginAsync() => _plugin!.StopAsync();

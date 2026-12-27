@@ -4,6 +4,7 @@ using System.Text.Json;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
+using Net.Codecrete.QrCodeGenerator;
 using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Client.Pages;
@@ -89,7 +90,7 @@ public sealed class GateTests : BunitContext
         var page = RenderGate();
         page.WaitForElement("form");
         Assert.Contains("ABCD EFGH", page.Markup, StringComparison.Ordinal);
-        Assert.StartsWith("M", page.Find("svg.qr path:last-child").GetAttribute("d"), StringComparison.Ordinal);
+        Assert.Equal(QrCode.EncodeText("otpauth://totp/x", QrCode.Ecc.Medium).ToGraphicsPath(4), page.Find("svg.qr path:last-child").GetAttribute("d"));
 
         page.Find("input[name=password]").Change("violet kettle drifts north");
         page.Find("input[name=again]").Change("something else");
