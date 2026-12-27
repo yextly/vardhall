@@ -28,9 +28,12 @@ There are no limits for single environments yet. **Everybody who can sign in see
 2. The person opens the link, chooses a password, and adds an authenticator app. The link works once, and for 24 hours
 3. After that, the person signs in with user name, password and code
 
-- A lost password or authenticator app needs a new personal link. The old ones work until it is used, so block the account when somebody else has them. Only the newest link works
+- A lost password or authenticator app needs a new personal link. It ends the old password and the open sessions at once, and only the newest link works
+- An administrator can make a link for the own account, for example for a new phone. The own sessions stay until the link is used, so copy it before you leave the page. When it is
+  lost, `recover` helps
 - Five wrong attempts lock an account for five minutes. When the password was right and a code was wrong, each lock is twice as long as the one before, up to five hours and
-  twenty minutes, until the person gets in. Setting up the account again with a personal link ends the lock
+  twenty minutes, until the person gets in. A personal link opens a locked account too, and setting it up again ends the lock
+- There is no master password. Instead, whoever has access to the container runs `recover`. That also works while the account of the administrator is locked
 - Every refusal gives the same answer, so nobody learns which accounts exist
 - A code has six digits and works once. After a newer code was used, the ones before it do not work any more
 - `recover`, for when no administrator can sign in, removes the password and ends the sessions of the account at once. Only the link that it prints opens the account. When
@@ -82,8 +85,12 @@ A key is shown once, ends after a year at most, and can be revoked. No key can m
 
 ## What is recorded
 
-Sign-ins, refused ones included, and every change of an account or key, for 90 days by default. The name that somebody typed is recorded only when there is such an account,
-because people type passwords into that field by mistake.
+Sign-ins, refused ones included, every change of an account or key, and what keys did, for 90 days by default:
+
+- Each SBOM that was accepted, with the build
+- Each `vardhall mark` that had something to change, with the environments and the number of builds. The builds themselves are in its answer
+
+The name that somebody typed is recorded only when there is such an account, because people type passwords into that field by mistake.
 
 A refused sign-in is recorded with the address that it came from. **An address is personal data,** so nothing else is recorded with one, and it is deleted together with its entry.
 
