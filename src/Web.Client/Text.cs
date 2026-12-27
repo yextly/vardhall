@@ -43,6 +43,14 @@ public static class Text
 
     public static string Content(PluginContent content) => content == PluginContent.SupportDates ? "Support dates" : content.ToString();
 
+    public static string Decision(DecisionKind kind) => kind == DecisionKind.RiskAccepted ? "Risk accepted" : "Not affected";
+
+    public static string Decision(DecisionMark mark)
+    {
+        ArgumentNullException.ThrowIfNull(mark);
+        return mark.EndsOn is { } day ? $"{Decision(mark.Kind)} until {Day(day)}" : Decision(mark.Kind);
+    }
+
     public static string Kind(BuildKind kind) => kind switch
     {
         BuildKind.Application => "Application",
