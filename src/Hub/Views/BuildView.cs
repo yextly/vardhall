@@ -8,7 +8,7 @@ namespace Yextly.Vardhall.Hub.Views;
 internal static class BuildView
 {
     /// <returns>Null when the hub has no such build. With what is missing in the support dates.</returns>
-    public static async Task<(BuildDetail? Build, IReadOnlyList<string> Problems)> CreateAsync(HubReader reader, SupportReader support, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
+    public static async Task<(BuildDetail? Build, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, SupportReader support, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
     {
         if (snapshot.Find(id) is not { } project)
         {

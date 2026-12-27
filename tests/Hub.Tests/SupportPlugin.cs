@@ -13,6 +13,8 @@ internal sealed class SupportPlugin : IAsyncDisposable
 {
     private WebApplication? _app;
 
+    public string Id { get; init; } = "dates";
+
     public List<LifecycleProduct> Products { get; } = [];
 
     public List<DeprecatedApi> Apis { get; } = [];
@@ -32,7 +34,7 @@ internal sealed class SupportPlugin : IAsyncDisposable
     {
         _app = PluginServer.Create(
             ["--urls", "http://127.0.0.1:0"],
-            [new PluginDescription { Id = "dates", Name = "Invented dates", ContractVersion = PluginServer.ContractVersion, Kinds = { PluginKind.Lifecycle } }],
+            [new PluginDescription { Id = Id, Name = "Invented dates", ContractVersion = PluginServer.ContractVersion, Kinds = { PluginKind.Lifecycle } }],
             x => x.AddSingleton(this).AddLogging(l => l.ClearProviders()),
             x => x.MapGrpcService<Service>());
         await _app.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);

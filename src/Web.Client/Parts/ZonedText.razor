@@ -1,0 +1,17 @@
+@* A text of the host. It writes its times in UTC, and here they are as the reader chose *@
+@foreach (var (text, time) in Text.SplitTimes(Value))
+{
+    if (time is { } moment)
+    {
+        <Moment Value="moment" WithSeconds="false" />
+    }
+    else
+    {
+        @text
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string Value { get; set; } = "";
+}

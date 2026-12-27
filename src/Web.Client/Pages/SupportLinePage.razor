@@ -1,7 +1,6 @@
 @page "/support-line"
 
-<Loaded T="SupportDetail" Address="@Address" Title="Support" Heading="@(x => x.Summary.Name)">
-    <Crumbs><a href="support">Support</a> / @Product</Crumbs>
+<Loaded T="SupportDetail" Address="@Address" Title="Support" Heading="@(x => x.Summary.Name)" Crumb="@Product">
     <Lead Context="x">
         @(x.Summary.State switch
         {

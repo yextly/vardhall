@@ -9,6 +9,9 @@ public sealed record Answer<T>
     /// <summary>What could not be read. The figures that depend on it are null.</summary>
     public required IReadOnlyList<string> Problems { get; init; }
 
+    /// <summary>Why it could not be read, for administrators. They name plugins and their sources.</summary>
+    public IReadOnlyList<string> Details { get; init; } = [];
+
     public required T Content { get; init; }
 }
 

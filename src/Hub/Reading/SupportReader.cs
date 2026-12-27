@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Hub.Views;
+using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Reading;
@@ -10,7 +11,7 @@ namespace Yextly.Vardhall.Hub.Reading;
 /// <param name="Answers">One for each plugin that ever answered.</param>
 /// <param name="ConfirmedAt">The oldest of them. Null when there is none.</param>
 /// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
-internal sealed record SupportReading(IReadOnlyList<SupportAnswer> Answers, DateTimeOffset? ConfirmedAt, IReadOnlyList<string> Problems);
+internal sealed record SupportReading(IReadOnlyList<SupportAnswer> Answers, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems);
 
 /// <summary>What the support dates say about one build.</summary>
 /// <param name="Matches">Each component that is a product with dates.</param>
@@ -28,7 +29,7 @@ internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, Supp
 /// <param name="FromDistribution">How many different packages their operating system looks after.</param>
 /// <param name="ConfirmedAt">When the oldest published dates were confirmed.</param>
 /// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
-internal sealed record SupportReport(bool IsKnown, bool AreApisKnown, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<string> Problems);
+internal sealed record SupportReport(bool IsKnown, bool AreApisKnown, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems);
 
 /// <summary>Compares the components of the builds with the support dates. No plugin learns what is in use.</summary>
 internal sealed class SupportReader(HubReader reader, SupportSettings settings, TimeProvider clock, IHostApplicationLifetime lifetime)
@@ -51,7 +52,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
 
     /// <summary>Only the dates, for the page of one build.</summary>
     /// <returns>Null when there are none. With what is missing or old in them.</returns>
-    public async Task<(SupportCalendar? Calendar, IReadOnlyList<string> Problems)> GetCalendarAsync(Snapshot snapshot, CancellationToken cancellationToken)
+    public async Task<(SupportCalendar? Calendar, IReadOnlyList<Problem> Problems)> GetCalendarAsync(Snapshot snapshot, CancellationToken cancellationToken)
     {
         var work = GetWork(snapshot);
         try
@@ -250,17 +251,18 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
             var withoutSbom = work.Snapshot.Projects.Count(x => !x.IsBundle && !Snapshot.HasSbom(x) && work.Snapshot.IsInUse(x));
             if (withoutSbom > 0)
             {
-                problems.Add($"{withoutSbom} builds in use have no SBOM, so nothing is known about their content.");
+                problems.Add(new($"{Text.Count(withoutSbom, "build")} in use {(withoutSbom == 1 ? "has" : "have")} no SBOM, so nothing is known about what {(withoutSbom == 1 ? "it contains" : "they contain")}."));
             }
 
             if (!work.Failures.IsEmpty)
             {
-                problems.Add($"The content of {work.Failures.Count} builds could not be read, so it is missing here. {work.Failures.Values.First()}");
+                var names = Text.List(work.Builds.Where(x => work.Failures.ContainsKey(x.Uuid)).Select(work.Snapshot.CreateLink).Select(x => $"{x.ShortName} {x.Version}"));
+                problems.Add(new($"The content of {names} could not be read, so what it contains is missing here. Vardhall tries again by itself when somebody opens this page later.", string.Join(' ', work.Failures.Values.Distinct())));
             }
 
             if (work.Builds.Count - builds.Count - work.Failures.Count is var waiting and > 0)
             {
-                problems.Add($"The content of {waiting} builds is still being read, so it is missing here. Open this page again in a moment.");
+                problems.Add(new($"The content of {Text.Count(waiting, "build")} is still being read, so it is missing here. Open this page again in a moment."));
             }
         }
 
@@ -273,22 +275,22 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
     private static SupportReading? GetReading(Work work) => work.Snapshot.Support.IsCompletedSuccessfully ? work.Snapshot.Support.Result : null;
 
     // Without those of the builds
-    private List<string> CreateProblems(Work work)
+    private List<Problem> CreateProblems(Work work)
     {
         if (GetReading(work) is not { } reading || !work.Comparison.IsCompletedSuccessfully)
         {
-            return ["The support dates are still being read. Open this page again in a moment."];
+            return [new("The support dates are still being read. Open this page again in a moment.")];
         }
 
         var problems = reading.Problems.ToList();
         if ((problems.Count == 0) && (reading.ConfirmedAt is { } time) && (clock.GetUtcNow() - time > OldAge))
         {
-            problems.Add($"The support dates are from {time.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing.");
+            problems.Add(new($"The support dates are from {time.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing."));
         }
 
         if (work.Comparison.Result?.Calendar.Unused is { Count: > 0 } unused)
         {
-            problems.Add($"These products of your own support dates are never found, because nothing identifies them: {string.Join(", ", unused)}.");
+            problems.Add(new($"These products of your own support dates are never found, because nothing identifies them: {string.Join(", ", unused)}."));
         }
 
         return problems;

@@ -10,7 +10,7 @@
                 <BuildRef Build="newest" VersionOnly="true" />
                 @if (product.NewestImportedAt is { } time)
                 {
-                    <small>@Text.Time(time)</small>
+                    <small><Moment Value="time" /></small>
                 }
             }
             else

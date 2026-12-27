@@ -137,7 +137,7 @@ public sealed class ReadingTests
 
         var overview = await host.GetAsync<Overview>("overview");
         Assert.Null(overview.Content.FindingsInUse);
-        Assert.Contains("VIEW_VULNERABILITY", Assert.Single(overview.Problems), StringComparison.Ordinal);
+        Assert.Contains("VIEW_VULNERABILITY", Assert.Single(overview.Details), StringComparison.Ordinal);
 
         Assert.Null((await host.GetAsync<FindingList>("vulnerabilities")).Content.Counts);
         Assert.Null((await host.GetAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Content.Single().Findings);
@@ -148,7 +148,7 @@ public sealed class ReadingTests
 
         var (status, body) = await host.SendAsync("api/vulnerability?vulnerability=CVE-2026-1&component=x");
         Assert.Equal(HttpStatusCode.NotFound, status);
-        Assert.Contains("The vulnerabilities of Dependency-Track are not known.", body, StringComparison.Ordinal);
+        Assert.Contains("The vulnerabilities are not known", body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -164,8 +164,35 @@ public sealed class ReadingTests
         Assert.Equal(0, overview.Content.FindingsInUse);
         Assert.Null(overview.Content.NotCheckedComponents);
         Assert.Null(overview.Content.NotIdentifiedComponents);
-        Assert.Contains("VIEW_POLICY_VIOLATION", Assert.Single(overview.Problems), StringComparison.Ordinal);
+        Assert.Equal("A part of the vulnerabilities, or of what could not be checked, is missing or old.", Assert.Single(overview.Problems));
+        Assert.Contains("VIEW_POLICY_VIOLATION", Assert.Single(overview.Details), StringComparison.Ordinal);
         Assert.Equal(CheckResult.Unknown, (await host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(shop)}")).Content.Components.Single().Result);
+    }
+
+    [Fact]
+    public async Task AGapInWhatWasNotCheckedDoesNotDelayTheFindings()
+    {
+        await using var host = await TestHost.StartAsync();
+        AddFindings(host, 2);
+        var requests = 0;
+        host.Hub.Override = x =>
+        {
+            if (!x.RequestUri!.AbsolutePath.EndsWith("/violation", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            requests++;
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[]") };
+            response.Headers.Add("X-Total-Count", "1");
+            return response;
+        };
+
+        var overview = await host.GetAsync<Overview>("overview");
+
+        Assert.Equal(1, requests);
+        Assert.Equal(2, overview.Content.FindingsInUse);
+        Assert.Null(overview.Content.NotCheckedComponents);
     }
 
     [Fact]
@@ -191,6 +218,30 @@ public sealed class ReadingTests
     }
 
     [Fact]
+    public async Task AListOfFindingsWithAGapIsReadAgain()
+    {
+        await using var host = await TestHost.StartAsync();
+        AddFindings(host, 250);
+        var last = host.Hub.Findings[240];
+        host.Hub.Findings[240] = (JsonObject)host.Hub.Findings[0].DeepClone();
+        // The second attempt has other pages, and finds the item in its place
+        host.Hub.Override = x =>
+        {
+            if (x.RequestUri!.AbsolutePath.EndsWith("/finding", StringComparison.Ordinal) && !x.RequestUri.Query.Contains("pageSize=100", StringComparison.Ordinal))
+            {
+                host.Hub.Findings[240] = last;
+            }
+
+            return null;
+        };
+
+        var overview = await host.GetAsync<Overview>("overview");
+
+        Assert.Equal(250, overview.Content.FindingsInUse);
+        Assert.Empty(overview.Problems);
+    }
+
+    [Fact]
     public async Task AListOfFindingsWithAGapIsNotShown()
     {
         await using var host = await TestHost.StartAsync();
@@ -202,7 +253,7 @@ public sealed class ReadingTests
 
         Assert.Null(overview.Content.FindingsInUse);
         Assert.Empty(overview.Content.Top);
-        Assert.Contains("The vulnerabilities of Dependency-Track are not known.", Assert.Single(overview.Problems), StringComparison.Ordinal);
+        Assert.Contains("The vulnerabilities are not known", Assert.Single(overview.Problems), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -226,7 +277,8 @@ public sealed class ReadingTests
         var overview = await host.GetAsync<Overview>("overview");
 
         Assert.Equal(0, overview.Content.FindingsInUse);
-        Assert.Contains("1 builds were added while Dependency-Track was read", Assert.Single(overview.Problems), StringComparison.Ordinal);
+        Assert.Single(overview.Problems);
+        Assert.Contains("The vulnerabilities of 1 new build are missing", Assert.Single(overview.Details), StringComparison.Ordinal);
     }
 
     [Fact]

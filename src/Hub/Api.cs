@@ -90,9 +90,13 @@ internal static class Api
     }
 
     // Something that could not be read must not look like something that is not there
-    private static IResult FailNotFound(IEnumerable<string> problems) => SignInApi.Fail(StatusCodes.Status404NotFound, string.Join(' ', problems.Prepend("The hub had no such entry when it was read.")));
+    private static IResult FailNotFound(IEnumerable<Problem> problems) => SignInApi.Fail(StatusCodes.Status404NotFound, string.Join(' ', problems.Select(x => x.Text).Prepend("The hub had no such entry when it was read.")));
 
-    private static Answer<T> CreateAnswer<T>(Snapshot snapshot, T content, IEnumerable<string>? problems = null) => new() { ReadAt = snapshot.ReadAt, Problems = [.. snapshot.Problems, .. problems ?? []], Content = content };
+    private static Answer<T> CreateAnswer<T>(Snapshot snapshot, T content, IEnumerable<Problem>? problems = null)
+    {
+        List<Problem> all = [.. snapshot.Problems, .. problems ?? []];
+        return new() { ReadAt = snapshot.ReadAt, Problems = [.. all.Select(x => x.Text).Distinct()], Details = [.. all.Select(x => x.Detail).OfType<string>().Distinct()], Content = content };
+    }
 
     private static async ValueTask<object?> HandleAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {

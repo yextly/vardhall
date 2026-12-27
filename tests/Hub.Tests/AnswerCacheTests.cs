@@ -52,7 +52,7 @@ public sealed class AnswerCacheTests
         var snapshot = await ReadAsync(host);
 
         Assert.Single(snapshot.Findings!);
-        Assert.Equal("Plugin container 1 cannot be reached. The builds and vulnerabilities of Dependency-Track are from 2026-01-01 12:00 UTC, so they are not current.", Assert.Single(snapshot.Problems));
+        Assert.Equal(new Problem("The builds and vulnerabilities are from 2026-01-01 12:00 UTC, because newer ones could not be read.", "Dependency-Track: Plugin container 1 cannot be reached."), Assert.Single(snapshot.Problems));
     }
 
     [Fact]
@@ -163,7 +163,7 @@ public sealed class AnswerCacheTests
         Assert.Equal(1, second.Requests);
 
         host.Time.Now += TimeSpan.FromHours(1);
-        Assert.Contains("The vulnerabilities of Invented scanner are from 2026-01-01 12:00 UTC", Assert.Single((await host.GetAsync<Overview>("overview")).Problems), StringComparison.Ordinal);
+        Assert.Contains("The vulnerabilities of one source are from 2026-01-01 12:00 UTC", Assert.Single((await host.GetAsync<Overview>("overview")).Problems), StringComparison.Ordinal);
         Assert.Equal(2, second.Requests);
     }
 
@@ -201,7 +201,7 @@ public sealed class AnswerCacheTests
         second.Description.ContractVersion++;
         host.Time.Now += HubReader.Lifetime;
 
-        Assert.Contains("version 2 of the contract", Assert.Single((await host.GetAsync<Overview>("overview")).Problems), StringComparison.Ordinal);
+        Assert.Contains("version 2 of the contract", Assert.Single((await host.GetAsync<Overview>("overview")).Details), StringComparison.Ordinal);
         Assert.Equal(1, second.Requests);
     }
 
@@ -218,7 +218,7 @@ public sealed class AnswerCacheTests
         second.FailsAfter = 0;
         host.Time.Now += HubReader.Lifetime;
 
-        Assert.Contains("Half of the packages were not looked at.", (await host.GetAsync<Overview>("overview")).Problems);
+        Assert.Contains((await host.GetAsync<Overview>("overview")).Details, x => x.EndsWith(": Half of the packages were not looked at.", StringComparison.Ordinal));
     }
 
     [Fact]

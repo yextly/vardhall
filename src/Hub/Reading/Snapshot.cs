@@ -27,7 +27,7 @@ internal sealed class Snapshot
     /// <param name="problems">What is missing or old, in words for the reader of a page.</param>
     /// <param name="running">What the environments run without an SBOM, as the last "vardhall mark" found it.</param>
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<string> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null)
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null)
     {
         var (projects, bundles) = inventory;
         ReadAt = readAt;
@@ -113,7 +113,7 @@ internal sealed class Snapshot
     public bool IsComplete { get; }
 
     /// <summary>What could not be read, in words for the reader of a page.</summary>
-    public IReadOnlyList<string> Problems { get; }
+    public IReadOnlyList<Problem> Problems { get; }
 
     /// <summary>Also those that run nothing the hub knows.</summary>
     public IReadOnlyList<string> Environments { get; }

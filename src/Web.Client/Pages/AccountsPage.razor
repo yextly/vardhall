@@ -12,7 +12,7 @@
 {
     <section class="notice" role="status">
         <h2>Personal link for @_linkName</h2>
-        <p>Give it to this person in a safe way. It is shown only now, works once, and ends on @Text.Time(_link.ExpiresAt).</p>
+        <p>Give it to this person in a safe way. It is shown only now, works once, and ends: <Moment Value="_link.ExpiresAt" />.</p>
         <p><code>@Navigation.ToAbsoluteUri(_link.Address)</code></p>
     </section>
 }
@@ -32,7 +32,16 @@
                 <th scope="row">@account.UserName<small>@Text.List(account.Providers)</small></th>
                 <td><RoleSelect Value="account.Role" ValueChanged="x => ChangeAsync(account, new AccountChange(x, null))" Label="@($"Role of {account.UserName}")" /></td>
                 <td>@(account.IsBlocked ? "Blocked" : account.IsSetUp ? "Can sign in" : "Personal link not used yet")</td>
-                <td>@(account.LastSignIn is { } time ? Text.Time(time) : "Never")</td>
+                <td>
+                    @if (account.LastSignIn is { } time)
+                    {
+                        <Moment Value="time" />
+                    }
+                    else
+                    {
+                        <text>Never</text>
+                    }
+                </td>
                 <td>
                     <button type="button" class="button" @onclick="() => ChangeAsync(account, new AccountChange(null, !account.IsBlocked))">@(account.IsBlocked ? "Unblock" : "Block")</button>
                     @if (_asked == account.Id)

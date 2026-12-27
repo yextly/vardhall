@@ -17,7 +17,16 @@
                             <span class="badge unknown">@(plugin.State == PluginState.Failed ? "Failed" : "Not used")</span>
                         }
                     </td>
-                    <td>@(plugin.AnsweredAt is { } time ? Text.Time(time) : "No data")</td>
+                    <td>
+                        @if (plugin.AnsweredAt is { } time)
+                        {
+                            <Moment Value="time" />
+                        }
+                        else
+                        {
+                            <text>No data</text>
+                        }
+                    </td>
                     <td>@(plugin.Reason ?? "Nothing is missing")</td>
                 </Row>
             </LongTable>

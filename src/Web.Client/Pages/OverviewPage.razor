@@ -8,6 +8,15 @@
     </Lead>
     <BeforeContent><SearchBox /></BeforeContent>
     <ChildContent Context="x">
+        <Card Title="What could not be checked" Note="It is shown here, never counted as safe." IsFlush="true">
+            <dl class="tiles">
+                <Fact Name="Builds without an SBOM">@Text.Number(x.MissingTotal)</Fact>
+                <Fact Name="Failed uploads">@Text.Number(x.EmptyEntries.Count)</Fact>
+                <Fact Name="Components in use, not checked">@Text.Number(x.NotCheckedComponents)</Fact>
+                <Fact Name="Components in use, not identified">@Text.Number(x.NotIdentifiedComponents)</Fact>
+            </dl>
+            <p class="card-foot">The components are reported by the policies of the recommended settings. Without those policies the hub reports none.</p>
+        </Card>
         <div class="columns">
             <div class="wide-column">
                 <Card Title="In the most environments" IsFlush="true">
@@ -19,7 +28,7 @@
                         }
                         @if (x.Top.Count == 0)
                         {
-                            <p class="empty">@(x.FindingsInUse == null ? "The vulnerabilities are not known." : x.Environments == 0 ? "No build is marked as in use." : x.DecidedInUse > 0 ? "No open vulnerability in the builds in use. What could not be checked is below." : "The hub reports no vulnerability in the builds in use. What it could not check is below.")</p>
+                            <p class="empty">@(x.FindingsInUse == null ? "The vulnerabilities are not known." : x.Environments == 0 ? "No build is marked as in use." : x.DecidedInUse > 0 ? "No open vulnerability in the builds in use. What could not be checked is above." : "The hub reports no vulnerability in the builds in use. What it could not check is above.")</p>
                         }
                         <ul class="findings">
                             @foreach (var finding in x.Top)
@@ -61,15 +70,6 @@
                 }
             </div>
             <div class="side-column">
-                <Card Title="What could not be checked" Note="It is shown here, never counted as safe.">
-                    <dl class="facts">
-                        <Fact Name="Builds without an SBOM">@Text.Number(x.MissingTotal)</Fact>
-                        <Fact Name="Failed uploads">@Text.Number(x.EmptyEntries.Count)</Fact>
-                        <Fact Name="Components in use, not checked">@Text.Number(x.NotCheckedComponents)</Fact>
-                        <Fact Name="Components in use, not identified">@Text.Number(x.NotIdentifiedComponents)</Fact>
-                    </dl>
-                    <p class="note">The components are reported by the policies of the recommended settings. Without those policies the hub reports none.</p>
-                </Card>
                 <Card Title="Builds in the hub">
                     <dl class="facts">
                         <Fact Name="In use">@Text.Number(x.BuildsInUse)</Fact>

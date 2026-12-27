@@ -290,7 +290,7 @@ public sealed class SupportTests : IAsyncLifetime
         AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
         Hub.AddBuild("CONTAINER", "registry.example.com/dark", "1.0", tags: "env:test").Remove("lastBomImport");
 
-        Assert.StartsWith("1 builds in use have no SBOM", Assert.Single((await Host.GetAsync<SupportList>("support")).Problems), StringComparison.Ordinal);
+        Assert.StartsWith("1 build in use has no SBOM", Assert.Single((await Host.GetAsync<SupportList>("support")).Problems), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -302,11 +302,27 @@ public sealed class SupportTests : IAsyncLifetime
         var answer = await Host.GetAsync<SupportList>("support");
 
         Assert.Null(answer.Content.Counts);
-        Assert.Equal("The support dates of Invented dates are not known. The source has a pause.", Assert.Single(answer.Problems));
+        Assert.Equal("The support dates are not known, because they could not be read.", Assert.Single(answer.Problems));
+        Assert.Equal("Invented dates: The source has a pause.", Assert.Single(answer.Details));
         Assert.Null((await Host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(shop)}")).Content.Support);
         // The other pages do not need them
         Assert.Empty((await Host.GetAsync<Overview>("overview")).Problems);
         Assert.Equal(PluginState.Failed, (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented dates").State);
+    }
+
+    [Fact]
+    public async Task TheFailureOfOneOfTwoSourcesDoesNotDenyTheOther()
+    {
+        await using var other = new SupportPlugin { Id = "apis", IsFailing = true };
+        await other.StartAsync();
+        await using var host = await TestHost.StartWithAsync([_dates.Address, other.Address]);
+        _dates.Add("Quill", "pkg:nuget/Quill", ("1", ""));
+        host.Hub.AddComponent(host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1.0", tags: "env:test"), "Quill", "1.0", "pkg:nuget/Quill@1.0");
+
+        var answer = await host.GetAsync<SupportList>("support");
+
+        Assert.Single(answer.Content.Items);
+        Assert.Equal("The support dates or Kubernetes APIs of one source are not known, because they could not be read.", Assert.Single(answer.Problems));
     }
 
     [Fact]
@@ -322,7 +338,7 @@ public sealed class SupportTests : IAsyncLifetime
 
         // The day passed, although nobody gave a new answer
         Assert.Equal(SupportState.Ended, Assert.Single(later.Content.Items).State);
-        Assert.Equal("The source has a pause. The support dates of Invented dates are from 2026-01-01 12:00 UTC, so they are not current.", Assert.Single(later.Problems));
+        Assert.Equal("The support dates are from 2026-01-01 12:00 UTC, because newer ones could not be read.", Assert.Single(later.Problems));
     }
 
     [Fact]
@@ -354,6 +370,35 @@ public sealed class SupportTests : IAsyncLifetime
         gate.SetResult();
     }
 
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public async Task ABuildWithAGapInItsComponentsIsReadAgain(int gaps, bool isRead)
+    {
+        _dates.Add("Quill", "pkg:nuget/Quill", ("1", ""));
+        var shop = FakeHub.GetId(AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0"));
+        var attempts = 0;
+        // As when one of two items with the same name is on two pages, and the other one on none
+        Hub.Override = x =>
+        {
+            if (!x.RequestUri!.AbsolutePath.EndsWith($"/component/project/{shop}", StringComparison.Ordinal) || (++attempts > gaps))
+            {
+                return null;
+            }
+
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""[{ "uuid": "018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11", "name": "Quill", "version": "1.0" }]""") };
+            response.Headers.Add("X-Total-Count", "2");
+            return response;
+        };
+
+        var answer = await Host.GetAsync<SupportList>("support");
+
+        Assert.Equal(Math.Min(gaps + 1, 3), attempts);
+        Assert.Equal(isRead ? 1 : 0, answer.Content.Items.Count);
+        Assert.Equal(isRead ? [] : ["Dependency-Track sent only a part of a list."], answer.Details);
+    }
+
     [Fact]
     public async Task ABuildThatCannotBeReadIsSaid()
     {
@@ -365,7 +410,9 @@ public sealed class SupportTests : IAsyncLifetime
         var answer = await Host.GetAsync<SupportList>("support");
 
         Assert.Single(answer.Content.Items);
-        Assert.StartsWith("The content of 1 builds could not be read, so it is missing here.", Assert.Single(answer.Problems), StringComparison.Ordinal);
+        Assert.StartsWith("The content of broken 1.0 could not be read", Assert.Single(answer.Problems), StringComparison.Ordinal);
+        Assert.DoesNotContain("Dependency-Track", answer.Problems[0], StringComparison.Ordinal);
+        Assert.Contains("Dependency-Track answered with the error 500.", Assert.Single(answer.Details), StringComparison.Ordinal);
 
         // Tried again before the next reading, because it can have been a short failure
         Hub.Override = _ => null;

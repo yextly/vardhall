@@ -1,10 +1,11 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Web.Client;
 
 /// <summary>How the pages write numbers, times and addresses.</summary>
-public static class Text
+public static partial class Text
 {
     public const string NotKnown = "Not known";
 
@@ -14,12 +15,50 @@ public static class Text
 
     public static string Count(int value, string singular, string? plural = null) => $"{Number(value)} {(value == 1 ? singular : plural ?? $"{singular}s")}";
 
-    /// <summary>In the time zone of the browser.</summary>
-    public static string Time(DateTimeOffset value, DateTimeOffset? now = null)
+    /// <summary>Finds the times in a text of the host, which writes them as "2026-01-01 12:00 UTC".</summary>
+    /// <returns>The parts in their order. A part with a time is that time.</returns>
+    public static IEnumerable<(string Text, DateTimeOffset? Time)> SplitTimes(string value)
     {
-        var (local, today) = (value.ToLocalTime(), (now ?? DateTimeOffset.Now).ToLocalTime());
-        var day = local.Date == today.Date ? "Today" : local.ToString(local.Year == today.Year ? "d MMM" : "d MMM yyyy", CultureInfo.InvariantCulture);
-        return $"{day}, {local.ToString("HH:mm", CultureInfo.InvariantCulture)}";
+        var end = 0;
+        foreach (Match match in UtcTime().Matches(value))
+        {
+            if (DateTimeOffset.TryParseExact(match.Groups[1].Value, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time))
+            {
+                yield return (value[end..match.Index], null);
+                yield return (match.Value, time);
+                end = match.Index + match.Length;
+            }
+        }
+
+        yield return (value[end..], null);
+    }
+
+    [GeneratedRegex(@"\b([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}) UTC\b", RegexOptions.CultureInvariant)]
+    private static partial Regex UtcTime();
+
+    /// <summary>A time zone with its difference to UTC at a moment. It can be another one in summer.</summary>
+    public static string Zone(DateTimeOffset now, TimeZoneInfo zone)
+    {
+        ArgumentNullException.ThrowIfNull(zone);
+        var offset = zone.GetUtcOffset(now);
+        return $"{zone.Id}, now UTC{(offset < TimeSpan.Zero ? "-" : "+")}{offset.ToString("hh\\:mm", CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>When a day of UTC begins, for the reader.</summary>
+    public static DateTimeOffset StartOf(DateOnly day) => new(day, TimeOnly.MinValue, TimeSpan.Zero);
+
+    /// <summary>How far away a day is. Days are never moved to another time zone.</summary>
+    public static string Distance(DateOnly day, DateOnly today)
+    {
+        var days = day.DayNumber - today.DayNumber;
+        var count = Math.Abs(days) switch
+        {
+            0 => null,
+            < 90 and var near => Count(near, "day"),
+            < 730 and var far => Count(far / 30, "month"),
+            var far => Count(far / 365, "year"),
+        };
+        return count == null ? "Today" : days < 0 ? $"{count} ago" : $"In {count}";
     }
 
     public static string Rating(Rating rating)
@@ -29,7 +68,7 @@ public static class Text
         return rating.Severity == Severity.Unassigned ? $"Severity not known{score}" : $"{rating.Severity}{score}";
     }
 
-    public static string Day(DateOnly value) => value.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+    public static string Day(DateOnly value) => value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     /// <param name="state">The state of a release line.</param>
     /// <param name="day">The last day with support. Null when it is not known, or not decided yet.</param>

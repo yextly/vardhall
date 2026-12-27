@@ -28,7 +28,11 @@
                 }
             </select>
         </label>
-        <label>Ends on <input type="date" @bind="_expiresOn" required /></label>
+        <label>
+            Stops working on
+            <input type="date" @bind="_expiresOn" required aria-describedby="key-end" />
+            <small id="key-end" aria-hidden="true">At <Moment Value="Text.StartOf(_expiresOn)" />, when that day begins in UTC</small>
+        </label>
         <button type="submit" class="button primary">Create</button>
     </form>
 </Card>
@@ -40,8 +44,17 @@
             <Row Context="key">
                 <th scope="row">@key.Name</th>
                 <td>@Describe(key.Purpose)</td>
-                <td>@(key.RevokedAt is { } revoked ? $"Revoked {Text.Time(revoked)}" : key.ExpiresAt <= Clock.GetUtcNow() ? "Ended" : $"Until {Text.Time(key.ExpiresAt)}")</td>
-                <td>@(key.LastUsedAt is { } used ? Text.Time(used) : "Never")</td>
+                <td>@(key.RevokedAt != null ? "Revoked" : key.ExpiresAt <= Clock.GetUtcNow() ? "Ended" : "Until") <Moment Value="key.RevokedAt ?? key.ExpiresAt" /></td>
+                <td>
+                    @if (key.LastUsedAt is { } used)
+                    {
+                        <Moment Value="used" />
+                    }
+                    else
+                    {
+                        <text>Never</text>
+                    }
+                </td>
                 <td>
                     @if (key.RevokedAt == null)
                     {

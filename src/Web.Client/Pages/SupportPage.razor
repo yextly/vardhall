@@ -1,5 +1,6 @@
 @page "/support"
 @inject NavigationManager Navigation
+@inject TimeProvider Clock
 
 <Loaded T="SupportList" Address="@Address" Title="Support" Intro="@Introduction">
     <BeforeContent>
@@ -28,7 +29,11 @@
             else
             {
                 <p class="summary" role="status">
-                    @Text.Count(x.Total, "release line") @(x.Total == 1 ? "matches" : "match") these filters. Ended: @Text.Number(x.Counts[SupportState.Ended]). Ends in 90 days: @Text.Number(x.Counts[SupportState.EndsSoon]). Not known: @Text.Number(x.Counts[SupportState.NotKnown]). Supported: @Text.Number(x.Counts[SupportState.Supported]).
+                    @Text.Count(x.Total, "release line") @(x.Total == 1 ? "matches" : "match") these filters
+                    <span class="count">Ended: <b>@Text.Number(x.Counts[SupportState.Ended])</b></span>
+                    <span class="count">Ends in 90 days: <b>@Text.Number(x.Counts[SupportState.EndsSoon])</b></span>
+                    <span class="count">Not known: <b>@Text.Number(x.Counts[SupportState.NotKnown])</b></span>
+                    <span class="count">Supported: <b>@Text.Number(x.Counts[SupportState.Supported])</b></span>
                 </p>
                 @if (x.Items.Count == 0)
                 {
@@ -37,20 +42,27 @@
                 else
                 {
                     <div class="scroll" tabindex="0" role="region" aria-label="Support">
-                        <table aria-label="Support">
-                            <thead><tr><th scope="col" class="w45">Product</th><th scope="col" class="number">Environments</th><th scope="col" class="w20">In</th><th scope="col" class="w20">Newest build</th></tr></thead>
+                        <table class="has-extra" aria-label="Support">
+                            <thead><tr><th scope="col" class="w35">Product</th><th scope="col">Security fixes</th><th scope="col" class="number extra">Environments</th><th scope="col" class="extra">In</th><th scope="col" class="extra">Newest build</th></tr></thead>
                             <tbody>
                                 @foreach (var item in x.Items)
                                 {
                                     <tr>
                                         <th scope="row">
-                                            <div class="name"><a href="@Text.SupportAddress(item.Product, item.Line, item.Versions[0])">@item.Name</a> <SupportBadge Value="item.State" Day="item.LastDay" /></div>
+                                            <div class="name"><a href="@Text.SupportAddress(item.Product, item.Line, item.Versions[0])">@item.Name</a></div>
                                             <div>@(item.Versions[0].Length == 0 && item.Versions.Count == 1 ? "The SBOM has no version" : $"Version {Text.List(item.Versions.Where(v => v.Length > 0))}")@(item.ExtendedLastDay is { } day ? $". Extended support, when you have it: {Text.Day(day)}" : "")</div>
-                                            <div class="narrow"><b>Environments: @Text.Number(item.Environments).</b> <NewestText Value="item.Newest" /></div>
+                                            <div class="narrow"><b>Environments: @Text.Number(item.Environments).</b> In @Text.List(item.Products). <NewestText Value="item.Newest" /></div>
                                         </th>
-                                        <td class="number"><b class="big">@Text.Number(item.Environments)</b></td>
-                                        <td>@Text.List(item.Products)</td>
-                                        <td><NewestText Value="item.Newest" /></td>
+                                        <td>
+                                            <SupportBadge Value="item.State" Day="item.LastDay" />
+                                            @if (item.LastDay is { } last)
+                                            {
+                                                <small>@Text.Distance(last, Today)</small>
+                                            }
+                                        </td>
+                                        <td class="number extra"><b class="big">@Text.Number(item.Environments)</b></td>
+                                        <td class="extra">@Text.List(item.Products)</td>
+                                        <td class="extra"><NewestText Value="item.Newest" /></td>
                                     </tr>
                                 }
                             </tbody>
@@ -79,7 +91,7 @@
                 }
                 @if (x.DatesFrom is { } time)
                 {
-                    <text> The dates were confirmed: @Text.Time(time).</text>
+                    <text> The dates were confirmed: <Moment Value="time" />. The last days are calendar days, as the maker publishes them, and count in UTC.</text>
                 }
             </p>
         }
@@ -105,6 +117,9 @@
     private FindingUse CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : FindingUse.InUse;
 
     private SupportState? CurrentState => Enum.TryParse<SupportState>(State, ignoreCase: true, out var state) && Enum.IsDefined(state) ? state : null;
+
+    // The host decides about the state with the day in UTC too
+    private DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
 
     private string Introduction => CurrentUse switch
     {

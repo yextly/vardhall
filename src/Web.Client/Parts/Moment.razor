@@ -1,0 +1,17 @@
+@implements IDisposable
+@inject DisplaySettings Display
+
+@* As the reader chose, local or UTC, and the other one when the pointer is over it *@
+<time datetime="@Value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)" title="@Display.FormatOther(Value)">@Display.Format(Value, WithSeconds)</time>
+
+@code {
+    [Parameter, EditorRequired]
+    public DateTimeOffset Value { get; set; }
+
+    [Parameter]
+    public bool WithSeconds { get; set; } = true;
+
+    protected override void OnInitialized() => Display.Changed += StateHasChanged;
+
+    public void Dispose() => Display.Changed -= StateHasChanged;
+}

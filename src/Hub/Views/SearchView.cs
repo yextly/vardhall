@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Views;
@@ -13,7 +14,7 @@ internal static partial class SearchView
     public const int MaximumComponents = 5000;
 
     /// <returns>The result, and what is missing in it.</returns>
-    public static async Task<(SearchResult Result, IReadOnlyList<string> Problems)> CreateAsync(HubReader reader, Snapshot snapshot, string query, CancellationToken cancellationToken)
+    public static async Task<(SearchResult Result, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, Snapshot snapshot, string query, CancellationToken cancellationToken)
     {
         if (VulnerabilityNumber().IsMatch(query))
         {
@@ -39,9 +40,9 @@ internal static partial class SearchView
     }
 
     // The search is newer than the list of builds
-    private static IReadOnlyList<string> FindUnknown(Snapshot snapshot, IEnumerable<Guid> builds) =>
+    private static IReadOnlyList<Problem> FindUnknown(Snapshot snapshot, IEnumerable<Guid> builds) =>
         builds.Where(x => snapshot.Find(x) == null).Distinct().Count() is var count and > 0
-            ? [$"{count} builds in this result are missing here until the next reading, because they are newer than the list of builds."]
+            ? [new($"{Text.Count(count, "build")} in this result {(count == 1 ? "is" : "are")} missing here until the next reading, because {(count == 1 ? "it is" : "they are")} newer than the list of builds.")]
             : [];
 
     private static VulnerabilityHit CreateHit(Snapshot snapshot, IReadOnlyList<string> names, IReadOnlyList<Guid> builds)
