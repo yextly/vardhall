@@ -1,0 +1,109 @@
+using System.Text.RegularExpressions;
+using Yextly.Vardhall.Plugins.V1;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
+
+namespace Yextly.Vardhall.EndOfLifePlugin;
+
+/// <summary>Reads the list of Pluto, which says in which release Kubernetes removes a version of an API.</summary>
+internal static partial class DeprecatedApiReader
+{
+    // The list also has the APIs of other programs, whose releases have other numbers
+    private const string Kubernetes = "k8s";
+
+    /// <exception cref="FormatException">Something in it cannot be read. Then nothing of it is used, because an API that is left out looks like one that stays.</exception>
+    public static IReadOnlyList<DeprecatedApi> Read(byte[] file)
+    {
+        try
+        {
+            using var text = new StreamReader(new MemoryStream(file));
+            var parser = new Parser(new Scanner(text, skipComments: true));
+            parser.Consume<StreamStart>();
+            parser.Consume<DocumentStart>();
+            var entries = ReadEntries(parser);
+
+            // Some are there twice. The earlier removal counts, because a warning too early does less harm
+            List<DeprecatedApi> apis = [.. entries
+                .Where(x => x.GetValueOrDefault("component") == Kubernetes)
+                .Select(Create)
+                .GroupBy(x => (x.Group, x.Version, x.Kind))
+                .Select(x => x.MinBy(a => a.RemovedIn.Length == 0 ? new System.Version(int.MaxValue, 0) : System.Version.Parse(a.RemovedIn))!)];
+            return apis.Count > 0 ? apis : throw new FormatException("The list has no API of Kubernetes.");
+        }
+        catch (YamlException ex)
+        {
+            throw new FormatException($"Line {ex.Start.Line} of the list cannot be read.", ex);
+        }
+    }
+
+    private static List<Dictionary<string, string>> ReadEntries(Parser parser)
+    {
+        var entries = new List<Dictionary<string, string>>();
+        parser.Consume<MappingStart>();
+        while (!parser.TryConsume<MappingEnd>(out _))
+        {
+            if (parser.Consume<Scalar>().Value != "deprecated-versions")
+            {
+                parser.SkipThisAndNestedEvents();
+                continue;
+            }
+
+            parser.Consume<SequenceStart>();
+            while (!parser.TryConsume<SequenceEnd>(out _))
+            {
+                entries.Add(ReadEntry(parser));
+            }
+        }
+
+        return entries;
+    }
+
+    private static Dictionary<string, string> ReadEntry(Parser parser)
+    {
+        var entry = new Dictionary<string, string>(StringComparer.Ordinal);
+        parser.Consume<MappingStart>();
+        while (!parser.TryConsume<MappingEnd>(out _))
+        {
+            var key = parser.Consume<Scalar>().Value;
+            if (parser.TryConsume<Scalar>(out var value))
+            {
+                entry[key] = value.Value;
+            }
+            else
+            {
+                parser.SkipThisAndNestedEvents();
+            }
+        }
+
+        return entry;
+    }
+
+    private static DeprecatedApi Create(Dictionary<string, string> entry)
+    {
+        var name = Require(entry, "version").Split('/');
+        return new DeprecatedApi
+        {
+            Group = name.Length switch { 1 => "", 2 => name[0], _ => throw new FormatException("An API has a version that is none.") },
+            Version = name[^1],
+            Kind = Require(entry, "kind"),
+            DeprecatedIn = ReadRelease(entry, "deprecated-in"),
+            RemovedIn = ReadRelease(entry, "removed-in"),
+            Replacement = entry.GetValueOrDefault("replacement-api", ""),
+            ReplacementSince = ReadRelease(entry, "replacement-available-in"),
+        };
+    }
+
+    private static string Require(Dictionary<string, string> entry, string key) => entry.GetValueOrDefault(key) is { Length: > 0 } value ? value : throw new FormatException($"An API has no {key}.");
+
+    private static string ReadRelease(Dictionary<string, string> entry, string key)
+    {
+        var text = entry.GetValueOrDefault(key, "");
+        return text.Length == 0 ? ""
+            : Release().Match(text) is { Success: true } match ? match.Groups[1].Value
+            : throw new FormatException("A release of Kubernetes is no version.");
+    }
+
+    // Kubernetes removes an API only in a release such as 1.25, never in a fix
+    [GeneratedRegex(@"^v?([0-9]{1,4}\.[0-9]{1,4})(\.[0-9]+)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex Release();
+}

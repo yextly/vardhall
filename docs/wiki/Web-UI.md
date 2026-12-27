@@ -75,6 +75,22 @@ An editor or an administrator decides on the page of a finding. Vardhall keeps t
 - What a server or a cluster runs on is shown when its SBOM is in the inventory
 - The first time, and when the dates change, the content of every build has to be read. The page shows what is there after 10 seconds, and says how many builds are missing
 
+## Kubernetes APIs
+
+The page "Kubernetes APIs", behind the button on "Support", lists the APIs that charts use and that Kubernetes removes. The page of a build shows its own.
+
+| State | Means |
+| --- | --- |
+| Gone since 1.25 | The lowest release of Kubernetes that you run does not have it. The chart cannot be installed there |
+| Removed in 1.36 | That release does not have it any more. Change the chart before the update |
+| Deprecated | It should not be used, and no release is announced |
+
+- `--kubernetes-version 1.33` of the hub names the **lowest** release that you run. Without it, nothing is called gone. A change needs a restart
+- The list comes from a [plugin](Plugins.md#the-plugin-for-support-dates)
+- It needs an SBOM of each chart, from `vardhall apis`, in the inventory
+- It has only the APIs of Kubernetes itself. Those of other programs, such as cert-manager, are counted as "not in the list"
+- `vardhall mark` finds containers and not charts. So a chart is in use only when somebody marked its build, and the page starts with all builds
+
 ## When a plugin cannot be read
 
 - Its last complete answer stays, with a warning that says from when it is. [Plugins](Plugins.md#when-a-plugin-fails) has the details
@@ -86,7 +102,6 @@ An editor or an administrator decides on the page of a finding. Vardhall keeps t
 
 | Left out | Why |
 | --- | --- |
-| Removed APIs of Kubernetes | The hub has no such data yet |
 | Vulnerabilities used in attacks | The recommended settings load no source for it. A "no" would look like an answer |
 | "Fixed in" | The hub does not send it with the findings |
 | How much was checked without a finding | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |

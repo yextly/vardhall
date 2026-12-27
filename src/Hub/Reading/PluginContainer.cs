@@ -396,9 +396,11 @@ internal sealed partial class PluginContainer : IDisposable
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         List<V1.LifecycleProduct> products = [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.Product).Select(x => x.Product)];
+        List<V1.DeprecatedApi> apis = [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.DeprecatedApi).Select(x => x.DeprecatedApi)];
         products.ForEach(x => hash.AppendData(x.ToByteArray()));
+        apis.ForEach(x => hash.AppendData(x.ToByteArray()));
         return products.DistinctBy(x => x.Id).Count() == products.Count
-            ? new SupportAnswer([.. products.Select(SupportProduct.Create)], [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.Problem).Select(x => x.Problem)], Convert.ToHexString(hash.GetHashAndReset()))
+            ? new SupportAnswer([.. products.Select(SupportProduct.Create)], [.. apis.Select(DeprecatedApi.Create)], [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.Problem).Select(x => x.Problem)], Convert.ToHexString(hash.GetHashAndReset()))
             : throw new FormatException("Two products have the same id.");
     }
 

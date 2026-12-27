@@ -337,7 +337,16 @@ public abstract class PluginContractTests
 
             AssertValidity(parts.Select(x => x.Validity));
             Assert.DoesNotContain(parts, x => x.PartCase == LifecyclePart.PartOneofCase.None);
-            Assert.NotEmpty(products);
+            // A plugin can also give only the APIs of Kubernetes
+            var apis = parts.Where(x => x.PartCase == LifecyclePart.PartOneofCase.DeprecatedApi).Select(x => x.DeprecatedApi).ToList();
+            Assert.True(products.Count + apis.Count > 0);
+            Assert.Equal(apis.Count, apis.DistinctBy(x => (x.Group, x.Version, x.Kind)).Count());
+            Assert.All(apis, x =>
+            {
+                Assert.NotEmpty(x.Version);
+                Assert.NotEmpty(x.Kind);
+                Assert.All([x.DeprecatedIn, x.RemovedIn, x.ReplacementSince], r => Assert.Matches(@"^(\d+\.\d+)?$", r));
+            });
             Assert.Equal(products.Count, products.Select(x => x.Id).Distinct().Count());
             Assert.All(products, x =>
             {

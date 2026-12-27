@@ -13,18 +13,22 @@ internal sealed record KubernetesApi(string Group, string Version, string Kind)
 
     public const string PlatformProperty = "vardhall:api:platform";
 
+    /// <summary>What the package URL of every API starts with.</summary>
+    public const string PurlPrefix = "pkg:generic/kubernetes-api/";
+
+    /// <remarks>Kubernetes itself calls the group without a name "core".</remarks>
+    public string Purl => $"{PurlPrefix}{(Group.Length == 0 ? "core" : Group)}/{Kind}@{Version}";
+
     public Component ToComponent()
     {
-        // Kubernetes itself calls the group without a name "core"
-        var purl = $"pkg:generic/kubernetes-api/{(Group.Length == 0 ? "core" : Group)}/{Kind}@{Version}";
         return new Component
         {
             Type = "application",
-            BomRef = purl,
+            BomRef = Purl,
             Group = Group.Length == 0 ? null : Group,
             Name = Kind,
             Version = Version,
-            Purl = purl,
+            Purl = Purl,
             Properties =
             [
                 new Property { Name = KindProperty, Value = "api" },

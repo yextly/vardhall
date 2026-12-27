@@ -348,7 +348,25 @@ message LifecyclePart {
     LifecycleProduct product = 2;
     // What is missing or old in this answer, in words for the reader of a page. Without an address or a key.
     string problem = 3;
+    DeprecatedApi deprecated_api = 4;
   }
+}
+
+// One version of an API of Kubernetes that goes away, such as policy/v1beta1 PodDisruptionBudget.
+message DeprecatedApi {
+  // Empty for the oldest kinds, such as ConfigMap.
+  string group = 1;
+  // A name, and never compared as a number.
+  string version = 2;
+  string kind = 3;
+  // The release of Kubernetes, such as "1.21". Empty when it is not known.
+  string deprecated_in = 4;
+  // The first release without it. Empty when no removal is announced.
+  string removed_in = 5;
+  // With its group, such as "policy/v1". Empty when there is none.
+  string replacement = 6;
+  // The first release with the replacement. Empty when it is not known.
+  string replacement_since = 7;
 }
 
 message LifecycleProduct {

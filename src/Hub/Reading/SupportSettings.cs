@@ -2,10 +2,12 @@ using Yextly.Vardhall.Plugins;
 
 namespace Yextly.Vardhall.Hub.Reading;
 
-/// <summary>The support dates that the user gave, for what no public source has or has differently.</summary>
-internal sealed record SupportSettings(IReadOnlyList<SupportProduct> Products)
+/// <param name="Products">The support dates that the user gave, for what no public source has or has differently.</param>
+/// <param name="LowestKubernetes">The lowest release of Kubernetes that somebody runs. Null when the user did not say it.</param>
+internal sealed record SupportSettings(IReadOnlyList<SupportProduct> Products, Version? LowestKubernetes)
 {
     public const string FileOption = "support-dates";
+    public const string KubernetesOption = "kubernetes-version";
 
     /// <exception cref="WebHostException">The file cannot be used.</exception>
     /// <exception cref="IOException">There is no such file.</exception>
@@ -13,17 +15,25 @@ internal sealed record SupportSettings(IReadOnlyList<SupportProduct> Products)
     {
         ArgumentNullException.ThrowIfNull(configuration);
 
-        var fileName = configuration[FileOption];
+        return new SupportSettings(ReadProducts(configuration[FileOption]), ReadRelease(configuration[KubernetesOption]));
+    }
+
+    private static Version? ReadRelease(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? null
+        : DeprecatedApi.ParseRelease(text.Trim()) ?? throw new WebHostException($"--{KubernetesOption} needs a release of Kubernetes, such as 1.33.");
+
+    private static IReadOnlyList<SupportProduct> ReadProducts(string? fileName)
+    {
         if (string.IsNullOrWhiteSpace(fileName))
         {
-            return new SupportSettings([]);
+            return [];
         }
 
         try
         {
-            return new SupportSettings([.. ProductReader.Read(File.ReadAllBytes(fileName), isOwn: true)
+            return [.. ProductReader.Read(File.ReadAllBytes(fileName), isOwn: true)
                 .Select(SupportProduct.Create)
-                .Select(x => x with { Releases = [.. x.Releases.Select(r => r with { IsOwn = true })] })]);
+                .Select(x => x with { Releases = [.. x.Releases.Select(r => r with { IsOwn = true })] })];
         }
         catch (FormatException ex)
         {

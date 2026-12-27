@@ -16,16 +16,19 @@ internal sealed record SupportReading(IReadOnlyList<SupportAnswer> Answers, Date
 /// <param name="Matches">Each component that is a product with dates.</param>
 /// <param name="NotCovered">The components that nobody publishes dates for.</param>
 /// <param name="FromDistribution">The packages that their operating system looks after.</param>
-internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, SupportMatch Match)> Matches, IReadOnlyList<string> NotCovered, IReadOnlyList<string> FromDistribution);
+/// <param name="Apis">The APIs of Kubernetes that go away.</param>
+/// <param name="OtherApis">The APIs that nobody says this of.</param>
+internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, SupportMatch Match)> Matches, IReadOnlyList<string> NotCovered, IReadOnlyList<string> FromDistribution, IReadOnlyList<DeprecatedApi> Apis, IReadOnlyList<string> OtherApis);
 
 /// <param name="IsKnown">Whether there are any support dates.</param>
+/// <param name="AreApisKnown">Whether anybody says which APIs of Kubernetes go away.</param>
 /// <param name="Builds">The builds that were compared.</param>
 /// <param name="Today">What the states are calculated for.</param>
 /// <param name="NotCovered">How many different components nobody publishes dates for.</param>
 /// <param name="FromDistribution">How many different packages their operating system looks after.</param>
 /// <param name="ConfirmedAt">When the oldest published dates were confirmed.</param>
 /// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
-internal sealed record SupportReport(bool IsKnown, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<string> Problems);
+internal sealed record SupportReport(bool IsKnown, bool AreApisKnown, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<string> Problems);
 
 /// <summary>Compares the components of the builds with the support dates. No plugin learns what is in use.</summary>
 internal sealed class SupportReader(HubReader reader, SupportSettings settings, TimeProvider clock, IHostApplicationLifetime lifetime)
@@ -62,6 +65,8 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         }
     }
 
+    public Version? LowestKubernetes => settings.LowestKubernetes;
+
     public DateOnly Today => DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
 
     public static BuildMatches Compare(SupportCalendar calendar, IEnumerable<BuildComponent> components)
@@ -70,8 +75,24 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
 
         var matches = new List<(ComponentName, SupportMatch)>();
         var (notCovered, fromDistribution) = (new List<string>(), new List<string>());
+        var (apis, otherApis) = (new List<DeprecatedApi>(), new List<string>());
         foreach (var component in components.Where(x => !x.IsFile).DistinctBy(x => (x.Name, x.Cpe, x.IsOperatingSystem)))
         {
+            // It is no product, and nobody publishes dates for it
+            if (DeprecatedApi.IsApi(component.Name))
+            {
+                if (calendar.FindApi(component.Name) is { } api)
+                {
+                    apis.Add(api);
+                }
+                else
+                {
+                    otherApis.Add(component.Name.Key);
+                }
+
+                continue;
+            }
+
             if (SupportKeys.IsFromDistribution(component))
             {
                 var own = calendar.FindOwn(component);
@@ -93,7 +114,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
             }
         }
 
-        return new BuildMatches(matches, notCovered, fromDistribution);
+        return new BuildMatches(matches, notCovered, fromDistribution, [.. apis.Distinct()], otherApis);
     }
 
     public async Task<SupportReport> GetAsync(Snapshot snapshot, CancellationToken cancellationToken)
@@ -176,7 +197,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         var stamp = string.Join(',', reading.Answers.Select(x => x.Stamp));
         lock (_lock)
         {
-            return _comparison?.Stamp == stamp ? _comparison : _comparison = new Comparison(stamp, new SupportCalendar(reading.Answers.SelectMany(x => x.Products), settings.Products));
+            return _comparison?.Stamp == stamp ? _comparison : _comparison = new Comparison(stamp, new SupportCalendar(reading.Answers.SelectMany(x => x.Products), settings.Products, reading.Answers.SelectMany(x => x.Apis)));
         }
     }
 
@@ -200,7 +221,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
             try
             {
                 var matches = Compare(comparison.Calendar, await reader.ReadComponentsAsync(work.Snapshot, project, token).ConfigureAwait(false));
-                comparison.Builds[GetKey(project)] = matches with { NotCovered = comparison.Share(matches.NotCovered), FromDistribution = comparison.Share(matches.FromDistribution) };
+                comparison.Builds[GetKey(project)] = matches with { NotCovered = comparison.Share(matches.NotCovered), FromDistribution = comparison.Share(matches.FromDistribution), OtherApis = comparison.Share(matches.OtherApis) };
             }
             catch (PluginFailureException ex)
             {
@@ -246,7 +267,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         // Nothing was compared, and that is not the same as nothing was found
         var isKnown = (comparison != null) && ((builds.Count > 0) || (work.Builds.Count == 0));
         var (notCovered, fromDistribution) = work.Count(builds);
-        return new SupportReport(isKnown, builds, notCovered, fromDistribution, Today, GetReading(work)?.ConfirmedAt, problems);
+        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown && comparison!.Calendar.KnowsApis, builds, notCovered, fromDistribution, Today, GetReading(work)?.ConfirmedAt, problems);
     }
 
     private static SupportReading? GetReading(Work work) => work.Snapshot.Support.IsCompletedSuccessfully ? work.Snapshot.Support.Result : null;

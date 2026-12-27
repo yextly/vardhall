@@ -386,6 +386,31 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void TheApisPageSaysWhatIsGoneOnlyWhenTheReleaseIsKnown()
+    {
+        var entry = new ApiEntry { Name = "policy/v1beta1 PodDisruptionBudget", Kind = "PodDisruptionBudget", State = ApiState.Gone, RemovedIn = "1.25", Replacement = "policy/v1", ReplacementSince = "1.21" };
+        var list = new ApiList
+        {
+            Counts = new Dictionary<ApiState, int> { [ApiState.Gone] = 1, [ApiState.Leaving] = 0, [ApiState.Deprecated] = 0 },
+            Items = [new ApiSummary { Entry = entry, Environments = 0, Products = ["shop-chart"], Use = FindingUse.Newest, Newest = NewestState.Affected }],
+            NotListed = 2,
+            LowestRelease = "1.33",
+        };
+        Answer("kubernetes-apis", list);
+        Answer("kubernetes-apis?use=InUse", list with { Counts = new Dictionary<ApiState, int> { [ApiState.Gone] = 0, [ApiState.Leaving] = 0, [ApiState.Deprecated] = 0 }, Items = [], LowestRelease = null });
+
+        var page = Render<ApisPage>();
+
+        page.WaitForAssertion(() => Assert.StartsWith("Gone in Kubernetes 1.33: 1.", page.Find(".summary").TextContent.Trim(), StringComparison.Ordinal));
+        Assert.Equal("Gone since 1.25", page.Find("tbody .badge").TextContent);
+        Assert.Contains("policy/v1, since 1.21", page.Find("tbody").TextContent, StringComparison.Ordinal);
+
+        Go("kubernetes-apis?use=InUse");
+        page.WaitForAssertion(() => Assert.Contains("--kubernetes-version", page.Find(".note").TextContent, StringComparison.Ordinal));
+        Assert.DoesNotContain("Gone", page.Find(".summary").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TheSupportPageShowsBothDatesAndWhatHasNone()
     {
         Answer("support?use=InUse&take=50", new SupportList

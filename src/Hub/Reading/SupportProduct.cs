@@ -6,9 +6,10 @@ namespace Yextly.Vardhall.Hub.Reading;
 
 /// <summary>All the support dates of one plugin.</summary>
 /// <param name="Products">Everything it knows.</param>
+/// <param name="Apis">The APIs of Kubernetes that go away.</param>
 /// <param name="Problems">What is missing or old in it, in words for the reader of a page.</param>
-/// <param name="Stamp">The same for the same products.</param>
-internal sealed record SupportAnswer(IReadOnlyList<SupportProduct> Products, IReadOnlyList<string> Problems, string Stamp);
+/// <param name="Stamp">The same for the same content.</param>
+internal sealed record SupportAnswer(IReadOnlyList<SupportProduct> Products, IReadOnlyList<DeprecatedApi> Apis, IReadOnlyList<string> Problems, string Stamp);
 
 /// <param name="LastDay">The last day with support. Null when it is not known, or not decided yet.</param>
 /// <param name="HasEnded">Only counts without a day.</param>

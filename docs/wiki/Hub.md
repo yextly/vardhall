@@ -29,7 +29,7 @@ docker build -t vardhall-end-of-life-plugin -f src/EndOfLifePlugin/Dockerfile .
 - `vardhall-hub setup --password-file <file>` prepares the database, and brings its tables up to date for a new version. It needs a direct connection, not a
   pooler such as PgBouncer that shares connections between transactions. The file needs a folder that the account with the number 1654 can write to
 - They write nothing to their own file system, so it can be read-only, with an empty `/tmp`
-- Let only the hub reach the plugins, and only its plugin reach Dependency-Track. The plugin for support dates reaches only endoflife.date
+- Let only the hub reach the plugins, and only its plugin reach Dependency-Track. The plugin for support dates reaches only endoflife.date and raw.githubusercontent.com
 - `/alive` of the hub says whether it runs, and `/health` whether it reaches its database. [Sign-in](Sign-in.md#is-it-running) says which one is for what
 
 ## Settings of Dependency-Track
