@@ -15,7 +15,7 @@ docker compose run --rm --no-deps --entrypoint cat prepare /keys/first/first-pas
 
 1. `prepare` starts Dependency-Track without internet, applies the [recommended settings](../../README.md#configure-dependency-track), and makes the keys. The first time takes some
    minutes. Dependency-Track never asks a public service about your packages, because this comes first. When it was interrupted, run it again
-2. The last command shows the first password. Open <http://localhost:5000> and sign in as `admin` with it. Then choose your own, and add an authenticator app
+2. The last command shows the first password. Open <http://localhost:5000> and sign in as `admin` with it. Then choose your own. The trial asks for no authenticator app
 3. Delete the file with the first password:
 
 ```bash
@@ -23,6 +23,7 @@ docker compose run --rm --no-deps --entrypoint rm prepare /keys/first/first-pass
 ```
 
 - For another port, write `VARDHALL_PORT=5080` in the file `compose/.env` before you start
+- The trial runs in [test mode](Sign-in.md#test-mode). To sign in as in production, with an authenticator app, write `TEST_MODE=false` in `compose/.env`
 - If the sign-in does not stay in Safari, use another browser. Safari may not keep a session at an address without HTTPS
 
 ## Add the examples

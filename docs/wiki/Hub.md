@@ -96,6 +96,6 @@ projects does not follow from the CVE to the GHSA number of the same problem. So
 ## Access
 
 - Accounts are local and for staff only. Sign-in is with an external provider, a passkey or a password
-- In production, a password works only together with a second factor
+- A password works only together with a second factor, unless the installation is in [test mode](Sign-in.md#test-mode)
 - The password of the first administrator is generated once, at the first setup
 - Automation uses API keys with limited rights

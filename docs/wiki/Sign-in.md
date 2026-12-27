@@ -10,7 +10,7 @@ Vardhall shows the weak points of every environment, so nobody reads anything wi
   somebody else
 - **No account is ever created by signing in.** An administrator creates it
 - **Pipelines use keys.** A key stands for no person, so it is no provider
-- **In production, a password alone opens nothing.** Every installation counts as production unless it says otherwise
+- **A password alone opens nothing,** unless the whole installation is in [test mode](#test-mode)
 
 ## Roles
 
@@ -41,6 +41,16 @@ There are no limits for single environments yet. **Everybody who can sign in see
 - A session ends after eight hours. Blocking an account ends its sessions at the next request
 - An account that nobody used for 90 days is blocked. The administrator who signed in last never is
 - The last administrator cannot be blocked, or get another role
+
+## Test mode
+
+`--test-mode true` is for an installation that is made only for tests, and often made again. Nobody has to add it to an authenticator app.
+
+- **It is for the whole installation.** Every account without an authenticator app needs only its password, and new accounts are not asked to add one
+- An account that already has an authenticator app still needs its code
+- Everything else stays, such as long passwords, the lock after five wrong ones, and the audit log
+- **Never use it for real data.** A password is then all that protects it. The log has a warning at every start
+- After it is turned off, everybody without an authenticator app adds one at the next sign-in
 
 ## Limits
 
