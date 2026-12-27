@@ -57,6 +57,9 @@ public sealed record SupportSummary
     /// <summary>The last day of security fixes for everybody. Null when it is not known, or not decided yet.</summary>
     public DateOnly? LastDay { get; init; }
 
+    /// <summary>The name of the source that says it. Null when it is the list of the user, or nobody says anything.</summary>
+    public string? Source { get; init; }
+
     /// <summary>The last day of the support that has to be bought or turned on.</summary>
     public DateOnly? ExtendedLastDay { get; init; }
 

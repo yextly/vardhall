@@ -1,9 +1,10 @@
 @page "/support-line"
 
-<Loaded T="SupportDetail" Address="@Address" Title="Support" Heading="@(x => x.Summary.Name)" Crumb="@Product">
+<Loaded T="SupportDetail" Address="@Address" Title="End of life" Heading="@(x => x.Summary.Name)" Crumb="@Product">
     <Lead Context="x">
         @(x.Summary.State switch
         {
+            SupportState.Ended when Text.DiscontinuedBy(x.Summary) is { } source => $"Discontinued, {source}. No last day is published.",
             SupportState.Ended => "It gets no more security fixes, unless you have extended support.",
             SupportState.EndsSoon => "Security fixes end within 90 days.",
             SupportState.Supported => x.Summary.LastDay == null ? "It gets security fixes, and no end is announced." : "It gets security fixes.",

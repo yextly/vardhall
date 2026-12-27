@@ -33,11 +33,11 @@ internal static class Api
         group.MapGet("/environments", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
         group.MapGet("/environment", (DecisionReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
         group.MapGet("/search", SearchAsync);
-        group.MapGet("/support", async (HubReader reader, SupportReader support, FindingUse? use, SupportState? state, int? take, CancellationToken token) =>
+        group.MapGet("/support", async (HubReader reader, SupportReader support, FindingUse? use, SupportState? state, bool? toFix, int? take, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
-            return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, use, state, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
+            return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, use, state, toFix == true, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
         });
         group.MapGet("/kubernetes-apis", async (HubReader reader, SupportReader support, FindingUse? use, CancellationToken token) =>
         {

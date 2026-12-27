@@ -17,8 +17,9 @@ internal static class SupportViews
     /// <param name="report">What the support dates say about its builds.</param>
     /// <param name="use">Which builds. Null for all.</param>
     /// <param name="state">Only this one. Null for all.</param>
+    /// <param name="toFix">Only what has ended or ends soon.</param>
     /// <param name="take">The longest list to return.</param>
-    public static SupportList GetList(Snapshot snapshot, SupportReport report, FindingUse? use, SupportState? state, int take)
+    public static SupportList GetList(Snapshot snapshot, SupportReport report, FindingUse? use, SupportState? state, bool toFix, int take)
     {
         ArgumentNullException.ThrowIfNull(report);
 
@@ -34,6 +35,7 @@ internal static class SupportViews
             .ToList();
         List<SupportSummary> matching = [.. summaries
             .Where(x => (state == null) || (x.State == state))
+            .Where(x => !toFix || (x.State is SupportState.Ended or SupportState.EndsSoon))
             .OrderBy(x => x.State)
             .ThenByDescending(x => x.Environments)
             .ThenBy(x => x.LastDay ?? DateOnly.MaxValue)
@@ -141,6 +143,7 @@ internal static class SupportViews
             Versions = [.. entries.Select(x => x.Component.Version).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
             State = GetState(match, report.Today),
             LastDay = match.Release?.Security.LastDay,
+            Source = match.Release?.Source,
             ExtendedLastDay = match.Release?.Extended?.LastDay,
             Environments = projects.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             Products = FindingViews.GetProducts(snapshot, projects),

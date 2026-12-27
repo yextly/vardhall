@@ -2,7 +2,7 @@
 @inject NavigationManager Navigation
 @inject TimeProvider Clock
 
-<Loaded T="SupportList" Address="@Address" Title="Support" Intro="@Introduction">
+<Loaded T="SupportList" Address="@Address" Title="End of life" Intro="@Introduction">
     <BeforeContent>
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -35,14 +35,25 @@
                     <span class="count">Not known: <b>@Text.Number(x.Counts[SupportState.NotKnown])</b></span>
                     <span class="count">Supported: <b>@Text.Number(x.Counts[SupportState.Supported])</b></span>
                 </p>
-                @if (x.Items.Count == 0)
+                @if ((x.Items.Count == 0) && (CurrentState == ToFix))
+                {
+                    <p class="empty">
+                        Nothing here is known to have ended, or to end in the next 90 days.
+                        @if (x.Counts[SupportState.NotKnown] is > 0 and var unknown)
+                        {
+                            <text>@(unknown == 1 ? "For 1 release line, that is not known." : $"For {Text.Number(unknown)} release lines, that is not known.")</text>
+                        }
+                        <a href="@GetAddress(CurrentUse, All)">Show all</a>
+                    </p>
+                }
+                else if (x.Items.Count == 0)
                 {
                     <p class="empty">Nothing with published support dates matches these filters.</p>
                 }
                 else
                 {
-                    <div class="scroll" tabindex="0" role="region" aria-label="Support">
-                        <table class="has-extra" aria-label="Support">
+                    <div class="scroll" tabindex="0" role="region" aria-label="End of life">
+                        <table class="has-extra" aria-label="End of life">
                             <thead><tr><th scope="col" class="w35">Product</th><th scope="col">Security fixes</th><th scope="col" class="number extra">Environments</th><th scope="col" class="extra">In</th><th scope="col" class="extra">Newest build</th></tr></thead>
                             <tbody>
                                 @foreach (var item in x.Items)
@@ -55,6 +66,10 @@
                                         </th>
                                         <td>
                                             <SupportBadge Value="item.State" Day="item.LastDay" />
+                                            @if (Text.DiscontinuedBy(item) is { } source)
+                                            {
+                                                <small>@source</small>
+                                            }
                                             @if (item.LastDay is { } last)
                                             {
                                                 <small>@Text.Distance(last, Today)</small>
@@ -102,8 +117,15 @@
     private const int Step = 50;
     private const int Most = 1000;
 
+    /// <summary>What has ended or ends soon. The page starts with it, because that is what somebody has to do something about.</summary>
+    private const string ToFix = "ToFix";
+    private const string All = "All";
+
     private static readonly (FindingUse Use, string Name)[] _uses = [(FindingUse.InUse, "In use"), (FindingUse.Newest, "Newest builds only"), (FindingUse.Other, "Other builds")];
-    private static readonly (SupportState? State, string Name)[] _states = [(null, "All"), (SupportState.Ended, "Ended"), (SupportState.EndsSoon, "Ends soon"), (SupportState.NotKnown, "Not known"), (SupportState.Supported, "Supported")];
+    private static readonly (string State, string Name)[] _states =
+    [
+        (ToFix, "To fix"), (nameof(SupportState.Ended), "Ended"), (nameof(SupportState.EndsSoon), "Ends soon"), (nameof(SupportState.NotKnown), "Not known"), (nameof(SupportState.Supported), "Supported"), (All, "All"),
+    ];
 
     private int _take = Step;
     private string? _filters;
@@ -116,19 +138,20 @@
 
     private FindingUse CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : FindingUse.InUse;
 
-    private SupportState? CurrentState => Enum.TryParse<SupportState>(State, ignoreCase: true, out var state) && Enum.IsDefined(state) ? state : null;
+    private string CurrentState => _states.Select(x => x.State).FirstOrDefault(x => x.Equals(State, StringComparison.OrdinalIgnoreCase)) ?? ToFix;
 
     // The host decides about the state with the day in UTC too
     private DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
 
     private string Introduction => CurrentUse switch
     {
-        FindingUse.InUse => "Until when the products in builds that an environment uses get security fixes.",
-        FindingUse.Newest => "Until when products get security fixes that no environment uses, but the next delivery would bring.",
-        _ => "Until when products get security fixes that are only in builds that no environment uses and that are not the newest.",
+        FindingUse.InUse => "When the products in builds that an environment uses stop getting security fixes.",
+        FindingUse.Newest => "When products stop getting security fixes that no environment uses, but the next delivery would bring.",
+        _ => "When products stop getting security fixes that are only in builds that no environment uses and that are not the newest.",
     };
 
-    private string Address => $"{GetAddress(CurrentUse, CurrentState)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
+    // What to ask the host
+    private string Address => $"support?use={CurrentUse}{(CurrentState switch { ToFix => "&toFix=true", All => "", _ => $"&state={CurrentState}" })}&take={_take.ToString(CultureInfo.InvariantCulture)}";
 
     protected override void OnParametersSet()
     {
@@ -141,7 +164,7 @@
 
     private void ShowMore() => _take = Math.Min(_take * 2, Most);
 
-    private void Go(FindingUse use, SupportState? state) => Navigation.NavigateTo(GetAddress(use, state));
+    private void Go(FindingUse use, string state) => Navigation.NavigateTo(GetAddress(use, state));
 
-    private static string GetAddress(FindingUse use, SupportState? state) => $"support?use={use}{(state == null ? "" : $"&state={state}")}";
+    private static string GetAddress(FindingUse use, string state) => $"support?use={use}&state={state}";
 }

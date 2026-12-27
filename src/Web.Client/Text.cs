@@ -74,11 +74,18 @@ public static partial class Text
     /// <param name="day">The last day with support. Null when it is not known, or not decided yet.</param>
     public static string State(SupportState state, DateOnly? day) => state switch
     {
-        SupportState.Ended => day is { } last ? $"Ended {Day(last)}" : "Ended",
+        SupportState.Ended => day is { } last ? $"Ended {Day(last)}" : "Discontinued",
         SupportState.EndsSoon => day is { } last ? $"Ends {Day(last)}" : "Ends soon",
         SupportState.Supported => day is { } last ? $"Supported until {Day(last)}" : "Supported",
         _ => NotKnown,
     };
+
+    /// <summary>Without a last day, ended is only the opinion of the source.</summary>
+    public static string? DiscontinuedBy(SupportSummary line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        return (line.State == SupportState.Ended) && (line.LastDay == null) ? $"according to {line.Source ?? "your own list"}" : null;
+    }
 
     public static string State(ApiEntry api)
     {

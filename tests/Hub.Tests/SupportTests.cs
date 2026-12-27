@@ -147,6 +147,24 @@ public sealed class SupportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ToFixIsWhatHasEndedOrEndsSoon()
+    {
+        _dates.Add("Quill", "pkg:nuget/Quill", ("1", "2025-12-31"), ("2", "2026-01-01"), ("3", "2030-01-01"), ("4", "ended"));
+        var shop = AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
+        foreach (var version in new[] { "2.0", "3.0", "4.0", "5.0" })
+        {
+            Hub.AddComponent(shop, "Quill", version, $"pkg:nuget/Quill@{version}");
+        }
+
+        var list = (await Host.GetAsync<SupportList>("support?toFix=true")).Content;
+
+        Assert.Equal(["1", "4", "2"], list.Items.Select(x => x.Line));
+        // What is not shown is still counted
+        Assert.Equal((3, 1, 1), (list.Total, list.Counts![SupportState.NotKnown], list.Counts[SupportState.Supported]));
+        Assert.All(list.Items, x => Assert.Equal("Invented dates", x.Source));
+    }
+
+    [Fact]
     public async Task ALineNamesWhereItRunsAndWhetherTheNewestBuildHasIt()
     {
         _dates.Add("Quill", "pkg:nuget/Quill", ("1", "2025-01-01"), ("2", ""));

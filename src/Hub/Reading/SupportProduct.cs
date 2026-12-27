@@ -9,7 +9,11 @@ namespace Yextly.Vardhall.Hub.Reading;
 /// <param name="Apis">The APIs of Kubernetes that go away.</param>
 /// <param name="Problems">What is missing or old in it, in words for the reader of a page.</param>
 /// <param name="Stamp">The same for the same content.</param>
-internal sealed record SupportAnswer(IReadOnlyList<SupportProduct> Products, IReadOnlyList<DeprecatedApi> Apis, IReadOnlyList<string> Problems, string Stamp);
+internal sealed record SupportAnswer(IReadOnlyList<SupportProduct> Products, IReadOnlyList<DeprecatedApi> Apis, IReadOnlyList<string> Problems, string Stamp)
+{
+    /// <param name="source">The name of the plugin.</param>
+    public SupportAnswer From(string source) => this with { Products = [.. Products.Select(x => x with { Releases = [.. x.Releases.Select(r => r with { Source = source })] })] };
+}
 
 /// <param name="LastDay">The last day with support. Null when it is not known, or not decided yet.</param>
 /// <param name="HasEnded">Only counts without a day.</param>
@@ -43,6 +47,9 @@ internal sealed record SupportRelease
 
     /// <summary>From the list of the user, and not from a plugin.</summary>
     public bool IsOwn { get; init; }
+
+    /// <summary>The name of the plugin that says it. Null for the list of the user.</summary>
+    public string? Source { get; init; }
 
     /// <summary>From the day, because a flag was true only when the data was made. The last day itself still has support.</summary>
     public SupportState GetState(DateOnly today) =>

@@ -252,7 +252,7 @@ internal sealed class HubReader : IDisposable
         }
 
         List<Dated<SupportAnswer>> answers = [.. sources.Select(x => x.Support).OfType<Dated<SupportAnswer>>()];
-        return new SupportReading([.. answers.Select(x => x.Content)], answers.Count == 0 ? null : answers.Min(x => x.ReadAt), [.. sources.SelectMany(x => x.CreateSupportProblems(sources.Count(s => s.HasSupport) == 1))]);
+        return new SupportReading([.. sources.Where(x => x.Support != null).Select(x => x.Support!.Content.From(x.Plugin!.Name))], answers.Count == 0 ? null : answers.Min(x => x.ReadAt), [.. sources.SelectMany(x => x.CreateSupportProblems(sources.Count(s => s.HasSupport) == 1))]);
     }
 
     private async Task<List<Source>> DescribeAsync(CancellationToken cancellationToken)

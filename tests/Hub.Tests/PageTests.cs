@@ -366,7 +366,7 @@ public sealed class PageTests : BunitContext
     [InlineData("vulnerability?vulnerability=a", "Vulnerabilities")]
     [InlineData("build/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11", "Products")]
     [InlineData("environment?name=a", "Environments")]
-    [InlineData("support-line?product=a&line=1", "Support")]
+    [InlineData("support-line?product=a&line=1", "End of life")]
     public void TheMenuShowsWhereTheReaderIs(string address, string expected)
     {
         Go(address);
@@ -374,7 +374,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
-        Assert.Equal(["Overview", "Vulnerabilities", "Support", "Components", "Products", "Environments", "Plugins"], layout.FindAll("#menu a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Components", "Products", "Environments", "Plugins"], layout.FindAll("#menu a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -394,7 +394,7 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void UnknownSupportDatesAreNotCalledSupported()
     {
-        Answer("support?use=InUse&take=50", new SupportList { Counts = null, Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 }, "The support dates of Dates are not known.");
+        Answer("support?use=InUse&toFix=true&take=50", new SupportList { Counts = null, Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 }, "The support dates of Dates are not known.");
 
         var page = Render<SupportPage>();
 
@@ -431,7 +431,7 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void TheSupportPageShowsBothDatesAndWhatHasNone()
     {
-        Answer("support?use=InUse&take=50", new SupportList
+        Answer("support?use=InUse&toFix=true&take=50", new SupportList
         {
             Counts = new Dictionary<SupportState, int> { [SupportState.Ended] = 1, [SupportState.EndsSoon] = 0, [SupportState.NotKnown] = 1, [SupportState.Supported] = 0 },
             Items = [CreateSupport(), CreateSupport() with { Line = null, Name = "Quill", Versions = [""], State = SupportState.NotKnown, LastDay = null, ExtendedLastDay = null }],
@@ -449,6 +449,28 @@ public sealed class PageTests : BunitContext
         Assert.Contains("The SBOM has no version", page.Markup, StringComparison.Ordinal);
         Assert.Contains("1,200 other components have no published support dates.", page.Find(".note").TextContent, StringComparison.Ordinal);
         Assert.Contains("1 package of a Linux distribution is left out", page.Find(".note").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheEndOfLifePageStartsWithWhatNeedsToBeFixed()
+    {
+        var none = new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, x => x == SupportState.NotKnown ? 2 : 0), Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 };
+        Answer("support?use=InUse&toFix=true&take=50", none);
+        Answer("support?use=InUse&take=50", none with { Items = [CreateSupport() with { LastDay = null, Source = "Invented dates" }], Total = 1 });
+        Answer("support?use=InUse&state=NotKnown&take=50", none);
+
+        var page = Render<SupportPage>();
+
+        page.WaitForAssertion(() => Assert.StartsWith("Nothing here is known to have ended", page.Find(".empty").TextContent.Trim(), StringComparison.Ordinal));
+        Assert.Contains("For 2 release lines, that is not known.", page.Find(".empty").TextContent, StringComparison.Ordinal);
+        Assert.Equal(["In use", "To fix"], page.FindAll("[aria-pressed=true]").Select(x => x.TextContent));
+
+        Go(page.Find(".empty a").GetAttribute("href")!);
+        page.WaitForAssertion(() => Assert.Equal("Discontinued", page.Find("tbody .badge").TextContent));
+        Assert.Equal("according to Invented dates", page.Find("tbody small").TextContent);
+
+        Go("support?state=notknown");
+        page.WaitForAssertion(() => Assert.Equal(["In use", "Not known"], page.FindAll("[aria-pressed=true]").Select(x => x.TextContent)));
     }
 
     [Fact]
