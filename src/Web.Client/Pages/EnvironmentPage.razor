@@ -2,7 +2,7 @@
 
 <Loaded T="EnvironmentDetail" Address="@Text.EnvironmentAddress(Name ?? "")" Title="@(Name ?? "Environment")" Heading="@(x => x.Name)">
     <Crumbs><a href="environments">Environments</a> / @Name</Crumbs>
-    <Lead Context="x">@Text.Count(x.Applications.Count, "application") in @Text.Count(x.Containers.Count, "container"). @(x.Findings is { } count ? $"The hub reports {Text.Count(count, "finding")}." : "The number of findings is not known.")</Lead>
+    <Lead Context="x">@Text.Count(x.Applications.Count, "application") in @Text.Count(x.Containers.Count, "container"). @(x.Findings is { } count ? $"The hub reports {Text.Count(count, "open finding")}." : "The number of findings is not known.")</Lead>
     <ChildContent Context="x">
         <div class="columns">
             <div class="wide-column">

@@ -1,5 +1,7 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Reading;
@@ -13,7 +15,9 @@ internal sealed class Snapshot
     private readonly ILookup<Guid, HubProject> _containersOf;
     private readonly ILookup<(string Name, string? Version), Bundle> _bundlesOfContainer;
     private readonly Dictionary<Guid, IReadOnlyList<string>> _environments;
+    private readonly ILookup<Guid, Finding>? _allFindings;
     private readonly ILookup<Guid, Finding>? _findings;
+    private readonly ILookup<string, Decision>? _decisions;
     private readonly IReadOnlyList<FindingsAnswer> _answers;
 
     /// <param name="readAt">When the builds were read.</param>
@@ -43,8 +47,9 @@ internal sealed class Snapshot
         _bundlesOfContainer = bundles
             .SelectMany(x => x.Containers.Keys.Select(c => (Key: BundleLinks.GetKey(c.Name, c.Version), Bundle: x)).DistinctBy(c => c.Key))
             .ToLookup(x => x.Key, x => x.Bundle);
-        Findings = answers.Count == 0 ? null : [.. answers.SelectMany(x => x.Findings).Where(x => _byId.ContainsKey(x.Project))];
-        _findings = Findings?.ToLookup(x => x.Project);
+        AllFindings = answers.Count == 0 ? null : [.. answers.SelectMany(x => x.Findings).Where(x => _byId.ContainsKey(x.Project))];
+        _allFindings = AllFindings?.ToLookup(x => x.Project);
+        (Findings, _findings, Decided) = (AllFindings, _allFindings, []);
 
         // An application gets the tags of its containers only at the next "vardhall mark"
         _environments = projects.ToDictionary(
@@ -62,6 +67,21 @@ internal sealed class Snapshot
             .ToList();
     }
 
+    private Snapshot(Snapshot reading, IReadOnlyList<Decision> decisions)
+    {
+        (ReadAt, Inventory, IsComplete, Problems, Support, Links, Environments, WithoutDecisions) =
+            (reading.ReadAt, reading.Inventory, reading.IsComplete, reading.Problems, reading.Support, reading.Links, reading.Environments, reading);
+        (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
+            (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
+        (AllFindings, _allFindings) = (reading.AllFindings, reading._allFindings);
+
+        _decisions = decisions.ToLookup(x => x.Component, StringComparer.Ordinal);
+        var sorted = AllFindings?.ToLookup(x => GetDecisions(x).Any());
+        Findings = sorted == null ? null : [.. sorted[false]];
+        Decided = sorted == null ? [] : [.. sorted[true]];
+        _findings = Findings?.ToLookup(x => x.Project);
+    }
+
     public DateTimeOffset ReadAt { get; }
 
     public InventoryAnswer Inventory { get; }
@@ -73,8 +93,17 @@ internal sealed class Snapshot
 
     public BundleLinks Links { get; }
 
-    /// <summary>Of all the plugins together. Null when none of them ever answered.</summary>
+    /// <summary>The open ones of all the plugins together. Null when none of them ever answered.</summary>
     public IReadOnlyList<Finding>? Findings { get; }
+
+    /// <summary>The ones that a decision counts for.</summary>
+    public IReadOnlyList<Finding> Decided { get; }
+
+    /// <summary>Everything that was found, whatever somebody decided about it.</summary>
+    public IReadOnlyList<Finding>? AllFindings { get; }
+
+    /// <summary>The same reading as it was kept. Whoever keeps something for a reading compares it with this one.</summary>
+    public Snapshot WithoutDecisions { get => field ?? this; }
 
     /// <summary>Whether every plugin told its findings. Otherwise there can be more, so none is not zero.</summary>
     public bool IsComplete { get; }
@@ -89,6 +118,14 @@ internal sealed class Snapshot
 
     /// <summary>An entry without an import comes from a failed upload, and says nothing about the build.</summary>
     public static bool HasSbom(HubProject project) => project.LastImport != null;
+
+    /// <summary>The same reading, where the findings with a decision are not open any more.</summary>
+    /// <param name="decisions">Only those that count today.</param>
+    public Snapshot With(IReadOnlyList<Decision> decisions) => new(WithoutDecisions, decisions);
+
+    /// <summary>The decisions that count for a finding.</summary>
+    public IEnumerable<Decision> GetDecisions(Finding finding) =>
+        _decisions?[finding.Component.Key].Where(x => DecisionRules.Covers(x, _byId[finding.Project], finding)) ?? [];
 
     public HubProject? Find(Guid id) => _byId.GetValueOrDefault(id);
 
@@ -116,17 +153,11 @@ internal sealed class Snapshot
     public bool KnowsFindings(HubProject project) =>
         project.IsActive && HasSbom(project) && IsComplete && _answers.All(x => x.Builds.ContainsKey(project.Uuid)) && _answers.Any(x => x.Builds[project.Uuid].IsChecked);
 
-    /// <summary>Null when they are not known. Never empty because a plugin did not answer or did not look.</summary>
-    public IReadOnlyList<Finding>? GetFindings(HubProject project)
-    {
-        if ((_findings == null) || !project.IsActive || !HasSbom(project))
-        {
-            return null;
-        }
+    /// <summary>The open ones. Null when they are not known. Never empty because a plugin did not answer or did not look.</summary>
+    public IReadOnlyList<Finding>? GetFindings(HubProject project) => GetFindings(_findings, project);
 
-        List<Finding> findings = [.. _findings[project.Uuid]];
-        return (findings.Count > 0) || KnowsFindings(project) ? findings : null;
-    }
+    /// <summary>The same with those that somebody decided about.</summary>
+    public IReadOnlyList<Finding>? GetAllFindings(HubProject project) => GetFindings(_allFindings, project);
 
     public int? CountFindings(HubProject project) => GetFindings(project)?.DistinctBy(FindingKey.Create).Count();
 
@@ -179,4 +210,15 @@ internal sealed class Snapshot
 
     public static IReadOnlyList<BuildLink> Sort(IEnumerable<BuildLink> builds) =>
         [.. builds.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Version, StringComparer.OrdinalIgnoreCase)];
+
+    private List<Finding>? GetFindings(ILookup<Guid, Finding>? all, HubProject project)
+    {
+        if ((all == null) || !project.IsActive || !HasSbom(project))
+        {
+            return null;
+        }
+
+        List<Finding> findings = [.. all[project.Uuid]];
+        return (findings.Count > 0) || KnowsFindings(project) ? findings : null;
+    }
 }

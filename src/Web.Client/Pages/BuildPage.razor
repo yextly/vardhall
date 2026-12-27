@@ -63,7 +63,7 @@
                                     }
                                     else
                                     {
-                                        <span class="badge @(component.Result == CheckResult.Clean ? "good" : "unknown")">@Describe(component.Result)</span>
+                                        <span class="badge @(component.Result switch { CheckResult.Clean => "good", CheckResult.Decided => "low", _ => "unknown" })">@Describe(component.Result)</span>
                                     }
                                 </td>
                                 <td>
@@ -71,6 +71,10 @@
                                         @foreach (var finding in component.Findings)
                                         {
                                             <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a></li>
+                                        }
+                                        @foreach (var finding in component.Decided)
+                                        {
+                                            <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> (decided)</li>
                                         }
                                     </ul>
                                 </td>
@@ -86,7 +90,7 @@
                         <dl class="facts">
                             @foreach (var result in Enum.GetValues<CheckResult>())
                             {
-                                @if (result != CheckResult.Unknown || x.Components.Any(c => c.Result == result))
+                                @if (result is not (CheckResult.Unknown or CheckResult.Decided) || x.Components.Any(c => c.Result == result))
                                 {
                                     <Fact Name="@Describe(result)">@Text.Number(x.Components.Count(c => c.Result == result))</Fact>
                                 }
@@ -154,7 +158,8 @@
     private static string Describe(CheckResult result) => result switch
     {
         CheckResult.Clean => "No findings",
-        CheckResult.Found => "With findings",
+        CheckResult.Found => "With open findings",
+        CheckResult.Decided => "Only decided findings",
         CheckResult.NotChecked => "Not checked",
         CheckResult.NotIdentified => "Not identified",
         _ => "Not known",

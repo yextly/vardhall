@@ -7,13 +7,14 @@
             <div role="group" aria-label="Which builds" class="segments">
                 @foreach (var (use, name) in _uses)
                 {
-                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, IsSevere, Environment)">@name</button>
+                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, IsSevere, IsDecided, Environment)">@name</button>
                 }
             </div>
-            <label class="check"><input type="checkbox" checked="@IsSevere" @onchange="() => Go(CurrentUse, !IsSevere, Environment)" /> High and critical only</label>
+            <label class="check"><input type="checkbox" checked="@IsSevere" @onchange="() => Go(CurrentUse, !IsSevere, IsDecided, Environment)" /> High and critical only</label>
+            <label class="check"><input type="checkbox" checked="@IsDecided" @onchange="() => Go(CurrentUse, IsSevere, !IsDecided, Environment)" /> With a decision</label>
             @if (Environment != null)
             {
-                <button type="button" class="button" @onclick="() => Go(CurrentUse, IsSevere, null)">Show all environments</button>
+                <button type="button" class="button" @onclick="() => Go(CurrentUse, IsSevere, IsDecided, null)">Show all environments</button>
             }
         </div>
     </BeforeContent>
@@ -27,6 +28,10 @@
             {
                 <p class="summary" role="status">
                     @Text.Count(x.Total, "finding") match these filters. In use: @Text.Number(x.Counts[FindingUse.InUse]). In newest builds only: @Text.Number(x.Counts[FindingUse.Newest]). In other builds: @Text.Number(x.Counts[FindingUse.Other]).
+                    @if (!IsDecided && (x.Decided > 0))
+                    {
+                        <text>Not in these numbers: </text><a href="@GetAddress(CurrentUse, IsSevere, true, Environment)">@Text.Number(x.Decided) with a decision</a>
+                    }
                 </p>
                 @if (x.Items.Count == 0)
                 {
@@ -44,6 +49,10 @@
                                         <th scope="row">
                                             <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a> <RatingBadge Value="finding.Rating" /></div>
                                             <div>@finding.Vulnerability@(string.IsNullOrWhiteSpace(finding.Title) ? "" : $". {finding.Title}")</div>
+                                            @if (finding.Decisions.Count > 0)
+                                            {
+                                                <small>@string.Join(", ", finding.Decisions.Select(Text.Decision))</small>
+                                            }
                                             <div class="narrow"><b>Environments: @Text.Number(finding.Environments).</b> <NewestText Value="finding.Newest" /></div>
                                         </th>
                                         <td class="number"><b class="big">@Text.Number(finding.Environments)</b></td>
@@ -67,7 +76,7 @@
                 }
             }
         </section>
-        <p class="note">Findings that somebody suppressed in Dependency-Track are left out, and so is what it could not check.</p>
+        <p class="note">A finding can be open in one build and have a decision in another. Then it is in both lists. Findings that somebody suppressed in Dependency-Track are left out, and so is what it could not check.</p>
     </ChildContent>
 </Loaded>
 
@@ -86,6 +95,9 @@
     [SupplyParameterFromQuery(Name = "severe")]
     public bool IsSevere { get; set; }
 
+    [SupplyParameterFromQuery(Name = "decided")]
+    public bool IsDecided { get; set; }
+
     [SupplyParameterFromQuery]
     public string? Environment { get; set; }
 
@@ -99,11 +111,11 @@
             _ => "In active builds that no environment uses and that are not the newest.",
         };
 
-    private string Address => $"{GetAddress(CurrentUse, IsSevere, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
+    private string Address => $"{GetAddress(CurrentUse, IsSevere, IsDecided, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
 
     protected override void OnParametersSet()
     {
-        var filters = GetAddress(CurrentUse, IsSevere, Environment);
+        var filters = GetAddress(CurrentUse, IsSevere, IsDecided, Environment);
         if (filters != _filters)
         {
             (_filters, _take) = (filters, Step);
@@ -112,8 +124,8 @@
 
     private void ShowMore() => _take = Math.Min(_take * 2, Most);
 
-    private void Go(FindingUse use, bool isSevere, string? environment) => Navigation.NavigateTo(GetAddress(use, isSevere, environment));
+    private void Go(FindingUse use, bool isSevere, bool isDecided, string? environment) => Navigation.NavigateTo(GetAddress(use, isSevere, isDecided, environment));
 
-    private static string GetAddress(FindingUse use, bool isSevere, string? environment) =>
-        $"findings?use={use}&severe={(isSevere ? "true" : "false")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
+    private static string GetAddress(FindingUse use, bool isSevere, bool isDecided, string? environment) =>
+        $"findings?use={use}&severe={(isSevere ? "true" : "false")}{(isDecided ? "&decided=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
 }
