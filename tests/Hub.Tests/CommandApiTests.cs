@@ -58,6 +58,63 @@ public sealed class CommandApiTests
         Assert.Single(host.Hub.Server.Uploads);
     }
 
+    [Fact]
+    public async Task WhatAKeyDidIsInTheAuditLog()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1");
+        var upload = (await CreateKeyAsync(administrator, KeyPurpose.Upload)).Key;
+        var mark = (await CreateKeyAsync(administrator, KeyPurpose.Mark)).Key;
+        var before = (await ReadAuditAsync(administrator)).Count;
+
+        await SendAsync(host.Client, "POST", UploadAddress, upload, "{}");
+        await SendAsync(host.Client, "POST", "api/marks", mark, Marks.Replace("\"isDryRun\": false", "\"isDryRun\": true", StringComparison.Ordinal));
+        Assert.Equal(before, (await ReadAuditAsync(administrator)).Count);
+
+        // The second one has nothing left to change
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/marks", mark, Marks)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/marks", mark, Marks)).Status);
+        Assert.Equal(HttpStatusCode.Accepted, (await SendAsync(host.Client, "POST", UploadAddress, upload, Sbom)).Status);
+        host.Hub.Override = _ => FakeHub.Refuse(HttpStatusCode.BadRequest, "The schema is wrong");
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(host.Client, "POST", UploadAddress, upload, Sbom)).Status);
+
+        Assert.Equal(
+            ["Key pipeline Mark: Marked builds in use, 1 of 1 changed test", "Key pipeline Upload: Sent an SBOM shop-service:2.0"],
+            (await ReadAuditAsync(administrator)).Skip(before));
+    }
+
+    /// <summary>PostgreSQL takes no zero character, and a name can be longer than the column.</summary>
+    [Fact]
+    public async Task NoNameKeepsAnEntryOutOfTheAuditLog()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1");
+        var mark = (await CreateKeyAsync(administrator, KeyPurpose.Mark)).Key;
+        var name = $"a\\u0000\\ud83d\\ude00{new string('b', 400)}";
+
+        var (status, body) = await SendAsync(host.Client, "POST", "api/marks", mark, Marks.Replace("\"name\": \"test\"", $"\"name\": \"{name}\"", StringComparison.Ordinal));
+
+        Assert.True(status == HttpStatusCode.OK, $"{status} {body}");
+        var entry = (await ReadAuditAsync(administrator))[^1];
+        Assert.EndsWith($" a???{new string('b', 295)}…", entry, StringComparison.Ordinal);
+    }
+
+    /// <summary>The SBOM is stored already, so the pipeline must not send it again.</summary>
+    [Fact]
+    public async Task AnUploadThatCannotBeRecordedIsStillAccepted()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var upload = (await CreateKeyAsync(administrator, KeyPurpose.Upload)).Key;
+        await host.Database.ReadAsync<int>("ALTER TABLE audit_entries RENAME TO audit_entries_away; SELECT 1");
+
+        Assert.Equal(HttpStatusCode.Accepted, (await SendAsync(host.Client, "POST", UploadAddress, upload, Sbom)).Status);
+
+        Assert.Contains(host.Lines, x => x.Contains("no entry for this", StringComparison.Ordinal) && x.Contains("shop-service:2.0", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("vardhall_unknown")]
@@ -424,6 +481,9 @@ public sealed class CommandApiTests
     }
 
     private static string GetReason(string body) => JsonNode.Parse(body)!["reason"]!.GetValue<string>();
+
+    private static async Task<IReadOnlyList<string>> ReadAuditAsync(Visitor administrator) =>
+        [.. (await administrator.GetAsync<AuditPage>("GET", "api/audit")).Lines.Reverse().Select(x => $"{x.Actor}: {x.Action} {x.Subject}")];
 
     private static Task<KeyCreated> CreateKeyAsync(Visitor administrator, KeyPurpose purpose) =>
         administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest($"pipeline {purpose}", purpose, new DateOnly(2026, 6, 1)));
