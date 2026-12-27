@@ -1,0 +1,48 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-01T08:00:00Z",
+    "component": {
+      "type": "platform",
+      "bom-ref": "bundle",
+      "name": "contoso-suite",
+      "version": "7.1"
+    },
+    "properties": [
+      {
+        "name": "vardhall:bundle",
+        "value": "true"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "container",
+      "bom-ref": "shop",
+      "name": "registry.example.com/web/shop",
+      "version": "1.5.0"
+    },
+    {
+      "type": "application",
+      "bom-ref": "cart",
+      "name": "shop-cart",
+      "version": "3.2.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "bundle",
+      "dependsOn": [
+        "shop"
+      ]
+    },
+    {
+      "ref": "shop",
+      "dependsOn": [
+        "cart"
+      ]
+    }
+  ]
+}
