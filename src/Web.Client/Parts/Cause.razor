@@ -1,0 +1,18 @@
+@* The host sends it only to administrators *@
+@if (Details?.Count > 0)
+{
+    <details>
+        <summary>Cause, for administrators</summary>
+        @foreach (var detail in Details)
+        {
+            <p><ZonedText Value="@detail" /></p>
+        }
+        <p><a href="plugins">See the plugins</a></p>
+    </details>
+}
+
+@code {
+    /// <summary>In the words of the plugins.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string>? Details { get; set; }
+}

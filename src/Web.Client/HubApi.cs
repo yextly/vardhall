@@ -17,7 +17,7 @@ public sealed class HubApi(HttpClient client, Action? signedOut = null)
     public event Action? ReadAtChanged;
 
     /// <returns>The answer, or why there is none.</returns>
-    public async Task<(Answer<T>? Answer, string? Failure)> GetAsync<T>(string address, CancellationToken cancellationToken)
+    public async Task<(Answer<T>? Answer, Failure? Failure)> GetAsync<T>(string address, CancellationToken cancellationToken)
     {
         var (answer, failure) = await ReadAsync<T>(address, cancellationToken).ConfigureAwait(true);
         cancellationToken.ThrowIfCancellationRequested();
@@ -27,7 +27,7 @@ public sealed class HubApi(HttpClient client, Action? signedOut = null)
         return (answer, failure);
     }
 
-    private async Task<(Answer<T>? Answer, string? Failure)> ReadAsync<T>(string address, CancellationToken cancellationToken)
+    private async Task<(Answer<T>? Answer, Failure? Failure)> ReadAsync<T>(string address, CancellationToken cancellationToken)
     {
         try
         {
@@ -40,20 +40,20 @@ public sealed class HubApi(HttpClient client, Action? signedOut = null)
             if (!response.IsSuccessStatusCode)
             {
                 var failure = await response.Content.ReadFromJsonAsync(ApiJsonContext.Default.Failure, cancellationToken).ConfigureAwait(true);
-                return (null, failure?.Reason ?? "The host answered with an error.");
+                return (null, failure?.Reason == null ? new Failure("The host answered with an error.") : failure);
             }
 
             var type = (JsonTypeInfo<Answer<T>>)ApiJsonContext.Default.GetTypeInfo(typeof(Answer<T>))!;
             var answer = await response.Content.ReadFromJsonAsync(type, cancellationToken).ConfigureAwait(true);
-            return answer == null ? (null, "The host sent an empty answer.") : (answer, null);
+            return answer == null ? (null, new Failure("The host sent an empty answer.")) : (answer, null);
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
-            return (null, "The host sent an answer that this page does not understand. Load the page again.");
+            return (null, new Failure("The host sent an answer that this page does not understand. Load the page again."));
         }
         catch (Exception ex) when ((ex is HttpRequestException) || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return (null, "The host of these pages cannot be reached.");
+            return (null, new Failure("The host of these pages cannot be reached."));
         }
     }
 }

@@ -27,7 +27,7 @@
                             <text>No data</text>
                         }
                     </td>
-                    <td>@(plugin.Reason ?? "Nothing is missing")</td>
+                    <td>@(plugin.Reason ?? (plugin.IsReasonHidden ? "Something is missing. Administrators see what" : "Nothing is missing"))</td>
                 </Row>
             </LongTable>
         </Card>

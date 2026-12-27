@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -149,6 +150,7 @@ public sealed class ReadingTests
         var (status, body) = await host.SendAsync("api/vulnerability?vulnerability=CVE-2026-1&component=x");
         Assert.Equal(HttpStatusCode.NotFound, status);
         Assert.Contains("The vulnerabilities are not known", body, StringComparison.Ordinal);
+        Assert.Contains("VIEW_VULNERABILITY", Assert.Single(JsonSerializer.Deserialize(body, ApiJsonContext.Default.Failure)!.Details!), StringComparison.Ordinal);
     }
 
     [Fact]

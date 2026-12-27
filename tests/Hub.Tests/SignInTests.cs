@@ -53,6 +53,35 @@ public sealed class SignInTests
     }
 
     [Theory]
+    [InlineData("/v1/finding", "api/overview", HttpStatusCode.OK)]
+    [InlineData("/v1/finding", "api/environment?name=nowhere", HttpStatusCode.NotFound)]
+    [InlineData("/v1/finding", "api/plugins", HttpStatusCode.OK)]
+    [InlineData("", "api/support", HttpStatusCode.ServiceUnavailable)]
+    [InlineData("", "api/overview", HttpStatusCode.ServiceUnavailable)]
+    public async Task OnlyAnAdministratorGetsTheCauseOfAProblem(string failing, string address, HttpStatusCode expected)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (viewer, _, _) = await host.AddAsync(administrator, "grace", Role.Viewer);
+        var (editor, _, _) = await host.AddAsync(administrator, "ada", Role.Editor);
+        var key = host.CreateVisitor();
+        key.Key = (await administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("reports", KeyPurpose.Read, DateOnly.FromDateTime(host.Time.GetUtcNow().UtcDateTime).AddDays(30)))).Key;
+        host.Hub.Override = x => x.RequestUri!.AbsolutePath.EndsWith(failing, StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.Forbidden) : null;
+
+        var (status, body) = await administrator.SendAsync("GET", address);
+        Assert.Equal(expected, status);
+        Assert.Contains("needs the permission", body, StringComparison.Ordinal);
+
+        foreach (var reader in new[] { viewer, editor, key })
+        {
+            (status, body) = await reader.SendAsync("GET", address);
+            Assert.Equal(expected, status);
+            Assert.DoesNotContain("permission", body, StringComparison.Ordinal);
+            Assert.NotEmpty(body);
+        }
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("app.css")]
     [InlineData("vulnerabilities")]

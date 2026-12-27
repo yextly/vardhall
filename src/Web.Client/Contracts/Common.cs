@@ -1,7 +1,14 @@
 namespace Yextly.Vardhall.Web.Client.Contracts;
 
+/// <summary>Has causes that only administrators get.</summary>
+public interface IExplained
+{
+    /// <summary>The same for everybody else.</summary>
+    object WithoutCauses();
+}
+
 /// <summary>What a page shows, with how far it can be trusted.</summary>
-public sealed record Answer<T>
+public sealed record Answer<T> : IExplained
 {
     /// <summary>When the hub was read. The host keeps a reading for a short time.</summary>
     public required DateTimeOffset ReadAt { get; init; }
@@ -9,10 +16,12 @@ public sealed record Answer<T>
     /// <summary>What could not be read. The figures that depend on it are null.</summary>
     public required IReadOnlyList<string> Problems { get; init; }
 
-    /// <summary>Why it could not be read, for administrators. They name plugins and their sources.</summary>
+    /// <summary>Why it could not be read, only for administrators. They name plugins and their sources.</summary>
     public IReadOnlyList<string> Details { get; init; } = [];
 
     public required T Content { get; init; }
+
+    public object WithoutCauses() => this with { Details = [] };
 }
 
 public enum BuildKind

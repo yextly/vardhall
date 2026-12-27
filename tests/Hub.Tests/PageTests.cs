@@ -452,6 +452,17 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void AReaderIsToldThatAPluginHasAReason()
+    {
+        Answer<IReadOnlyList<PluginStatus>>("plugins", [new PluginStatus { Name = "Invented", Contents = [], State = PluginState.Working, IsReasonHidden = true }]);
+
+        var page = Render<PluginsPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Administrators see what", page.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("Nothing is missing", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ALineShowsItsDates()
     {
         Answer("support-line?product=quill&line=1%2B", new SupportDetail
@@ -477,12 +488,9 @@ public sealed class PageTests : BunitContext
         Assert.Contains("No build is marked as the newest", page.Markup, StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData(Role.Viewer, false)]
-    [InlineData(Role.Administrator, true)]
-    public async Task OnlyAnAdministratorSeesTheCauseOfAProblem(Role role, bool isShown)
+    [Fact]
+    public void TheCauseOfAProblemIsBelowIt()
     {
-        await SignInAsync(role);
         _host.Answers["overview"] = (HttpStatusCode.OK, JsonSerializer.Serialize(
             new Answer<Overview> { ReadAt = _readAt, Problems = ["Something is missing."], Details = ["Dependency-Track cannot be reached."], Content = CreateOverview() },
             ApiJsonContext.Default.GetTypeInfo(typeof(Answer<Overview>))!));
@@ -490,7 +498,20 @@ public sealed class PageTests : BunitContext
         var page = Render<OverviewPage>();
 
         page.WaitForAssertion(() => Assert.Contains("Something is missing.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal));
-        Assert.Equal(isShown, page.Markup.Contains("Dependency-Track", StringComparison.Ordinal));
+        Assert.Contains("Dependency-Track cannot be reached.", page.Find("[role=alert] details").TextContent, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"reason":"There is no such entry.","details":["Dependency-Track cannot be reached."]}""", 1)]
+    [InlineData("""{"reason":"There is no such entry."}""", 0)]
+    public void APageWithoutDataShowsTheCauseOnlyWhenItGetsOne(string body, int expected)
+    {
+        _host.Answers["overview"] = (HttpStatusCode.NotFound, body);
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("There is no such entry.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal));
+        Assert.Equal(expected, page.FindAll("[role=alert] details").Count);
     }
 
     [Fact]
