@@ -1,6 +1,8 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Views;
@@ -10,31 +12,37 @@ internal static class FindingViews
     /// <param name="snapshot">The reading.</param>
     /// <param name="use">Which builds. Null for all.</param>
     /// <param name="isSevere">Only high and critical ones.</param>
+    /// <param name="isDecided">Those with a decision, instead of the open ones.</param>
     /// <param name="environment">Only what this environment uses. Null for all.</param>
     /// <param name="take">The longest list to return.</param>
-    public static FindingList GetList(Snapshot snapshot, FindingUse? use, bool isSevere, string? environment, int take)
+    public static FindingList GetList(Snapshot snapshot, FindingUse? use, bool isSevere, bool isDecided, string? environment, int take)
     {
-        var all = Summarize(snapshot, environment).ToList();
+        var all = Summarize(snapshot, environment, isDecided).ToList();
         if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete))
         {
             return new FindingList { Counts = null, Items = [], Total = 0 };
         }
 
-        var summaries = all.Where(x => !isSevere || (x.Rating.Severity >= Severity.High)).ToList();
-        var matching = summaries.Where(x => (use == null) || (x.Use == use)).ToList();
+        bool HasSeverity(FindingSummary summary) => !isSevere || (summary.Rating.Severity >= Severity.High);
+        bool HasUse(FindingSummary summary) => (use == null) || (summary.Use == use);
+
+        var summaries = all.Where(HasSeverity).ToList();
+        var matching = summaries.Where(HasUse).ToList();
 
         return new FindingList
         {
             Counts = Enum.GetValues<FindingUse>().ToDictionary(x => x, x => summaries.Count(s => s.Use == x)),
             Items = [.. matching.Take(take)],
             Total = matching.Count,
+            Decided = isDecided ? matching.Count : Summarize(snapshot, environment, isDecided: true).Count(x => HasSeverity(x) && HasUse(x)),
         };
     }
 
     /// <summary>The ones in the most environments first.</summary>
-    public static IEnumerable<FindingSummary> Summarize(Snapshot snapshot, string? environment = null)
+    /// <remarks>A finding can be open in one build and decided in another. Then it is in both lists, each with its own builds.</remarks>
+    public static IEnumerable<FindingSummary> Summarize(Snapshot snapshot, string? environment = null, bool isDecided = false)
     {
-        var findings = (snapshot.Findings ?? []).Where(x => (environment == null) || snapshot.IsUsedIn(snapshot.Find(x.Project)!, environment)).ToList();
+        var findings = (isDecided ? snapshot.Decided : snapshot.Findings ?? []).Where(x => (environment == null) || snapshot.IsUsedIn(snapshot.Find(x.Project)!, environment)).ToList();
         var affected = GetAffectedVulnerabilities(snapshot);
 
         return findings
@@ -48,15 +56,19 @@ internal static class FindingViews
     }
 
     /// <returns>Null when the hub has no such finding.</returns>
-    public static FindingDetail? GetDetail(Snapshot snapshot, string vulnerability, string component)
+    public static async Task<FindingDetail?> GetDetailAsync(DecisionReader reader, Snapshot snapshot, string vulnerability, string component, CancellationToken cancellationToken)
     {
         var key = new FindingKey(vulnerability, component);
-        var findings = (snapshot.Findings ?? []).Where(x => FindingKey.Create(x) == key).ToList();
+        var findings = (snapshot.AllFindings ?? []).Where(x => FindingKey.Create(x) == key).ToList();
         if (findings.Count == 0)
         {
             return null;
         }
 
+        var history = await reader.GetHistoryAsync(component, cancellationToken).ConfigureAwait(false);
+        var decided = findings.Where(x => snapshot.GetDecisions(x).Any()).Select(x => x.Project).ToHashSet();
+        // A build with an open record is open, also when another source has a record with a decision
+        decided.ExceptWith(findings.Where(x => !snapshot.GetDecisions(x).Any()).Select(x => x.Project));
         var affected = GetAffectedVulnerabilities(snapshot);
         var projects = GetProjects(snapshot, findings);
         var records = findings.OrderByDescending(x => x.Vulnerability.GetRating().Severity).DistinctBy(GetSource).ToList();
@@ -64,6 +76,8 @@ internal static class FindingViews
         return new FindingDetail
         {
             Summary = Summarize(snapshot, key, findings, affected),
+            Builds = [.. snapshot.CreateLinks(projects).Select(x => new FindingBuild(x, decided.Contains(x.Id!.Value)))],
+            Decisions = [.. history.Where(x => findings.Exists(f => DecisionRules.IsAbout(x, f))).Select(x => CreateDecision(x, reader.Today)).OrderBy(x => x.State != DecisionState.Active)],
             OtherNames = [.. records.SelectMany(x => x.Vulnerability.Names).Where(x => x != vulnerability).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)],
             Description = records.Select(x => x.Vulnerability.Description).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
             Containers = snapshot.CreateLinks(projects.Where(x => x.IsContainer).Concat(projects.Where(x => x.IsApplication).SelectMany(snapshot.GetContainers))),
@@ -147,12 +161,30 @@ internal static class FindingViews
             Products = GetProducts(snapshot, projects),
             Use = GetUse(snapshot, projects),
             Newest = Summarize(newest),
+            Decisions = [.. findings.SelectMany(snapshot.GetDecisions).Select(x => new DecisionMark(x.Kind, x.EndsOn)).Distinct().OrderBy(x => x.EndsOn ?? DateOnly.MaxValue)],
         };
     }
 
-    // By vulnerability and not by component, because the newest build can have it in another version of the component
+    private static DecisionInfo CreateDecision(Decision decision, DateOnly today) => new()
+    {
+        Id = decision.Id,
+        Kind = decision.Kind,
+        Scope = decision.Scope,
+        State = DecisionRules.GetState(decision, today),
+        Product = decision.Product,
+        Version = decision.Version,
+        Reason = decision.Reason,
+        EndsOn = decision.EndsOn,
+        MadeBy = decision.MadeBy,
+        MadeAt = decision.MadeAt,
+        UndoneBy = decision.UndoneBy,
+        UndoneAt = decision.UndoneAt,
+    };
+
+    // By vulnerability and not by component, because the newest build can have it in another version of the component.
+    // Also what somebody decided about, because it is still there
     private static HashSet<(Guid Project, string Vulnerability)> GetAffectedVulnerabilities(Snapshot snapshot) =>
-        (snapshot.Findings ?? []).Select(x => (x.Project, x.Vulnerability.Id)).ToHashSet();
+        (snapshot.AllFindings ?? []).Select(x => (x.Project, x.Vulnerability.Id)).ToHashSet();
 
     private static NewestBuild GetNewestBuild(Snapshot snapshot, HubProject project, string vulnerability, HashSet<(Guid Project, string Vulnerability)> affected)
     {

@@ -30,6 +30,8 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
 
     public DbSet<PluginAnswer> PluginAnswers => Set<PluginAnswer>();
 
+    public DbSet<Decision> Decisions => Set<Decision>();
+
     /// <summary>Brings the tables up to date, one set-up at a time. The lock of the framework ends after each step, so two of them could do the next one twice.</summary>
     public async Task UpdateTablesAsync(CancellationToken cancellationToken)
     {
@@ -133,6 +135,16 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(a => a.Source).HasMaxLength(64);
             x.Property(a => a.Plugin).HasMaxLength(100);
             x.Property(a => a.Question).HasMaxLength(200);
+        });
+        builder.Entity<Decision>(x =>
+        {
+            x.ToTable("decisions");
+            x.Property(d => d.Id).ValueGeneratedNever();
+            x.Property(d => d.Kind).HasConversion<string>().HasMaxLength(20);
+            x.Property(d => d.Scope).HasConversion<string>().HasMaxLength(20);
+            x.Property(d => d.Reason).HasMaxLength(Decision.MaximumReason);
+            x.Property(d => d.MadeBy).HasMaxLength(300);
+            x.Property(d => d.UndoneBy).HasMaxLength(300);
         });
     }
 }

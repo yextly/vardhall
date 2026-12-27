@@ -13,9 +13,13 @@
                 <Card Title="In the most environments" IsFlush="true">
                     <Link><a href="findings">All findings</a></Link>
                     <ChildContent>
+                        @if (x.DecidedInUse > 0)
+                        {
+                            <p class="summary">Not counted: <a href="findings?use=InUse&decided=true">@Text.Count(x.DecidedInUse, "finding") in use with a decision</a></p>
+                        }
                         @if (x.Top.Count == 0)
                         {
-                            <p class="empty">@(x.FindingsInUse == null ? "The findings are not known." : x.Environments == 0 ? "No build is marked as in use." : "The hub reports no finding in the builds in use. What it could not check is below.")</p>
+                            <p class="empty">@(x.FindingsInUse == null ? "The findings are not known." : x.Environments == 0 ? "No build is marked as in use." : x.DecidedInUse > 0 ? "No open finding in the builds in use. What could not be checked is below." : "The hub reports no finding in the builds in use. What it could not check is below.")</p>
                         }
                         <ul class="findings">
                             @foreach (var finding in x.Top)

@@ -1,6 +1,6 @@
 @page "/finding"
 
-<Loaded T="FindingDetail" Address="@Address" Title="Finding" Heading="@(x => $"{x.Summary.ComponentName} {x.Summary.ComponentVersion}")">
+<Loaded @ref="_loaded" T="FindingDetail" Address="@Address" Title="Finding" Heading="@(x => $"{x.Summary.ComponentName} {x.Summary.ComponentVersion}")">
     <Crumbs><a href="findings">Findings</a> / @Vulnerability</Crumbs>
     <Lead Context="x">@x.Summary.Vulnerability@(x.OtherNames.Count > 0 ? $", also {string.Join(", ", x.OtherNames)}" : "")@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")</Lead>
     <Aside Context="x"><RatingBadge Value="x.Summary.Rating" /></Aside>
@@ -45,6 +45,7 @@
                 }
             </div>
             <div class="side-column">
+                <DecisionsCard Finding="x" Changed="() => _loaded!.ReloadAsync()" />
                 <Card Title="Newest builds" Note="Whether the next delivery would remove it.">
                     <ul class="lines">
                         @foreach (var newest in x.NewestBuilds)
@@ -55,7 +56,7 @@
                                 {
                                     <text>: </text><BuildRef Build="build" VersionOnly="true" />
                                 }
-                                <small>@(newest.IsAffected switch { true => "It has it too", false => "Not found there", _ => newest.Build == null ? "No build is marked as the newest" : Text.NotKnown })</small>
+                                <small>@(newest.IsAffected switch { true => newest.Build is { } known && x.Builds.Any(b => (b.Build.Id == known.Id) && b.IsDecided) ? "It has it too, with a decision" : "It has it too", false => "Not found there", _ => newest.Build == null ? "No build is marked as the newest" : Text.NotKnown })</small>
                             </li>
                         }
                     </ul>
@@ -67,6 +68,8 @@
 </Loaded>
 
 @code {
+    private Loaded<FindingDetail>? _loaded;
+
     [SupplyParameterFromQuery]
     public string? Vulnerability { get; set; }
 

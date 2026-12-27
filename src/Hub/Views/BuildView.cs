@@ -17,7 +17,7 @@ internal static class BuildView
 
         var components = project.IsBundle ? [] : await reader.GetComponentsAsync(snapshot, project, cancellationToken).ConfigureAwait(false);
         var other = project.IsBundle ? null : FindMostUsed(snapshot, project);
-        var (calendar, problems) = project.IsBundle ? (null, []) : await support.GetCalendarAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        var (calendar, problems) = project.IsBundle ? (null, []) : await support.GetCalendarAsync(snapshot.WithoutDecisions, cancellationToken).ConfigureAwait(false);
         var matches = calendar == null ? null : SupportReader.Compare(calendar, components);
         var bundle = snapshot.Bundles.FirstOrDefault(x => x.Project.Uuid == id);
 
@@ -56,10 +56,12 @@ internal static class BuildView
         var isAnalyzed = (project.LastAnalysis != null) || snapshot.KnowsFindings(project);
         var isComplete = snapshot.KnowsFindings(project);
         var findings = snapshot.GetFindings(project)?.ToLookup(x => x.Component.Key);
+        var decided = snapshot.Decided.Where(x => x.Project == project.Uuid).ToLookup(x => x.Component.Key);
         var reported = snapshot.GetUnchecked(project)?.DistinctBy(x => x.Component).ToDictionary(x => x.Component, x => x.IsIdentified);
 
-        CheckResult GetResult(BuildComponent component, bool isAffected) =>
+        CheckResult GetResult(BuildComponent component, bool isAffected, bool isDecided) =>
             isAffected ? CheckResult.Found
+            : isDecided ? CheckResult.Decided
             : !component.IsIdentified ? CheckResult.NotIdentified
             : reported?.GetValueOrDefault(component.Name, true) == false ? CheckResult.NotIdentified
             : !isAnalyzed || (reported?.ContainsKey(component.Name) == true) || (component.Name.Type == "generic") ? CheckResult.NotChecked
@@ -78,24 +80,29 @@ internal static class BuildView
                     Name = x.Name.Name,
                     Version = x.Name.Version,
                     Purl = x.Name.Purl,
-                    Result = GetResult(x, own.Count > 0),
+                    Result = GetResult(x, own.Count > 0, decided[x.Name.Key].Any()),
                     Rating = own.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
-                    Findings = [.. own.Select(FindingKey.Create).Distinct().Select(f => new ComponentFinding(f.Vulnerability, f.Component)).OrderBy(f => f.Vulnerability, StringComparer.Ordinal)],
+                    Findings = CreateFindings(own),
+                    Decided = CreateFindings(decided[x.Name.Key]),
                 };
             })
             // What needs attention first
-            .OrderBy(x => x.Result switch { CheckResult.Found => 0, CheckResult.NotIdentified => 1, CheckResult.NotChecked => 2, _ => 3 })
+            .OrderBy(x => x.Result switch { CheckResult.Found => 0, CheckResult.NotIdentified => 1, CheckResult.NotChecked => 2, CheckResult.Decided => 3, _ => 4 })
             .ThenByDescending(x => x.Rating?.Severity)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Version, StringComparer.Ordinal)];
     }
 
+    private static IReadOnlyList<ComponentFinding> CreateFindings(IEnumerable<Finding> findings) =>
+        [.. findings.Select(FindingKey.Create).Distinct().Select(x => new ComponentFinding(x.Vulnerability, x.Component)).OrderBy(x => x.Vulnerability, StringComparer.Ordinal)];
+
+    // What is inside the builds. A decision does not change that
     private static Comparison Compare(Snapshot snapshot, HubProject before, IReadOnlyList<BuildComponent> old, HubProject after, IReadOnlyList<BuildComponent> current)
     {
         var oldVersions = GetVersions(old);
         var newVersions = GetVersions(current);
-        var oldFindings = (snapshot.GetFindings(before) ?? []).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
-        var newFindings = (snapshot.GetFindings(after) ?? []).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
+        var oldFindings = (snapshot.GetAllFindings(before) ?? []).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
+        var newFindings = (snapshot.GetAllFindings(after) ?? []).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
         var isKnown = snapshot.KnowsFindings(before) && snapshot.KnowsFindings(after);
 
         return new Comparison

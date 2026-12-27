@@ -16,7 +16,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261226222707_AuditAddresses";
+    public override string LastMigrationId => "20261227101420_Decisions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -257,6 +257,66 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("Time");
 
                 b.ToTable("audit_entries");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.Decision", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Component")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<DateOnly?>("EndsOn")
+                    .HasColumnType("date");
+
+                b.Property<bool>("IsContainer")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)");
+
+                b.Property<DateTimeOffset>("MadeAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("MadeBy")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<string>("Product")
+                    .HasColumnType("text");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(1000)
+                    .HasColumnType("character varying(1000)");
+
+                b.Property<string>("Scope")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)");
+
+                b.Property<DateTimeOffset?>("UndoneAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("UndoneBy")
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<string>("Version")
+                    .HasColumnType("text");
+
+                b.Property<string>("Vulnerability")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.HasKey("Id");
+
+                b.ToTable("decisions");
             });
 
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.Installation", b =>

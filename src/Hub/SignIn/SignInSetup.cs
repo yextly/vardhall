@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.Storage;
 
 namespace Yextly.Vardhall.Hub.SignIn;
@@ -34,6 +35,7 @@ internal static class SignInSetup
         services.AddScoped<SessionService>();
         services.AddScoped<SetUpService>();
         services.AddScoped<KeyService>();
+        services.AddScoped<DecisionService>();
         services.AddHostedService<InstallationCheck>();
         services.AddSingleton<Maintenance>();
         services.AddHostedService(x => x.GetRequiredService<Maintenance>());

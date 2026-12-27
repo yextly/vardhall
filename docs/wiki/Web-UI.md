@@ -1,17 +1,17 @@
 # Web UI
 
 The pages show which environments and bundles are affected, what is in use, and what could **not** be checked. They are the only pages people use. Dependency-Track stays behind
-them, as a [plugin](Hub.md). Until the pages can do it, decisions about findings and its settings are still made there, by administrators.
+them, as a [plugin](Hub.md). Its settings are still made there, by administrators.
 
-This is a first version. Apart from accounts and keys, the pages only read. The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
+This is a first version. The pages only read, apart from accounts, keys and [decisions](#decisions-about-findings). The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
 
 ## The pages
 
 | Page | Shows |
 | --- | --- |
 | Overview | The findings in the most environments, the builds without an SBOM, and how much could not be checked |
-| Findings | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, high and critical, one environment |
-| Finding | How it reaches the environments, what each source says, and whether the newest builds still have it |
+| Findings | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, high and critical, one environment, with a decision |
+| Finding | How it reaches the environments, what each source says, whether the newest builds still have it, and what was decided |
 | Support | Until when the products in the builds get security fixes. Filters: in use, newest builds only, other builds, and the state |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Products | Every application and container with its newest build and what is in use, and the bundles |
@@ -24,6 +24,7 @@ This is a first version. Apart from accounts and keys, the pages only read. The 
 
 | Word | Meaning |
 | --- | --- |
+| Open | Found, and no decision counts for it. All the numbers of findings are open ones |
 | In use | The build, or a container that ships it, has a tag `env:<name>` from `vardhall mark` |
 | Newest build | The build uploaded with `--latest` |
 | No SBOM | A bundle lists it, but the hub has no SBOM for it. It can contain anything |
@@ -37,6 +38,29 @@ This is a first version. Apart from accounts and keys, the pages only read. The 
 - Whether the newest build still has a finding is decided by the vulnerability, not by the version of the component. "Not found" is no proof: the finding can be suppressed
   there, or the component not checked
 - For a bundle, the pages count the environments that use all its containers. The hub does not know which bundle was installed
+
+## Decisions about findings
+
+An editor or an administrator decides on the page of a finding. Vardhall keeps the decision in its own database, so it counts for the findings of every plugin.
+
+| Decision | Means | Last day |
+| --- | --- | --- |
+| Not affected | The vulnerability cannot be used here | If it has one |
+| Risk accepted | It can be used, and somebody takes the risk for a time | Always, at most a year later |
+
+| Counts for | Later builds too |
+| --- | --- |
+| Only one build | No |
+| All builds of an application or a container | Yes |
+| Everywhere | Yes |
+
+- It is always about one vulnerability in **one version of a component**. Another version is open again
+- All the numbers of a problem count as one, such as a CVE and a GHSA number. Two CVE numbers are always two problems
+- An application and the container that ships it are two products. A finding in both needs two decisions, or one for everywhere
+- After the last day, in UTC, the finding is open again
+- Every decision needs a reason. An undone or ended one stays on the page of the finding, and the [audit log](Sign-in.md#what-is-recorded) says who made and undid it
+- A decision changes what is counted as open. It does not change what is inside a build, so the search, the difference between two builds and `vardhall affected` still show it
+- A suppression in Dependency-Track still hides a finding completely. Decide in Vardhall instead, so the reason is visible
 
 ## Support
 
@@ -83,7 +107,8 @@ The page "Kubernetes APIs", behind the button on "Support", lists the APIs that 
 | How much was checked without a finding | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
 | Containers in use without an SBOM | They have no entry that could get a tag. Only `vardhall mark` lists them |
-| Decisions, rules, sources | Not built yet |
+| Rules, sources | Not built yet |
+| Decisions about bundles and environments | Not built yet |
 
 ## How it works
 

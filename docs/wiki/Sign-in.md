@@ -17,7 +17,7 @@ Vardhall shows the weak points of every environment, so nobody reads anything wi
 | Role | May |
 | --- | --- |
 | Viewer | Read everything |
-| Editor | Also decide about findings, when that is built. Until then the same as a viewer |
+| Editor | Also [decide about findings](Web-UI.md#decisions-about-findings) |
 | Administrator | Also manage accounts and keys, and read the audit log |
 
 There are no limits for single environments yet. **Everybody who can sign in sees all of them.**
@@ -96,7 +96,7 @@ A key is shown once, ends after a year at most, and can be revoked. No key can m
 
 ## What is recorded
 
-Sign-ins, refused ones included, every change of an account or key, and what keys did, for 90 days by default:
+Sign-ins, refused ones included, every change of an account or key, every decision about a finding, and what keys did, for 90 days by default:
 
 - Each SBOM that was accepted, with the build
 - Each `vardhall mark` that had something to change, with the environments and the number of builds. The builds themselves are in its answer

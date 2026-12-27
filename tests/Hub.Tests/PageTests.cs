@@ -22,6 +22,7 @@ public sealed class PageTests : BunitContext
 
     public PageTests()
     {
+        Services.AddSingleton(TimeProvider.System);
         Services.AddSingleton(new HubApi(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
         Services.AddSingleton(new SessionState(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
     }
@@ -48,6 +49,54 @@ public sealed class PageTests : BunitContext
         Assert.Equal("High 7.5", page.Find(".findings .badge").TextContent);
         Assert.Contains("Not found in the newest build", page.Find(".findings").TextContent, StringComparison.Ordinal);
         Assert.Equal(_readAt, Services.GetRequiredService<HubApi>().ReadAt);
+    }
+
+    [Fact]
+    public void FindingsWithADecisionAreMentioned()
+    {
+        Answer("overview", CreateOverview() with { DecidedInUse = 2 });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("0 findings in use", page.Find("h1").TextContent));
+        Assert.Contains("2 findings in use with a decision", page.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("reports no finding", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(Role.Viewer, false)]
+    [InlineData(Role.Editor, true)]
+    [InlineData(Role.Administrator, true)]
+    public async Task OnlyWhoMayDecideSeesTheForm(Role role, bool isShown)
+    {
+        await SignInAsync(role);
+        ShowFinding(CreateDetail() with { Decisions = [CreateDecision()] });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Never called", page.Markup, StringComparison.Ordinal));
+        Assert.Equal(isShown, page.FindAll("form").Count == 1);
+        Assert.Equal(isShown, page.FindAll("button").Any(x => x.TextContent == "Undo"));
+    }
+
+    [Fact]
+    public async Task ADecisionIsSentAndTheFindingIsReadAgain()
+    {
+        await SignInAsync(Role.Editor);
+        ShowFinding(CreateDetail() with { Builds = [new FindingBuild(_orders, false)] });
+        var page = Render<FindingPage>();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("form")));
+        _host.Answers["decisions"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        ShowFinding(CreateDetail() with { Builds = [new FindingBuild(_orders, true)], Decisions = [CreateDecision()] });
+
+        await page.FindAll("form select")[1].ChangeAsync(new ChangeEventArgs { Value = $"Product {_orders.Id}" });
+        await page.Find("form textarea").ChangeAsync(new ChangeEventArgs { Value = "Never called" });
+        await page.Find("form").SubmitAsync();
+
+        page.WaitForAssertion(() => Assert.Contains("The decision counts now.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("The finding is not open in any build.", page.Markup, StringComparison.Ordinal);
+        var sent = JsonSerializer.Deserialize(_host.Bodies.Single(), ApiJsonContext.Default.DecisionRequest);
+        Assert.Equal(new DecisionRequest("CVE-2026-1", "x", DecisionKind.NotAffected, DecisionScope.Product, _orders.Id, "Never called", null), sent! with { Component = "x" });
     }
 
     [Fact]
@@ -425,6 +474,21 @@ public sealed class PageTests : BunitContext
         Newest = NewestState.Free,
     };
 
+    private async Task SignInAsync(Role role)
+    {
+        _host.Answers["session"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new SessionInfo("ada", role, null, true), ApiJsonContext.Default.SessionInfo));
+        await Services.GetRequiredService<SessionState>().LoadAsync();
+    }
+
+    private void ShowFinding(FindingDetail detail)
+    {
+        const string Address = "finding?vulnerability=CVE-2026-1&component=x";
+        Answer(Address, detail);
+        Go(Address);
+    }
+
+    private static DecisionInfo CreateDecision() => new() { Id = Guid.NewGuid(), Kind = DecisionKind.NotAffected, Scope = DecisionScope.Everywhere, State = DecisionState.Active, Reason = "Never called", MadeBy = "ada", MadeAt = _readAt };
+
     private void Go(string address) => Services.GetRequiredService<NavigationManager>().NavigateTo(address);
 
     private void Answer<T>(string address, T content, params string[] problems) =>
@@ -470,12 +534,19 @@ public sealed class PageTests : BunitContext
 
         public List<string> Paths { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public List<string> Bodies { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.PathAndQuery["/api/".Length..];
             Paths.Add(path);
+            if (request.Content != null)
+            {
+                Bodies.Add(await request.Content.ReadAsStringAsync(cancellationToken));
+            }
+
             var (status, body) = Answers.TryGetValue(path, out var answer) ? answer : (HttpStatusCode.NotFound, $$"""{"reason":"No answer for {{path}}"}""");
-            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, body.StartsWith('<') ? "text/html" : "application/json") });
+            return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, body.StartsWith('<') ? "text/html" : "application/json") };
         }
     }
 }
