@@ -381,6 +381,10 @@ internal sealed class HubReader : IDisposable
             ? $"{reason} The {contents} of {plugin!.Name} are from {time.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, so they are not current."
             : $"The {contents} of {plugin!.Name} are not known. {reason}";
 
+        // Both come from the same kind of plugin, so only the answer says which
+        private PluginContent[] SupportContents => Support?.Content is not { Apis.Count: > 0 } answer ? [PluginContent.SupportDates]
+            : answer.Products.Count > 0 ? [PluginContent.SupportDates, PluginContent.KubernetesApis] : [PluginContent.KubernetesApis];
+
         public PluginStatus CreateStatus()
         {
             var reasons = new[] { Refusal, Failure, BuildsFailure, FindingsFailure, SupportFailure }.OfType<string>().Distinct().ToList();
@@ -388,7 +392,7 @@ internal sealed class HubReader : IDisposable
             return new PluginStatus
             {
                 Name = plugin?.Name ?? container.Label,
-                Contents = [.. HasBuilds ? new[] { PluginContent.Builds } : [], .. HasFindings ? new[] { PluginContent.Findings } : [], .. HasSupport ? new[] { PluginContent.SupportDates } : []],
+                Contents = [.. HasBuilds ? new[] { PluginContent.Builds } : [], .. HasFindings ? new[] { PluginContent.Findings } : [], .. HasSupport ? SupportContents : []],
                 State = (Refusal != null) || IsOtherVersion ? PluginState.NotUsed : reasons.Count > 0 ? PluginState.Failed : PluginState.Working,
                 Reason = reasons.Count > 0 ? string.Join(' ', reasons)
                     : HasSupport && !IsSupportRead ? "Its support dates are still being read."

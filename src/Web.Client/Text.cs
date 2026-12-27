@@ -58,7 +58,12 @@ public static class Text
         return api.Replacement == null ? "No replacement is known" : api.ReplacementSince == null ? api.Replacement : $"{api.Replacement}, since {api.ReplacementSince}";
     }
 
-    public static string Content(PluginContent content) => content == PluginContent.SupportDates ? "Support dates" : content.ToString();
+    public static string Content(PluginContent content) => content switch
+    {
+        PluginContent.SupportDates => "Support dates",
+        PluginContent.KubernetesApis => "Kubernetes APIs",
+        _ => content.ToString(),
+    };
 
     public static string Decision(DecisionKind kind) => kind == DecisionKind.RiskAccepted ? "Risk accepted" : "Not affected";
 

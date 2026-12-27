@@ -68,6 +68,22 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.Empty((await _host!.GetAsync<ApiList>("kubernetes-apis?use=InUse")).Content.Items);
     }
 
+    [Theory]
+    [InlineData(false, new[] { PluginContent.KubernetesApis })]
+    [InlineData(true, new[] { PluginContent.SupportDates, PluginContent.KubernetesApis })]
+    public async Task ThePluginsPageSaysThatAPluginGivesApis(bool hasProducts, PluginContent[] expected)
+    {
+        if (hasProducts)
+        {
+            _plugin.Add("Quill", "pkg:nuget/Quill", ("1", "2027-01-01"));
+        }
+
+        await StartAsync("1.33");
+        await _host!.GetAsync<ApiList>("kubernetes-apis");
+
+        Assert.Equal(expected, (await _host!.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented dates").Contents);
+    }
+
     [Fact]
     public async Task ThePageOfABuildShowsItsApisAndCountsThemNotAsProducts()
     {
