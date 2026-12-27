@@ -1,0 +1,43 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-01T08:00:00Z",
+    "component": {
+      "type": "platform",
+      "bom-ref": "environment",
+      "name": "contoso/test"
+    },
+    "properties": [
+      {
+        "name": "vardhall:environment:kind",
+        "value": "environment"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "container",
+      "bom-ref": "shop",
+      "name": "registry.example.com/web/shop",
+      "version": "1.4.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "environment",
+      "dependsOn": [
+        "shop"
+      ]
+    }
+  ],
+  "compositions": [
+    {
+      "aggregate": "complete",
+      "assemblies": [
+        "environment"
+      ]
+    }
+  ]
+}

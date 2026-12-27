@@ -1,0 +1,18 @@
+# Lets Dependency-Track load the lists of vulnerabilities. Only after "prepare": before that, it would ask public services about every package.
+services:
+  dependency-track:
+    networks: [sources, data, internet]
+    environment:
+      # Once a day, in UTC. The first two numbers are the minute and the hour
+      DT_TASK_OSV_VULN_DATA_SOURCE_MIRROR_CRON: ${LOAD_AT:-0 3 * * *}
+      DT_TASK_NVD_VULN_DATA_SOURCE_MIRROR_CRON: ${LOAD_AT:-0 3 * * *}
+    depends_on:
+      prepared: { condition: service_completed_successfully }
+
+  # Stops the start when "prepare" did not run, or did not finish
+  prepared:
+    image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    network_mode: none
+    entrypoint: [sh, -c, 'test -f /prepared/done || { echo "Run prepare first: docker compose run --rm --build prepare"; exit 1; }']
+    command: []
+    volumes: ["prepared:/prepared:ro"]

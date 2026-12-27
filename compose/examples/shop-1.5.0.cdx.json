@@ -1,0 +1,43 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-01T08:00:00Z",
+    "component": {
+      "type": "container",
+      "bom-ref": "shop",
+      "name": "registry.example.com/web/shop",
+      "version": "1.5.0"
+    }
+  },
+  "components": [
+    {
+      "type": "operating-system",
+      "bom-ref": "os",
+      "name": "ubuntu",
+      "version": "24.04"
+    },
+    {
+      "type": "library",
+      "bom-ref": "openssl",
+      "name": "openssl",
+      "version": "3.0.13-0ubuntu3.4",
+      "purl": "pkg:deb/ubuntu/openssl@3.0.13-0ubuntu3.4?distro=ubuntu-24.04"
+    },
+    {
+      "type": "framework",
+      "bom-ref": "runtime",
+      "name": "Microsoft.NETCore.App",
+      "version": "10.0.0"
+    },
+    {
+      "type": "application",
+      "bom-ref": "node",
+      "name": "node",
+      "version": "18.20.4",
+      "purl": "pkg:generic/node@18.20.4",
+      "cpe": "cpe:2.3:a:nodejs:node.js:18.20.4:*:*:*:*:*:*:*"
+    }
+  ]
+}

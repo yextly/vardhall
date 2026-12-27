@@ -4,3 +4,8 @@
 **/obj
 **/TestResults
 tests
+compose/keys
+compose/certificates
+**/.env
+**/.env.*
+.claude

@@ -1,0 +1,126 @@
+# A complete Vardhall for a look on your own computer. docs/wiki/Try-it.md explains it.
+# The passwords of the two databases are written here, because only these containers reach them. Do not use this file for a real installation.
+name: vardhall
+
+services:
+  hub:
+    build: &hub-build { context: .., dockerfile: src/Hub/Dockerfile }
+    image: vardhall-hub
+    command: ["--plugins", "http://dependency-track-plugin:8080,http://end-of-life-plugin:8080"]
+    environment: &hub
+      VARDHALL_DATABASE: Host=database;Database=vardhall;Username=vardhall;Password=vardhall
+    env_file: &plugin-key [{ path: keys/plugins.env, required: false }]
+    ports: ["127.0.0.1:${VARDHALL_PORT:-5000}:8080"]
+    networks: [pages, plugins, data]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    <<: &closed
+      read_only: true
+      tmpfs: [/tmp]
+      cap_drop: [ALL]
+      security_opt: ["no-new-privileges:true"]
+      restart: unless-stopped
+
+  # Makes the tables and the first administrator. It is safe to run again, and needed after an update
+  setup:
+    build: *hub-build
+    image: vardhall-hub
+    command: [setup, --password-file, /first/first-password.txt]
+    environment: *hub
+    networks: [data]
+    volumes: ["./keys/first:/first"]
+    depends_on:
+      database: { condition: service_healthy }
+    <<: *closed
+    restart: "no"
+
+  dependency-track-plugin:
+    build: { context: .., dockerfile: src/DependencyTrackPlugin/Dockerfile }
+    image: vardhall-dependency-track-plugin
+    command: ["--dependency-track", "http://dependency-track:8080"]
+    env_file: [{ path: keys/plugins.env, required: false }, { path: keys/dependency-track.env, required: false }]
+    networks: [plugins, sources]
+    <<: *closed
+
+  end-of-life-plugin:
+    build: { context: .., dockerfile: src/EndOfLifePlugin/Dockerfile }
+    image: vardhall-end-of-life-plugin
+    env_file: *plugin-key
+    environment: { SSL_CERT_DIR: "/etc/ssl/certs:/certificates" }
+    networks: [plugins, internet]
+    volumes: ["./certificates:/certificates:ro"]
+    <<: *closed
+
+  dependency-track:
+    image: dependencytrack/apiserver:5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535
+    environment:
+      DT_DATASOURCE_URL: jdbc:postgresql://database:5432/dtrack
+      DT_DATASOURCE_USERNAME: dtrack
+      DT_DATASOURCE_PASSWORD: dtrack
+      DT_TELEMETRY_SUBMISSION_DEFAULT_ENABLED: "false"
+      EXTRA_JAVA_OPTIONS: -Djavax.net.ssl.trustStore=/trust/cacerts
+    # No internet until "prepare" has turned off the services that would get the names of your packages. online.yaml adds it
+    networks: [sources, data]
+    volumes: ["dependency-track:/data", "trust:/trust:ro"]
+    depends_on:
+      trust: { condition: service_completed_successfully }
+      database: { condition: service_healthy }
+    healthcheck: { interval: 5s, start_period: 5m }
+    restart: unless-stopped
+
+  # Java does not read a folder of certificates
+  trust:
+    image: dependencytrack/apiserver:5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535
+    user: "0"
+    network_mode: none
+    entrypoint: ["/bin/sh", "/trust.sh"]
+    command: []
+    healthcheck: { disable: true }
+    volumes: ["trust:/trust", "./certificates:/certificates:ro", "./trust.sh:/trust.sh:ro"]
+
+  database:
+    image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    environment: { POSTGRES_PASSWORD: postgres }
+    networks: [data]
+    volumes: ["database:/var/lib/postgresql", "./databases.sql:/docker-entrypoint-initdb.d/databases.sql:ro"]
+    healthcheck:
+      # Over the network, because the server that prepares the databases does not answer there. When that was interrupted, a database is missing
+      test: [CMD-SHELL, "PGPASSWORD=dtrack psql -h 127.0.0.1 -U dtrack -c 'SELECT 1' && PGPASSWORD=vardhall psql -h 127.0.0.1 -U vardhall -c 'SELECT 1'"]
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+
+  # Applies the recommended settings of Dependency-Track and makes the keys. Run it once before the first start, and after an update
+  prepare:
+    build: { context: .., dockerfile: compose/Dockerfile }
+    image: vardhall-tools
+    entrypoint: [pwsh, -NoProfile, /compose/prepare.ps1]
+    profiles: [tools]
+    networks: [sources]
+    volumes: ["./keys:/keys", "./prepare.ps1:/compose/prepare.ps1:ro", "../config/dependency-track.json:/compose/dependency-track.json:ro", "prepared:/prepared"]
+    depends_on:
+      dependency-track: { condition: service_healthy }
+
+  # The program "vardhall": docker compose run --rm vardhall upload ...
+  vardhall:
+    build: { context: .., dockerfile: compose/Dockerfile }
+    image: vardhall-tools
+    entrypoint: [vardhall]
+    profiles: [tools]
+    networks: [pages]
+    environment: [VARDHALL_HUB_KEY]
+    working_dir: /work
+    volumes: ["${VARDHALL_FILES:-./examples}:/work:ro"]
+
+networks:
+  pages:
+  internet:
+  plugins: { internal: true }
+  sources: { internal: true }
+  data: { internal: true }
+
+volumes:
+  database:
+  dependency-track:
+  prepared:
+  trust:
