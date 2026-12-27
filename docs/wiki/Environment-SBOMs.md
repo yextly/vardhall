@@ -59,6 +59,8 @@ Without the digest, a container is found by its repository and tag. That is wron
 `vardhall mark` reads the files and marks the container builds in Dependency-Track. The [README](../../README.md) shows how to run it.
 
 - Each build gets the tag `env:<name>` for every environment that uses it. What a cluster shares gets the tag of each environment on that cluster too
+- A container without an SBOM in the hub has no build that could get a tag. Vardhall remembers it by itself, and the pages show it as not checked where it runs, also when an
+  environment runs nothing else. It leaves the list when its SBOM is uploaded. Until the next `vardhall mark`, its build does not count as in use
 - A build in use is active. So are the latest build of each container and the newest build of each version line, even when nobody uses them yet. The others become inactive, which means obsolete: they are not checked for new vulnerabilities any more
 - The version line comes from the tag `line:<name>`, which `vardhall upload --line` adds. The newest build is the one with the highest version. The one uploaded last
   stays active too, because a version may be no number
