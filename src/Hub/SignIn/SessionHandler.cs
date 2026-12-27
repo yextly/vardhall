@@ -9,7 +9,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.SignIn;
 
 /// <summary>Recognizes a person by the cookie, and a pipeline by its key.</summary>
-internal sealed class SessionHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, VardhallDbContext database, TimeProvider clock)
+internal sealed class SessionHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, VardhallDbContext database, SignInSettings settings, TimeProvider clock)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public new const string Scheme = "Vardhall";
@@ -46,8 +46,11 @@ internal sealed class SessionHandler(IOptionsMonitor<AuthenticationSchemeOptions
         }
 
         var now = clock.GetUtcNow();
+        // A session that a password alone opened in test mode ends together with the test mode. Other providers ask for a second factor themselves
+        var isPasswordEnough = !settings.NeedsSecondFactor;
         var session = await database.Sessions.AsNoTracking()
             .Where(x => (x.TokenHash == hash) && (x.ExpiresAt > now) && !x.Account.IsBlocked)
+            .Where(x => isPasswordEnough || (x.NewAuthenticatorKey != null) || (x.Provider != LocalProvider.ProviderName) || x.Account.TwoFactorEnabled)
             .Select(x => new { x.AccountId, x.Account.UserName, x.Account.Role, IsSetUp = x.NewAuthenticatorKey != null })
             .SingleOrDefaultAsync(Context.RequestAborted)
             .ConfigureAwait(false);

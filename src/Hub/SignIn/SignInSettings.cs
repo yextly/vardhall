@@ -6,7 +6,7 @@ namespace Yextly.Vardhall.Hub.SignIn;
 internal sealed record SignInSettings
 {
     public const string ProvidersOption = "sign-in";
-    public const string SecondFactorOption = "second-factor";
+    public const string TestModeOption = "test-mode";
     public const string AuditDaysOption = "audit-days";
     public const string ProxyNetworkOption = "proxy-network";
 
@@ -22,6 +22,7 @@ internal sealed record SignInSettings
 
     public required IReadOnlyList<string> Providers { get; init; }
 
+    /// <summary>False only in test mode. That can be on another computer or in a container, because the password is still needed.</summary>
     public required bool NeedsSecondFactor { get; init; }
 
     public required int AuditDays { get; init; }
@@ -31,11 +32,8 @@ internal sealed record SignInSettings
     /// <summary>Where the proxies are that say who a request is from. Without one, nobody is believed.</summary>
     public required IReadOnlyList<IPNetwork> ProxyNetworks { get; init; }
 
-    /// <summary>False only for a test on one computer.</summary>
+    /// <summary>False only for a test on one computer. Such an installation must not be reachable from another one.</summary>
     public bool IsOn => Providers.Count > 0;
-
-    /// <summary>Such a test installation must not be reachable from another computer.</summary>
-    public bool IsOnlyForThisComputer => !IsOn || !NeedsSecondFactor;
 
     public static SignInSettings Read(IConfiguration configuration, IHostEnvironment environment)
     {
@@ -54,10 +52,10 @@ internal sealed record SignInSettings
             throw new WebHostException($"--{ProvidersOption} {None} cannot be used together with a provider.");
         }
 
-        var needsSecondFactor = ReadBoolean(configuration, SecondFactorOption, true);
-        if (!environment.IsDevelopment() && (isOff || !needsSecondFactor))
+        var needsSecondFactor = !ReadBoolean(configuration, TestModeOption, false);
+        if (isOff && !environment.IsDevelopment())
         {
-            throw new WebHostException($"This installation counts as production, so it needs a sign-in with a second factor. Only a test installation can go without, with --environment {Environments.Development}.");
+            throw new WebHostException($"This installation counts as production, so it needs a sign-in. Only a test on one computer can go without, with --environment {Environments.Development}.");
         }
 
         var database = configuration[DatabaseVariable];

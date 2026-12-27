@@ -8,7 +8,7 @@
     @if (_info != null)
     {
         <form class="form" @onsubmit="SendAsync">
-            <p>You are <b>@_info.UserName</b>. After this, the old password and the old authenticator app do not work any more.</p>
+            <p>You are <b>@_info.UserName</b>. After this, an old password or authenticator app does not work any more.</p>
             <input type="hidden" name="username" autocomplete="username" value="@_info.UserName" />
             <label>
                 New password
@@ -16,14 +16,19 @@
                 <small>At least 15 characters. Several words that do not belong together make a good one.</small>
             </label>
             <label>New password again <input @bind="_again" type="password" name="again" autocomplete="new-password" required maxlength="200" /></label>
-            <div>
-                <p>Add an account to your authenticator app, by typing this key or <a href="@_info.Address">by opening the app on this device</a>:</p>
-                <p><code>@string.Join(' ', _info.Key.Chunk(4).Select(x => new string(x)))</code></p>
-            </div>
-            <label>
-                Code that the app shows now
-                <input @bind="_code" name="code" inputmode="numeric" autocomplete="one-time-code" required="@_info.NeedsCode" maxlength="10" />
-            </label>
+            @if (_info.NeedsCode)
+            {
+                <div>
+                    <p>Scan this with your authenticator app:</p>
+                    <QrImage Content="@_info.Address" Label="QR code for your authenticator app" />
+                    <p>Or type this key, or <a href="@_info.Address">open the app on this device</a>:</p>
+                    <p><code>@string.Join(' ', _info.Key.Chunk(4).Select(x => new string(x)))</code></p>
+                </div>
+                <label>
+                    Code that the app shows now
+                    <input @bind="_code" name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="10" />
+                </label>
+            }
             <button type="submit" class="button primary" disabled="@_isBusy">Save and sign in</button>
         </form>
     }

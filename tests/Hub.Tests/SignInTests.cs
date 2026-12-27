@@ -95,6 +95,61 @@ public sealed class SignInTests
     }
 
     [Fact]
+    public async Task InTestModeThePasswordIsEnough()
+    {
+        await using var host = await SignInHost.StartAsync("--test-mode", "true");
+        var visitor = host.CreateVisitor();
+        await visitor.SignInAsync("admin", host.FirstPassword, null);
+        Assert.False((await visitor.GetAsync<SetUpInfo>("GET", "api/set-up")).NeedsCode);
+
+        await visitor.GetAsync<SignInAnswer>("POST", "api/set-up", new SetUpRequest(SignInHost.Password, null));
+
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+        Assert.Contains((await visitor.GetAsync<AuditPage>("GET", "api/audit")).Lines, x => x.Action == "Chose a password");
+        var other = host.CreateVisitor();
+        Assert.Equal(HttpStatusCode.OK, (await other.SignInAsync("admin", SignInHost.Password, null)).Status);
+        Assert.Equal(HttpStatusCode.OK, await other.ReadAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", "a wrong password of ada", null)).Status);
+        Assert.Contains(host.Lines, x => x.Contains("Test mode is on", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WhatAPasswordOpenedEndsTogetherWithTheTestMode()
+    {
+        await using var host = await SignInHost.StartAsync("--test-mode", "true");
+        var visitor = host.CreateVisitor();
+        await visitor.SignInAsync("admin", host.FirstPassword, null);
+        await visitor.GetAsync<SignInAnswer>("POST", "api/set-up", new SetUpRequest(SignInHost.Password, null));
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+
+        await host.RestartAsync();
+
+        var later = host.CreateVisitor();
+        later.Cookie = visitor.Cookie;
+        Assert.Equal(HttpStatusCode.Unauthorized, await later.ReadAsync());
+        Assert.Equal(SignInStep.SetUp, (await later.GetAsync<SignInAnswer>("POST", "api/sign-in/local", new PasswordSignIn("admin", SignInHost.Password, null))).Step);
+        Assert.Equal(HttpStatusCode.Forbidden, await later.ReadAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, (await later.SendAsync("POST", "api/set-up", new SetUpRequest("another kettle drifts south", null))).Status);
+    }
+
+    [Fact]
+    public async Task InTestModeAnAuthenticatorAppStillCounts()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (visitor, app) = await host.SignInFirstAsync();
+
+        await host.RestartAsync("--test-mode", "true");
+
+        var thief = host.CreateVisitor();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await thief.SignInAsync("admin", SignInHost.Password, null)).Status);
+        Assert.Null(thief.Cookie);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        var later = host.CreateVisitor();
+        later.Cookie = visitor.Cookie;
+        Assert.Equal(HttpStatusCode.OK, await later.ReadAsync());
+    }
+
+    [Fact]
     public async Task APersonGetsInWithPasswordAndCode()
     {
         await using var host = await SignInHost.StartAsync();

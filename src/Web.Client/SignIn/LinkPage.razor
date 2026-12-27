@@ -4,7 +4,7 @@
 <GatePage Title="Personal link">
     @if (_failure == null)
     {
-        <p>This link lets you choose a password and an authenticator app. It works once.</p>
+        <p>This link lets you set up your account. It works once.</p>
         <button type="button" class="button primary" disabled="@_isBusy" @onclick="OpenAsync">Continue</button>
     }
     else

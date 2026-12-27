@@ -10,7 +10,7 @@ Vardhall shows the weak points of every environment, so nobody reads anything wi
   somebody else
 - **No account is ever created by signing in.** An administrator creates it
 - **Pipelines use keys.** A key stands for no person, so it is no provider
-- **In production, a password alone opens nothing.** Every installation counts as production unless it says otherwise
+- **A password alone opens nothing,** unless the whole installation is in [test mode](#test-mode)
 
 ## Roles
 
@@ -25,7 +25,7 @@ There are no limits for single environments yet. **Everybody who can sign in see
 ## Accounts
 
 1. An administrator adds the account, and gets a personal link
-2. The person opens the link, chooses a password, and adds an authenticator app. The link works once, and for 24 hours
+2. The person opens the link, chooses a password, and scans the QR code with an authenticator app. The link works once, and for 24 hours
 3. After that, the person signs in with user name, password and code
 
 - A lost password or authenticator app needs a new personal link. It ends the old password and the open sessions at once, and only the newest link works
@@ -41,6 +41,17 @@ There are no limits for single environments yet. **Everybody who can sign in see
 - A session ends after eight hours. Blocking an account ends its sessions at the next request
 - An account that nobody used for 90 days is blocked. The administrator who signed in last never is
 - The last administrator cannot be blocked, or get another role
+
+## Test mode
+
+`--test-mode true` is for an installation that is made only for tests, and often made again. Nobody has to add it to an authenticator app.
+
+- **It is for the whole installation.** Every account without an authenticator app needs only its password, and new accounts are not asked to add one
+- An account that already has an authenticator app still needs its code, until a personal link sets it up again
+- Everything else stays, such as long passwords, the lock after five wrong ones, and the audit log
+- **Never use it for real data.** A password is then all that protects it. The log has a warning at every start
+- After it is turned off, the sessions of everybody without an authenticator app end. The next sign-in asks for a new password and an authenticator app
+- **Set it up again before it holds real data.** Whoever knows a password from the test could add an authenticator app first, and accounts and keys from the test stay
 
 ## Limits
 

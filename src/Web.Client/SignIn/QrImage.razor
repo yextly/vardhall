@@ -1,0 +1,27 @@
+@using Net.Codecrete.QrCodeGenerator
+
+<svg class="qr" viewBox="0 0 @_size @_size" role="img" aria-label="@Label" shape-rendering="crispEdges">
+    <path fill="#FFFFFF" d="M0,0h@(_size)v@(_size)h-@(_size)z" />
+    <path fill="#000000" d="@_dots" />
+</svg>
+
+@code {
+    // The empty edge that a camera needs to find the code
+    private const int Edge = 4;
+
+    private int _size;
+    private string? _dots;
+
+    [Parameter, EditorRequired]
+    public string Content { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = "";
+
+    protected override void OnParametersSet()
+    {
+        var code = QrCode.EncodeText(Content, QrCode.Ecc.Medium);
+        _size = code.Size + (2 * Edge);
+        _dots = code.ToGraphicsPath(Edge);
+    }
+}

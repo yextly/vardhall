@@ -15,7 +15,7 @@
                 <label>
                     Code of your authenticator app
                     <input @bind="_code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" />
-                    <small>Leave it empty only when you sign in for the first time.</small>
+                    <small>Leave it empty when your account has no authenticator app yet.</small>
                 </label>
                 <button type="submit" class="button primary" disabled="@_isBusy">Sign in</button>
             </form>

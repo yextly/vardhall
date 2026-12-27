@@ -261,7 +261,10 @@ authenticator app. Delete the file after that.
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 
 For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. It has no keys, so nobody can upload or mark there. Any address that
-other computers can reach then stops the start. The same goes for `--second-factor false`.
+other computers can reach then stops the start.
+
+**For a test installation, `--test-mode true` asks nobody for an authenticator code.** The password is still needed. It also works in a container or on a server. Never use it for
+[real data](docs/wiki/Sign-in.md#test-mode).
 
 ## Run the tests
 
