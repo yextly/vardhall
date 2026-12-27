@@ -58,6 +58,20 @@ public sealed class DependencyTrackHubTests : IDisposable
     }
 
     [Fact]
+    public async Task AListWithoutItsLengthIsNotCalledIncomplete()
+    {
+        using var handler = new FakeDependencyTrack { Override = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""[{ "uuid": "a" }]""") } };
+        using var http = new HttpClient(handler);
+        var client = new DependencyTrackClient(http, new Uri("https://hub.example.com"), "invented-key");
+
+        var problem = await Assert.ThrowsAsync<HubException>(() => client.GetListAsync("/v1/project", TestContext.Current.CancellationToken));
+
+        Assert.False(problem.IsIncomplete);
+        Assert.Contains("X-Total-Count", problem.Message, StringComparison.Ordinal);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
     public async Task TheReasonOfARefusalIsOnOneLine()
     {
         _server.Override = _ => new HttpResponseMessage(HttpStatusCode.BadRequest)

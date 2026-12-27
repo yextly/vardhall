@@ -28,6 +28,9 @@ internal sealed class HubException : Exception
     /// <summary>The words of Dependency-Track alone, without its address and the key. Empty when it gave no reason.</summary>
     public string Reason { get; } = "";
 
+    /// <summary>A list came without some of its items, for example because it changed while it was read.</summary>
+    public bool IsIncomplete { get; init; }
+
     /// <summary>Only this project was refused, so the next one can still work.</summary>
     public bool ConcernsOneProject => StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict or HttpStatusCode.BadRequest;
 
@@ -44,6 +47,7 @@ internal sealed class HubException : Exception
         HttpStatusCode.Forbidden => $"The API key of this host needs the permission {permission}.",
         { } code => $"Dependency-Track answered with the error {(int)code}.",
         null when CanPassByItself => "Dependency-Track cannot be reached.",
-        null => "The answer of Dependency-Track could not be used. The log of this host says why.",
+        null when IsIncomplete => "Dependency-Track sent only a part of a list.",
+        null => "The answer of Dependency-Track could not be used. The log of the plugin for Dependency-Track says why.",
     };
 }

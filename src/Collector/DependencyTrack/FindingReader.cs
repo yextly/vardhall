@@ -26,8 +26,9 @@ internal static class FindingReader
     /// <remarks>Needs the permission VIEW_POLICY_VIOLATION. Empty also when the hub does not have the recommended policies.</remarks>
     public static async Task<IReadOnlyList<UncheckedComponent>> ReadUncheckedAsync(DependencyTrackClient client, CancellationToken cancellationToken)
     {
-        // Sorted by the id, because violations of components with the same name and version can change places between two pages
-        var violations = await PagedList.ReadAsync(client, "/v1/violation?showInactive=false&suppressed=false&sortName=id&sortOrder=asc", x => DependencyTrackClient.GetText(x, "uuid"), ParseViolation, cancellationToken).ConfigureAwait(false);
+        // Sorted by the id, because violations of components with the same name and version can change places between two pages.
+        // Read once, because the findings wait for it, and are still true without it
+        var violations = await PagedList.ReadAsync(client, "/v1/violation?showInactive=false&suppressed=false&sortName=id&sortOrder=asc", x => DependencyTrackClient.GetText(x, "uuid"), ParseViolation, cancellationToken, attempts: 1).ConfigureAwait(false);
 
         // Several policies can report the same component
         return [.. violations.OfType<UncheckedComponent>().Distinct()];

@@ -233,7 +233,9 @@ public sealed class MarkCommandTests : IAsyncLifetime
         };
 
         Assert.Equal(MarkCommand.Failed, await RunAsync());
-        Assert.Single(Server.Requests);
+        // Read again, and nothing is changed
+        Assert.Equal(3, Server.Requests.Count);
+        Assert.All(Server.Requests, x => Assert.Equal(HttpMethod.Get, x.Method));
     }
 
     [Fact]
