@@ -64,6 +64,9 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 - The original entry stays, because other vulnerability data uses it
 - The added entry has the property `vardhall:alias-of` with the original package URL. It is not a second runtime
 
+For a .NET library that belongs to no package, Syft makes a package URL from the product name in the file, such as `Contoso Tools for .NET` or its translation. No NuGet package can have such a name,
+so the command removes these URLs. The components stay and count as **not identified**. Without this, Dependency-Track 5.2.3 can refuse the whole SBOM, because it makes every translated letter much longer.
+
 Ubuntu and Debian publish vulnerabilities for the source of a package, such as `glibc`, and Syft lists what is installed, such as `libc6` and `libc-bin`. So the command adds each source
 package once. It has the property `vardhall:alias-of` for every installed package that was built from it.
 
