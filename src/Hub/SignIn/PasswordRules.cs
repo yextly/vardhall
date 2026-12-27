@@ -10,6 +10,9 @@ internal sealed class PasswordRules : IPasswordValidator<Account>
     public const int MaximumLength = 200;
     public const int MinimumDifferentCharacters = 6;
 
+    /// <summary>What OWASP recommends for PBKDF2 with HMAC-SHA512, which Identity uses.</summary>
+    public const int HashRounds = 220_000;
+
     private static readonly string[] _known =
     [
         "password", "passwort", "qwerty", "qwertz", "azerty", "asdfgh", "zxcvbn", "123456", "654321", "abcdef", "letmein", "welcome", "iloveyou", "administrator", "admin", "vardhall",

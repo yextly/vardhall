@@ -107,7 +107,8 @@ A refused sign-in is recorded with the address that it came from. **An address i
 
 ## What is stored
 
-- Passwords, sessions, personal links and keys are stored only as hashes
+- Passwords, sessions, personal links and keys are stored only as hashes. A password is hashed with PBKDF2-HMAC-SHA512 and 220,000 rounds, as OWASP recommends. One from an older version gets
+  the new number at its next sign-in
 - **The key of an authenticator app is stored as it is,** because a code can only be checked with it. So protect the database and its backups
 
 ## Adding a provider

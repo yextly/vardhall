@@ -1,12 +1,15 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -229,6 +232,37 @@ public sealed class SignInTests
         Assert.True(wrong > 0);
         Assert.Equal(wrong, await CountAsync("admin", SignInHost.Password));
         Assert.Equal(wrong, await CountAsync("nobody-here", OtherPassword));
+    }
+
+    [Fact]
+    public async Task PasswordsGetTheRecommendedRoundsAlsoWhenTheyAreOld()
+    {
+        await using var host = await SignInHost.StartAsync();
+        // The one that the command "setup" made
+        Assert.Equal(PasswordRules.HashRounds, await GetRoundsAsync(host));
+        var (_, app) = await host.SignInFirstAsync();
+        Assert.Equal(PasswordRules.HashRounds, await GetRoundsAsync(host));
+
+        await host.UseAsync(async x =>
+        {
+            var database = x.GetRequiredService<VardhallDbContext>();
+            var account = await database.Users.SingleAsync(Token);
+            account.PasswordHash = new PasswordHasher<Account>(Options.Create(new PasswordHasherOptions { IterationCount = 100_000 })).HashPassword(account, SignInHost.Password);
+            await database.SaveChangesAsync(Token);
+        });
+        Assert.Equal(100_000, await GetRoundsAsync(host));
+        host.Time.Now += TimeSpan.FromMinutes(1);
+
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        Assert.Equal(PasswordRules.HashRounds, await GetRoundsAsync(host));
+    }
+
+    // Version 3 of the format of Identity has the number after one byte for the version and four for the algorithm
+    private static async Task<int> GetRoundsAsync(SignInHost host)
+    {
+        var hash = "";
+        await host.UseAsync(async x => hash = (await x.GetRequiredService<VardhallDbContext>().Users.AsNoTracking().SingleAsync(Token)).PasswordHash!);
+        return BinaryPrimitives.ReadInt32BigEndian(Convert.FromBase64String(hash).AsSpan(5));
     }
 
     [Fact]

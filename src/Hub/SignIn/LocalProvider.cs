@@ -5,7 +5,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.SignIn;
 
 /// <summary>Accounts with a password and the code of an authenticator app, kept by Vardhall itself.</summary>
-internal sealed class LocalProvider : ISignInProvider
+internal sealed class LocalProvider(IPasswordHasher<Account> hasher) : ISignInProvider
 {
     public const string ProviderName = "local";
 
@@ -17,7 +17,9 @@ internal sealed class LocalProvider : ISignInProvider
     private const string Refused = "The user name, the password or the code is wrong, or the account is locked. After five wrong attempts it is locked for five minutes or longer.";
 
     private static readonly Account _nobody = new() { UserName = "nobody" };
-    private static readonly string _nobodyHash = new PasswordHasher<Account>().HashPassword(_nobody, SecretToken.Create());
+
+    // From the same hasher as the real ones, so that checking it takes as long
+    private readonly string _nobodyHash = hasher.HashPassword(_nobody, SecretToken.Create());
 
     public string Name => ProviderName;
 
@@ -25,7 +27,7 @@ internal sealed class LocalProvider : ISignInProvider
 
     public void Map(RouteGroupBuilder group) => group.MapPost("", SignInAsync);
 
-    private static async Task<IResult> SignInAsync(
+    private async Task<IResult> SignInAsync(
         PasswordSignIn request, HttpContext context, VardhallDbContext database, UserManager<Account> accounts, SessionService sessions, AuditLog audit, SignInSettings settings, TimeProvider clock)
     {
         var (name, password) = (request.UserName?.Trim() ?? "", request.Password ?? "");
@@ -49,7 +51,7 @@ internal sealed class LocalProvider : ISignInProvider
             }
             else
             {
-                new PasswordHasher<Account>().VerifyHashedPassword(_nobody, _nobodyHash, password);
+                hasher.VerifyHashedPassword(_nobody, _nobodyHash, password);
             }
 
             var problem = account == null ? "Sign-in refused, no account"

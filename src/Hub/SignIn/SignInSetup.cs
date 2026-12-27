@@ -45,6 +45,9 @@ internal static class SignInSetup
     public static void AddAccounts(IServiceCollection services, SignInSettings settings)
     {
         services.AddDbContext<VardhallDbContext>(x => x.UseNpgsql(settings.Database));
+        services.Configure<PasswordHasherOptions>(x => x.IterationCount = PasswordRules.HashRounds);
+        // One for all, also for the check of an account that does not exist
+        services.AddSingleton<IPasswordHasher<Account>, PasswordHasher<Account>>();
         services.AddIdentityCore<Account>(x =>
             {
                 x.Password.RequiredLength = PasswordRules.MinimumLength;
