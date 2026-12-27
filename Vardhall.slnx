@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="src/Collector/Collector.csproj" />
   <Project Path="src/DependencyTrackPlugin/DependencyTrackPlugin.csproj" />
+  <Project Path="src/EndOfLifePlugin/EndOfLifePlugin.csproj" />
   <Project Path="src/Plugins/Plugins.csproj" />
   <Project Path="src/Web.Client/Web.Client.csproj" />
   <Project Path="src/Hub/Hub.csproj" />

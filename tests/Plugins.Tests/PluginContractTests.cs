@@ -1,3 +1,4 @@
+using System.Globalization;
 using Grpc.Core;
 using Yextly.Vardhall.Plugins.V1;
 
@@ -43,11 +44,13 @@ public abstract class PluginContractTests
         var kinds = (await DescribeAsync(plugin)).SelectMany(x => x.Kinds).ToHashSet();
         var inventory = kinds.Contains(PluginKind.Inventory) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
         var findings = kinds.Contains(PluginKind.CveFindings) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
+        var lifecycle = kinds.Contains(PluginKind.Lifecycle) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest(), headers)));
         await AssertFailsAsync(plugin, findings, () => TestedPlugin.ReadAsync(plugin.Findings.GetFindings(new FindingsRequest(), headers)));
         await AssertFailsAsync(plugin, findings, async () => await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest(), headers));
+        await AssertFailsAsync(plugin, lifecycle, () => TestedPlugin.ReadAsync(plugin.Lifecycle.GetProducts(new ProductsRequest(), headers)));
     }
 
     [Fact]
@@ -211,6 +214,50 @@ public abstract class PluginContractTests
         }
     }
 
+    [Fact]
+    public async Task EveryProductSaysWhetherItsReleasesAreSupported()
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in (await DescribeAsync(plugin)).Where(x => x.Kinds.Contains(PluginKind.Lifecycle)).Select(x => x.Id))
+        {
+            var parts = await TestedPlugin.ReadAsync(plugin.Lifecycle.GetProducts(new ProductsRequest { PluginId = id }, TestedPlugin.Headers()));
+            var products = parts.Where(x => x.PartCase == LifecyclePart.PartOneofCase.Product).Select(x => x.Product).ToList();
+
+            Assert.Equal(LifecyclePart.PartOneofCase.Validity, parts[0].PartCase);
+            Assert.Single(parts, x => x.PartCase == LifecyclePart.PartOneofCase.Validity);
+            Assert.NotNull(parts[0].Validity.ConfirmedAt);
+            Assert.True(parts[0].Validity.ValidFor.ToTimeSpan() > TimeSpan.Zero);
+            Assert.DoesNotContain(parts, x => x.PartCase == LifecyclePart.PartOneofCase.None);
+            Assert.NotEmpty(products);
+            Assert.Equal(products.Count, products.Select(x => x.Id).Distinct().Count());
+            Assert.All(products, x =>
+            {
+                Assert.NotEmpty(x.Id);
+                Assert.NotEmpty(x.Name);
+                Assert.Equal(x.Releases.Count, x.Releases.Select(r => r.Version).Distinct().Count());
+            });
+            Assert.All(products.SelectMany(x => x.Releases), x =>
+            {
+                Assert.NotEmpty(x.Version);
+                Assert.NotEmpty(x.Name);
+                Assert.NotNull(x.SecuritySupport);
+                foreach (var end in new[] { x.ActiveSupport, x.SecuritySupport, x.ExtendedSupport }.Where(e => e?.LastDay.Length > 0))
+                {
+                    Assert.True(DateOnly.TryParseExact(end.LastDay, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _));
+                }
+            });
+        }
+    }
+
+    /// <summary>Otherwise such a plugin would learn what somebody uses.</summary>
+    [Fact]
+    public void AQuestionAboutSupportDatesNamesOnlyThePlugin()
+    {
+        Assert.Equal(nameof(Lifecycle.LifecycleClient.GetProducts), Assert.Single(Lifecycle.Descriptor.Methods).Name);
+        Assert.Equal("plugin_id", Assert.Single(ProductsRequest.Descriptor.Fields.InDeclarationOrder()).Name);
+    }
+
     private static async Task<IReadOnlyList<PluginDescription>> DescribeAsync(TestedPlugin plugin) =>
         (await plugin.Host.DescribeAsync(new DescribeRequest(), TestedPlugin.Headers(), cancellationToken: TestContext.Current.CancellationToken)).Plugins;
 
@@ -233,6 +280,11 @@ public abstract class PluginContractTests
             {
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Findings.GetFindings(new FindingsRequest { PluginId = id }, TestedPlugin.Headers(), x)));
                 result.Add(async x => await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest { PluginId = id, Number = "CVE-2026-1" }, TestedPlugin.Headers(), x));
+            }
+
+            if (description.Kinds.Contains(PluginKind.Lifecycle))
+            {
+                result.Add(x => TestedPlugin.ReadAsync(plugin.Lifecycle.GetProducts(new ProductsRequest { PluginId = id }, TestedPlugin.Headers(), x)));
             }
         }
 

@@ -38,6 +38,8 @@ internal sealed class TestedPlugin : IAsyncDisposable
 
     public CveFindings.CveFindingsClient Findings => new(_channel);
 
+    public Lifecycle.LifecycleClient Lifecycle => new(_channel);
+
     public static Metadata Headers(string key = Key) => new() { { "authorization", $"Bearer {key}" } };
 
     public static string[] Options { get; } = ["--urls", "http://127.0.0.1:0"];
