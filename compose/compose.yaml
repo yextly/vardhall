@@ -8,6 +8,8 @@ services:
     image: vardhall-hub
     command:
       - --plugins=http://dependency-track-plugin:8080,http://end-of-life-plugin:8080
+      # A new trial needs only a password. For the code of an authenticator app too, write TEST_MODE=false in .env
+      - --test-mode=${TEST_MODE:-true}
       # The lowest release of Kubernetes that the invented environments run
       - --kubernetes-version=${KUBERNETES_VERSION:-1.33}
     environment: &hub
