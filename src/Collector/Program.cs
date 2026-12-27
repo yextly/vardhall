@@ -74,6 +74,7 @@ static int Complete(FileInfo sbom, FileInfo output)
         output.Delete();
 
         var bom = ImageBomCompleter.Read(content);
+        var impossible = ImageBomCompleter.RemoveImpossibleNames(bom);
         var added = ImageBomCompleter.AddRuntimeNames(bom);
         var cluster = ClusterBomCompleter.AddPublishedNames(bom);
         var sources = ImageBomCompleter.AddSourcePackages(bom);
@@ -88,6 +89,11 @@ static int Complete(FileInfo sbom, FileInfo output)
         foreach (var purl in added)
         {
             Console.WriteLine($"Added: {purl}");
+        }
+
+        if (impossible.Count > 0)
+        {
+            Console.WriteLine($"{impossible.Count} components are not identified, because their name cannot be the one of a NuGet package");
         }
 
         if (cluster != null)
