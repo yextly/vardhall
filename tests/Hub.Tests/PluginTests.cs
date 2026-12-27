@@ -43,10 +43,10 @@ public sealed class PluginTests : IAsyncLifetime
         Assert.Equal(2, overview.Content.FindingsInUse);
 
         // Both report this one, so it is one finding with two sources
-        var both = (await Host.GetAsync<FindingDetail>($"finding?vulnerability=CVE-2026-1&component={Uri.EscapeDataString(Quill)}")).Content;
+        var both = (await Host.GetAsync<FindingDetail>($"vulnerability?vulnerability=CVE-2026-1&component={Uri.EscapeDataString(Quill)}")).Content;
         Assert.Equal(["Dependency-Track", "Invented scanner"], both.Sources.Select(x => x.Plugin).Order(StringComparer.Ordinal));
         Assert.Equal(new Web.Client.Contracts.Rating(Web.Client.Contracts.Severity.Critical, 9.8), both.Summary.Rating);
-        var one = (await Host.GetAsync<FindingDetail>($"finding?vulnerability=CVE-2026-2&component={Uri.EscapeDataString(Quill)}")).Content;
+        var one = (await Host.GetAsync<FindingDetail>($"vulnerability?vulnerability=CVE-2026-2&component={Uri.EscapeDataString(Quill)}")).Content;
         Assert.Equal("Invented scanner", Assert.Single(one.Sources).Plugin);
     }
 
@@ -62,8 +62,8 @@ public sealed class PluginTests : IAsyncLifetime
         var later = await Host.GetAsync<Overview>("overview");
 
         Assert.Equal(1, later.Content.FindingsInUse);
-        Assert.Equal("Dependency-Track", (await Host.GetAsync<FindingDetail>($"finding?vulnerability=CVE-2026-1&component={Uri.EscapeDataString(Quill)}")).Content.Sources.Single().Plugin);
-        Assert.Equal("Plugin container 1 cannot be reached. The builds and findings of Dependency-Track are from 2026-01-01 12:00 UTC, so they are not current.", Assert.Single(later.Problems));
+        Assert.Equal("Dependency-Track", (await Host.GetAsync<FindingDetail>($"vulnerability?vulnerability=CVE-2026-1&component={Uri.EscapeDataString(Quill)}")).Content.Sources.Single().Plugin);
+        Assert.Equal("Plugin container 1 cannot be reached. The builds and vulnerabilities of Dependency-Track are from 2026-01-01 12:00 UTC, so they are not current.", Assert.Single(later.Problems));
         Assert.Equal(Host.Time.Now - TimeSpan.FromHours(3), later.ReadAt);
 
         var status = Assert.Single((await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content);
@@ -86,7 +86,7 @@ public sealed class PluginTests : IAsyncLifetime
         var later = await Host.GetAsync<Overview>("overview");
 
         Assert.Equal(3, later.Content.FindingsInUse);
-        Assert.Contains("The findings of Invented scanner are from 2026-01-01 12:00 UTC", Assert.Single(later.Problems), StringComparison.Ordinal);
+        Assert.Contains("The vulnerabilities of Invented scanner are from 2026-01-01 12:00 UTC", Assert.Single(later.Problems), StringComparison.Ordinal);
         Assert.Equal(Host.Time.Now, later.ReadAt);
     }
 
@@ -100,8 +100,8 @@ public sealed class PluginTests : IAsyncLifetime
         var overview = await Host.GetAsync<Overview>("overview");
 
         Assert.Null(overview.Content.FindingsInUse);
-        Assert.Equal("The findings of Invented scanner are not known. The scanner has a pause.", Assert.Single(overview.Problems));
-        Assert.Null((await Host.GetAsync<FindingList>("findings")).Content.Counts);
+        Assert.Equal("The vulnerabilities of Invented scanner are not known. The scanner has a pause.", Assert.Single(overview.Problems));
+        Assert.Null((await Host.GetAsync<FindingList>("vulnerabilities")).Content.Counts);
         Assert.Null((await Host.GetAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Content.Single().Findings);
         Assert.Null((await Host.GetAsync<ProductList>("products")).Content.Containers.Single().FindingsInUse);
         Assert.Null((await Host.GetAsync<SearchResult>("search?q=quill")).Content.Components.Single().Versions.Single().Vulnerabilities);

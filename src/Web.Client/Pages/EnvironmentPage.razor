@@ -2,12 +2,12 @@
 
 <Loaded T="EnvironmentDetail" Address="@Text.EnvironmentAddress(Name ?? "")" Title="@(Name ?? "Environment")" Heading="@(x => x.Name)">
     <Crumbs><a href="environments">Environments</a> / @Name</Crumbs>
-    <Lead Context="x">@Text.Count(x.Applications.Count, "application") in @Text.Count(x.Containers.Count, "container"). @(x.Findings is { } count ? $"The hub reports {Text.Count(count, "open finding")}." : "The number of findings is not known.") @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM." : "")</Lead>
+    <Lead Context="x">@Text.Count(x.Applications.Count, "application") in @Text.Count(x.Containers.Count, "container"). @(x.Findings is { } count ? $"The hub reports {Text.Count(count, "open vulnerability", "open vulnerabilities")}." : "The number of vulnerabilities is not known.") @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM." : "")</Lead>
     <ChildContent Context="x">
         <div class="columns">
             <div class="wide-column">
                 <Card Title="What runs here" IsFlush="true">
-                    <Link><a href="findings?use=InUse&environment=@Uri.EscapeDataString(x.Name)">See findings</a></Link>
+                    <Link><a href="vulnerabilities?use=InUse&environment=@Uri.EscapeDataString(x.Name)">See vulnerabilities</a></Link>
                     <ChildContent><EnvironmentBuilds Items="x.Applications" Label="Applications" Empty="No application is known. A bundle has to say which ones the containers ship." /></ChildContent>
                 </Card>
                 @if (x.Missing.Count > 0)

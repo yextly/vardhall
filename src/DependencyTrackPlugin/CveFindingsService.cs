@@ -38,7 +38,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
 
         if (added > 0)
         {
-            await WriteAsync(new FindingsPart { Problem = $"{added} builds were added while Dependency-Track was read. Their findings are missing here until the next reading." }).ConfigureAwait(false);
+            await WriteAsync(new FindingsPart { Problem = $"{added} builds were added while Dependency-Track was read. Their vulnerabilities are missing here until the next reading." }).ConfigureAwait(false);
         }
 
         var sent = new HashSet<string>(StringComparer.Ordinal);

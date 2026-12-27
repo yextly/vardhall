@@ -30,7 +30,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
         var findings = (snapshot.AllFindings ?? []).Where(x => FindingKey.Create(x) == key).ToList();
         if (findings.Count == 0)
         {
-            return (StatusCodes.Status404NotFound, "The hub had no such finding when it was read.");
+            return (StatusCodes.Status404NotFound, "The hub had no such vulnerability when it was read.");
         }
 
         HubProject? project = null;
@@ -39,7 +39,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
             // Only for something that has the finding, so nobody decides about the wrong build by mistake
             if (request.Build is not { } build || !findings.Exists(x => x.Project == build))
             {
-                return (StatusCodes.Status400BadRequest, "Choose a build that has this finding.");
+                return (StatusCodes.Status400BadRequest, "Choose a build that has this vulnerability.");
             }
 
             project = snapshot.Find(build)!;
@@ -111,7 +111,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
 
     private static string Describe(Decision decision)
     {
-        var kind = decision.Kind == DecisionKind.RiskAccepted ? "Accepted the risk of a finding" : "Decided that a finding does not affect";
+        var kind = decision.Kind == DecisionKind.RiskAccepted ? "Accepted the risk of a vulnerability" : "Decided that a vulnerability does not affect";
         return decision.EndsOn is { } end ? $"{kind}, until {end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : kind;
     }
 

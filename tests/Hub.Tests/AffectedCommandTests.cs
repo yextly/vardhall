@@ -223,7 +223,7 @@ public sealed class AffectedCommandTests : IAsyncLifetime
 
         Assert.Contains("no active build", _output.ToString(), StringComparison.Ordinal);
         Assert.Contains($"1 obsolete builds contain it too: {EnvironmentFile.Shop}:1.0", _output.ToString(), StringComparison.Ordinal);
-        Assert.Contains("Not included: findings that somebody suppressed", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Not included: vulnerabilities that somebody suppressed", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

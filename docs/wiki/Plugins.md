@@ -31,11 +31,11 @@ export VARDHALL_PLUGIN_KEY=...
 dotnet run --project src/Hub -- --plugins http://127.0.0.1:5100,http://127.0.0.1:5200
 ```
 
-- `--plugins` has the address of each container, with a comma between them. Nothing else is needed for a new source of findings
+- `--plugins` has the address of each container, with a comma between them. Nothing else is needed for a new source of vulnerabilities
 - **Use only plugins you trust.** All of them get the same key, so a plugin that reaches another one could read it. Let only Vardhall reach them on the network
 - `--allow-names-outside <id>` turns on a plugin that gives names of components to a service outside, or several with a comma. Without it, Vardhall asks such a plugin for nothing
 - The builds come from one plugin. When several offer them, the first one in `--plugins` counts
-- A finding that several plugins report is one finding, and its page says which plugins report it. A component that one of them checked is checked
+- A vulnerability that several plugins report counts once, and its page says which plugins report it. A component that one of them checked is checked
 
 ## Kept answers
 
@@ -48,7 +48,7 @@ Vardhall keeps the last complete answer of each plugin in its database, for all 
 
 - Each answer says how long it is valid, 30 days at most. Until then **the plugin is not asked, also after a restart**
 - An answer that does not say it is asked for at every reading. The copy is only for the time when the plugin fails
-- **A build with a newer SBOM than the kept findings is "not known",** and never without findings
+- **A build with a newer SBOM than the kept answer is "not known",** and never without vulnerabilities
 - The pages keep a reading for 5 minutes too, so right after a restart data can be 10 minutes old. Every page says when it was read
 - Who asks the same at the same moment waits for the same answer
 - A search is never kept, because that would record what somebody looked for
@@ -59,7 +59,7 @@ Vardhall keeps the last complete answer of each plugin in its database, for all 
 ## When a plugin fails
 
 - The part of an answer that arrived is dropped. **Its last complete answer stays,** and every page says from when it is. That is also true after a restart
-- While a plugin never answered, "no findings" is not known, and never zero. What the others found is shown
+- While a plugin never answered, "no vulnerabilities" is not known, and never zero. What the others found is shown
 - A plugin with another version of the contract is not used, and the pages say so
 - The page "Plugins" shows the state of each, and the age of its data. A container that never answered has only its place in `--plugins` there, because no page shows an address
 - After a failure the pages are read again after 30 seconds, otherwise after 5 minutes. Only the plugins without a valid answer are asked
@@ -81,7 +81,7 @@ dotnet run --project src/DependencyTrackPlugin -- --dependency-track https://dep
   | `vardhall mark`, in addition | `PORTFOLIO_MANAGEMENT_UPDATE` |
 
 - When nobody uploads or marks, give it only the first ones. The two commands then fail and say which permission is missing. The pages work the same
-- Findings that somebody suppressed in Dependency-Track are left out
+- Vulnerabilities that somebody suppressed in Dependency-Track are left out
 - Without a certificate, the key and the answers are not encrypted. That is only for the same computer, or a network that nobody else reads. The settings of
   [Kestrel](https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel/endpoints) add a certificate
 - It has an [image](Hub.md#images) too
@@ -140,7 +140,7 @@ For a product of your own, or one with other dates because of a contract, give V
 
 ## Write a plugin
 
-A plugin with findings names each build by the id that the inventory gave it. The contract does not send it the list of builds yet.
+A plugin that looks for vulnerabilities names each build by the id that the inventory gave it. The contract does not send it the list of builds yet.
 
 A plugin with builds also takes uploads and marks. Vardhall sends an SBOM in parts of 1 MB, 100 MB at most, and asks for the end of the import until it is told. When something is
 refused for good, the answer has the reason in `refusal`. When it can work a moment later, the call fails with `UNAVAILABLE`, and `vardhall upload` tries again.

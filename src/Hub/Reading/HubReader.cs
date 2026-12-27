@@ -215,7 +215,7 @@ internal sealed class HubReader : IDisposable
         var problems = sources.SelectMany(x => x.CreateProblems()).ToList();
         if (sources.TrueForAll(x => (x.Plugin != null) && !x.HasFindings))
         {
-            problems.Add("The findings are not known. No plugin looks for vulnerabilities.");
+            problems.Add("The vulnerabilities are not known. No plugin looks for them.");
         }
 
         // It would otherwise disappear without a word
@@ -223,7 +223,7 @@ internal sealed class HubReader : IDisposable
         var other = answers.SelectMany(x => x.Findings).Select(x => x.Project).Where(x => !known.Contains(x)).Distinct().Count();
         if (other > 0)
         {
-            problems.Add($"The findings of {other} builds are missing here until the next reading, because the list of builds changed meanwhile.");
+            problems.Add($"The vulnerabilities of {other} builds are missing here until the next reading, because the list of builds changed meanwhile.");
         }
 
         var running = await ReadRunningAsync(problems, cancellationToken).ConfigureAwait(false);
@@ -384,7 +384,7 @@ internal sealed class HubReader : IDisposable
                 return [$"{Failure} What it knows is missing here."];
             }
 
-            var failures = new[] { (Content: "builds", Reason: BuildsFailure, Builds?.ReadAt), (Content: "findings", Reason: FindingsFailure, Findings?.ReadAt) }.Where(x => x.Reason != null);
+            var failures = new[] { (Content: "builds", Reason: BuildsFailure, Builds?.ReadAt), (Content: "vulnerabilities", Reason: FindingsFailure, Findings?.ReadAt) }.Where(x => x.Reason != null);
             return failures
                 .GroupBy(x => (x.Reason, IsKept: x.ReadAt != null))
                 .Select(x => (Contents: string.Join(" and ", x.Select(f => f.Content)), x.Key.Reason, ReadAt: x.Min(f => f.ReadAt)))

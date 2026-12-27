@@ -1,7 +1,7 @@
-@page "/findings"
+@page "/vulnerabilities"
 @inject NavigationManager Navigation
 
-<Loaded T="FindingList" Address="@Address" Title="Findings" Intro="@Introduction">
+<Loaded T="FindingList" Address="@Address" Title="Vulnerabilities" Intro="@Introduction">
     <BeforeContent>
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -22,12 +22,12 @@
         <section class="card">
             @if (x.Counts == null)
             {
-                <p class="empty">The findings are not known. This does not mean that there are none.</p>
+                <p class="empty">The vulnerabilities are not known. This does not mean that there are none.</p>
             }
             else
             {
                 <p class="summary" role="status">
-                    @Text.Count(x.Total, "finding") @(x.Total == 1 ? "matches" : "match") these filters. In use: @Text.Number(x.Counts[FindingUse.InUse]). In newest builds only: @Text.Number(x.Counts[FindingUse.Newest]). In other builds: @Text.Number(x.Counts[FindingUse.Other]).
+                    @Text.Count(x.Total, "vulnerability", "vulnerabilities") @(x.Total == 1 ? "matches" : "match") these filters. In use: @Text.Number(x.Counts[FindingUse.InUse]). In newest builds only: @Text.Number(x.Counts[FindingUse.Newest]). In other builds: @Text.Number(x.Counts[FindingUse.Other]).
                     @if (!IsDecided && (x.Decided > 0))
                     {
                         <text>Not in these numbers: </text><a href="@GetAddress(CurrentUse, IsSevere, true, Environment)">@Text.Number(x.Decided) with a decision</a>
@@ -39,9 +39,9 @@
                 }
                 else
                 {
-                    <div class="scroll" tabindex="0" role="region" aria-label="Findings">
-                        <table aria-label="Findings">
-                            <thead><tr><th scope="col" class="w45">Finding</th><th scope="col" class="number">Environments</th><th scope="col" class="w20">In</th><th scope="col" class="w20">Newest build</th></tr></thead>
+                    <div class="scroll" tabindex="0" role="region" aria-label="Vulnerabilities">
+                        <table aria-label="Vulnerabilities">
+                            <thead><tr><th scope="col" class="w45">Vulnerability</th><th scope="col" class="number">Environments</th><th scope="col" class="w20">In</th><th scope="col" class="w20">Newest build</th></tr></thead>
                             <tbody>
                                 @foreach (var finding in x.Items)
                                 {
@@ -76,7 +76,7 @@
                 }
             }
         </section>
-        <p class="note">A finding can be open in one build and have a decision in another. Then it is in both lists. Findings that somebody suppressed in Dependency-Track are left out, and so is what it could not check.</p>
+        <p class="note">A vulnerability can be open in one build and have a decision in another. Then it is in both lists. Vulnerabilities that somebody suppressed in Dependency-Track are left out, and so is what it could not check.</p>
     </ChildContent>
 </Loaded>
 
@@ -127,5 +127,5 @@
     private void Go(FindingUse use, bool isSevere, bool isDecided, string? environment) => Navigation.NavigateTo(GetAddress(use, isSevere, isDecided, environment));
 
     private static string GetAddress(FindingUse use, bool isSevere, bool isDecided, string? environment) =>
-        $"findings?use={use}&severe={(isSevere ? "true" : "false")}{(isDecided ? "&decided=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
+        $"vulnerabilities?use={use}&severe={(isSevere ? "true" : "false")}{(isDecided ? "&decided=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
 }

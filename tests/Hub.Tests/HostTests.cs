@@ -130,7 +130,7 @@ public sealed class HostTests
     [Theory]
     [InlineData("api/overview")]
     [InlineData("api/nothing")]
-    [InlineData("findings")]
+    [InlineData("vulnerabilities")]
     [InlineData("app.css")]
     public async Task EveryAnswerAllowsOnlyTheFilesOfThisHost(string address)
     {
@@ -148,7 +148,7 @@ public sealed class HostTests
 
     [Theory]
     [InlineData("")]
-    [InlineData("findings")]
+    [InlineData("vulnerabilities")]
     [InlineData("build/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11")]
     public async Task EveryPageStartsFromTheSameFile(string address)
     {

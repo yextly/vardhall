@@ -11,15 +11,15 @@
         <div class="columns">
             <div class="wide-column">
                 <Card Title="In the most environments" IsFlush="true">
-                    <Link><a href="findings">All findings</a></Link>
+                    <Link><a href="vulnerabilities">All vulnerabilities</a></Link>
                     <ChildContent>
                         @if (x.DecidedInUse > 0)
                         {
-                            <p class="summary">Not counted: <a href="findings?use=InUse&decided=true">@Text.Count(x.DecidedInUse, "finding") in use with a decision</a></p>
+                            <p class="summary">Not counted: <a href="vulnerabilities?use=InUse&decided=true">@Text.Count(x.DecidedInUse, "vulnerability", "vulnerabilities") in use with a decision</a></p>
                         }
                         @if (x.Top.Count == 0)
                         {
-                            <p class="empty">@(x.FindingsInUse == null ? "The findings are not known." : x.Environments == 0 ? "No build is marked as in use." : x.DecidedInUse > 0 ? "No open finding in the builds in use. What could not be checked is below." : "The hub reports no finding in the builds in use. What it could not check is below.")</p>
+                            <p class="empty">@(x.FindingsInUse == null ? "The vulnerabilities are not known." : x.Environments == 0 ? "No build is marked as in use." : x.DecidedInUse > 0 ? "No open vulnerability in the builds in use. What could not be checked is below." : "The hub reports no vulnerability in the builds in use. What it could not check is below.")</p>
                         }
                         <ul class="findings">
                             @foreach (var finding in x.Top)
@@ -87,7 +87,7 @@
 @code {
     // A zero is said only when there is something it was counted in
     private static string GetHeading(Overview x) =>
-        x.FindingsInUse is not { } count ? "The findings are not known"
+        x.FindingsInUse is not { } count ? "The vulnerabilities are not known"
         : x.Environments == 0 ? "No build is marked as in use"
-        : $"{Text.Count(count, "finding")} in use";
+        : $"{Text.Count(count, "vulnerability", "vulnerabilities")} in use";
 }

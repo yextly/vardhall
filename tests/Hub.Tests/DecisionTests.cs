@@ -139,9 +139,9 @@ public sealed class DecisionTests : IAsyncLifetime
         var lines = (await _administrator.GetAsync<AuditPage>("GET", "api/audit")).Lines.Reverse().Select(x => $"{x.Actor}: {x.Action}: {x.Subject}").Where(x => x.Contains(Number, StringComparison.Ordinal));
         Assert.Equal(
             [
-                "admin: Decided that a finding does not affect: CVE-2026-1 in Quill 1.0, everywhere",
+                "admin: Decided that a vulnerability does not affect: CVE-2026-1 in Quill 1.0, everywhere",
                 "admin: Undid a decision: CVE-2026-1 in pkg:nuget/Quill@1.0, everywhere",
-                "admin: Decided that a finding does not affect: CVE-2026-1 in Quill 1.0, everywhere",
+                "admin: Decided that a vulnerability does not affect: CVE-2026-1 in Quill 1.0, everywhere",
             ],
             lines);
     }
@@ -223,7 +223,7 @@ public sealed class DecisionTests : IAsyncLifetime
         Assert.NotNull(old);
     }
 
-    private static string FindingAddress => $"api/finding?vulnerability={Number}&component={Uri.EscapeDataString(Quill)}";
+    private static string FindingAddress => $"api/vulnerability?vulnerability={Number}&component={Uri.EscapeDataString(Quill)}";
 
     private static DecisionRequest Create(DecisionScope scope, JsonObject? build) =>
         new(Number, Quill, DecisionKind.NotAffected, scope, build == null ? null : FakeHub.GetId(build), " Never called ", null);
@@ -246,7 +246,7 @@ public sealed class DecisionTests : IAsyncLifetime
 
     private void ReadAgain() => _host.Time.Now += Reading.HubReader.Lifetime + TimeSpan.FromSeconds(1);
 
-    private async Task<FindingList> GetListAsync(string filter, Visitor? visitor = null) => (await (visitor ?? _administrator).GetAsync<Answer<FindingList>>("GET", $"api/findings?take=100{filter}")).Content;
+    private async Task<FindingList> GetListAsync(string filter, Visitor? visitor = null) => (await (visitor ?? _administrator).GetAsync<Answer<FindingList>>("GET", $"api/vulnerabilities?take=100{filter}")).Content;
 
     private async Task<FindingDetail> GetFindingAsync() => (await _administrator.GetAsync<Answer<FindingDetail>>("GET", FindingAddress)).Content;
 

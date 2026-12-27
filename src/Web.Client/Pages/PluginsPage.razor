@@ -1,6 +1,6 @@
 @page "/plugins"
 
-<Loaded T="IReadOnlyList<PluginStatus>" Address="plugins" Title="Plugins" Intro="Where the builds, the findings and the support dates on the other pages come from.">
+<Loaded T="IReadOnlyList<PluginStatus>" Address="plugins" Title="Plugins" Intro="Where the builds, the vulnerabilities and the support dates on the other pages come from.">
     <ChildContent Context="x">
         <Card Title="@Text.Count(x.Count, "plugin")" IsFlush="true">
             <LongTable Items="x" Label="Plugins" Empty="There is no plugin.">
