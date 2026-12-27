@@ -37,7 +37,7 @@
                         </ul>
                     </ChildContent>
                 </Card>
-                <Card Title="Builds without an SBOM" Note="A bundle lists them, and the hub has nothing about their content. They can contain anything." IsFlush="true">
+                <Card Title="Builds without an SBOM" Note="A bundle lists them or an environment runs them, and the hub has nothing about their content. They can contain anything." IsFlush="true">
                     <MissingTable Items="x.Missing" />
                     @if (x.MissingTotal > x.Missing.Count)
                     {

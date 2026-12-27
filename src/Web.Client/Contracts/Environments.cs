@@ -10,7 +10,7 @@ public sealed record EnvironmentSummary
 
     public required int? Findings { get; init; }
 
-    /// <summary>Applications in its containers without an SBOM in the hub.</summary>
+    /// <summary>Its containers, and the applications in them, without an SBOM in the hub.</summary>
     public required int Missing { get; init; }
 
     /// <summary>The different components that were not checked or not identified. Null when that could not be read.</summary>

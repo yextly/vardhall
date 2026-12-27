@@ -43,6 +43,7 @@ internal static class UsagePlanner
 
         var problems = new List<string>();
         var usage = new Dictionary<string, HashSet<Guid>>(StringComparer.Ordinal);
+        var trusted = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var tag in tagged.Select(x => x.Key).Where(x => !supplied.ContainsKey(x) && !gone.Contains(x)))
         {
@@ -58,7 +59,13 @@ internal static class UsagePlanner
             // Without the builds that have the tag only because the cluster shares them
             var own = tagged[tag].Except(environment.Cluster == null ? [] : tagged[GetTag(environment.Cluster)]).ToList();
             var isLinked = environment.Containers.SelectMany(x => links.GetApplications(x.Name, x.Version)).SelectMany(links.GetProjects).Any();
-            var problem = FindProblem(environment, now, maximumAge)
+            var fileProblem = FindProblem(environment, now, maximumAge);
+            if (fileProblem == null)
+            {
+                trusted.Add(tag);
+            }
+
+            var problem = fileProblem
                 ?? ((used.Count == 0) && own.Exists(x => !isLinked || byId.ContainsKey(x)) ? "none of its containers is in the hub any more. Its builds stay in use." : null);
 
             if (problem != null)
@@ -93,6 +100,16 @@ internal static class UsagePlanner
             .Where(x => !byReference.Contains(BundleLinks.GetKey(x.Name, x.Version)))
             .OrderBy(x => x.ToString(), StringComparer.Ordinal)
             .ToList();
+
+        // What a cluster shares runs in each of its environments
+        var unknownByEnvironment = supplied
+            .SelectMany(x => x.Value.Containers
+                .Concat(x.Value.Cluster is { } cluster && supplied.TryGetValue(GetTag(cluster), out var shared) ? shared.Containers : [])
+                .Where(c => !byReference.Contains(BundleLinks.GetKey(c.Name, c.Version)))
+                .DistinctBy(c => BundleLinks.GetKey(c.Name, c.Version))
+                .Select(c => new UncheckedContainer(GetName(x.Key), c)))
+            .ToList();
+        var fullyKnown = trusted.Where(x => supplied[x].Cluster is not { } cluster || trusted.Contains(GetTag(cluster))).Concat(gone).Select(GetName).ToList();
 
         // Probably the same container under another name. Its build would look unused
         var byShortName = containers.ToLookup(x => BundleLinks.GetKey(BundleLinks.GetShortName(x.Name), x.Version));
@@ -154,6 +171,8 @@ internal static class UsagePlanner
             Problems = problems,
             AlreadyRemoved = [.. gone.Where(x => !tagged.Contains(x)).Select(GetName)],
             Unknown = unknown,
+            UnknownByEnvironment = unknownByEnvironment,
+            FullyKnown = fullyKnown,
             UnknownApplications = unknownApplications,
             Unlinked = unlinked,
             Empty = empty,

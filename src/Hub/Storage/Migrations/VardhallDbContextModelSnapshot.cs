@@ -16,7 +16,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227101420_Decisions";
+    public override string LastMigrationId => "20261227172550_RunningContainers";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -388,6 +388,28 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Source", "Plugin", "Question");
 
                 b.ToTable("plugin_answers");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.RunningContainer", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Environment")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("Version")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.HasKey("Id");
+
+                b.ToTable("running_containers");
             });
 
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.Session", b =>

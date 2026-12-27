@@ -15,6 +15,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     private const long AccountsLock = 7_305_811;
     private const long TablesLock = 7_305_812;
     private const int NamesLock = 7_305_813;
+    private const long RunningContainersLock = 7_305_814;
 
     private static readonly TimeSpan _longestUpdate = TimeSpan.FromMinutes(10);
 
@@ -31,6 +32,8 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public DbSet<PluginAnswer> PluginAnswers => Set<PluginAnswer>();
 
     public DbSet<Decision> Decisions => Set<Decision>();
+
+    public DbSet<RunningContainer> RunningContainers => Set<RunningContainer>();
 
     /// <summary>Brings the tables up to date, one set-up at a time. The lock of the framework ends after each step, so two of them could do the next one twice.</summary>
     public async Task UpdateTablesAsync(CancellationToken cancellationToken)
@@ -67,6 +70,10 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     /// <summary>Lets one transaction at a time change who is an administrator. Two of them could otherwise remove the last two.</summary>
     public Task LockAccountsAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({AccountsLock})", cancellationToken);
+
+    /// <summary>Lets one transaction at a time change what runs without an SBOM. Two of them could otherwise add the same twice.</summary>
+    public Task LockRunningContainersAsync(CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({RunningContainersLock})", cancellationToken);
 
     /// <summary>Lets one transaction at a time try a password. Many at once could otherwise all count as the first wrong one.</summary>
     /// <remarks>The name is locked too, because attempts would answer faster for a name that has no account.</remarks>
@@ -145,6 +152,11 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(d => d.Reason).HasMaxLength(Decision.MaximumReason);
             x.Property(d => d.MadeBy).HasMaxLength(300);
             x.Property(d => d.UndoneBy).HasMaxLength(300);
+        });
+        builder.Entity<RunningContainer>(x =>
+        {
+            x.ToTable("running_containers");
+            x.Property(c => c.Id).ValueGeneratedNever();
         });
     }
 }

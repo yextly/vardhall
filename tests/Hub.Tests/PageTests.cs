@@ -204,6 +204,17 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void AnEnvironmentWithoutAnyKnownBuildHasNoNumberOfFindings()
+    {
+        Answer("environments", (IReadOnlyList<EnvironmentSummary>)[new EnvironmentSummary { Name = "test", Applications = [], Containers = 0, Findings = null, Missing = 2, UncheckedComponents = null }]);
+
+        var page = Render<EnvironmentsPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("2 builds without an SBOM", page.Find("tbody .badge").TextContent));
+        Assert.Equal("Not known", page.Find("tbody .big").TextContent);
+    }
+
+    [Fact]
     public void AnEmptySearchAsksNothing()
     {
         Go("components");

@@ -13,7 +13,7 @@
                     <td>
                         @if (environment.Missing > 0)
                         {
-                            <span class="badge unknown">@Text.Count(environment.Missing, "application") without an SBOM</span>
+                            <span class="badge unknown">@Text.Count(environment.Missing, "build") without an SBOM</span>
                         }
                         @if (environment.UncheckedComponents != 0)
                         {
@@ -27,6 +27,6 @@
                 </Row>
             </LongTable>
         </Card>
-        <p class="note">An environment is missing here when no file was ever supplied for it. A container that runs without an SBOM in the hub is missing too: only "vardhall mark" lists those.</p>
+        <p class="note">An environment is missing here when no file was ever supplied for it. The containers counted here have an SBOM. Those without one are under "To check".</p>
     </ChildContent>
 </Loaded>

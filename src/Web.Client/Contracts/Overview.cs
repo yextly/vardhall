@@ -24,7 +24,7 @@ public sealed record Overview
     /// <summary>Entries that a failed upload left behind.</summary>
     public required IReadOnlyList<string> EmptyEntries { get; init; }
 
-    /// <summary>How many builds the bundles list and the hub has no SBOM for.</summary>
+    /// <summary>How many builds the bundles list or the environments run, and the hub has no SBOM for.</summary>
     public required int MissingTotal { get; init; }
 
     /// <summary>The first of them, those in the most environments before the others.</summary>
@@ -43,6 +43,6 @@ public sealed record MissingBuild
 
     public required IReadOnlyList<BuildLink> Bundles { get; init; }
 
-    /// <summary>Where the containers that ship it are in use. Empty for a container, because the hub cannot say where it runs.</summary>
+    /// <summary>Where it runs, or the containers that ship it.</summary>
     public required IReadOnlyList<string> Environments { get; init; }
 }

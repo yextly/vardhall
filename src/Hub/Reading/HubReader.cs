@@ -1,5 +1,7 @@
 using System.Globalization;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Web.Client.Contracts;
 using V1 = Yextly.Vardhall.Plugins.V1;
@@ -19,6 +21,7 @@ internal sealed class HubReader : IDisposable
     private readonly PluginSettings _settings;
     private readonly TimeProvider _clock;
     private readonly IHostApplicationLifetime _lifetime;
+    private readonly IRunningContainers _running;
     private readonly List<PluginContainer> _containers;
     private readonly Lock _lock = new();
     private Task<Reading>? _current;
@@ -26,10 +29,11 @@ internal sealed class HubReader : IDisposable
     private volatile IReadOnlyList<Source> _sources = [];
     private volatile Task _support = Task.CompletedTask;
 
-    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
+    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IRunningContainers running, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
     {
         _settings = settings;
         _clock = clock;
+        _running = running;
         _lifetime = lifetime;
         _containers = [.. settings.Addresses.Select((x, i) => new PluginContainer(x, settings.Key, i + 1, cache, logger))];
     }
@@ -222,7 +226,21 @@ internal sealed class HubReader : IDisposable
             problems.Add($"The findings of {other} builds are missing here until the next reading, because the list of builds changed meanwhile.");
         }
 
-        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, support), _clock.GetUtcNow());
+        var running = await ReadRunningAsync(problems, cancellationToken).ConfigureAwait(false);
+        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, support), _clock.GetUtcNow());
+    }
+
+    private async Task<IReadOnlyList<UncheckedContainer>> ReadRunningAsync(List<string> problems, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _running.GetAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
+        {
+            problems.Add("The containers that run without an SBOM could not be read, so they are missing here.");
+            return [];
+        }
     }
 
     private static async Task<SupportReading> ReadSupportAsync(IReadOnlyList<Source> sources, CancellationToken cancellationToken)

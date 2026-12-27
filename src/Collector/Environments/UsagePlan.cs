@@ -16,6 +16,12 @@ internal sealed record UsagePlan
     /// <summary>Containers in use that the hub does not have, so nobody checks them.</summary>
     public required IReadOnlyList<ContainerReference> Unknown { get; init; }
 
+    /// <summary>The same for each environment, with what its cluster shares.</summary>
+    public required IReadOnlyList<UncheckedContainer> UnknownByEnvironment { get; init; }
+
+    /// <summary>The environments for which that is all there is. In the others, what ran before may still run. In small letters.</summary>
+    public required IReadOnlyList<string> FullyKnown { get; init; }
+
     /// <summary>Applications inside a container in use that have no SBOM in the hub, so nobody checks them.</summary>
     public required IReadOnlyList<(ApplicationReference Application, ContainerReference Container)> UnknownApplications { get; init; }
 
