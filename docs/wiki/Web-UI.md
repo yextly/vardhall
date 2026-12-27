@@ -3,15 +3,15 @@
 The pages show which environments and bundles are affected, what is in use, and what could **not** be checked. They are the only pages people use. Dependency-Track stays behind
 them, as a [plugin](Hub.md). Its settings are still made there, by administrators.
 
-This is a first version. The pages only read, apart from accounts, keys and [decisions](#decisions-about-findings). The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
+This is a first version. The pages only read, apart from accounts, keys and [decisions](#decisions-about-vulnerabilities). The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
 
 ## The pages
 
 | Page | Shows |
 | --- | --- |
-| Overview | The findings in the most environments, the builds without an SBOM, and how much could not be checked |
-| Findings | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, high and critical, one environment, with a decision |
-| Finding | How it reaches the environments, what each source says, whether the newest builds still have it, and what was decided |
+| Overview | The vulnerabilities in the most environments, the builds without an SBOM, and how much could not be checked |
+| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, high and critical, one environment, with a decision |
+| Vulnerability | How it reaches the environments, what each source says, whether the newest builds still have it, and what was decided |
 | Support | Until when the products in the builds get security fixes. Filters: in use, newest builds only, other builds, and the state |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Products | Every application and container with its newest build and what is in use, and the bundles |
@@ -24,7 +24,7 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 
 | Word | Meaning |
 | --- | --- |
-| Open | Found, and no decision counts for it. All the numbers of findings are open ones |
+| Open | Found, and no decision counts for it. All the numbers of vulnerabilities are open ones |
 | In use | The build, or a container that ships it, has a tag `env:<name>` from `vardhall mark` |
 | Newest build | The build uploaded with `--latest` |
 | No SBOM | A bundle lists it, but the hub has no SBOM for it. It can contain anything |
@@ -34,14 +34,15 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Extended support | Fixes that somebody has to buy or turn on. Its date is shown, but it does not change the state |
 | Not known | It could not be read, or nobody looked at the build yet. **It is never shown as zero** |
 
-- The records of a vulnerability in several sources, such as a CVE and a GHSA number, are one finding. The highest severity counts
-- Whether the newest build still has a finding is decided by the vulnerability, not by the version of the component. "Not found" is no proof: the finding can be suppressed
+- The records of a vulnerability in several sources, such as a CVE and a GHSA number, count as one. The highest severity counts
+- Each version of a component counts: one CVE in two versions of a library is two vulnerabilities in the numbers
+- Whether the newest build still has a vulnerability is decided by its number, not by the version of the component. "Not found" is no proof: the vulnerability can be suppressed
   there, or the component not checked
 - For a bundle, the pages count the environments that use all its containers. The hub does not know which bundle was installed
 
-## Decisions about findings
+## Decisions about vulnerabilities
 
-An editor or an administrator decides on the page of a finding. Vardhall keeps the decision in its own database, so it counts for the findings of every plugin.
+An editor or an administrator decides on the page of a vulnerability. Vardhall keeps the decision in its own database, so it counts for the vulnerabilities of every plugin.
 
 | Decision | Means | Last day |
 | --- | --- | --- |
@@ -56,11 +57,11 @@ An editor or an administrator decides on the page of a finding. Vardhall keeps t
 
 - It is always about one vulnerability in **one version of a component**. Another version is open again
 - All the numbers of a problem count as one, such as a CVE and a GHSA number. Two CVE numbers are always two problems
-- An application and the container that ships it are two products. A finding in both needs two decisions, or one for everywhere
-- After the last day, in UTC, the finding is open again
-- Every decision needs a reason. An undone or ended one stays on the page of the finding, and the [audit log](Sign-in.md#what-is-recorded) says who made and undid it
+- An application and the container that ships it are two products. A vulnerability in both needs two decisions, or one for everywhere
+- After the last day, in UTC, the vulnerability is open again
+- Every decision needs a reason. An undone or ended one stays on the page of the vulnerability, and the [audit log](Sign-in.md#what-is-recorded) says who made and undid it
 - A decision changes what is counted as open. It does not change what is inside a build, so the search, the difference between two builds and `vardhall affected` still show it
-- A suppression in Dependency-Track still hides a finding completely. Decide in Vardhall instead, so the reason is visible
+- A suppression in Dependency-Track still hides a vulnerability completely. Decide in Vardhall instead, so the reason is visible
 
 ## Support
 
@@ -95,7 +96,7 @@ The page "Kubernetes APIs", behind the button on "Support", lists the APIs that 
 
 - Its last complete answer stays, with a warning that says from when it is. [Plugins](Plugins.md#when-a-plugin-fails) has the details
 - When the list of builds was never read, a page shows only the reason
-- When the findings were never read, or what was not checked, the rest is shown with a warning, and those figures are "not known"
+- When the vulnerabilities were never read, or what was not checked, the rest is shown with a warning, and those figures are "not known"
 - A list that changed while it was read is not used, because a short list looks like a complete one. A reading with a problem is repeated after 30 seconds
 
 ## What is left out
@@ -103,8 +104,8 @@ The page "Kubernetes APIs", behind the button on "Support", lists the APIs that 
 | Left out | Why |
 | --- | --- |
 | Vulnerabilities used in attacks | The recommended settings load no source for it. A "no" would look like an answer |
-| "Fixed in" | The hub does not send it with the findings |
-| How much was checked without a finding | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
+| "Fixed in" | The hub does not send it with the vulnerabilities |
+| How much was checked without a vulnerability | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
 | Rules, sources | Not built yet |
 | Decisions about bundles and environments | Not built yet |
@@ -113,7 +114,7 @@ The page "Kubernetes APIs", behind the button on "Support", lists the APIs that 
 
 - The pages are Blazor WebAssembly, in `src/Web.Client`. A small ASP.NET Core host in `src/Hub` serves them, with a JSON API of its own
 - Only the host talks to the [plugins](Plugins.md), and only a plugin talks to its source. The browser never gets a key or an address
-- The host reads all builds, bundles and findings at once, and keeps them for 5 minutes. Requests at the same time wait for one reading. The components of a build are read
+- The host reads all builds, bundles and vulnerabilities at once, and keeps them for 5 minutes. Requests at the same time wait for one reading. The components of a build are read
   when somebody opens it
 - The pages load nothing from other servers, and the Content-Security-Policy forbids it. The fonts of the design are used only when they are installed
 - Without a sign-in, which only a test installation can have, the host listens only on the computer it runs on, and answers only to the names of that computer. So another web

@@ -91,7 +91,7 @@ docker compose -f compose.yaml -f online.yaml up -d
 
 - It loads them every day at 03:00 UTC. For another time, write `LOAD_AT=30 14 * * *` in `compose/.env`. That is 14:30 UTC, so the first time does not have to wait
 - The first time takes about ten minutes, and needs some gigabytes on the disk
-- Builds that are there already get their findings later. To see them at once, upload the SBOMs again
+- Builds that are there already get their vulnerabilities later. To see them at once, upload the SBOMs again
 - **Every command without `online.yaml` can take the internet away again,** such as `prepare` and `docker compose up -d`. Run this one again after them
 
 ## When a company checks HTTPS

@@ -211,7 +211,7 @@ It lists the active builds that contain the vulnerability, and the environments 
 - A container without an environment is not marked as in use. Run `vardhall mark` first
 - An application is shown with the bundles that deliver it. When no bundle lists it, where it runs is not known
 - Obsolete builds are listed apart. Dependency-Track does not check them any more, so there can be others
-- Findings that somebody decided to suppress are left out, as in Dependency-Track, and so is what it could not check
+- Vulnerabilities that somebody decided to suppress are left out, as in Dependency-Track, and so is what it could not check
 - Dependency-Track knows the other names only when its source sends them. With OSV this needs `aliasSyncEnabled`, which the recommended settings turn on. Records of
   JVN never have a CVE number, so search for both
 - Every plugin that looks for vulnerabilities is asked. When one does not answer, the search fails, because a short list looks like a complete one.
@@ -227,7 +227,7 @@ They show which environments and bundles are affected, what is in use, and what 
 
 **Only for a look?** [Try it](docs/wiki/Try-it.md) starts everything on your own computer with Docker Compose, Dependency-Track and examples included.
 
-The builds and the findings come from [plugins](docs/wiki/Plugins.md). Start the one for Dependency-Track first. It is the only part that gets the key of Dependency-Track:
+The builds and the vulnerabilities come from [plugins](docs/wiki/Plugins.md). Start the one for Dependency-Track first. It is the only part that gets the key of Dependency-Track:
 
 ```bash
 export VARDHALL_PLUGIN_KEY=...              # the same for both, such as from "openssl rand -hex 32"
@@ -258,7 +258,7 @@ authenticator app. Delete the file after that.
   permissions it needs. Reading is enough when nobody uploads or marks
 - If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
 - What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the plugins are read again
-- When a plugin stops, its last findings stay, and every page says from when they are. The page "Plugins" shows the state of each. The database keeps them, so that is also true after a restart
+- When a plugin stops, what it found last stays, and every page says from when that is. The page "Plugins" shows the state of each. The database keeps it, so that is also true after a restart
 - The page "Support" needs the [plugin for support dates](docs/wiki/Plugins.md#the-plugin-for-support-dates), or a file of [your own](docs/wiki/Plugins.md#your-own-support-dates) in `--support-dates`.
   `--kubernetes-version 1.33` names the lowest release of Kubernetes that you run, for the page "Kubernetes APIs"
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
