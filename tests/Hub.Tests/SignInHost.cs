@@ -36,6 +36,8 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
 
     public ConcurrentQueue<string> Lines { get; } = [];
 
+    public StatementCounter Statements { get; } = new();
+
     public string FirstPassword { get; private set; } = "";
 
     public static async Task<SignInHost> StartAsync(params string[] options)
@@ -152,6 +154,7 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
         {
             services.AddSingleton<TimeProvider>(Time);
             services.AddSingleton<ISignInProvider, InventedProvider>();
+            services.ConfigureDbContext<VardhallDbContext>(x => x.AddInterceptors(Statements));
             services.AddLogging(x => x.ClearProviders().AddProvider(this));
         });
         await _app.StartAsync(cancellationToken).ConfigureAwait(false);

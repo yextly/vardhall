@@ -206,6 +206,31 @@ public sealed class SignInTests
         Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
     }
 
+    /// <summary>One question more or less can be measured from outside.</summary>
+    [Fact]
+    public async Task EveryRefusalOfALockedAccountTakesTheSameQuestions()
+    {
+        await using var host = await SignInHost.StartAsync();
+        await host.SignInFirstAsync();
+        for (var i = 0; i < 5; i++)
+        {
+            await host.CreateVisitor().SignInAsync("admin", OtherPassword, null);
+        }
+
+        async Task<int> CountAsync(string name, string password)
+        {
+            var before = host.Statements.Count;
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync(name, password, "123456")).Status);
+            return host.Statements.Count - before;
+        }
+
+        var wrong = await CountAsync("admin", OtherPassword);
+
+        Assert.True(wrong > 0);
+        Assert.Equal(wrong, await CountAsync("admin", SignInHost.Password));
+        Assert.Equal(wrong, await CountAsync("nobody-here", OtherPassword));
+    }
+
     [Fact]
     public async Task WrongCodesLockTheAccountLongerEveryTime()
     {
