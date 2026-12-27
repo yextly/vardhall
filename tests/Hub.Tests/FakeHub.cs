@@ -150,7 +150,7 @@ internal sealed class FakeHub : DelegatingHandler
     // /v1/vulnerability/source/<source>/vuln/<number>[/projects]
     private HttpResponseMessage GetVulnerability(string[] parts, System.Collections.Specialized.NameValueCollection query) =>
         !Vulnerabilities.TryGetValue($"{parts[4]}/{parts[6]}", out var record) ? Refuse(HttpStatusCode.NotFound, "The vulnerability could not be found.")
-        : parts.Length > 7 ? GetPage(record.Projects, query)
+        : parts.Length > 7 ? GetPage([.. record.Projects.Where(x => (query["excludeInactive"] == "false") || x["active"]!.GetValue<bool>())], query)
         : Answer(new JsonObject { ["vulnId"] = parts[6], ["aliases"] = record.Aliases.DeepClone() });
 
     private static HttpResponseMessage GetPage(List<JsonObject> items, System.Collections.Specialized.NameValueCollection query)

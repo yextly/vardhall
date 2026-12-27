@@ -107,8 +107,8 @@ vardhall complete --sbom cluster.cdx.json --out cluster.cdx.json
 
 ## Configure Dependency-Track
 
-[Dependency-Track](https://dependencytrack.org) finds the vulnerabilities for Vardhall. The commands below still talk to it directly. Later they send to Vardhall, and nothing else
-has to know its address or a key of it. The option `--hub` is kept for that.
+[Dependency-Track](https://dependencytrack.org) finds the vulnerabilities for Vardhall. This command is the only one that talks to it directly. The others send to Vardhall, so nothing
+else has to know its address or a key of it.
 
 **Do this before the first upload.** With its default settings, Dependency-Track asks public registries such as nuget.org about every package, and so sends them the
 names of your internal ones.
@@ -133,11 +133,11 @@ vardhall configure --settings config/dependency-track.json --dependency-track ht
 
 ## Upload an SBOM
 
-Send the SBOM of each build to Dependency-Track 5:
+Send the SBOM of each build to [the hub](#run-the-web-pages), which stores it in Dependency-Track 5. An administrator creates the key on the page "Keys":
 
 ```bash
-export VARDHALL_DEPENDENCY_TRACK_KEY=...
-vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest --dependency-track https://dependency-track.example.com
+export VARDHALL_HUB_KEY=...
+vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest --hub https://vardhall.example.com
 ```
 
 - For a container, `--name` is the repository with its registry, and `--version` is the tag. `vardhall mark` finds the build only that way. The name is
@@ -148,18 +148,18 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
   older version is not forgotten. It counts only the first time too, and adds the tag `line:1.4`
 - A build that is not the newest stays active until `vardhall mark` finds that nobody uses it
 - It waits until Dependency-Track has imported the SBOM, for about ten minutes at most. It ends with 0 only then, and with 1 in all other cases
-- It tries again when Dependency-Track is not reachable for a moment, or when uploads at the same time disturb each other
+- It tries again when Vardhall or Dependency-Track is not reachable for a moment, or when uploads at the same time disturb each other
 - A failed upload can leave an empty entry, which looks safe and can count as the latest build. The message says so. Upload a valid SBOM under the same version
 - An SBOM without components is refused, because it would look safe
-- The API key needs the permissions `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD`. Give it no permission to change projects: with one, repeating an upload with
-  `--line` removes all the other tags of the build
+- An SBOM can have 100 MB, and 30 MB when it is compressed for the way to the hub. A proxy in front of the hub can allow less
+- The key has to be for "Uploading SBOMs". It opens nothing else
 
 ### Upload a bundle
 
 A [bundle SBOM](docs/wiki/Bundle-SBOMs.md) says which applications each container ships. Upload it the same way, under the name and version of the bundle:
 
 ```bash
-vardhall upload --sbom suite.cdx.json --name contoso-suite --version 7.0 --latest --dependency-track https://dependency-track.example.com
+vardhall upload --sbom suite.cdx.json --name contoso-suite --version 7.0 --latest --hub https://vardhall.example.com
 ```
 
 - Without it, Vardhall does not know where an application runs
@@ -172,8 +172,8 @@ Dependency-Track does not know which builds run somewhere. Give Vardhall one [en
 cluster, and it tags the containers in use, with the applications inside them, and stops the checks of those nobody uses:
 
 ```bash
-export VARDHALL_DEPENDENCY_TRACK_KEY=...
-vardhall mark --environments ./environments --dependency-track https://dependency-track.example.com --dry-run
+export VARDHALL_HUB_KEY=...
+vardhall mark --environments ./environments --hub https://vardhall.example.com --dry-run
 ```
 
 - Read the containers listed as not checked first. One that is in the hub under another name looks unused there
@@ -181,7 +181,9 @@ vardhall mark --environments ./environments --dependency-track https://dependenc
 - The containers have to be in Dependency-Track 5 as `vardhall upload` stores them. Upload the newest build with `--latest`, and each build
   of a supported version with `--line`, or they become inactive until they are in use
 - When a version is not supported any more, add the tag `prune` to its newest build in Dependency-Track. It becomes inactive when nobody uses it
-- The API key needs the permissions `VIEW_PORTFOLIO` and `PORTFOLIO_MANAGEMENT_UPDATE`
+- The key has to be for "Marking builds in use". It opens nothing else
+- The hub answers when everything is done. The first run changes every build in use and can take minutes, so a proxy in front of the hub has to wait that long.
+  When it does not, the hub still finishes, and its log says how many builds were changed. A second run at the same time is refused
 - Applications are marked through the [bundles](docs/wiki/Bundle-SBOMs.md). One that no bundle lists stays as it is
 - Unused applications and bundles stay active, because an application can also be installed without a bundle, where Vardhall does not see it. When that never
   happens, `--deactivate-applications` makes them inactive like the containers
@@ -195,8 +197,8 @@ vardhall mark --environments ./environments --dependency-track https://dependenc
 ## Find what a vulnerability affects
 
 ```bash
-export VARDHALL_DEPENDENCY_TRACK_KEY=...
-vardhall affected CVE-2026-1000 --dependency-track https://dependency-track.example.com
+export VARDHALL_HUB_KEY=...
+vardhall affected CVE-2026-1000 --hub https://vardhall.example.com
 ```
 
 It lists the active builds that contain the vulnerability, and the environments where they are in use.
@@ -209,10 +211,11 @@ It lists the active builds that contain the vulnerability, and the environments 
 - Findings that somebody decided to suppress are left out, as in Dependency-Track, and so is what it could not check
 - Dependency-Track knows the other names only when its source sends them. With OSV this needs `aliasSyncEnabled`, which the recommended settings turn on. Records of
   JVN never have a CVE number, so search for both
-- If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise the list is short and nothing says so
-- It ends with 0 when the search is complete, with 1 when it failed, and with 2 when Dependency-Track does not know the number. That does not mean that nothing
+- Every plugin that looks for vulnerabilities is asked. When one does not answer, the search fails, because a short list looks like a complete one.
+  One that nobody allowed to give names to a service outside is named, but not asked
+- It ends with 0 when the search is complete, with 1 when it failed, and with 2 when no plugin knows the number. That does not mean that nothing
   is affected
-- The API key needs the permission `VIEW_PORTFOLIO`
+- The key has to be for "Reading"
 
 ## Run the web pages
 
@@ -244,14 +247,14 @@ authenticator app. Delete the file after that.
   behind something that does. `--AllowedHosts vardhall.example.com` limits the names they answer to
 - Nobody can sign in as administrator any more? `dotnet run --project src/Hub -- recover --account admin` prints a link that works for 15 minutes
 - The audit log is kept for 90 days. `--audit-days 365` changes that
-- The key of Dependency-Track needs the permissions `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`, and no other. Without one of the last two, the pages
-  say which figures are not known. It stays in the plugin, and is never sent to the pages
+- The key of Dependency-Track stays in the plugin, and is never sent to the pages or the commands. [Plugins](docs/wiki/Plugins.md#the-plugin-for-dependency-track) lists the
+  permissions it needs. Reading is enough when nobody uploads or marks
 - If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
 - What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the plugins are read again
 - When a plugin stops, its last findings stay, and every page says from when they are. The page "Plugins" shows the state of each. The database keeps them, so that is also true after a restart
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 
-For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. Any address that other computers can reach then stops the start.
+For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. It has no keys, so nobody can upload or mark there. Any address that other computers can reach then stops the start.
 
 ## Run the tests
 

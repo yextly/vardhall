@@ -1,17 +1,21 @@
 using System.Net;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
+using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.DependencyTrackPlugin;
 
 /// <summary>Offers the projects of Dependency-Track as builds.</summary>
-internal sealed class InventoryService(DependencyTrackClient client, IHub hub, PluginList plugins) : Inventory.InventoryBase
+internal sealed class InventoryService(DependencyTrackClient client, IHub hub, PluginList plugins, ILogger<InventoryService> logger) : Inventory.InventoryBase
 {
     private const string Permission = "VIEW_PORTFOLIO";
+    private const string UploadPermissions = "VIEW_PORTFOLIO, BOM_UPLOAD and PROJECT_CREATION_UPLOAD";
+    private const string MarkPermission = "PORTFOLIO_MANAGEMENT_UPDATE";
 
     // The content of an SBOM never changes. Whether a component is identified is decided at its import
     private static readonly TimeSpan _componentsValidity = TimeSpan.FromDays(30);
@@ -29,7 +33,7 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         }
         catch (HubException ex)
         {
-            throw PluginWebHost.Explain(ex, Permission);
+            throw PluginWebHost.Explain(ex, ex.Describe(Permission));
         }
 
         await responseStream.WriteAsync(new BuildsPart { Validity = PluginWebHost.CreateValidity(PluginWebHost.Validity) }, context.CancellationToken).ConfigureAwait(false);
@@ -58,7 +62,7 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         }
         catch (HubException ex)
         {
-            throw PluginWebHost.Explain(ex, Permission);
+            throw PluginWebHost.Explain(ex, ex.Describe(Permission));
         }
 
         await responseStream.WriteAsync(new ComponentsPart { Validity = PluginWebHost.CreateValidity(_componentsValidity) }, context.CancellationToken).ConfigureAwait(false);
@@ -84,13 +88,106 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         }
         catch (HubException ex)
         {
-            throw PluginWebHost.Explain(ex, Permission);
+            throw PluginWebHost.Explain(ex, ex.Describe(Permission));
         }
 
         await responseStream.WriteAsync(new ComponentSearchPart { Total = total }, context.CancellationToken).ConfigureAwait(false);
         foreach (var (component, project) in items)
         {
             await responseStream.WriteAsync(new ComponentSearchPart { Component = new FoundComponent { BuildId = project.ToString(), Component = Create(component) } }, context.CancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public override async Task<UploadResult> Upload(IAsyncStreamReader<UploadPart> requestStream, ServerCallContext context)
+    {
+        var header = await requestStream.MoveNext(context.CancellationToken).ConfigureAwait(false) ? requestStream.Current.Header : null;
+        PluginList.RequireArgument(header != null, "The name of the build has to come first.");
+        plugins.Require(header!.PluginId, PluginKind.Inventory);
+
+        using var content = new MemoryStream();
+        while (await requestStream.MoveNext(context.CancellationToken).ConfigureAwait(false))
+        {
+            var part = requestStream.Current.Content;
+            PluginList.RequireArgument(content.Length + part.Length <= SbomUpload.MaximumSize, SbomUpload.TooLarge);
+            part.WriteTo(content);
+        }
+
+        SbomUpload upload;
+        try
+        {
+            upload = SbomUpload.Create(content.ToArray(), header.Name, header.Version, header.IsNewest, header.VersionLine.Length == 0 ? null : header.VersionLine);
+        }
+        catch (CollectionException ex)
+        {
+            return new UploadResult { Refusal = ex.Message };
+        }
+
+        try
+        {
+            return new UploadResult { UploadId = (await hub.UploadAsync(upload, context.CancellationToken).ConfigureAwait(false)).ToString() };
+        }
+        // Dependency-Track says the same when the key is wrong and when it may not create a project
+        catch (HubException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            throw PluginWebHost.Explain(ex, $"Dependency-Track refused the upload. The API key of this host is wrong, or it needs the permissions {UploadPermissions}.");
+        }
+        catch (HubException ex) when (!ex.CanPassByItself && (ex.StatusCode is not (null or HttpStatusCode.NotFound)))
+        {
+            Log.Refused(logger, DependencyTrackConnection.Redact(ex.Message));
+            // The reason is about the SBOM, and only its sender can correct it
+            return new UploadResult { Refusal = $"{ex.Describe(UploadPermissions)} {ex.Reason}".Trim() };
+        }
+        catch (HubException ex)
+        {
+            throw PluginWebHost.Explain(ex, ex.Describe(UploadPermissions));
+        }
+    }
+
+    public override async Task<UploadStateResult> GetUpload(UploadStateRequest request, ServerCallContext context)
+    {
+        plugins.Require(request.PluginId, PluginKind.Inventory);
+        if (!Guid.TryParse(request.UploadId, out var id))
+        {
+            return new UploadStateResult();
+        }
+
+        try
+        {
+            return new UploadStateResult
+            {
+                State = await hub.GetImportStateAsync(id, context.CancellationToken).ConfigureAwait(false) switch
+                {
+                    ImportState.Completed => UploadState.Imported,
+                    ImportState.Failed => UploadState.Failed,
+                    _ => UploadState.Running,
+                },
+            };
+        }
+        catch (HubException ex)
+        {
+            throw PluginWebHost.Explain(ex, ex.Describe("BOM_UPLOAD"));
+        }
+    }
+
+    public override async Task<MarkBuildResult> MarkBuild(MarkBuildRequest request, ServerCallContext context)
+    {
+        plugins.Require(request.PluginId, PluginKind.Inventory);
+        PluginList.RequireArgument(Guid.TryParse(request.BuildId, out var id), "The id of the build is not one of this plugin.");
+
+        try
+        {
+            var tags = request.Environments.Select(x => UsagePlanner.TagPrefix + x).ToHashSet(StringComparer.Ordinal);
+            await hub.UpdateAsync(id, tags, UsagePlanner.IsEnvironmentTag, request.IsActive, context.CancellationToken).ConfigureAwait(false);
+            return new MarkBuildResult();
+        }
+        catch (HubException ex) when (ex.ConcernsOneProject)
+        {
+            Log.Refused(logger, DependencyTrackConnection.Redact(ex.Message));
+            return new MarkBuildResult { Refusal = $"{ex.Describe(MarkPermission)} {ex.Reason}".Trim() };
+        }
+        catch (HubException ex)
+        {
+            throw PluginWebHost.Explain(ex, ex.Describe(MarkPermission));
         }
     }
 
@@ -101,7 +198,7 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         var build = new Build
         {
             Id = project.Uuid.ToString(),
-            Kind = project.IsBundle ? BuildKind.Bundle : project.IsContainer ? BuildKind.Container : BuildKind.Application,
+            Kind = project.IsEmpty ? BuildKind.Unspecified : project.IsBundle ? BuildKind.Bundle : project.IsContainer ? BuildKind.Container : BuildKind.Application,
             Name = project.Name,
             Version = project.Version ?? "",
             IsNewest = project.IsLatest,

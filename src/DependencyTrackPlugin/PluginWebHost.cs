@@ -48,7 +48,8 @@ internal static class PluginWebHost
     // Read just now, so there is no other time to say
     public static Validity CreateValidity(TimeSpan time) => new() { ValidFor = time.ToDuration() };
 
-    /// <summary>What went wrong, without the address and the words of Dependency-Track. Those go to the log only.</summary>
-    public static PluginException Explain(HubException exception, string permission) =>
-        new(exception.Describe(permission), new HubException(DependencyTrackConnection.Redact(exception.Message)), exception.CanPassByItself);
+    /// <param name="exception">What went wrong. Its address and the words of Dependency-Track go to the log only.</param>
+    /// <param name="message">What went wrong, for people.</param>
+    public static PluginException Explain(HubException exception, string message) =>
+        new(message, new HubException(DependencyTrackConnection.Redact(exception.Message)), exception.CanPassByItself);
 }

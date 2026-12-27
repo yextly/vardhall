@@ -5,6 +5,7 @@ using Grpc.Core;
 using Grpc.Net.Client;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Collector.Uploads;
 using V1 = Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.Hub.Reading;
@@ -14,6 +15,9 @@ internal sealed partial class PluginContainer : IDisposable
 {
     private const int MaximumReason = 500;
     private const int MaximumId = 100;
+
+    // A gRPC server takes messages up to 4 MB when nobody changes that
+    private const int PartSize = 1024 * 1024;
 
     private static readonly TimeSpan _shortWait = TimeSpan.FromSeconds(15);
 
@@ -76,6 +80,14 @@ internal sealed partial class PluginContainer : IDisposable
     public Task<CachedAnswer<InventoryAnswer>> ReadBuildsAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
         plugin, "builds", refusal, V1.BuildsPart.Parser, x => _inventory.GetBuilds(new V1.BuildsRequest { PluginId = plugin.Id }, x), x => x.Validity, CreateInventory, cancellationToken);
 
+    /// <summary>As they are now, for who changes them. A kept answer would undo what somebody did a minute ago.</summary>
+    /// <exception cref="PluginFailureException">The plugin did not answer.</exception>
+    public Task<InventoryAnswer> ReadCurrentBuildsAsync(V1.PluginDescription plugin, CancellationToken cancellationToken) => AskAsync(plugin.Name, async () =>
+    {
+        using var call = _inventory.GetBuilds(new V1.BuildsRequest { PluginId = plugin.Id }, CreateOptions(_longWait, cancellationToken));
+        return CreateInventory(await call.ResponseStream.ReadAllAsync(cancellationToken).ToListAsync(cancellationToken).ConfigureAwait(false));
+    }, cancellationToken);
+
     /// <exception cref="PluginFailureException">They were never read.</exception>
     public async Task<IReadOnlyList<BuildComponent>> ReadComponentsAsync(V1.PluginDescription plugin, HubProject build, CancellationToken cancellationToken)
     {
@@ -135,6 +147,56 @@ internal sealed partial class PluginContainer : IDisposable
             return (affected.IsKnown ? [.. affected.Numbers.DefaultIfEmpty(number)] : [], [.. affected.BuildIds.Select(Guid.Parse)]);
         }, cancellationToken);
 
+    /// <returns>The id to ask for the end of the import, or why the SBOM is refused.</returns>
+    public Task<(Guid? Id, string Refusal)> UploadAsync(V1.PluginDescription plugin, SbomUpload upload, CancellationToken cancellationToken) => AskAsync<(Guid? Id, string Refusal)>(plugin.Name, async () =>
+    {
+        using var call = _inventory.Upload(CreateOptions(_longWait, cancellationToken));
+        var isSent = false;
+        try
+        {
+            var header = new V1.UploadHeader { PluginId = plugin.Id, Name = upload.Name, Version = upload.Version, IsNewest = upload.IsLatest, VersionLine = upload.Line ?? "" };
+            await call.RequestStream.WriteAsync(new V1.UploadPart { Header = header }, cancellationToken).ConfigureAwait(false);
+            for (var start = 0; start < upload.Content.Length; start += PartSize)
+            {
+                var part = upload.Content.Slice(start, Math.Min(PartSize, upload.Content.Length - start));
+                await call.RequestStream.WriteAsync(new V1.UploadPart { Content = UnsafeByteOperations.UnsafeWrap(part) }, cancellationToken).ConfigureAwait(false);
+            }
+
+            await call.RequestStream.CompleteAsync().ConfigureAwait(false);
+            isSent = true;
+        }
+        catch (Exception ex) when (ex is RpcException or InvalidOperationException)
+        {
+            // The plugin answered before it had everything. Its answer says why
+        }
+
+        var result = await call.ConfigureAwait(false);
+        return result.Refusal.Length > 0 ? (null, Clean(result.Refusal))
+            : isSent ? (Guid.Parse(result.UploadId), "")
+            : throw new FormatException("The upload was accepted before it was complete.");
+    }, cancellationToken);
+
+    public Task<ImportState> GetUploadStateAsync(V1.PluginDescription plugin, Guid id, CancellationToken cancellationToken) => AskAsync(plugin.Name, async () =>
+    {
+        using var call = _inventory.GetUploadAsync(new V1.UploadStateRequest { PluginId = plugin.Id, UploadId = id.ToString() }, CreateOptions(_shortWait, cancellationToken));
+        return (await call.ConfigureAwait(false)).State switch
+        {
+            V1.UploadState.Imported => ImportState.Completed,
+            V1.UploadState.Failed => ImportState.Failed,
+            // Also when the plugin does not know it. That is never a success
+            _ => ImportState.Running,
+        };
+    }, cancellationToken);
+
+    /// <returns>Why this one build stays as it was. Null when it was marked.</returns>
+    public Task<string?> MarkBuildAsync(V1.PluginDescription plugin, Guid build, IEnumerable<string> environments, bool isActive, CancellationToken cancellationToken) => AskAsync(plugin.Name, async () =>
+    {
+        var request = new V1.MarkBuildRequest { PluginId = plugin.Id, BuildId = build.ToString(), Environments = { environments }, IsActive = isActive };
+        using var call = _inventory.MarkBuildAsync(request, CreateOptions(_longWait, cancellationToken));
+        var refusal = (await call.ConfigureAwait(false)).Refusal;
+        return refusal.Length > 0 ? Clean(refusal) : null;
+    }, cancellationToken);
+
     public void Dispose() => _channel.Dispose();
 
     private Task<CachedAnswer<T>> ReadAsync<TPart, T>(
@@ -190,7 +252,7 @@ internal sealed partial class PluginContainer : IDisposable
         catch (RpcException ex)
         {
             LogFailure(Label, ex.StatusCode, FindConnectionError(ex)?.ToString() ?? Clean(ex.Status.Detail));
-            throw new PluginFailureException(Explain(name, ex));
+            throw new PluginFailureException(Explain(name, ex), CanPassByItself(ex));
         }
         catch (Exception ex) when (ex is FormatException or KeyNotFoundException or ArgumentException or InvalidOperationException)
         {
@@ -207,9 +269,13 @@ internal sealed partial class PluginContainer : IDisposable
         // The words of the plugin are for people. The other codes are not from a plugin, or say nothing useful
         StatusCode.Unavailable or StatusCode.FailedPrecondition when exception.Status is { DebugException: null, Detail.Length: > 0 } => Clean(exception.Status.Detail),
         StatusCode.Unavailable => $"{name} cannot be reached.",
-        StatusCode.Unimplemented => $"{name} does not answer as a plugin.",
+        StatusCode.Unimplemented => $"{name} does not answer as a plugin, or is too old to do this.",
         _ => $"{name} failed. Its log says why.",
     };
+
+    private static bool CanPassByItself(RpcException exception) => FindConnectionError(exception) is { } error
+        ? error != HttpRequestError.SecureConnectionError
+        : exception.StatusCode is StatusCode.DeadlineExceeded or StatusCode.Unavailable;
 
     // The message of such an error has the address in it
     private static HttpRequestError? FindConnectionError(RpcException exception)
@@ -318,6 +384,7 @@ internal sealed partial class PluginContainer : IDisposable
         Version = build.Version.Length == 0 ? null : build.Version,
         IsContainer = build.Kind == V1.BuildKind.Container,
         IsBundle = build.Kind == V1.BuildKind.Bundle,
+        IsEmpty = (build.Kind == V1.BuildKind.Unspecified) && (build.SbomImportedAt == null),
         IsLatest = build.IsNewest,
         IsActive = build.IsActive,
         LastImport = build.SbomImportedAt?.ToDateTimeOffset(),

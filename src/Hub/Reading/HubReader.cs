@@ -98,7 +98,59 @@ internal sealed class HubReader : IDisposable
                 [.. problems.Select(x => $"{x} Its answer is missing here.")]);
     }
 
+    /// <summary>Like <see cref="FindVulnerabilityAsync"/>, for an answer that has no place to say that a part is missing.</summary>
+    /// <exception cref="PluginFailureException">One of the plugins did not answer.</exception>
+    public async Task<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds, IReadOnlyList<string> NotAsked)> FindVulnerabilityEverywhereAsync(string number, CancellationToken cancellationToken)
+    {
+        var sources = await DescribeAsync(cancellationToken).ConfigureAwait(false);
+        // It can hold anything
+        if (sources.Find(x => x.Plugin == null) is { } silent)
+        {
+            throw new PluginFailureException(silent.Failure!, canPassByItself: true);
+        }
+
+        // Nobody decided that, so it is a mistake in the settings
+        if (sources.Find(x => x.IsDuplicate) is { } duplicate)
+        {
+            throw new PluginFailureException($"{duplicate.Plugin!.Name} is not used. {duplicate.Refusal}");
+        }
+
+        var searching = sources.Where(x => x.HasFindings).ToList();
+        if (searching.Count == 0)
+        {
+            throw new PluginFailureException("No plugin looks for vulnerabilities.");
+        }
+
+        if (searching.Find(x => x.IsOtherVersion) is { } other)
+        {
+            throw new PluginFailureException(other.Failure!);
+        }
+
+        var answers = await Task.WhenAll(searching.Select(x => x.Container.FindVulnerabilityAsync(x.Plugin!, number, cancellationToken))).ConfigureAwait(false);
+        return ([.. answers.SelectMany(x => x.Names).Distinct(StringComparer.OrdinalIgnoreCase)], [.. answers.SelectMany(x => x.Builds).Distinct()], [.. sources.Where(x => x.IsForbidden).Select(x => x.Plugin!.Name)]);
+    }
+
+    /// <summary>For the commands. They change the builds or need them as they are now, so they do not use what was read for the pages.</summary>
+    /// <exception cref="PluginFailureException">No plugin knows the builds.</exception>
+    public async Task<InventorySource> GetInventoryAsync(CancellationToken cancellationToken)
+    {
+        var source = FindFirstInventory(_sources);
+        if (source == null)
+        {
+            var sources = await DescribeAsync(cancellationToken).ConfigureAwait(false);
+            var silent = sources.Find(x => x.Plugin == null);
+            source = FindFirstInventory(sources)
+                ?? throw new PluginFailureException(silent?.Failure ?? sources.Find(x => x.HasBuilds)?.Failure ?? "No plugin knows which builds there are.", canPassByItself: silent != null);
+        }
+
+        return new InventorySource { Container = source.Container, Plugin = source.Plugin! };
+    }
+
     public void Dispose() => _containers.ForEach(x => x.Dispose());
+
+    // An earlier container that never answered can be the one with the builds, and then this is another inventory
+    private static Source? FindFirstInventory(IReadOnlyList<Source> sources) =>
+        sources.TakeWhile(x => x.Plugin != null).FirstOrDefault(x => x.IsUsed && x.HasBuilds);
 
     private Source FindInventory() => _sources.FirstOrDefault(x => x.IsUsed && x.HasBuilds) ?? throw new PluginFailureException("No plugin knows which builds there are.");
 
@@ -107,9 +159,7 @@ internal sealed class HubReader : IDisposable
 
     private async Task<Reading> ReadAsync(CancellationToken cancellationToken)
     {
-        var sources = (await Task.WhenAll(_containers.Select(x => DescribeAsync(x, cancellationToken))).ConfigureAwait(false)).SelectMany(x => x).ToList();
-        Select(sources);
-
+        var sources = await DescribeAsync(cancellationToken).ConfigureAwait(false);
         var inventories = Task.WhenAll(sources.Where(x => x.HasBuilds).Select(x => ReadAsync(x, x.Container.ReadBuildsAsync(x.Plugin!, x.Failure, cancellationToken))));
         var findings = Task.WhenAll(sources.Where(x => x.HasFindings).Select(x => ReadAsync(x, x.Container.ReadFindingsAsync(x.Plugin!, x.Failure, cancellationToken))));
         await Task.WhenAll(inventories, findings).ConfigureAwait(false);
@@ -152,6 +202,13 @@ internal sealed class HubReader : IDisposable
         return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems), _clock.GetUtcNow());
     }
 
+    private async Task<List<Source>> DescribeAsync(CancellationToken cancellationToken)
+    {
+        var sources = (await Task.WhenAll(_containers.Select(x => DescribeAsync(x, cancellationToken))).ConfigureAwait(false)).SelectMany(x => x).ToList();
+        Select(sources);
+        return sources;
+    }
+
     private static async Task<IEnumerable<Source>> DescribeAsync(PluginContainer container, CancellationToken cancellationToken)
     {
         var (plugins, failure) = await container.DescribeAsync(cancellationToken).ConfigureAwait(false);
@@ -176,12 +233,14 @@ internal sealed class HubReader : IDisposable
             if (!ids.Add(plugin.Id))
             {
                 source.Refusal = "Another plugin has the same id.";
+                source.IsDuplicate = true;
                 continue;
             }
 
             if (plugin.SendsNamesOutside && !_settings.AllowedOutside.Contains(plugin.Id))
             {
                 source.Refusal = $"It gives the names of components to a service outside. To allow that, add {plugin.Id} to --{PluginSettings.AllowOption}.";
+                source.IsForbidden = plugin.Kinds.Contains(V1.PluginKind.CveFindings);
                 continue;
             }
 
@@ -228,6 +287,12 @@ internal sealed class HubReader : IDisposable
         public PluginContainer Container => container;
 
         public V1.PluginDescription? Plugin => plugin;
+
+        /// <summary>It has the id of another one.</summary>
+        public bool IsDuplicate { get; set; }
+
+        /// <summary>It looks for vulnerabilities, but nobody allowed it to give names to a service outside.</summary>
+        public bool IsForbidden { get; set; }
 
         /// <summary>Why it gave nothing at all this time.</summary>
         public string? Failure { get; set; }

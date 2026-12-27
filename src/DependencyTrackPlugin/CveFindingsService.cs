@@ -77,7 +77,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         plugins.Require(request.PluginId, PluginKind.CveFindings);
         PluginList.RequireArgument(request.Number.Length > 0, "The number of the vulnerability is missing.");
 
-        var (names, builds) = await ReadAsync("VIEW_PORTFOLIO", () => new VulnerabilitySearch(client, hub).FindIdsAsync(request.Number, context.CancellationToken)).ConfigureAwait(false);
+        var (names, builds) = await ReadAsync("VIEW_PORTFOLIO", () => new VulnerabilitySearch(client).FindIdsAsync(request.Number, context.CancellationToken)).ConfigureAwait(false);
         return new Plugins.V1.AffectedBuilds
         {
             IsKnown = names.Count > 0,
@@ -94,7 +94,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         }
         catch (HubException ex)
         {
-            throw PluginWebHost.Explain(ex, permission);
+            throw PluginWebHost.Explain(ex, ex.Describe(permission));
         }
     }
 

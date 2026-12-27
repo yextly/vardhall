@@ -3,7 +3,7 @@
 The pages show which environments and bundles are affected, what is in use, and what could **not** be checked. They are the only pages people use. Dependency-Track stays behind
 them, as a [plugin](Hub.md). Until the pages can do it, decisions about findings and its settings are still made there, by administrators.
 
-This is a first version. Apart from accounts and keys, it only reads. The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
+This is a first version. Apart from accounts and keys, the pages only read. The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
 
 ## The pages
 

@@ -38,8 +38,11 @@ There are no limits for single environments yet. **Everybody who can sign in see
 
 | For | May |
 | --- | --- |
-| Uploading SBOMs | Nothing yet. Uploads still go to Dependency-Track |
-| Reading | Read what the pages show, with the header `Authorization: Bearer <key>` |
+| Uploading SBOMs | Send SBOMs with `vardhall upload`, and ask whether they were imported |
+| Marking builds in use | Run `vardhall mark`. Its answer names the builds that change |
+| Reading | Read what the pages show, and run `vardhall affected` |
+
+Each opens only its own line. The commands take the key from `VARDHALL_HUB_KEY`. Other programs send it in the header `Authorization: Bearer <key>`.
 
 A key is shown once, ends after a year at most, and can be revoked. No key can manage accounts or keys.
 

@@ -11,7 +11,8 @@ What does the checking are [plugins](Plugins.md). The hub knows only what a plug
 
 **Vardhall is the only entry point.** People, pipelines and scripts never get the address or a key of a plugin.
 
-This is not finished. The web pages read only plugins, but the commands still send to Dependency-Track directly, with `--dependency-track`. The option `--hub` is kept for Vardhall.
+The commands `upload`, `mark` and `affected` talk to the hub, with `--hub` and a [key](Sign-in.md#keys). Only `vardhall configure` talks to Dependency-Track, because it prepares it.
+When the hub is down, nobody can upload, so a pipeline has to be able to repeat it.
 
 ## Images
 
@@ -55,7 +56,8 @@ A name that is not the one a vulnerability source uses is not reported by any po
 - **A bundle keeps its links.** Dependency-Track drops which container ships an application when the [bundle SBOM](Bundle-SBOMs.md) is not written the right way
 - **The build knows which one is the newest.** Only the pipeline can tell a new version from a fix of an old one, so it has to say it
 - **Accepted is not imported.** Dependency-Track imports after it answered. The upload succeeds only when the import does
-- **What looks safe but was not checked is refused**, such as an SBOM without components
+- **What looks safe but was not checked is refused**, such as an SBOM without components. The command checks it before it sends the file, and the hub checks it again
+- **A repeated upload replaces only the content.** The tags that say where the build is in use stay
 
 ## Search
 

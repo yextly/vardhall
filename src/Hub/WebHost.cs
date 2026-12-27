@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
+using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
@@ -49,6 +50,8 @@ internal static class WebHost
         builder.Services.AddSingleton(TimeProvider.System);
         // Fails now and not at the first page, when an address or the key is missing
         builder.Services.AddSingleton(PluginSettings.Read(builder.Configuration));
+        builder.Services.AddSingleton<SbomReceiver>();
+        builder.Services.AddSingleton<BuildMarker>();
 
         var signIn = SignInSettings.Read(builder.Configuration, builder.Environment);
         SignInSetup.AddServices(builder.Services, signIn);
@@ -86,6 +89,7 @@ internal static class WebHost
 
         var group = app.MapGroup("/api");
         SignInApi.Map(group, signIn, app.Services.GetServices<ISignInProvider>());
+        CommandApi.Map(group);
         Api.Map(group);
         app.MapGet("/health", GetHealthAsync).AllowAnonymous();
         // The files of the pages are the same for everybody. What they show comes from the addresses above

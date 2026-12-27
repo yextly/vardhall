@@ -35,7 +35,9 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
 
     /// <param name="plugins">The addresses of more plugins.</param>
     /// <param name="options">More options of the host.</param>
-    public static async Task<TestHost> StartWithAsync(IReadOnlyList<string> plugins, params string[] options)
+    public static Task<TestHost> StartWithAsync(IReadOnlyList<string> plugins, params string[] options) => StartWithAsync(plugins, _ => { }, options);
+
+    public static async Task<TestHost> StartWithAsync(IReadOnlyList<string> plugins, Action<IServiceCollection> configure, params string[] options)
     {
         var host = new TestHost();
         host.Plugin = await SourcePlugin.StartAsync(host.Hub, host).ConfigureAwait(false);
@@ -43,6 +45,7 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
         {
             services.AddSingleton<TimeProvider>(host.Time);
             services.AddLogging(x => x.ClearProviders().AddProvider(host));
+            configure(services);
         });
         host._app = app;
         await app.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);

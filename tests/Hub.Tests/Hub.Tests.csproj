@@ -19,8 +19,10 @@
     <ProjectReference Include="../../src/DependencyTrackPlugin/DependencyTrackPlugin.csproj" />
     <ProjectReference Include="../../src/Hub/Hub.csproj" />
     <Using Include="Xunit" />
-    <!-- The same fake as in the tests of the collector -->
+    <!-- The same as in the tests of the collector -->
+    <Compile Include="../Collector.Tests/EnvironmentFile.cs" LinkBase="Shared" />
     <Compile Include="../Collector.Tests/FakeDependencyTrack.cs" LinkBase="Shared" />
+    <Compile Include="../Collector.Tests/TemporaryFolder.cs" LinkBase="Shared" />
   </ItemGroup>
 
 </Project>
