@@ -28,7 +28,7 @@
             else
             {
                 <p class="summary" role="status">
-                    @Text.Count(x.Total, "release line") match these filters. Ended: @Text.Number(x.Counts[SupportState.Ended]). Ends in 90 days: @Text.Number(x.Counts[SupportState.EndsSoon]). Not known: @Text.Number(x.Counts[SupportState.NotKnown]). Supported: @Text.Number(x.Counts[SupportState.Supported]).
+                    @Text.Count(x.Total, "release line") @(x.Total == 1 ? "matches" : "match") these filters. Ended: @Text.Number(x.Counts[SupportState.Ended]). Ends in 90 days: @Text.Number(x.Counts[SupportState.EndsSoon]). Not known: @Text.Number(x.Counts[SupportState.NotKnown]). Supported: @Text.Number(x.Counts[SupportState.Supported]).
                 </p>
                 @if (x.Items.Count == 0)
                 {

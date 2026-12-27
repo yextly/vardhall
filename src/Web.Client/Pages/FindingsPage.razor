@@ -27,7 +27,7 @@
             else
             {
                 <p class="summary" role="status">
-                    @Text.Count(x.Total, "finding") match these filters. In use: @Text.Number(x.Counts[FindingUse.InUse]). In newest builds only: @Text.Number(x.Counts[FindingUse.Newest]). In other builds: @Text.Number(x.Counts[FindingUse.Other]).
+                    @Text.Count(x.Total, "finding") @(x.Total == 1 ? "matches" : "match") these filters. In use: @Text.Number(x.Counts[FindingUse.InUse]). In newest builds only: @Text.Number(x.Counts[FindingUse.Newest]). In other builds: @Text.Number(x.Counts[FindingUse.Other]).
                     @if (!IsDecided && (x.Decided > 0))
                     {
                         <text>Not in these numbers: </text><a href="@GetAddress(CurrentUse, IsSevere, true, Environment)">@Text.Number(x.Decided) with a decision</a>

@@ -16,6 +16,7 @@ public enum PluginContent
     Builds,
     Findings,
     SupportDates,
+    KubernetesApis,
 }
 
 public sealed record PluginStatus
