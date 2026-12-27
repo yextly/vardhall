@@ -15,7 +15,7 @@
         {
             <RatingBadge Value="rating" />
         }
-        <span>@(Selected.Vulnerabilities switch { null => "The findings are not known", { Count: 0 } => "The hub reports no finding", var names => Text.List(names) })</span>
+        <span>@(Selected.Vulnerabilities switch { null => "The vulnerabilities are not known", { Count: 0 } => "The hub reports no vulnerability", var names => Text.List(names) })</span>
     </p>
     <UsageTable Rows="Selected.Usage" Label="@($"Where {Component.Name} {Selected.Version} is used")" />
     @if (Selected.Unused.Count > 0)

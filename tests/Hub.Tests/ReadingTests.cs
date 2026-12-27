@@ -10,7 +10,7 @@ public sealed class ReadingTests
 {
     private static readonly string[] _addresses =
     [
-        "api/overview", "api/findings", "api/finding?vulnerability=CVE-2026-1&component=x", "api/products", "api/environments", "api/environment?name=test", "api/search?q=shop",
+        "api/overview", "api/vulnerabilities", "api/vulnerability?vulnerability=CVE-2026-1&component=x", "api/products", "api/environments", "api/environment?name=test", "api/search?q=shop",
         "api/search?q=CVE-2026-1", $"api/builds/{Guid.NewGuid()}",
     ];
 
@@ -139,16 +139,16 @@ public sealed class ReadingTests
         Assert.Null(overview.Content.FindingsInUse);
         Assert.Contains("VIEW_VULNERABILITY", Assert.Single(overview.Problems), StringComparison.Ordinal);
 
-        Assert.Null((await host.GetAsync<FindingList>("findings")).Content.Counts);
+        Assert.Null((await host.GetAsync<FindingList>("vulnerabilities")).Content.Counts);
         Assert.Null((await host.GetAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Content.Single().Findings);
         Assert.Null((await host.GetAsync<EnvironmentDetail>("environment?name=test")).Content.Findings);
         Assert.Null((await host.GetAsync<ProductList>("products")).Content.Containers.Single().FindingsInUse);
         Assert.Null((await host.GetAsync<SearchResult>("search?q=quill")).Content.Components.Single().Versions.Single().Vulnerabilities);
         Assert.Equal(CheckResult.Unknown, (await host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(shop)}")).Content.Components.Single().Result);
 
-        var (status, body) = await host.SendAsync("api/finding?vulnerability=CVE-2026-1&component=x");
+        var (status, body) = await host.SendAsync("api/vulnerability?vulnerability=CVE-2026-1&component=x");
         Assert.Equal(HttpStatusCode.NotFound, status);
-        Assert.Contains("The findings of Dependency-Track are not known.", body, StringComparison.Ordinal);
+        Assert.Contains("The vulnerabilities of Dependency-Track are not known.", body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -202,7 +202,7 @@ public sealed class ReadingTests
 
         Assert.Null(overview.Content.FindingsInUse);
         Assert.Empty(overview.Content.Top);
-        Assert.Contains("The findings of Dependency-Track are not known.", Assert.Single(overview.Problems), StringComparison.Ordinal);
+        Assert.Contains("The vulnerabilities of Dependency-Track are not known.", Assert.Single(overview.Problems), StringComparison.Ordinal);
     }
 
     [Fact]

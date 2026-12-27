@@ -48,7 +48,7 @@
                     }
                     <Card Title="Components" Note="What needs attention is first." IsFlush="true">
                         <LongTable Items="x.Components" Label="Components" Empty="The SBOM lists no component.">
-                            <Header><th scope="col" class="w45">Component</th><th scope="col" class="w30">Result</th><th scope="col">Findings</th></Header>
+                            <Header><th scope="col" class="w45">Component</th><th scope="col" class="w30">Result</th><th scope="col">Vulnerabilities</th></Header>
                             <Row Context="component">
                                 <th scope="row">@component.Name @(component.Version.Length > 0 ? component.Version : "(no version)")
                                     @if (component.Purl != null)
@@ -164,13 +164,13 @@
     private static string Describe(Comparison comparison) =>
         "The version most environments use. " + (comparison is { Fixed: { } gone, Introduced: { } added }
             ? $"This build does not have {Text.Count(gone.Count, "vulnerability", "vulnerabilities")} found there{(gone.Count > 0 ? $" ({Text.List(gone)})" : "")}, and {(added.Count > 0 ? $"has {Text.Number(added.Count)} new ({Text.List(added)})" : "has no new one")}."
-            : "The difference in findings is not known.");
+            : "The difference in vulnerabilities is not known.");
 
     private static string Describe(CheckResult result) => result switch
     {
-        CheckResult.Clean => "No findings",
-        CheckResult.Found => "With open findings",
-        CheckResult.Decided => "Only decided findings",
+        CheckResult.Clean => "No known vulnerabilities",
+        CheckResult.Found => "With open vulnerabilities",
+        CheckResult.Decided => "Only decided vulnerabilities",
         CheckResult.NotChecked => "Not checked",
         CheckResult.NotIdentified => "Not identified",
         _ => "Not known",

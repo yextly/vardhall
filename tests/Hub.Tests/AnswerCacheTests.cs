@@ -52,7 +52,7 @@ public sealed class AnswerCacheTests
         var snapshot = await ReadAsync(host);
 
         Assert.Single(snapshot.Findings!);
-        Assert.Equal("Plugin container 1 cannot be reached. The builds and findings of Dependency-Track are from 2026-01-01 12:00 UTC, so they are not current.", Assert.Single(snapshot.Problems));
+        Assert.Equal("Plugin container 1 cannot be reached. The builds and vulnerabilities of Dependency-Track are from 2026-01-01 12:00 UTC, so they are not current.", Assert.Single(snapshot.Problems));
     }
 
     [Fact]
@@ -163,7 +163,7 @@ public sealed class AnswerCacheTests
         Assert.Equal(1, second.Requests);
 
         host.Time.Now += TimeSpan.FromHours(1);
-        Assert.Contains("The findings of Invented scanner are from 2026-01-01 12:00 UTC", Assert.Single((await host.GetAsync<Overview>("overview")).Problems), StringComparison.Ordinal);
+        Assert.Contains("The vulnerabilities of Invented scanner are from 2026-01-01 12:00 UTC", Assert.Single((await host.GetAsync<Overview>("overview")).Problems), StringComparison.Ordinal);
         Assert.Equal(2, second.Requests);
     }
 

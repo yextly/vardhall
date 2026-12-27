@@ -1,5 +1,5 @@
 <LongTable Items="Items" Label="@Label" Empty="@Empty">
-    <Header><th scope="col" class="w30">Name</th><th scope="col">Version</th><th scope="col">Newest build</th><th scope="col" class="number">Findings</th><th scope="col" class="w20">Worst</th></Header>
+    <Header><th scope="col" class="w30">Name</th><th scope="col">Version</th><th scope="col">Newest build</th><th scope="col" class="number">Vulnerabilities</th><th scope="col" class="w20">Worst</th></Header>
     <Row Context="item">
         <th scope="row"><b>@item.Build.ShortName</b></th>
         <td><BuildRef Build="item.Build" VersionOnly="true" /></td>

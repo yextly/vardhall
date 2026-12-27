@@ -65,16 +65,16 @@ public sealed class ViewTests : IAsyncLifetime
         Find(Hub.AddBuild("APPLICATION", "Orders", "2.0", latest: true), "CVE-2026-2");
         Find(Hub.AddBuild("APPLICATION", "Orders", "1.5"), "CVE-2026-3", "LOW", 2);
 
-        var all = (await _host.GetAsync<FindingList>("findings")).Content;
+        var all = (await _host.GetAsync<FindingList>("vulnerabilities")).Content;
         Assert.Equal([1, 1, 1], [all.Counts![FindingUse.InUse], all.Counts[FindingUse.Newest], all.Counts[FindingUse.Other]]);
 
-        Assert.Equal("CVE-2026-1", Assert.Single((await _host.GetAsync<FindingList>("findings?use=InUse")).Content.Items).Vulnerability);
-        Assert.Equal("CVE-2026-2", Assert.Single((await _host.GetAsync<FindingList>("findings?use=Newest")).Content.Items).Vulnerability);
-        Assert.Empty((await _host.GetAsync<FindingList>("findings?use=Other&severe=true")).Content.Items);
-        Assert.Single((await _host.GetAsync<FindingList>("findings?environment=TEST")).Content.Items);
-        Assert.Empty((await _host.GetAsync<FindingList>("findings?environment=other")).Content.Items);
+        Assert.Equal("CVE-2026-1", Assert.Single((await _host.GetAsync<FindingList>("vulnerabilities?use=InUse")).Content.Items).Vulnerability);
+        Assert.Equal("CVE-2026-2", Assert.Single((await _host.GetAsync<FindingList>("vulnerabilities?use=Newest")).Content.Items).Vulnerability);
+        Assert.Empty((await _host.GetAsync<FindingList>("vulnerabilities?use=Other&severe=true")).Content.Items);
+        Assert.Single((await _host.GetAsync<FindingList>("vulnerabilities?environment=TEST")).Content.Items);
+        Assert.Empty((await _host.GetAsync<FindingList>("vulnerabilities?environment=other")).Content.Items);
 
-        var cut = (await _host.GetAsync<FindingList>("findings?take=2")).Content;
+        var cut = (await _host.GetAsync<FindingList>("vulnerabilities?take=2")).Content;
         Assert.Equal((2, 3), (cut.Items.Count, cut.Total));
     }
 
@@ -289,7 +289,7 @@ public sealed class ViewTests : IAsyncLifetime
         var orders = Hub.AddBuild("APPLICATION", Name, "<b>1</b>", latest: true, tags: "env:<img src=x>");
         Hub.AddFinding(orders, Hub.AddComponent(orders, Name, "1", null), "CVE-2026-1", title: Name);
 
-        foreach (var address in new[] { "api/overview", "api/findings", "api/products", "api/environments", $"api/builds/{FakeHub.GetId(orders)}" })
+        foreach (var address in new[] { "api/overview", "api/vulnerabilities", "api/products", "api/environments", $"api/builds/{FakeHub.GetId(orders)}" })
         {
             using var response = await _host.Client.GetAsync(new Uri(address, UriKind.Relative), TestContext.Current.CancellationToken);
             var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
@@ -306,14 +306,14 @@ public sealed class ViewTests : IAsyncLifetime
 
     [Theory]
     [InlineData("api/environment?name=nowhere")]
-    [InlineData("api/finding?vulnerability=CVE-2026-1&component=x")]
+    [InlineData("api/vulnerability?vulnerability=CVE-2026-1&component=x")]
     [InlineData("api/builds/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11")]
     public async Task WhatTheHubDoesNotHaveIsNotFound(string address) => Assert.Equal(HttpStatusCode.NotFound, (await _host.SendAsync(address)).Status);
 
     private void Find(JsonObject project, string number = "CVE-2026-1", string severity = "HIGH", double score = 7.5) =>
         Hub.AddFinding(project, Hub.AddComponent(project, "Newtonsoft.Json", "12.0.1", Newtonsoft), number, severity, score);
 
-    private static string Address(string vulnerability, string component) => $"finding?vulnerability={vulnerability}&component={Uri.EscapeDataString(component)}";
+    private static string Address(string vulnerability, string component) => $"vulnerability?vulnerability={vulnerability}&component={Uri.EscapeDataString(component)}";
 
     private static HttpResponseMessage Count(int total)
     {

@@ -17,9 +17,9 @@ internal static class Api
         group.AddEndpointFilter(HandleAsync);
 
         group.MapGet("/overview", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, OverviewView.Create, token));
-        group.MapGet("/findings", (DecisionReader reader, FindingUse? use, bool? severe, bool? decided, string? environment, int? take, CancellationToken token) =>
+        group.MapGet("/vulnerabilities", (DecisionReader reader, FindingUse? use, bool? severe, bool? decided, string? environment, int? take, CancellationToken token) =>
             AnswerAsync(reader, x => FindingViews.GetList(x, use, severe == true, decided == true, environment, Math.Clamp(take ?? 50, 1, MaximumItems)), token));
-        group.MapGet("/finding", (DecisionReader reader, string vulnerability, string component, CancellationToken token) =>
+        group.MapGet("/vulnerability", (DecisionReader reader, string vulnerability, string component, CancellationToken token) =>
             FindAsync(reader, x => FindingViews.GetDetailAsync(reader, x, vulnerability, component, token), token));
         group.MapGet("/products", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, ProductView.Create, token));
         group.MapGet("/builds/{id:guid}", async (DecisionReader decisions, HubReader reader, SupportReader support, Guid id, CancellationToken token) =>

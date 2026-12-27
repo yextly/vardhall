@@ -89,5 +89,5 @@ internal static class FindingReader
 
     private static Guid GetId(string? text) => Guid.TryParse(text, out var id) ? id : throw CreateException();
 
-    private static HubException CreateException() => new("A finding has not the expected content. Is this Dependency-Track 5?");
+    private static HubException CreateException() => new("A vulnerability has not the expected content. Is this Dependency-Track 5?");
 }

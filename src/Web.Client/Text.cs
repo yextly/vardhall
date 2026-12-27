@@ -60,6 +60,7 @@ public static class Text
 
     public static string Content(PluginContent content) => content switch
     {
+        PluginContent.Findings => "Vulnerabilities",
         PluginContent.SupportDates => "Support dates",
         PluginContent.KubernetesApis => "Kubernetes APIs",
         _ => content.ToString(),
@@ -86,7 +87,7 @@ public static class Text
         return all.Count <= most ? string.Join(", ", all) : $"{string.Join(", ", all.Take(most))} and {all.Count - most} more";
     }
 
-    public static string FindingAddress(string vulnerability, string component) => $"finding?vulnerability={Uri.EscapeDataString(vulnerability)}&component={Uri.EscapeDataString(component)}";
+    public static string FindingAddress(string vulnerability, string component) => $"vulnerability?vulnerability={Uri.EscapeDataString(vulnerability)}&component={Uri.EscapeDataString(component)}";
 
     /// <param name="product">The id of the product.</param>
     /// <param name="line">Its release line. Null when it has none for the version.</param>

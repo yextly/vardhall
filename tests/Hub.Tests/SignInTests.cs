@@ -55,7 +55,7 @@ public sealed class SignInTests
     [Theory]
     [InlineData("")]
     [InlineData("app.css")]
-    [InlineData("findings")]
+    [InlineData("vulnerabilities")]
     [InlineData("health")]
     [InlineData("alive")]
     public async Task TheFilesOfThePagesAndTheHealthAreOpen(string address)

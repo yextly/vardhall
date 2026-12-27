@@ -1,7 +1,7 @@
-@page "/finding"
+@page "/vulnerability"
 
-<Loaded @ref="_loaded" T="FindingDetail" Address="@Address" Title="Finding" Heading="@(x => $"{x.Summary.ComponentName} {x.Summary.ComponentVersion}")">
-    <Crumbs><a href="findings">Findings</a> / @Vulnerability</Crumbs>
+<Loaded @ref="_loaded" T="FindingDetail" Address="@Address" Title="Vulnerability" Heading="@(x => $"{x.Summary.ComponentName} {x.Summary.ComponentVersion}")">
+    <Crumbs><a href="vulnerabilities">Vulnerabilities</a> / @Vulnerability</Crumbs>
     <Lead Context="x">@x.Summary.Vulnerability@(x.OtherNames.Count > 0 ? $", also {string.Join(", ", x.OtherNames)}" : "")@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")</Lead>
     <Aside Context="x"><RatingBadge Value="x.Summary.Rating" /></Aside>
     <ChildContent Context="x">
@@ -60,7 +60,7 @@
                             </li>
                         }
                     </ul>
-                    <p class="note">"Not found" can also mean that the component could not be checked there, or that somebody suppressed the finding. Open the build to see.</p>
+                    <p class="note">"Not found" can also mean that the component could not be checked there, or that somebody suppressed the vulnerability. Open the build to see.</p>
                 </Card>
             </div>
         </div>

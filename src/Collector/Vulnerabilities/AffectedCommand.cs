@@ -97,7 +97,7 @@ internal static class AffectedCommand
             output.WriteLine($"{result.ObsoleteBuilds.Count} obsolete builds contain it too: {string.Join(", ", result.ObsoleteBuilds.Take(MaximumObsolete))}{(result.ObsoleteBuilds.Count > MaximumObsolete ? ", ..." : "")}");
         }
 
-        output.WriteLine("Not included: findings that somebody suppressed, what the hub could not check, and builds that the inventory does not show to Vardhall.");
+        output.WriteLine("Not included: vulnerabilities that somebody suppressed, what the hub could not check, and builds that the inventory does not show to Vardhall.");
         if (result.Builds.Any(x => !x.IsContainer))
         {
             output.WriteLine("An application can also be installed without a bundle. The hub does not know where.");

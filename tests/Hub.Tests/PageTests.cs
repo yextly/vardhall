@@ -44,7 +44,7 @@ public sealed class PageTests : BunitContext
 
         var page = Render<OverviewPage>();
 
-        page.WaitForAssertion(() => Assert.Equal("1 finding in use", page.Find("h1").TextContent));
+        page.WaitForAssertion(() => Assert.Equal("1 vulnerability in use", page.Find("h1").TextContent));
         Assert.Equal("Newtonsoft.Json 12.0.1", page.Find(".findings a").TextContent);
         Assert.Equal("High 7.5", page.Find(".findings .badge").TextContent);
         Assert.Contains("Not found in the newest build", page.Find(".findings").TextContent, StringComparison.Ordinal);
@@ -58,9 +58,9 @@ public sealed class PageTests : BunitContext
 
         var page = Render<OverviewPage>();
 
-        page.WaitForAssertion(() => Assert.Equal("0 findings in use", page.Find("h1").TextContent));
-        Assert.Contains("2 findings in use with a decision", page.Markup, StringComparison.Ordinal);
-        Assert.DoesNotContain("reports no finding", page.Markup, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Equal("0 vulnerabilities in use", page.Find("h1").TextContent));
+        Assert.Contains("2 vulnerabilities in use with a decision", page.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("reports no vulnerability", page.Markup, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -94,7 +94,7 @@ public sealed class PageTests : BunitContext
         await page.Find("form").SubmitAsync();
 
         page.WaitForAssertion(() => Assert.Contains("The decision counts now.", page.Markup, StringComparison.Ordinal));
-        Assert.Contains("The finding is not open in any build.", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("The vulnerability is not open in any build.", page.Markup, StringComparison.Ordinal);
         var sent = JsonSerializer.Deserialize(_host.Bodies.Single(), ApiJsonContext.Default.DecisionRequest);
         Assert.Equal(new DecisionRequest("CVE-2026-1", "x", DecisionKind.NotAffected, DecisionScope.Product, _orders.Id, "Never called", null), sent! with { Component = "x" });
     }
@@ -102,14 +102,14 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void UnknownFindingsAreNotAZero()
     {
-        Answer("overview", CreateOverview() with { FindingsInUse = null, NotCheckedComponents = null }, "The findings are not known. The API key of this host needs the permission VIEW_VULNERABILITY.");
+        Answer("overview", CreateOverview() with { FindingsInUse = null, NotCheckedComponents = null }, "The vulnerabilities are not known. The API key of this host needs the permission VIEW_VULNERABILITY.");
 
         var page = Render<OverviewPage>();
 
-        page.WaitForAssertion(() => Assert.Equal("The findings are not known", page.Find("h1").TextContent));
+        page.WaitForAssertion(() => Assert.Equal("The vulnerabilities are not known", page.Find("h1").TextContent));
         Assert.Contains("VIEW_VULNERABILITY", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
         Assert.Contains("Components in use, not checkedNot known", page.Markup.Replace("</dt><dd>", "", StringComparison.Ordinal), StringComparison.Ordinal);
-        Assert.DoesNotContain("reports no finding", page.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("reports no vulnerability", page.Markup, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -137,6 +137,7 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("tbody tr").Count));
         Assert.Contains("Failed", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Builds and Vulnerabilities", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
         Assert.Contains(Text.Time(_readAt), page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
         Assert.Contains("No data", page.FindAll("tbody tr")[1].TextContent, StringComparison.Ordinal);
     }
@@ -153,7 +154,7 @@ public sealed class PageTests : BunitContext
         Answer("overview", CreateOverview());
         page.Find("[role=alert] button").Click();
 
-        page.WaitForAssertion(() => Assert.Equal("0 findings in use", page.Find("h1").TextContent));
+        page.WaitForAssertion(() => Assert.Equal("0 vulnerabilities in use", page.Find("h1").TextContent));
         Assert.Empty(page.FindAll("[role=alert]"));
     }
 
@@ -175,13 +176,13 @@ public sealed class PageTests : BunitContext
     {
         const string Name = "<img src=x onerror=alert(1)>";
         var environment = new UsageRow { Environment = Name, Applications = [_orders with { Name = Name }], Containers = [] };
-        Answer("finding?vulnerability=CVE-2026-1&component=x", CreateDetail() with
+        Answer("vulnerability?vulnerability=CVE-2026-1&component=x", CreateDetail() with
         {
             Summary = CreateFinding() with { ComponentName = Name, Title = Name },
             Description = Name,
             Usage = [environment],
         });
-        Go("finding?vulnerability=CVE-2026-1&component=x");
+        Go("vulnerability?vulnerability=CVE-2026-1&component=x");
 
         var page = Render<FindingPage>();
 
@@ -269,7 +270,7 @@ public sealed class PageTests : BunitContext
         page.FindAll(".segments button")[1].Click();
 
         Assert.Equal("true", page.FindAll(".segments button")[1].GetAttribute("aria-pressed"));
-        Assert.Contains("The findings are not known", page.Find(".summary").TextContent, StringComparison.Ordinal);
+        Assert.Contains("The vulnerabilities are not known", page.Find(".summary").TextContent, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -286,24 +287,24 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void TheFiltersOfTheFindingsAreInTheAddress()
     {
-        Answer("findings?use=InUse&severe=false&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
-        Answer("findings?use=Newest&severe=false&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [], Total = 0 });
-        Go("findings?environment=a%2Fb");
+        Answer("vulnerabilities?use=InUse&severe=false&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
+        Answer("vulnerabilities?use=Newest&severe=false&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [], Total = 0 });
+        Go("vulnerabilities?environment=a%2Fb");
         var page = Render<FindingsPage>();
         page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
 
         page.FindAll(".segments button")[1].Click();
 
-        Assert.EndsWith("findings?use=Newest&severe=false&environment=a%2Fb", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        Assert.EndsWith("vulnerabilities?use=Newest&severe=false&environment=a%2Fb", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
         page.WaitForAssertion(() => Assert.Contains("nothing that matches", page.Markup, StringComparison.Ordinal));
     }
 
     [Fact]
     public void MoreFindingsAreAskedForWhenTheListIsCut()
     {
-        Answer("findings?use=InUse&severe=false&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 2 });
-        Answer("findings?use=InUse&severe=false&take=100", new FindingList { Counts = CreateCounts(), Items = [CreateFinding(), CreateFinding() with { Vulnerability = "CVE-2026-2" }], Total = 2 });
-        Go("findings");
+        Answer("vulnerabilities?use=InUse&severe=false&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 2 });
+        Answer("vulnerabilities?use=InUse&severe=false&take=100", new FindingList { Counts = CreateCounts(), Items = [CreateFinding(), CreateFinding() with { Vulnerability = "CVE-2026-2" }], Total = 2 });
+        Go("vulnerabilities");
         var page = Render<FindingsPage>();
         page.WaitForAssertion(() => Assert.Contains("Showing 1 of 2", page.Find(".more").TextContent, StringComparison.Ordinal));
 
@@ -356,7 +357,7 @@ public sealed class PageTests : BunitContext
 
     [Theory]
     [InlineData("", "Overview")]
-    [InlineData("finding?vulnerability=a", "Findings")]
+    [InlineData("vulnerability?vulnerability=a", "Vulnerabilities")]
     [InlineData("build/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11", "Products")]
     [InlineData("environment?name=a", "Environments")]
     [InlineData("support-line?product=a&line=1", "Support")]
@@ -367,7 +368,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
-        Assert.Equal(["Overview", "Findings", "Support", "Components", "Products", "Environments", "Plugins"], layout.FindAll("nav a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "Support", "Components", "Products", "Environments", "Plugins"], layout.FindAll("nav a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -380,7 +381,7 @@ public sealed class PageTests : BunitContext
         Assert.Equal("true", layout.Find(".menu-button").GetAttribute("aria-expanded"));
         Assert.Equal(2, layout.FindAll("nav").Count);
 
-        Go("findings");
+        Go("vulnerabilities");
         layout.WaitForAssertion(() => Assert.Single(layout.FindAll("nav")));
     }
 
@@ -493,7 +494,7 @@ public sealed class PageTests : BunitContext
 
     private void ShowFinding(FindingDetail detail)
     {
-        const string Address = "finding?vulnerability=CVE-2026-1&component=x";
+        const string Address = "vulnerability?vulnerability=CVE-2026-1&component=x";
         Answer(Address, detail);
         Go(Address);
     }
