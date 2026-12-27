@@ -143,6 +143,28 @@ public sealed class GateTests : BunitContext
     }
 
     [Fact]
+    public void ANewLinkIsMadeOnlyAfterAConfirmation()
+    {
+        var account = new AccountInfo { Id = Guid.NewGuid(), UserName = "ada", Role = Role.Viewer, IsBlocked = false, IsSetUp = true, LastSignIn = null, Providers = ["local"] };
+        _host.Answer<IReadOnlyList<AccountInfo>>("GET accounts", [account]);
+        _host.Answer($"POST accounts/{account.Id}/link", new PersonalLinkInfo("link#abc", DateTimeOffset.UnixEpoch));
+        var page = Render<AccountsPage>();
+        page.WaitForElement("tbody tr");
+        void Click(string name) => page.FindAll("tbody button").Single(x => x.TextContent == name).Click();
+
+        Click("New personal link");
+        Assert.Contains("ada stop working at once", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+        Click("Cancel");
+        Assert.Empty(page.FindAll("[role=alert]"));
+        Assert.DoesNotContain(_host.Requests, x => x.StartsWith("POST", StringComparison.Ordinal));
+
+        Click("New personal link");
+        Click("Make the link");
+        page.WaitForAssertion(() => Assert.Equal("http://localhost/link#abc", page.Find("[role=status] code").TextContent));
+        Assert.Empty(page.FindAll("[role=alert]"));
+    }
+
+    [Fact]
     public void TheAuditLogSaysHowLongItIsKept()
     {
         _host.Answer("GET audit", new AuditPage([new AuditLine { Id = 7, Time = DateTimeOffset.UnixEpoch, Actor = "admin", Action = "Signed in", Subject = null, Provider = "local", Address = null }], 90, true));
@@ -163,6 +185,8 @@ public sealed class GateTests : BunitContext
 
         public List<string> Bodies { get; } = [];
 
+        public List<string> Requests { get; } = [];
+
         public void Answer<T>(string request, T body) => _answers[request] = (HttpStatusCode.OK, JsonSerializer.Serialize(body, typeof(T), ApiJsonContext.Default));
 
         public void Fail(string request, HttpStatusCode status, string reason) => _answers[request] = (status, JsonSerializer.Serialize(new Failure(reason), ApiJsonContext.Default.Failure));
@@ -170,6 +194,7 @@ public sealed class GateTests : BunitContext
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Assert.True(request.Headers.Contains("X-Vardhall-Request"));
+            Requests.Add($"{request.Method} {request.RequestUri!.PathAndQuery}");
             if (request.Content != null)
             {
                 Bodies.Add(await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));

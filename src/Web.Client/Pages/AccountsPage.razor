@@ -35,7 +35,16 @@
                 <td>@(account.LastSignIn is { } time ? Text.Time(time) : "Never")</td>
                 <td>
                     <button type="button" class="button" @onclick="() => ChangeAsync(account, new AccountChange(null, !account.IsBlocked))">@(account.IsBlocked ? "Unblock" : "Block")</button>
-                    <button type="button" class="button" disabled="@account.IsBlocked" @onclick="() => LinkAsync(account)">New personal link</button>
+                    @if (_asked == account.Id)
+                    {
+                        <p role="alert">The old password and any earlier link of @account.UserName stop working at once.</p>
+                        <button type="button" class="button primary" @onclick="() => LinkAsync(account)">Make the link</button>
+                        <button type="button" class="button" @onclick="() => _asked = null">Cancel</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="button" disabled="@account.IsBlocked" @onclick="() => _asked = account.Id">New personal link</button>
+                    }
                 </td>
             </Row>
         </LongTable>
@@ -47,6 +56,9 @@
     private IReadOnlyList<AccountInfo>? _accounts;
     private PersonalLinkInfo? _link;
     private string? _linkName;
+
+    // Whose new link has to be confirmed
+    private Guid? _asked;
     private string? _failure;
     private string? _name;
     private Role _role;
@@ -70,6 +82,7 @@
 
     private async Task LinkAsync(AccountInfo account)
     {
+        _asked = null;
         (_link, var failure) = await State.AskAsync<PersonalLinkInfo>(HttpMethod.Post, $"accounts/{account.Id}/link").ConfigureAwait(true);
         _linkName = account.UserName;
         await LoadAsync(failure).ConfigureAwait(true);
@@ -77,7 +90,7 @@
 
     private async Task ChangeAsync(AccountInfo account, AccountChange change)
     {
-        _link = null;
+        (_link, _asked) = (null, null);
         var (_, failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Patch, $"accounts/{account.Id}", change).ConfigureAwait(true);
         await LoadAsync(failure).ConfigureAwait(true);
     }
