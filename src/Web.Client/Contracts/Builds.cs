@@ -5,6 +5,9 @@ public enum CheckResult
     /// <summary>Checked, and nothing was found.</summary>
     Clean,
     Found,
+
+    /// <summary>Found, and somebody decided about all of it.</summary>
+    Decided,
     NotChecked,
     NotIdentified,
 
@@ -65,10 +68,13 @@ public sealed record ComponentRow
 
     public required CheckResult Result { get; init; }
 
-    /// <summary>The worst finding.</summary>
+    /// <summary>The worst open finding.</summary>
     public Rating? Rating { get; init; }
 
+    /// <summary>The open ones.</summary>
     public required IReadOnlyList<ComponentFinding> Findings { get; init; }
+
+    public IReadOnlyList<ComponentFinding> Decided { get; init; } = [];
 }
 
 /// <param name="Vulnerability">Its number.</param>

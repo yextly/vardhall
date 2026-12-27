@@ -97,12 +97,24 @@ else
 
     protected override Task OnParametersSetAsync() => Address == _loaded ? Task.CompletedTask : LoadAsync();
 
-    private async Task LoadAsync()
+    /// <summary>Asks again. What is shown stays until the answer is there, so nobody loses the place.</summary>
+    public async Task ReloadAsync()
+    {
+        await AskAsync().ConfigureAwait(true);
+        StateHasChanged();
+    }
+
+    private Task LoadAsync()
+    {
+        (_answer, _failure, _loaded) = (null, null, Address);
+        return AskAsync();
+    }
+
+    private async Task AskAsync()
     {
         Stop();
         _stop = new CancellationTokenSource();
         var token = _stop.Token;
-        (_answer, _failure, _loaded) = (null, null, Address);
 
         if (Address == null)
         {

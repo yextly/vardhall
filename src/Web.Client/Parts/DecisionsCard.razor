@@ -1,0 +1,159 @@
+@inject SessionState State
+@inject TimeProvider Clock
+
+<Card Title="Decisions" Note="@Describe(Finding.Builds)">
+    @if (_failure != null)
+    {
+        <p class="notice" role="alert">@_failure</p>
+    }
+    @if (_done != null)
+    {
+        <p role="status">@_done</p>
+    }
+    <ul class="lines">
+        @foreach (var decision in Finding.Decisions)
+        {
+            <li>
+                <b>@Text.Decision(decision.Kind)</b> <span class="badge @(decision.State == DecisionState.Active ? "good" : "low")">@DescribeState(decision)</span>
+                <small>Counts for: @DescribeScope(decision)</small>
+                <p class="reason">@decision.Reason</p>
+                <small>By @decision.MadeBy, @Text.Time(decision.MadeAt)</small>
+                @if (decision is { UndoneBy: { } person, UndoneAt: { } time })
+                {
+                    <small>Undone by @person, @Text.Time(time)</small>
+                }
+                @if (CanDecide && (decision.State == DecisionState.Active))
+                {
+                    <button type="button" class="button" disabled="@_isBusy" @onclick="() => UndoAsync(decision)">Undo</button>
+                }
+            </li>
+        }
+    </ul>
+    @if (Finding.Decisions.Count == 0)
+    {
+        <p>Nobody decided about this finding.</p>
+    }
+    @if (CanDecide)
+    {
+        <form class="form" @onsubmit="DecideAsync">
+            <label>
+                Decision
+                <select @bind="_kind">
+                    @foreach (var kind in Enum.GetValues<DecisionKind>())
+                    {
+                        <option value="@kind">@Text.Decision(kind)</option>
+                    }
+                </select>
+                <small>@(_kind == DecisionKind.NotAffected ? "The vulnerability cannot be used here." : "It can be used, and you take the risk until a day.")</small>
+            </label>
+            <label>
+                Counts for
+                <select @bind="_target" required>
+                    <option value="">Choose</option>
+                    @foreach (var item in Finding.Builds.Where(x => !x.IsDecided))
+                    {
+                        <option value="@($"{DecisionScope.Build} {item.Build.Id}")">Only @item.Build.ShortName @item.Build.Version</option>
+                    }
+                    @foreach (var item in Finding.Builds.DistinctBy(x => (x.Build.Kind, x.Build.Name.ToUpperInvariant())))
+                    {
+                        <option value="@($"{DecisionScope.Product} {item.Build.Id}")">All builds of @item.Build.ShortName (@Text.Kind(item.Build.Kind).ToLowerInvariant()), later ones too</option>
+                    }
+                    <option value="@DecisionScope.Everywhere">Everywhere</option>
+                </select>
+                <small>Always only for @Finding.Summary.ComponentName @Finding.Summary.ComponentVersion. Another version is open again.</small>
+            </label>
+            <label>Reason <textarea @bind="_reason" required maxlength="1000" rows="3"></textarea></label>
+            <label>
+                Last day@(_kind == DecisionKind.NotAffected ? ", if it has one" : "")
+                <input type="date" @bind="_endsOn" required="@(_kind == DecisionKind.RiskAccepted)" min="@Write(Today)" max="@(_kind == DecisionKind.RiskAccepted ? Write(Today.AddYears(1)) : null)" />
+                <small>After that day the finding is open again.@(_kind == DecisionKind.RiskAccepted ? " At most a year from now." : "")</small>
+            </label>
+            <button type="submit" class="button primary" disabled="@_isBusy">Save</button>
+        </form>
+    }
+</Card>
+
+@code {
+    private DecisionKind _kind;
+    private string? _target;
+    private string? _reason;
+    private DateOnly? _endsOn;
+    private string? _failure;
+    private string? _done;
+    private bool _isBusy;
+
+    [Parameter, EditorRequired]
+    public FindingDetail Finding { get; set; } = null!;
+
+    /// <summary>The finding has to be read again.</summary>
+    [Parameter, EditorRequired]
+    public EventCallback Changed { get; set; }
+
+    private bool CanDecide => State.Session?.Role is Role.Editor or Role.Administrator;
+
+    private DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
+
+    private Task DecideAsync()
+    {
+        var target = (_target ?? "").Split(' ');
+        if (!Enum.TryParse<DecisionScope>(target[0], out var scope))
+        {
+            _failure = "Choose for what the decision counts.";
+            return Task.CompletedTask;
+        }
+
+        Guid? build = target.Length > 1 ? Guid.Parse(target[1]) : null;
+        var request = new DecisionRequest(Finding.Summary.Vulnerability, Finding.Summary.Component, _kind, scope, build, _reason, _endsOn);
+        return ChangeAsync(HttpMethod.Post, "decisions", request, "The decision counts now.");
+    }
+
+    private Task UndoAsync(DecisionInfo decision) => ChangeAsync(HttpMethod.Delete, $"decisions/{decision.Id}", null, "The decision does not count any more.");
+
+    private async Task ChangeAsync(HttpMethod method, string address, DecisionRequest? request, string done)
+    {
+        (_isBusy, _failure, _done) = (true, null, null);
+        try
+        {
+            (_, _failure) = await State.AskAsync<SignInAnswer>(method, address, request).ConfigureAwait(true);
+            if (_failure == null)
+            {
+                _done = done;
+                if (request != null)
+                {
+                    (_target, _reason, _endsOn) = (null, null, null);
+                }
+            }
+
+            // Also after a failure, because somebody else can have changed it
+            await Changed.InvokeAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private static string? Describe(IReadOnlyList<FindingBuild> builds) => builds.Count(x => x.IsDecided) switch
+    {
+        0 => null,
+        var count when count == builds.Count => "The finding is not open in any build.",
+        var count => $"Open in {Text.Number(builds.Count - count)} of {Text.Count(builds.Count, "build")}.",
+    };
+
+    private static string DescribeState(DecisionInfo decision) => decision switch
+    {
+        { State: DecisionState.Undone } => "Undone",
+        { State: DecisionState.Ended, EndsOn: { } day } => $"Ended {Text.Day(day)}",
+        { EndsOn: { } day } => $"Until {Text.Day(day)}",
+        _ => "No end",
+    };
+
+    private static string DescribeScope(DecisionInfo decision) => decision.Scope switch
+    {
+        DecisionScope.Everywhere => "everywhere",
+        DecisionScope.Product => $"all builds of {decision.Product}",
+        _ => $"only {decision.Product} {decision.Version}",
+    };
+
+    private static string Write(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+}

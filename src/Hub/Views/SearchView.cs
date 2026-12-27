@@ -87,7 +87,8 @@ internal static partial class SearchView
     {
         List<HubProject> projects = [.. places.Select(x => x.Project).DistinctBy(x => x.Uuid)];
         var keys = places.Select(x => x.Component.Key).ToHashSet(StringComparer.Ordinal);
-        var known = projects.Select(snapshot.GetFindings).ToList();
+        // Also what somebody decided about, because the question is where something is
+        var known = projects.Select(snapshot.GetAllFindings).ToList();
         var findings = known.OfType<IReadOnlyList<Finding>>().SelectMany(x => x).Where(x => keys.Contains(x.Component.Key)).ToList();
 
         return new ComponentVersion
