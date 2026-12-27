@@ -132,6 +132,40 @@ public sealed class AccountTests
     }
 
     [Fact]
+    public async Task OnlyWhatCouldBeALinkIsRecorded()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var refused = "SELECT count(*) FROM audit_entries WHERE \"Action\" = 'Personal link refused'";
+
+        foreach (var token in new[] { null, "", "x", new string('x', 42), new string('é', 43) })
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(token))).Status);
+        }
+
+        Assert.Equal(0L, await host.Database.ReadAsync<long>(refused));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(SecretToken.Create()))).Status);
+        Assert.Equal(1L, await host.Database.ReadAsync<long>(refused));
+    }
+
+    [Fact]
+    public async Task OnlyTheNewestPersonalLinkWorks()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (_, _, id) = await host.AddAsync(administrator, "ada", Role.Viewer);
+        var first = (await administrator.GetAsync<PersonalLinkInfo>("POST", $"api/accounts/{id}/link")).Address.Split('#')[1];
+        var opened = host.CreateVisitor();
+        await opened.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(first));
+
+        var second = (await administrator.GetAsync<PersonalLinkInfo>("POST", $"api/accounts/{id}/link")).Address.Split('#')[1];
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(first))).Status);
+        // Also for somebody who opened it before
+        Assert.Equal(HttpStatusCode.Unauthorized, (await opened.SendAsync("GET", "api/set-up")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(second))).Status);
+    }
+
+    [Fact]
     public async Task TheContainerCanLetAnAdministratorBackIn()
     {
         await using var host = await SignInHost.StartAsync();
@@ -150,6 +184,69 @@ public sealed class AccountTests
         host.Time.Now += TimeSpan.FromMinutes(15);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse(late))).Status);
         await Assert.ThrowsAsync<WebHostException>(() => host.RunAsync(AccountCommands.Recover, "--account", "nobody"));
+    }
+
+    /// <summary>Nobody can sign in with it until its link is used.</summary>
+    [Fact]
+    public async Task ARecoveredAdministratorIsNotTheOneThatIsLeft()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        await host.AddAsync(administrator, "ada", Role.Administrator);
+        await host.RunAsync(AccountCommands.Recover, "--account", "ada");
+        var id = await SignInHost.GetIdAsync(administrator, "admin");
+
+        Assert.Equal(HttpStatusCode.Conflict, (await administrator.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(null, true))).Status);
+        Assert.Equal(HttpStatusCode.Conflict, (await administrator.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(Role.Viewer, null))).Status);
+        Assert.Equal(HttpStatusCode.OK, await administrator.ReadAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARecoveredAccountOpensOnlyWithTheLink(bool isBlocked)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var (session, app, id) = await host.AddAsync(administrator, "ada", Role.Administrator);
+        if (isBlocked)
+        {
+            await administrator.SendAsync("PATCH", $"api/accounts/{id}", new AccountChange(null, true));
+        }
+
+        var token = (await host.RunAsync(AccountCommands.Recover, "--account", "ada")).Split('#')[1].Trim();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await session.ReadAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, app.GetCode())).Status);
+        Assert.Equal(HttpStatusCode.OK, await administrator.ReadAsync());
+
+        var visitor = host.CreateVisitor();
+        await visitor.GetAsync<SignInAnswer>("POST", "api/link", new LinkUse(token));
+        await visitor.SetUpAsync(NewPassword);
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+    }
+
+    [Fact]
+    public async Task ASignInDuringTheRecoveryLeavesNoSession()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var visitor = host.CreateVisitor();
+        Task<(HttpStatusCode Status, string Body)> signIn;
+        Task<string> recovery;
+
+        await using (await host.Database.LockAsync("audit_entries"))
+        {
+            // The password was right, and only the entry is missing
+            signIn = visitor.SignInAsync("admin", SignInHost.Password, app.GetCode());
+            await host.Database.WaitForLocksAsync(1);
+            recovery = host.RunAsync(AccountCommands.Recover);
+            await host.Database.WaitForLocksAsync(2);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await signIn).Status);
+        await recovery;
+        Assert.Equal(HttpStatusCode.Unauthorized, await visitor.ReadAsync());
     }
 
     [Theory]
@@ -327,6 +424,32 @@ public sealed class AccountTests
             ],
             lines.Reverse().Select(x => $"{x.Actor}: {x.Action} {x.Subject}"));
         Assert.All(lines.Where(x => x.Action.StartsWith("Sign", StringComparison.Ordinal) && (x.Action != "Signed out")), x => Assert.Equal("local", x.Provider));
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1/32", "198.51.100.7", "198.51.100.7")]
+    [InlineData("127.0.0.1/32", "::ffff:198.51.100.7", "198.51.100.7")]
+    [InlineData("127.0.0.1/32", "2001:db8::7", "2001:db8::7")]
+    // What the client wrote itself comes first. The last one is from the proxy
+    [InlineData("127.0.0.1/32", "203.0.113.9, 198.51.100.7", "198.51.100.7")]
+    [InlineData("127.0.0.1/32,192.0.2.0/24", "203.0.113.9, 198.51.100.7, 192.0.2.10", "198.51.100.7")]
+    [InlineData("192.0.2.0/24", "198.51.100.7", "127.0.0.1")]
+    [InlineData("", "198.51.100.7", "127.0.0.1")]
+    public async Task ARefusedSignInSaysWhereItCameFrom(string network, string header, string expected)
+    {
+        await using var host = await SignInHost.StartAsync("--proxy-network", network, "--sign-in", "local,invented");
+        await host.SignInFirstAsync();
+        var visitor = host.CreateVisitor();
+        visitor.Address = header;
+
+        await visitor.SignInAsync("admin", NewPassword, null);
+        await visitor.SignInAsync("nobody", NewPassword, null);
+        await visitor.SendAsync("POST", "api/sign-in/invented", new InventedProvider.InventedPerson("subject-1", "", ""));
+
+        Assert.Equal(3L, await host.Database.ReadAsync<long>("SELECT count(*) FROM audit_entries WHERE \"Action\" LIKE 'Sign-in refused%'"));
+        Assert.Equal(expected, await host.Database.ReadAsync<string>("SELECT string_agg(DISTINCT \"Address\", ' ') FROM audit_entries"));
+        Assert.Equal(3L, await host.Database.ReadAsync<long>("SELECT count(*) FROM audit_entries WHERE \"Address\" IS NOT NULL"));
+        Assert.Equal(network.Length == 0 ? 1 : 0, host.Lines.Count(x => x.Contains("do not name", StringComparison.Ordinal)));
     }
 
     private static async Task<(Visitor Visitor, string Token)> SignInAgainAsync(SignInHost host, string password = NewPassword)

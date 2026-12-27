@@ -145,7 +145,7 @@ public sealed class GateTests : BunitContext
     [Fact]
     public void TheAuditLogSaysHowLongItIsKept()
     {
-        _host.Answer("GET audit", new AuditPage([new AuditLine { Id = 7, Time = DateTimeOffset.UnixEpoch, Actor = "admin", Action = "Signed in", Subject = null, Provider = "local" }], 90, true));
+        _host.Answer("GET audit", new AuditPage([new AuditLine { Id = 7, Time = DateTimeOffset.UnixEpoch, Actor = "admin", Action = "Signed in", Subject = null, Provider = "local", Address = null }], 90, true));
         _host.Answer("GET audit?before=7", new AuditPage([], 90, false));
         var page = Render<AuditLogPage>();
 

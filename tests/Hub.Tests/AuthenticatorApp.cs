@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 namespace Yextly.Vardhall.Hub.Tests;
 
 /// <summary>Calculates the codes as RFC 6238 says, so the tests do not trust the code that they check.</summary>
-internal sealed class AuthenticatorApp(string key)
+internal sealed class AuthenticatorApp(string key, TimeProvider clock)
 {
     private const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -15,7 +15,7 @@ internal sealed class AuthenticatorApp(string key)
         var bits = string.Concat(key.Select(x => Convert.ToString(Alphabet.IndexOf(x, StringComparison.Ordinal), 2).PadLeft(5, '0')));
         var bytes = Enumerable.Range(0, bits.Length / 8).Select(x => Convert.ToByte(bits.Substring(x * 8, 8), 2)).ToArray();
         var counter = new byte[8];
-        BinaryPrimitives.WriteInt64BigEndian(counter, (DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30) + step);
+        BinaryPrimitives.WriteInt64BigEndian(counter, (clock.GetUtcNow().ToUnixTimeSeconds() / 30) + step);
 #pragma warning disable CA5350
         var hash = HMACSHA1.HashData(bytes, counter);
 #pragma warning restore CA5350

@@ -38,6 +38,17 @@ public sealed class HostTests
     }
 
     [Fact]
+    public async Task WithoutTheSecondFactorAnAddressThatOthersReachIsRefused()
+    {
+        await using var host = await SignInHost.StartAsync("--environment", "Development", "--second-factor", "false");
+        await using var app = CreateWith("--VARDHALL_DATABASE", host.Database.ConnectionString, "--environment", "Development", "--second-factor", "false", "--urls", "http://0.0.0.0:0");
+
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => app.StartAsync(Token));
+
+        Assert.Contains("without its second factor", failure.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task WithASignInOtherAddressesAreAllowed()
     {
         // Not started on such an address, because that asks for a permission on some computers
@@ -57,6 +68,11 @@ public sealed class HostTests
     [InlineData("--audit-days", "--audit-days", "0")]
     [InlineData("--audit-days", "--audit-days", "-5")]
     [InlineData("--audit-days", "--audit-days", "many")]
+    [InlineData("--proxy-network", "--proxy-network", "192.0.2.10")]
+    [InlineData("--proxy-network", "--proxy-network", "192.0.2.0/24,proxy")]
+    [InlineData("--proxy-network", "--proxy-network", "0.0.0.0/0")]
+    [InlineData("--proxy-network", "--proxy-network", "::/0")]
+    [InlineData("--proxy-network", "--ForwardedHeaders_Enabled", "true")]
     public void AnUnsafeOrUnclearSignInStopsTheStart(string reason, params string[] options)
     {
         var failure = Assert.Throws<WebHostException>(() => CreateWith(["--VARDHALL_DATABASE", "Host=database.example.com", .. options]));

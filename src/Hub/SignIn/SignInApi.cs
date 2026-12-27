@@ -30,13 +30,15 @@ internal static class SignInApi
         {
             var provider = known.SingleOrDefault(x => x.Name == name) ?? throw new WebHostException($"--{SignInSettings.ProvidersOption} names \"{name}\", which is no way to sign in here. Known: {string.Join(", ", known.Select(x => x.Name))}.");
             choices.Add(provider.Describe($"{SignInPath}/{name}"));
-            provider.Map(open.MapGroup($"/{name}"));
+            var group = open.MapGroup($"/{name}");
+            SignInLimits.Apply(group);
+            provider.Map(group);
         }
 
         open.MapGet("", () => Results.Ok<IReadOnlyList<SignInChoice>>(choices));
-        api.MapPost("/link", async (LinkUse request, HttpContext context, SetUpService setUp) => await setUp.OpenLinkAsync(context, request.Token).ConfigureAwait(false)
+        SignInLimits.Apply(api.MapPost("/link", async (LinkUse request, HttpContext context, SetUpService setUp) => await setUp.OpenLinkAsync(context, request.Token).ConfigureAwait(false)
             ? Results.Ok(new SignInAnswer(SignInStep.SetUp))
-            : Fail(StatusCodes.Status401Unauthorized, "This link was used already, or is too old. Ask an administrator for another one.")).AllowAnonymous();
+            : Fail(StatusCodes.Status401Unauthorized, "This link was used already, or is too old. Ask an administrator for another one.")).AllowAnonymous());
         api.MapDelete("/session", async (HttpContext context, SessionService sessions) =>
         {
             await sessions.EndAsync(context).ConfigureAwait(false);
@@ -47,9 +49,9 @@ internal static class SignInApi
         setUpGroup.MapGet("", async (HttpContext context, SetUpService setUp) => await setUp.DescribeAsync(context).ConfigureAwait(false) is { } info
             ? Results.Ok(info)
             : Fail(StatusCodes.Status401Unauthorized, "This page was open for too long, or was used already. Start again."));
-        setUpGroup.MapPost("", async (SetUpRequest request, HttpContext context, SetUpService setUp) => await setUp.CompleteAsync(context, request).ConfigureAwait(false) is { } problem
+        SignInLimits.Apply(setUpGroup.MapPost("", async (SetUpRequest request, HttpContext context, SetUpService setUp) => await setUp.CompleteAsync(context, request).ConfigureAwait(false) is { } problem
             ? Fail(StatusCodes.Status400BadRequest, problem)
-            : Results.Ok(new SignInAnswer(SignInStep.Done)));
+            : Results.Ok(new SignInAnswer(SignInStep.Done))));
 
         MapAdministration(api.MapGroup("").RequireAuthorization(Access.Administrator), settings);
     }
@@ -87,7 +89,7 @@ internal static class SignInApi
                 .Where(x => (before == null) || (x.Id < before))
                 .OrderByDescending(x => x.Id)
                 .Take(AuditPageSize + 1)
-                .Select(x => new AuditLine { Id = x.Id, Time = x.Time, Actor = x.Actor, Action = x.Action, Subject = x.Subject, Provider = x.Provider })
+                .Select(x => new AuditLine { Id = x.Id, Time = x.Time, Actor = x.Actor, Action = x.Action, Subject = x.Subject, Provider = x.Provider, Address = x.Address })
                 .ToListAsync(token)
                 .ConfigureAwait(false);
             return Results.Ok(new AuditPage([.. entries.Take(AuditPageSize)], settings.AuditDays, entries.Count > AuditPageSize));

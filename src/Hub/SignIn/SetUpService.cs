@@ -18,10 +18,16 @@ internal sealed class SetUpService(VardhallDbContext database, UserManager<Accou
     /// <returns>False when the link was used, is too old or never existed.</returns>
     public async Task<bool> OpenLinkAsync(HttpContext context, string? token)
     {
+        // What cannot be a link is not worth an entry
+        if (SecretToken.Hash(token) is not { } hash)
+        {
+            return false;
+        }
+
         var now = clock.GetUtcNow();
-        var link = SecretToken.Hash(token) is { } hash
-            ? await database.PersonalLinks.Include(x => x.Account).SingleOrDefaultAsync(x => (x.TokenHash == hash) && (x.ExpiresAt > now) && !x.Account.IsBlocked, context.RequestAborted).ConfigureAwait(false)
-            : null;
+        var link = await database.PersonalLinks.Include(x => x.Account)
+            .SingleOrDefaultAsync(x => (x.TokenHash == hash) && (x.ExpiresAt > now) && !x.Account.IsBlocked, context.RequestAborted)
+            .ConfigureAwait(false);
         if (link == null)
         {
             audit.Add(AuditLog.Unknown, "Personal link refused");
@@ -78,20 +84,21 @@ internal sealed class SetUpService(VardhallDbContext database, UserManager<Accou
                 return string.Join(' ', result.Errors.Select(x => x.Description));
             }
 
-            var code = LocalProvider.NormalizeCode(request.Code);
-            if (settings.NeedsSecondFactor || (code != null))
+            // The key is new, so none of its codes was used before
+            var step = AuthenticatorCode.FindStep(session.NewAuthenticatorKey, request.Code, clock.GetUtcNow(), null);
+            if (step != null)
             {
                 await accounts.SetAuthenticationTokenAsync(account, KeyProvider, KeyName, session.NewAuthenticatorKey!).ConfigureAwait(false);
-                if ((code == null) || !await accounts.VerifyTwoFactorTokenAsync(account, TokenOptions.DefaultAuthenticatorProvider, code).ConfigureAwait(false))
-                {
-                    return "This code is wrong. Type the one that the app shows now, and check the clock of your device.";
-                }
+            }
+            else if (settings.NeedsSecondFactor || !string.IsNullOrWhiteSpace(request.Code))
+            {
+                return "This code is wrong. Type the one that the app shows now, and check the clock of your device.";
             }
 
-            account.TwoFactorEnabled = code != null;
-            account.LastCode = code;
+            account.TwoFactorEnabled = step != null;
+            account.LastCodeStep = step;
             account.HasGeneratedPassword = false;
-            account.AccessFailedCount = 0;
+            (account.AccessFailedCount, account.WrongCodes) = (0, 0);
             account.LockoutEnd = null;
             audit.Add(account.UserName!, "Chose a password and an authenticator app", provider: LocalProvider.ProviderName);
             await accounts.UpdateAsync(account).ConfigureAwait(false);

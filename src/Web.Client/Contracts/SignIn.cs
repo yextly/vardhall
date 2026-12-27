@@ -128,6 +128,9 @@ public sealed record AuditLine
     public required string? Subject { get; init; }
 
     public required string? Provider { get; init; }
+
+    /// <summary>Only for a refused sign-in.</summary>
+    public required string? Address { get; init; }
 }
 
 /// <param name="Lines">The newest first.</param>

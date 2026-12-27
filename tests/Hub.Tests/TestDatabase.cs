@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Npgsql;
 
 namespace Yextly.Vardhall.Hub.Tests;
@@ -41,6 +42,30 @@ internal sealed class TestDatabase : IAsyncDisposable
         await using var command = new NpgsqlCommand(query, connection);
 #pragma warning restore CA2100
         return (T)(await command.ExecuteScalarAsync().ConfigureAwait(false))!;
+    }
+
+    /// <summary>Keeps others from using a table until the end of the test, or until it is disposed.</summary>
+    public async Task<IAsyncDisposable> LockAsync(string table)
+    {
+        var connection = new NpgsqlConnection(ConnectionString);
+        await connection.OpenAsync().ConfigureAwait(false);
+        await connection.BeginTransactionAsync().ConfigureAwait(false);
+#pragma warning disable CA2100
+        await using var command = new NpgsqlCommand($"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE", connection);
+#pragma warning restore CA2100
+        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        return connection;
+    }
+
+    /// <summary>Waits until so many connections wait for a lock.</summary>
+    public async Task WaitForLocksAsync(int count)
+    {
+        var limit = Stopwatch.StartNew();
+        while (await ReadAsync<long>("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").ConfigureAwait(false) < count)
+        {
+            Assert.True(limit.Elapsed < TimeSpan.FromSeconds(30), $"Fewer than {count} connections wait.");
+            await Task.Delay(50, TestContext.Current.CancellationToken).ConfigureAwait(false);
+        }
     }
 
     public async ValueTask DisposeAsync() => await RunAsync(_server, $"DROP DATABASE IF EXISTS {_name} WITH (FORCE)").ConfigureAwait(false);

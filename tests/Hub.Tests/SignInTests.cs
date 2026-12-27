@@ -1,6 +1,11 @@
+using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
@@ -49,6 +54,7 @@ public sealed class SignInTests
     [InlineData("app.css")]
     [InlineData("findings")]
     [InlineData("health")]
+    [InlineData("alive")]
     public async Task TheFilesOfThePagesAndTheHealthAreOpen(string address)
     {
         await using var host = await SignInHost.StartAsync();
@@ -71,7 +77,7 @@ public sealed class SignInTests
         Assert.Equal(HttpStatusCode.Forbidden, (await visitor.SendAsync("GET", "api/session")).Status);
 
         var info = await visitor.GetAsync<SetUpInfo>("GET", "api/set-up");
-        var app = new AuthenticatorApp(info.Key);
+        var app = new AuthenticatorApp(info.Key, host.Time);
         Assert.Equal(HttpStatusCode.BadRequest, (await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(host.FirstPassword, app.GetCode()))).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(SignInHost.Password, null))).Status);
         Assert.Equal(HttpStatusCode.BadRequest, (await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(SignInHost.Password, app.GetWrongCode()))).Status);
@@ -127,6 +133,60 @@ public sealed class SignInTests
     }
 
     [Theory]
+    [InlineData("+{0}")]
+    [InlineData("-{0}")]
+    [InlineData("0{0}")]
+    [InlineData("{0}\t")]
+    [InlineData("{0}\n")]
+    public async Task ACodeHasSixDigitsAndNothingElse(string format)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var code = app.GetCode();
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, string.Format(CultureInfo.InvariantCulture, format, code))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, code.Insert(3, " "))).Status);
+    }
+
+    [Fact]
+    public async Task ACodeFromBeforeTheLastOneIsRefused()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode(1))).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode(2))).Status);
+    }
+
+    [Theory]
+    [InlineData(-3, false)]
+    [InlineData(-2, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public async Task ACodeWorksAMinuteBeforeAndAfterItsTime(int step, bool isAccepted)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        host.Time.Now += TimeSpan.FromHours(1);
+
+        Assert.Equal(isAccepted ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode(step))).Status);
+    }
+
+    // The examples of RFC 6238, appendix B, with the last six of their eight digits
+    [Theory]
+    [InlineData(59, "287082")]
+    [InlineData(1111111109, "081804")]
+    [InlineData(1111111111, "050471")]
+    [InlineData(1234567890, "005924")]
+    [InlineData(2000000000, "279037")]
+    [InlineData(20000000000, "353130")]
+    public void TheCodesAreTheOnesOfTheStandard(long time, string code)
+    {
+        Assert.Equal(time / 30, AuthenticatorCode.FindStep("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", code, DateTimeOffset.FromUnixTimeSeconds(time), null));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task FiveWrongAttemptsLockTheAccountForFiveMinutes(bool isPasswordWrong)
@@ -143,6 +203,71 @@ public sealed class SignInTests
         host.Time.Now += TimeSpan.FromMinutes(4.9);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
         host.Time.Now += TimeSpan.FromMinutes(0.2);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    [Fact]
+    public async Task WrongCodesLockTheAccountLongerEveryTime()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+
+        foreach (var minutes in new[] { 5, 10, 20, 40, 80, 160, 320, 320 })
+        {
+            await FailAsync(host, SignInHost.Password, app.GetWrongCode());
+            host.Time.Now += TimeSpan.FromMinutes(minutes - 0.1);
+            Assert.True(await host.Database.ReadAsync<DateTime>("SELECT \"LockoutEnd\" FROM accounts") > host.Time.Now.UtcDateTime);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+            host.Time.Now += TimeSpan.FromMinutes(0.2);
+        }
+
+        // Getting in ends it
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        await FailAsync(host, SignInHost.Password, app.GetWrongCode());
+        host.Time.Now += TimeSpan.FromMinutes(5.1);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    [Fact]
+    public async Task WrongPasswordsNeverLockTheAccountLonger()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+
+        for (var i = 0; i < 3; i++)
+        {
+            await FailAsync(host, OtherPassword, null);
+            host.Time.Now += TimeSpan.FromMinutes(5.1);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    /// <summary>Somebody without the password would otherwise keep a long lock that somebody else started.</summary>
+    [Fact]
+    public async Task WrongPasswordsDoNotKeepALongLockGoing()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        foreach (var minutes in new[] { 5, 10, 20 })
+        {
+            await FailAsync(host, SignInHost.Password, app.GetWrongCode());
+            host.Time.Now += TimeSpan.FromMinutes(minutes + 0.1);
+        }
+
+        await FailAsync(host, OtherPassword, null);
+        host.Time.Now += TimeSpan.FromMinutes(5.1);
+
+        // One wrong code among them is enough, or four codes and a wrong password would avoid the longer lock
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetWrongCode())).Status);
+        for (var i = 0; i < 4; i++)
+        {
+            await host.CreateVisitor().SignInAsync("admin", OtherPassword, null);
+        }
+
+        host.Time.Now += TimeSpan.FromMinutes(39);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+        host.Time.Now += TimeSpan.FromMinutes(1.1);
         Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
     }
 
@@ -181,8 +306,149 @@ public sealed class SignInTests
         Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("never-opened", SignInHost.Password, null));
         Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetWrongCode()));
         Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", null, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("ad\0min", OtherPassword, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("ad\uFFFFmin", OtherPassword, null));
+        Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", "zero \0 character", null));
         Assert.Equal(wrongPassword, await host.CreateVisitor().SignInAsync("admin", new string('x', 10_000), null));
         Assert.NotEqual(Guid.Empty, ada);
+    }
+
+    [Theory]
+    [InlineData("198.51.100.7", "198.51.100.7", "198.51.100.8")]
+    [InlineData("2001:db8:0:7::1", "2001:db8:0:7:1234::2", "2001:db8:0:8::1")]
+    public async Task ManyAttemptsStopOnlyTheirOwnClient(string address, string sameClient, string otherClient)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (visitor, app) = await host.SignInFirstAsync();
+
+        // They are refused before the database is asked, so all of them are in one minute
+        var answers = await Task.WhenAll(Enumerable.Range(0, SignInLimits.AttemptsPerMinute + 10).Select(_ => CreateVisitor(address).SendAsync("POST", "api/link", new LinkUse("x"))));
+
+        Assert.Equal(SignInLimits.AttemptsPerMinute, answers.Count(x => x.Status == HttpStatusCode.Unauthorized));
+        Assert.Equal(10, answers.Count(x => x.Status == HttpStatusCode.TooManyRequests));
+        var (status, body) = await CreateVisitor(sameClient).SignInAsync("admin", SignInHost.Password, app.GetCode());
+        Assert.Equal(HttpStatusCode.TooManyRequests, status);
+        Assert.Contains("Wait a minute", body, StringComparison.Ordinal);
+
+        // Whoever is signed in does not notice, also at the same address
+        visitor.Address = address;
+        Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+        Assert.Equal(HttpStatusCode.OK, (await visitor.SendAsync("GET", "api/session")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await CreateVisitor(otherClient).SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+
+        Visitor CreateVisitor(string from) => new(host.Client) { Address = from };
+    }
+
+    /// <summary>One customer can have thousands of them.</summary>
+    [Fact]
+    public async Task ManyNetworksOfOneCustomerCountTogether()
+    {
+        await using var host = await SignInHost.StartAsync();
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, SignInLimits.AttemptsPerMinuteOfSite + 10).Select(i => SendAsync($"2001:db8:0:{i:x}::1")));
+
+        Assert.Equal(SignInLimits.AttemptsPerMinuteOfSite, answers.Count(x => x == HttpStatusCode.Unauthorized));
+        Assert.Equal(10, answers.Count(x => x == HttpStatusCode.TooManyRequests));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendAsync("2001:db8:1::1"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendAsync("198.51.100.7"));
+
+        async Task<HttpStatusCode> SendAsync(string from) => (await new Visitor(host.Client) { Address = from }.SendAsync("POST", "api/link", new LinkUse("x"))).Status;
+    }
+
+    [Fact]
+    public async Task AnInventedAddressGivesNoMoreAttempts()
+    {
+        await using var host = await SignInHost.StartAsync("--proxy-network", "192.0.2.0/24");
+
+        var answers = await Task.WhenAll(Enumerable.Range(0, SignInLimits.AttemptsPerMinute + 10).Select(_ => host.CreateVisitor().SendAsync("POST", "api/link", new LinkUse("x"))));
+
+        Assert.Equal(10, answers.Count(x => x.Status == HttpStatusCode.TooManyRequests));
+    }
+
+    [Fact]
+    public async Task ManySignInsAtOnceLeaveTheDatabaseToTheOthers()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (visitor, app) = await host.SignInFirstAsync();
+        Task<(HttpStatusCode Status, string Body)>[] attempts;
+
+        await using (await host.Database.LockAsync("audit_entries"))
+        {
+            attempts = [.. Enumerable.Range(0, 40).Select(x => host.CreateVisitor().SignInAsync($"nobody-{x}", OtherPassword, null))];
+            await host.Database.WaitForLocksAsync(SignInLimits.AttemptsAtOnce);
+            await Task.Delay(TimeSpan.FromSeconds(2), Token);
+
+            Assert.Equal((long)SignInLimits.AttemptsAtOnce, await host.Database.ReadAsync<long>("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"));
+            Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
+            Assert.Equal(HttpStatusCode.OK, (await visitor.SendAsync("GET", "health")).Status);
+        }
+
+        Assert.All(await Task.WhenAll(attempts), x => Assert.Equal(HttpStatusCode.Unauthorized, x.Status));
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
+    }
+
+    [Theory]
+    [InlineData("api/sign-in/local")]
+    [InlineData("api/sign-in/invented")]
+    [InlineData("api/link")]
+    [InlineData("api/set-up")]
+    public async Task ALargeRequestIsNotReadToGetIn(string address)
+    {
+        await using var host = await SignInHost.StartAsync("--sign-in", "local,invented");
+        var visitor = host.CreateVisitor();
+        await visitor.SignInAsync("admin", host.FirstPassword, null);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await visitor.SendAsync("POST", address, new LinkUse(new string('x', SignInLimits.MaximumRequest)))).Status);
+    }
+
+    [Fact]
+    public async Task AnUnfinishedRequestKeepsNobodyWaiting()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var slow = new List<TcpClient>();
+        try
+        {
+            for (var i = 0; i < SignInLimits.AttemptsAtOnce * 2; i++)
+            {
+                var client = new TcpClient();
+                slow.Add(client);
+                await client.ConnectAsync(host.Client.BaseAddress!.Host, host.Client.BaseAddress.Port, Token);
+                await client.GetStream().WriteAsync(Encoding.ASCII.GetBytes(
+                    $"POST /api/sign-in/local HTTP/1.1\r\nHost: localhost\r\nX-Vardhall-Request: 1\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{"), Token);
+            }
+
+            var signIn = host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode());
+
+            // Sooner than the server gives up on a slow request
+            Assert.Equal(HttpStatusCode.OK, (await signIn.WaitAsync(TimeSpan.FromSeconds(4), Token)).Status);
+        }
+        finally
+        {
+            slow.ForEach(x => x.Dispose());
+        }
+    }
+
+    // Otherwise many attempts at once would be faster for a name without an account
+    [Theory]
+    [InlineData("admin")]
+    [InlineData("nobody")]
+    public async Task AttemptsForOneNameTakeTurnsAlsoWithoutAnAccount(string name)
+    {
+        await using var host = await SignInHost.StartAsync();
+        await host.SignInFirstAsync();
+        Task<(HttpStatusCode Status, string Body)>[] attempts;
+
+        await using (await host.Database.LockAsync("audit_entries"))
+        {
+            attempts = [.. Enumerable.Range(0, 3).Select(_ => host.CreateVisitor().SignInAsync(name, OtherPassword, null))];
+            await host.Database.WaitForLocksAsync(3);
+
+            // Only the one that got as far as its entry has checked the password
+            Assert.Equal(1L, await host.Database.ReadAsync<long>("SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = (SELECT oid FROM pg_class WHERE relname = 'audit_entries')"));
+        }
+
+        Assert.All(await Task.WhenAll(attempts), x => Assert.Equal(HttpStatusCode.Unauthorized, x.Status));
     }
 
     [Fact]
@@ -309,7 +575,7 @@ public sealed class SignInTests
         await visitor.SignInAsync("admin", host.FirstPassword, null);
         var info = await visitor.GetAsync<SetUpInfo>("GET", "api/set-up");
 
-        var (status, _) = await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(password, new AuthenticatorApp(info.Key).GetCode()));
+        var (status, _) = await visitor.SendAsync("POST", "api/set-up", new SetUpRequest(password, new AuthenticatorApp(info.Key, host.Time).GetCode()));
 
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Equal(HttpStatusCode.Forbidden, await visitor.ReadAsync());
@@ -325,6 +591,17 @@ public sealed class SignInTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await visitor.ReadAsync());
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
         Assert.Empty(host.Hub.Paths);
+    }
+
+    [Fact]
+    public async Task WithoutTheDatabaseTheHostIsAliveButNotHealthy()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (visitor, _) = await host.SignInFirstAsync();
+        await host.Database.DisposeAsync();
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await host.CreateVisitor().SendAsync("GET", "health")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await visitor.SendAsync("GET", "alive")).Status);
     }
 
     [Fact]
@@ -353,6 +630,26 @@ public sealed class SignInTests
     }
 
     [Fact]
+    public async Task AnAccountFromBeforeTheStepsWereKeptStillWorks()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        var used = app.GetCode();
+        await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, used);
+
+        await host.UseAsync(async x =>
+        {
+            var migrator = x.GetRequiredService<VardhallDbContext>().GetService<IMigrator>();
+            await migrator.MigrateAsync("20261226145148_Accounts", Token);
+            await migrator.MigrateAsync(cancellationToken: Token);
+        });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, used)).Status);
+        host.Time.Now += TimeSpan.FromMinutes(1);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode(1))).Status);
+    }
+
+    [Fact]
     public async Task TheMigrationsMatchTheModel()
     {
         await using var host = await SignInHost.StartAsync();
@@ -362,5 +659,13 @@ public sealed class SignInTests
             Assert.False(x.GetRequiredService<VardhallDbContext>().Database.HasPendingModelChanges());
             return Task.CompletedTask;
         });
+    }
+
+    private static async Task FailAsync(SignInHost host, string password, string? code)
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", password, code)).Status);
+        }
     }
 }
