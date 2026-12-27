@@ -23,6 +23,22 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
     /// <summary>Answers instead of the fake when it returns something.</summary>
     public Func<HttpRequestMessage, HttpResponseMessage?> Override { get; set; } = _ => null;
 
+    /// <summary>Without a field to sort by, two items that are equal for the hub change places when a page starts between them.</summary>
+    public static IEnumerable<JsonObject> GetPage(IReadOnlyList<JsonObject> items, int number, int size, bool isSorted, Func<JsonObject, object?> getOrder)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(getOrder);
+
+        var start = (number - 1) * size;
+        var page = items.Skip(start).Take(size).ToList();
+        if (!isSorted && (start > 0) && (page.Count > 0) && Equals(getOrder(items[start - 1]), getOrder(page[0])))
+        {
+            page[0] = items[start - 1];
+        }
+
+        return page;
+    }
+
     public JsonObject Add(string name, string version, bool latest = false, bool active = true, params string[] tags)
     {
         var project = new JsonObject
@@ -105,7 +121,8 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
                 return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("The project could not be found.") };
             }
 
-            return Answer(new JsonArray([.. components.Skip((int.Parse(query["pageNumber"], null) - 1) * size).Take(size).Select(x => x.DeepClone())]), components.Count);
+            var page = GetPage(components, int.Parse(query["pageNumber"], null), size, query.ContainsKey("sortName"), x => (x["name"]?.GetValue<string>(), x["version"]?.GetValue<string>()));
+            return Answer(new JsonArray([.. page.Select(x => x.DeepClone())]), components.Count);
         }
 
         if (path == "/api/v1/project/lookup")

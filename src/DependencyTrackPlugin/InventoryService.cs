@@ -54,7 +54,7 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         List<Collector.DependencyTrack.BuildComponent> components;
         try
         {
-            components = [.. (await client.GetListAsync($"/v1/component/project/{id}", context.CancellationToken).ConfigureAwait(false)).Select(Collector.DependencyTrack.BuildComponent.Parse)];
+            components = [.. (await client.GetComponentsAsync(id, context.CancellationToken).ConfigureAwait(false)).Select(Collector.DependencyTrack.BuildComponent.Parse)];
         }
         catch (HubException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
