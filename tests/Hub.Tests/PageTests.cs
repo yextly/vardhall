@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Client.Layout;
 using Yextly.Vardhall.Web.Client.Pages;
+using Yextly.Vardhall.Web.Client.Parts;
 using Yextly.Vardhall.Web.Client.SignIn;
 
 namespace Yextly.Vardhall.Hub.Tests;
@@ -16,13 +18,17 @@ namespace Yextly.Vardhall.Hub.Tests;
 public sealed class PageTests : BunitContext
 {
     private static readonly DateTimeOffset _readAt = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset _moment = new(2026, 1, 1, 14, 30, 5, TimeSpan.FromHours(2));
     private static readonly BuildLink _orders = new() { Id = new Guid("018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11"), Kind = BuildKind.Application, Name = "Orders", Version = "4.2.96", IsActive = true };
 
     private readonly AnswerHandler _host = new();
 
     public PageTests()
     {
+        // The browser keeps the choices of the reader
+        JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(TimeProvider.System);
+        Services.AddSingleton<DisplaySettings>();
         Services.AddSingleton(new HubApi(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
         Services.AddSingleton(new SessionState(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
     }
@@ -138,7 +144,7 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("tbody tr").Count));
         Assert.Contains("Failed", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
         Assert.Contains("Builds and Vulnerabilities", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
-        Assert.Contains(Text.Time(_readAt), page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains(Services.GetRequiredService<DisplaySettings>().Format(_readAt), page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
         Assert.Contains("No data", page.FindAll("tbody tr")[1].TextContent, StringComparison.Ordinal);
     }
 
@@ -360,7 +366,7 @@ public sealed class PageTests : BunitContext
     [InlineData("vulnerability?vulnerability=a", "Vulnerabilities")]
     [InlineData("build/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11", "Products")]
     [InlineData("environment?name=a", "Environments")]
-    [InlineData("support-line?product=a&line=1", "Support")]
+    [InlineData("support-line?product=a&line=1", "End of life")]
     public void TheMenuShowsWhereTheReaderIs(string address, string expected)
     {
         Go(address);
@@ -368,7 +374,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
-        Assert.Equal(["Overview", "Vulnerabilities", "Support", "Components", "Products", "Environments", "Plugins"], layout.FindAll("nav a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Components", "Products", "Environments", "Plugins"], layout.FindAll("#menu a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -379,16 +385,16 @@ public sealed class PageTests : BunitContext
 
         layout.Find(".menu-button").Click();
         Assert.Equal("true", layout.Find(".menu-button").GetAttribute("aria-expanded"));
-        Assert.Equal(2, layout.FindAll("nav").Count);
+        Assert.True(layout.Find("#menu").ClassList.Contains("open"));
 
         Go("vulnerabilities");
-        layout.WaitForAssertion(() => Assert.Single(layout.FindAll("nav")));
+        layout.WaitForAssertion(() => Assert.False(layout.Find("#menu").ClassList.Contains("open")));
     }
 
     [Fact]
     public void UnknownSupportDatesAreNotCalledSupported()
     {
-        Answer("support?use=InUse&take=50", new SupportList { Counts = null, Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 }, "The support dates of Dates are not known.");
+        Answer("support?use=InUse&toFix=true&take=50", new SupportList { Counts = null, Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 }, "The support dates of Dates are not known.");
 
         var page = Render<SupportPage>();
 
@@ -425,7 +431,7 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void TheSupportPageShowsBothDatesAndWhatHasNone()
     {
-        Answer("support?use=InUse&take=50", new SupportList
+        Answer("support?use=InUse&toFix=true&take=50", new SupportList
         {
             Counts = new Dictionary<SupportState, int> { [SupportState.Ended] = 1, [SupportState.EndsSoon] = 0, [SupportState.NotKnown] = 1, [SupportState.Supported] = 0 },
             Items = [CreateSupport(), CreateSupport() with { Line = null, Name = "Quill", Versions = [""], State = SupportState.NotKnown, LastDay = null, ExtendedLastDay = null }],
@@ -437,12 +443,68 @@ public sealed class PageTests : BunitContext
 
         var page = Render<SupportPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(["Ended 31 Dec 2025", "Not known"], page.FindAll("tbody .badge").Select(x => x.TextContent)));
+        page.WaitForAssertion(() => Assert.Equal(["Ended 2025-12-31", "Not known"], page.FindAll("tbody .badge").Select(x => x.TextContent)));
         Assert.Equal(["support-line?product=quill&line=1%2B", "support-line?product=quill&version="], page.FindAll("tbody a").Select(x => x.GetAttribute("href")));
-        Assert.Contains("Version 1.0, 1.5. Extended support, when you have it: 31 Dec 2028", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("Version 1.0, 1.5. Extended support, when you have it: 2028-12-31", page.Markup, StringComparison.Ordinal);
         Assert.Contains("The SBOM has no version", page.Markup, StringComparison.Ordinal);
         Assert.Contains("1,200 other components have no published support dates.", page.Find(".note").TextContent, StringComparison.Ordinal);
         Assert.Contains("1 package of a Linux distribution is left out", page.Find(".note").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheEndOfLifePageStartsWithWhatNeedsToBeFixed()
+    {
+        var none = new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, x => x == SupportState.NotKnown ? 2 : 0), Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 };
+        Answer("support?use=InUse&toFix=true&take=50", none);
+        Answer("support?use=InUse&take=50", none with { Items = [CreateSupport() with { LastDay = null, Source = "Invented dates" }], Total = 1 });
+        Answer("support?use=InUse&state=NotKnown&take=50", none);
+
+        var page = Render<SupportPage>();
+
+        page.WaitForAssertion(() => Assert.StartsWith("Nothing here is known to have ended", page.Find(".empty").TextContent.Trim(), StringComparison.Ordinal));
+        Assert.Contains("For 2 release lines, that is not known.", page.Find(".empty").TextContent, StringComparison.Ordinal);
+        Assert.Equal(["In use", "To fix"], page.FindAll("[aria-pressed=true]").Select(x => x.TextContent));
+
+        Go(page.Find(".empty a").GetAttribute("href")!);
+        page.WaitForAssertion(() => Assert.Equal("Discontinued", page.Find("tbody .badge").TextContent));
+        Assert.Equal("according to Invented dates", page.Find("tbody small").TextContent);
+
+        Go("support?state=notknown");
+        page.WaitForAssertion(() => Assert.Equal(["In use", "Not known"], page.FindAll("[aria-pressed=true]").Select(x => x.TextContent)));
+    }
+
+    [Fact]
+    public void ALineWithoutALastDayNamesItsSourceAndTheFiles()
+    {
+        Answer("support-line?product=quill&line=1%2B", new SupportDetail
+        {
+            Summary = CreateSupport() with { LastDay = null, Source = "Invented dates" },
+            IsOwn = false,
+            Components = [],
+            Containers = [],
+            Applications = [_orders],
+            Bundles = [],
+            Usage = [],
+            NewestBuilds = [],
+            Files = [new ContainingFile("/usr/bin/scribe", [_orders])],
+        });
+        Go("support-line?product=quill&line=1%2B");
+
+        var page = Render<SupportLinePage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Discontinued, according to Invented dates. No last day is published.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("/usr/bin/scribe", page.FindAll("code").Select(x => x.TextContent));
+    }
+
+    [Fact]
+    public void AReaderIsToldThatAPluginHasAReason()
+    {
+        Answer<IReadOnlyList<PluginStatus>>("plugins", [new PluginStatus { Name = "Invented", Contents = [], State = PluginState.Working, IsReasonHidden = true }]);
+
+        var page = Render<PluginsPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Administrators see what", page.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("Nothing is missing", page.Markup, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -466,10 +528,118 @@ public sealed class PageTests : BunitContext
         var page = Render<SupportLinePage>();
 
         page.WaitForAssertion(() => Assert.Equal("Quill 1", page.Find("h1").TextContent));
-        Assert.Equal(["Ended, the day is not known", "31 Dec 2025", "No end announced"], page.FindAll(".facts dd").Select(x => x.TextContent.Trim()));
+        Assert.Equal(["Ended, the day is not known", "2025-12-31", "No end announced"], page.FindAll(".facts dd").Select(x => x.TextContent.Trim()));
         Assert.Contains("From your own list.", page.Markup, StringComparison.Ordinal);
         Assert.Contains("No build is marked as the newest", page.Markup, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void TheCauseOfAProblemIsBelowIt()
+    {
+        _host.Answers["overview"] = (HttpStatusCode.OK, JsonSerializer.Serialize(
+            new Answer<Overview> { ReadAt = _readAt, Problems = ["Something is missing."], Details = ["Dependency-Track cannot be reached."], Content = CreateOverview() },
+            ApiJsonContext.Default.GetTypeInfo(typeof(Answer<Overview>))!));
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Something is missing.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal));
+        Assert.Contains("Dependency-Track cannot be reached.", page.Find("[role=alert] details").TextContent, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{"reason":"There is no such entry.","details":["Dependency-Track cannot be reached."]}""", 1)]
+    [InlineData("""{"reason":"There is no such entry."}""", 0)]
+    public void APageWithoutDataShowsTheCauseOnlyWhenItGetsOne(string body, int expected)
+    {
+        _host.Answers["overview"] = (HttpStatusCode.NotFound, body);
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("There is no such entry.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal));
+        Assert.Equal(expected, page.FindAll("[role=alert] details").Count);
+    }
+
+    [Fact]
+    public async Task AMomentFollowsTheChoiceOfTheReader()
+    {
+        var time = Render<Moment>(x => x.Add(m => m.Value, _moment));
+        var local = _moment.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        Assert.Equal((local, "2026-01-01 12:30:05 UTC+00:00"), (time.Find("time").TextContent, time.Find("time").GetAttribute("title")));
+
+        await time.InvokeAsync(() => Services.GetRequiredService<DisplaySettings>().UseUtcAsync(true));
+
+        Assert.Equal(("2026-01-01 12:30:05 UTC+00:00", local), (time.Find("time").TextContent, time.Find("time").GetAttribute("title")));
+        Assert.Equal("2026-01-01T12:30:05Z", time.Find("time").GetAttribute("datetime"));
+    }
+
+    [Theory]
+    [InlineData("utc", "dark", true, "dark")]
+    [InlineData("local", "purple", false, "system")]
+    [InlineData(null, null, false, "system")]
+    public async Task TheBrowserKeepsTheChoices(string? time, string? theme, bool usesUtc, string expected)
+    {
+        JSInterop.Setup<string?>("vardhallDisplay.get", "time").SetResult(time);
+        JSInterop.Setup<string?>("vardhallDisplay.get", "theme").SetResult(theme);
+        var display = Services.GetRequiredService<DisplaySettings>();
+
+        await display.LoadAsync();
+
+        Assert.Equal((usesUtc, expected), (display.UsesUtc, display.Theme));
+    }
+
+    [Fact]
+    public void TheTopOfThePagesChangesTimesAndTheme()
+    {
+        var layout = Render<MainLayout>();
+        Assert.Equal("Time: Local", layout.Find("[popovertarget=times]").TextContent.Trim());
+
+        layout.FindAll("#times button")[1].Click();
+        layout.FindAll("#settings button")[2].Click();
+
+        Assert.Equal("Time: UTC", layout.Find("[popovertarget=times]").TextContent.Trim());
+        Assert.Equal(["UTC", "Dark"], layout.FindAll("[aria-pressed=true]").Select(x => x.TextContent).Order(StringComparer.Ordinal).Reverse());
+        Assert.Equal([["time", "utc"], ["theme", "dark"]], JSInterop.Invocations["vardhallDisplay.set"].Select(x => x.Arguments.Select(a => a!.ToString()!).ToArray()));
+    }
+
+    [Theory]
+    [InlineData("From 2026-01-01 12:00 UTC, and 2026-01-02 13:30 UTC.", "From |2026-01-01T12:00|, and |2026-01-02T13:30|.")]
+    [InlineData("From 2026-01-01.", "From 2026-01-01.")]
+    [InlineData("From 2026-13-01 12:00 UTC.", "From 2026-13-01 12:00 UTC.")]
+    public void TheTimesInATextAreFound(string text, string expected) =>
+        Assert.Equal(expected, string.Join('|', Text.SplitTimes(text).Select(x => x.Time?.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture) ?? x.Text)));
+
+    [Theory]
+    [InlineData(-210, "-03:30")]
+    [InlineData(0, "+00:00")]
+    [InlineData(345, "+05:45")]
+    public void AZoneSaysItsDifference(int minutes, string expected) =>
+        Assert.Equal($"Invented, now UTC{expected}", Text.Zone(_readAt, TimeZoneInfo.CreateCustomTimeZone("Invented", TimeSpan.FromMinutes(minutes), null, null)));
+
+    [Fact]
+    public async Task ADecisionCanLastAsLongAsTheCalendar()
+    {
+        await SignInAsync(Role.Editor);
+        ShowFinding(CreateDetail());
+        var page = Render<FindingPage>();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("form")));
+        Assert.DoesNotContain("The day is over", page.Markup, StringComparison.Ordinal);
+
+        await page.Find("form input[type=date]").ChangeAsync(new ChangeEventArgs { Value = "2026-06-30" });
+        Assert.Equal("2026-07-01T00:00:00Z", page.Find("#decision-end time").GetAttribute("datetime"));
+
+        await page.Find("form input[type=date]").ChangeAsync(new ChangeEventArgs { Value = "9999-12-31" });
+        Assert.DoesNotContain("The day is over", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("2026-12-27", "Today")]
+    [InlineData("2026-12-28", "In 1 day")]
+    [InlineData("2027-02-10", "In 45 days")]
+    [InlineData("2024-11-12", "2 years ago")]
+    [InlineData("2026-12-26", "1 day ago")]
+    [InlineData("2027-06-27", "In 6 months")]
+    public void ADayIsComparedAsADay(string day, string expected) =>
+        Assert.Equal(expected, Text.Distance(DateOnly.Parse(day, CultureInfo.InvariantCulture), new DateOnly(2026, 12, 27)));
 
     private static SupportSummary CreateSupport() => new()
     {

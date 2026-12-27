@@ -13,12 +13,17 @@ internal readonly record struct SupportKey(string Product, string? Line, string?
 
 internal static class SupportViews
 {
+    // Each build with the component needs a request of its own, and the page has to come soon
+    private const int MaximumSearches = 5;
+    private const int MaximumBuilds = 100;
+
     /// <param name="snapshot">The reading.</param>
     /// <param name="report">What the support dates say about its builds.</param>
     /// <param name="use">Which builds. Null for all.</param>
     /// <param name="state">Only this one. Null for all.</param>
+    /// <param name="toFix">Only what has ended or ends soon.</param>
     /// <param name="take">The longest list to return.</param>
-    public static SupportList GetList(Snapshot snapshot, SupportReport report, FindingUse? use, SupportState? state, int take)
+    public static SupportList GetList(Snapshot snapshot, SupportReport report, FindingUse? use, SupportState? state, bool toFix, int take)
     {
         ArgumentNullException.ThrowIfNull(report);
 
@@ -34,6 +39,7 @@ internal static class SupportViews
             .ToList();
         List<SupportSummary> matching = [.. summaries
             .Where(x => (state == null) || (x.State == state))
+            .Where(x => !toFix || (x.State is SupportState.Ended or SupportState.EndsSoon))
             .OrderBy(x => x.State)
             .ThenByDescending(x => x.Environments)
             .ThenBy(x => x.LastDay ?? DateOnly.MaxValue)
@@ -77,6 +83,28 @@ internal static class SupportViews
             Usage = FindingViews.GetUsage(snapshot, projects),
             NewestBuilds = [.. GetNewest(snapshot, report, key, projects)],
         };
+    }
+
+    /// <summary>The files that contain the components of one entry, such as a program with a library inside.</summary>
+    /// <returns>Null when they are not known for all of them.</returns>
+    public static async Task<IReadOnlyList<ContainingFile>?> FindFilesAsync(HubReader reader, Snapshot snapshot, SupportDetail detail, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(detail);
+
+        List<string> purls = [.. detail.Components.Select(x => x.Purl).OfType<string>().Distinct(StringComparer.Ordinal)];
+        if (purls.Count > MaximumSearches)
+        {
+            return null;
+        }
+
+        var answers = await Task.WhenAll(purls.Select(x => reader.FindFilesAsync(snapshot, x, MaximumBuilds, cancellationToken))).ConfigureAwait(false);
+        return answers.Contains(null) ? null
+            : [.. answers.SelectMany(x => x!)
+                .GroupBy(x => x.Path, x => snapshot.Find(x.Build), StringComparer.Ordinal)
+                .Select(x => new ContainingFile(x.Key, snapshot.CreateLinks(x.OfType<HubProject>().DistinctBy(p => p.Uuid))))
+                .Where(x => x.Builds.Count > 0)
+                .OrderByDescending(x => x.Builds.Count)
+                .ThenBy(x => x.Path, StringComparer.Ordinal)];
     }
 
     public static BuildSupport CreateForBuild(BuildMatches matches, DateOnly today)
@@ -141,6 +169,7 @@ internal static class SupportViews
             Versions = [.. entries.Select(x => x.Component.Version).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
             State = GetState(match, report.Today),
             LastDay = match.Release?.Security.LastDay,
+            Source = match.Release?.Source,
             ExtendedLastDay = match.Release?.Extended?.LastDay,
             Environments = projects.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             Products = FindingViews.GetProducts(snapshot, projects),

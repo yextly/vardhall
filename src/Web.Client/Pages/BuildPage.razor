@@ -1,9 +1,16 @@
 @page "/build/{Id:guid}"
 
-<Loaded T="BuildDetail" Address="@($"builds/{Id}")" Title="Build" Heading="@(x => $"{x.Build.Name} {x.Build.Version}")">
-    <Crumbs><a href="products">Products</a> / Build</Crumbs>
+<Loaded T="BuildDetail" Address="@($"builds/{Id}")" Title="Build" Heading="@(x => $"{x.Build.Name} {x.Build.Version}")" Crumb="Build">
     <Lead Context="x">
-        @Text.Kind(x.Build.Kind). @(x.ImportedAt is { } time ? $"SBOM imported: {Text.Time(time)}." : "No SBOM was ever imported.") @(x.Build.Kind == BuildKind.Bundle ? "" : x.Environments.Count == 0 ? "No environment is marked as using it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
+        @Text.Kind(x.Build.Kind). @if (x.ImportedAt is { } time)
+        {
+            <text>SBOM imported: <Moment Value="time" />. </text>
+        }
+        else
+        {
+            <text>No SBOM was ever imported. </text>
+        }
+        @(x.Build.Kind == BuildKind.Bundle ? "" : x.Environments.Count == 0 ? "No environment is marked as using it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
     </Lead>
     <Aside Context="x">
         @if (x.IsLatest)
@@ -63,7 +70,7 @@
                                     }
                                     else
                                     {
-                                        <span class="badge @(component.Result switch { CheckResult.Clean => "good", CheckResult.Decided => "low", _ => "unknown" })">@Describe(component.Result)</span>
+                                        <span class="badge @(component.Result switch { CheckResult.Clean => "good", CheckResult.Decided or CheckResult.NoPublicSource => "low", _ => "unknown" })">@Describe(component.Result)</span>
                                     }
                                 </td>
                                 <td>
@@ -86,8 +93,12 @@
             <div class="side-column">
                 @if (x.Build.Kind != BuildKind.Bundle)
                 {
-                    <Card Title="Checks" Note="@($"{Text.Count(x.Components.Count, "different component")}. {(x.AnalyzedAt is { } analyzed ? $"Last checked: {Text.Time(analyzed)}." : "The hub never checked this build.")}")">
+                    <Card Title="Checks" Note="@($"{Text.Count(x.Components.Count, "different component")}. {(x.AnalyzedAt == null ? "The hub never checked this build." : "")}")">
                         <dl class="facts">
+                            @if (x.AnalyzedAt is { } analyzed)
+                            {
+                                <Fact Name="Last checked"><Moment Value="analyzed" /></Fact>
+                            }
                             @foreach (var result in Enum.GetValues<CheckResult>())
                             {
                                 @if (result is not (CheckResult.Unknown or CheckResult.Decided) || x.Components.Any(c => c.Result == result))
@@ -97,7 +108,7 @@
                             }
                         </dl>
                     </Card>
-                    <Card Title="Support" Note="@(x.Support == null ? null : $"{Text.Count(x.Support.NotCovered, "component")} without published dates. Packages of a Linux distribution follow the distribution.")">
+                    <Card Title="End of life" Note="@(x.Support == null ? null : $"{Text.Count(x.Support.NotCovered, "component")} without published dates. Packages of a Linux distribution follow the distribution.")">
                         @if (x.Support == null)
                         {
                             <p>The support dates are not known.</p>
@@ -173,6 +184,7 @@
         CheckResult.Decided => "Only decided vulnerabilities",
         CheckResult.NotChecked => "Not checked",
         CheckResult.NotIdentified => "Not identified",
+        CheckResult.NoPublicSource => "Not in any public source",
         _ => "Not known",
     };
 }

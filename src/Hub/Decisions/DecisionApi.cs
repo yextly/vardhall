@@ -27,7 +27,7 @@ internal static class DecisionApi
             }
             catch (PluginFailureException ex)
             {
-                return SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, ex.Message);
+                return Api.Hide(Api.FailUnavailable(ex), user, settings) as IResult;
             }
         });
         group.MapDelete("/{id:guid}", async (Guid id, ClaimsPrincipal user, DecisionService decisions, CancellationToken token) =>

@@ -57,6 +57,9 @@ public sealed record SupportSummary
     /// <summary>The last day of security fixes for everybody. Null when it is not known, or not decided yet.</summary>
     public DateOnly? LastDay { get; init; }
 
+    /// <summary>The name of the source that says it. Null when it is the list of the user, or nobody says anything.</summary>
+    public string? Source { get; init; }
+
     /// <summary>The last day of the support that has to be bought or turned on.</summary>
     public DateOnly? ExtendedLastDay { get; init; }
 
@@ -95,7 +98,13 @@ public sealed record SupportDetail
     public required IReadOnlyList<UsageRow> Usage { get; init; }
 
     public required IReadOnlyList<NewestBuild> NewestBuilds { get; init; }
+
+    /// <summary>Null when they are not known, or there are too many to look them up.</summary>
+    public IReadOnlyList<ContainingFile>? Files { get; init; }
 }
+
+/// <summary>A file that contains the component, such as a program with a library inside.</summary>
+public sealed record ContainingFile(string Path, IReadOnlyList<BuildLink> Builds);
 
 public sealed record SupportComponent(string Name, string Version, string? Purl);
 

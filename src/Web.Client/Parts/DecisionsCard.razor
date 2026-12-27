@@ -17,10 +17,10 @@
                 <b>@Text.Decision(decision.Kind)</b> <span class="badge @(decision.State == DecisionState.Active ? "good" : "low")">@DescribeState(decision)</span>
                 <small>Counts for: @DescribeScope(decision)</small>
                 <p class="reason">@decision.Reason</p>
-                <small>By @decision.MadeBy, @Text.Time(decision.MadeAt)</small>
+                <small>By @decision.MadeBy, <Moment Value="decision.MadeAt" /></small>
                 @if (decision is { UndoneBy: { } person, UndoneAt: { } time })
                 {
-                    <small>Undone by @person, @Text.Time(time)</small>
+                    <small>Undone by @person, <Moment Value="time" /></small>
                 }
                 @if (CanDecide && (decision.State == DecisionState.Active))
                 {
@@ -65,8 +65,14 @@
             <label>Reason <textarea @bind="_reason" required maxlength="1000" rows="3"></textarea></label>
             <label>
                 Last day@(_kind == DecisionKind.NotAffected ? ", if it has one" : "")
-                <input type="date" @bind="_endsOn" required="@(_kind == DecisionKind.RiskAccepted)" min="@Write(Today)" max="@(_kind == DecisionKind.RiskAccepted ? Write(Today.AddYears(1)) : null)" />
-                <small>After that day the vulnerability is open again.@(_kind == DecisionKind.RiskAccepted ? " At most a year from now." : "")</small>
+                <input type="date" @bind="_endsOn" required="@(_kind == DecisionKind.RiskAccepted)" min="@Write(Today)" max="@(_kind == DecisionKind.RiskAccepted ? Write(Today.AddYears(1)) : null)" aria-describedby="decision-end" />
+                <small id="decision-end" aria-hidden="true">
+                    After that day the vulnerability is open again.@(_kind == DecisionKind.RiskAccepted ? " At most a year from now." : "")
+                    @if ((_endsOn is { } day) && (day < DateOnly.MaxValue))
+                    {
+                        <text>The day is over in UTC at <Moment Value="Text.StartOf(day.AddDays(1))" />.</text>
+                    }
+                </small>
             </label>
             <button type="submit" class="button primary" disabled="@_isBusy">Save</button>
         </form>

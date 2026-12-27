@@ -1,10 +1,10 @@
 @page "/support-line"
 
-<Loaded T="SupportDetail" Address="@Address" Title="Support" Heading="@(x => x.Summary.Name)">
-    <Crumbs><a href="support">Support</a> / @Product</Crumbs>
+<Loaded T="SupportDetail" Address="@Address" Title="End of life" Heading="@(x => x.Summary.Name)" Crumb="@Product">
     <Lead Context="x">
         @(x.Summary.State switch
         {
+            SupportState.Ended when Text.DiscontinuedBy(x.Summary) is { } source => $"Discontinued, {source}. No last day is published.",
             SupportState.Ended => "It gets no more security fixes, unless you have extended support.",
             SupportState.EndsSoon => "Security fixes end within 90 days.",
             SupportState.Supported => x.Summary.LastDay == null ? "It gets security fixes, and no end is announced." : "It gets security fixes.",
@@ -24,6 +24,22 @@
                     </div>
                 </Card>
                 <Card Title="Where it runs" IsFlush="true"><UsageTable Rows="x.Usage" /></Card>
+                @if (x.Files == null)
+                {
+                    <p class="note">Which files contain it is not known, or it is in too many builds to look them up.</p>
+                }
+                else if (x.Files.Count > 0)
+                {
+                    <Card Title="Which files contain it" Note="Such as a program with this library inside. Then a new version of the program is needed, and not only a new build." IsFlush="true">
+                        <LongTable Items="x.Files" Label="Files" Empty="">
+                            <Header><th scope="col" class="w45">File</th><th scope="col">In</th></Header>
+                            <Row Context="file">
+                                <th scope="row"><code>@file.Path</code></th>
+                                <td><BuildRefs Builds="file.Builds" Empty="" /></td>
+                            </Row>
+                        </LongTable>
+                    </Card>
+                }
                 <Card Title="As the SBOMs list it" IsFlush="true">
                     <LongTable Items="x.Components" Label="Components" Empty="No SBOM lists it.">
                         <Header><th scope="col" class="w45">Component</th><th scope="col">Package URL</th></Header>

@@ -25,7 +25,11 @@
     },
     "Not checked: no package URL and no CPE": {
       "state": "WARN",
-      "expression": "component.purl == \"\" && component.cpe == \"\" && component.classifier != \"FILE\" && project.classifier != \"PLATFORM\""
+      "expression": "component.purl == \"\" && component.cpe == \"\" && component.classifier != \"FILE\" && component.classifier != \"OPERATING_SYSTEM\" && project.classifier != \"PLATFORM\" && !component.properties.exists(p, p.group == \"vardhall\" && ((p.name == \"dotnet:kind\" && p.value == \"project\") || (p.name == \"dotnet:runtime\" && p.value == \"shared-minimum\")))"
+    },
+    "No public source: own project, operating system or lowest runtime": {
+      "state": "INFO",
+      "expression": "component.purl == \"\" && component.cpe == \"\" && project.classifier != \"PLATFORM\" && (component.classifier == \"OPERATING_SYSTEM\" || component.properties.exists(p, p.group == \"vardhall\" && ((p.name == \"dotnet:kind\" && p.value == \"project\") || (p.name == \"dotnet:runtime\" && p.value == \"shared-minimum\"))))"
     },
     "Not checked: no vulnerability data for this type": {
       "state": "WARN",

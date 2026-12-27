@@ -31,6 +31,9 @@ public sealed record PluginStatus
     /// <summary>Why it is in this state, or what is missing in its answer. Null when there is nothing to say.</summary>
     public string? Reason { get; init; }
 
+    /// <summary>There is a reason, and only administrators get it.</summary>
+    public bool IsReasonHidden { get; init; }
+
     /// <summary>The time of the data that is shown. Null when there is none.</summary>
     public DateTimeOffset? AnsweredAt { get; init; }
 }

@@ -8,7 +8,7 @@ namespace Yextly.Vardhall.Hub.Views;
 internal static class BuildView
 {
     /// <returns>Null when the hub has no such build. With what is missing in the support dates.</returns>
-    public static async Task<(BuildDetail? Build, IReadOnlyList<string> Problems)> CreateAsync(HubReader reader, SupportReader support, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
+    public static async Task<(BuildDetail? Build, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, SupportReader support, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
     {
         if (snapshot.Find(id) is not { } project)
         {
@@ -57,13 +57,13 @@ internal static class BuildView
         var isComplete = snapshot.KnowsFindings(project);
         var findings = snapshot.GetFindings(project)?.ToLookup(x => x.Component.Key);
         var decided = snapshot.Decided.Where(x => x.Project == project.Uuid).ToLookup(x => x.Component.Key);
-        var reported = snapshot.GetUnchecked(project)?.DistinctBy(x => x.Component).ToDictionary(x => x.Component, x => x.IsIdentified);
+        var reported = snapshot.GetUnchecked(project)?.GroupBy(x => x.Component).ToDictionary(x => x.Key, GetReported);
 
         CheckResult GetResult(BuildComponent component, bool isAffected, bool isDecided) =>
             isAffected ? CheckResult.Found
             : isDecided ? CheckResult.Decided
+            : reported?.TryGetValue(component.Name, out var result) == true && (result != CheckResult.NotChecked) ? result
             : !component.IsIdentified ? CheckResult.NotIdentified
-            : reported?.GetValueOrDefault(component.Name, true) == false ? CheckResult.NotIdentified
             : !isAnalyzed || (reported?.ContainsKey(component.Name) == true) || (component.Name.Type == "generic") ? CheckResult.NotChecked
             : !isComplete || (reported == null) ? CheckResult.Unknown
             : CheckResult.Clean;
@@ -87,10 +87,17 @@ internal static class BuildView
                 };
             })
             // What needs attention first
-            .OrderBy(x => x.Result switch { CheckResult.Found => 0, CheckResult.NotIdentified => 1, CheckResult.NotChecked => 2, CheckResult.Decided => 3, _ => 4 })
+            .OrderBy(x => x.Result switch { CheckResult.Found => 0, CheckResult.NotIdentified => 1, CheckResult.NotChecked => 2, CheckResult.Decided => 3, CheckResult.NoPublicSource => 4, _ => 5 })
             .ThenByDescending(x => x.Rating?.Severity)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Version, StringComparer.Ordinal)];
+    }
+
+    private static CheckResult GetReported(IEnumerable<UncheckedComponent> reports)
+    {
+        // Several policies can report it, and what is missing counts
+        var missing = reports.Where(x => !x.HasNoPublicSource).ToList();
+        return missing.Count == 0 ? CheckResult.NoPublicSource : missing.TrueForAll(x => x.IsIdentified) ? CheckResult.NotChecked : CheckResult.NotIdentified;
     }
 
     private static IReadOnlyList<ComponentFinding> CreateFindings(IEnumerable<Finding> findings) =>

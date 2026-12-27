@@ -9,6 +9,9 @@ internal static class FindingReader
     /// <summary>The start of the names of the policies in config/dependency-track.json that report what was not checked.</summary>
     public const string NotCheckedPolicy = "Not checked:";
 
+    /// <summary>The start of the names of the policies there that report what no source outside can know.</summary>
+    public const string NoPublicSourcePolicy = "No public source:";
+
     /// <remarks>Needs the permission VIEW_VULNERABILITY. Findings that somebody suppressed are left out, as in the hub.</remarks>
     public static Task<IReadOnlyList<Finding>> ReadFindingsAsync(DependencyTrackClient client, CancellationToken cancellationToken)
     {
@@ -26,8 +29,9 @@ internal static class FindingReader
     /// <remarks>Needs the permission VIEW_POLICY_VIOLATION. Empty also when the hub does not have the recommended policies.</remarks>
     public static async Task<IReadOnlyList<UncheckedComponent>> ReadUncheckedAsync(DependencyTrackClient client, CancellationToken cancellationToken)
     {
-        // Sorted by the id, because violations of components with the same name and version can change places between two pages
-        var violations = await PagedList.ReadAsync(client, "/v1/violation?showInactive=false&suppressed=false&sortName=id&sortOrder=asc", x => DependencyTrackClient.GetText(x, "uuid"), ParseViolation, cancellationToken).ConfigureAwait(false);
+        // Sorted by the id, because violations of components with the same name and version can change places between two pages.
+        // Read once, because the findings wait for it, and are still true without it
+        var violations = await PagedList.ReadAsync(client, "/v1/violation?showInactive=false&suppressed=false&sortName=id&sortOrder=asc", x => DependencyTrackClient.GetText(x, "uuid"), ParseViolation, cancellationToken, attempts: 1).ConfigureAwait(false);
 
         // Several policies can report the same component
         return [.. violations.OfType<UncheckedComponent>().Distinct()];
@@ -75,13 +79,14 @@ internal static class FindingReader
     private static UncheckedComponent? ParseViolation(JsonNode node)
     {
         var policy = DependencyTrackClient.GetText(node["policyCondition"]?["policy"], "name");
-        if ((policy?.StartsWith(NotCheckedPolicy, StringComparison.OrdinalIgnoreCase) != true) || (node["component"] == null))
+        var hasNoPublicSource = policy?.StartsWith(NoPublicSourcePolicy, StringComparison.OrdinalIgnoreCase) == true;
+        if ((!hasNoPublicSource && (policy?.StartsWith(NotCheckedPolicy, StringComparison.OrdinalIgnoreCase) != true)) || (node["component"] == null))
         {
             return null;
         }
 
         var component = ComponentName.Parse(node["component"]);
-        return new UncheckedComponent(GetId(DependencyTrackClient.GetText(node["project"], "uuid")), component, IsIdentified(component, node["component"]));
+        return new UncheckedComponent(GetId(DependencyTrackClient.GetText(node["project"], "uuid")), component, IsIdentified(component, node["component"]), hasNoPublicSource);
     }
 
     public static bool IsIdentified(ComponentName component, JsonNode? node) => (component.Purl != null) || !string.IsNullOrEmpty(DependencyTrackClient.GetText(node, "cpe"));

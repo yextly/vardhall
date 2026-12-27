@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Logging.Abstractions;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Plugins.V1;
@@ -63,7 +64,8 @@ public sealed class PluginTests : IAsyncLifetime
 
         Assert.Equal(1, later.Content.FindingsInUse);
         Assert.Equal("Dependency-Track", (await Host.GetAsync<FindingDetail>($"vulnerability?vulnerability=CVE-2026-1&component={Uri.EscapeDataString(Quill)}")).Content.Sources.Single().Plugin);
-        Assert.Equal("Plugin container 1 cannot be reached. The builds and vulnerabilities of Dependency-Track are from 2026-01-01 12:00 UTC, so they are not current.", Assert.Single(later.Problems));
+        Assert.Equal("The builds and vulnerabilities are from 2026-01-01 12:00 UTC, because newer ones could not be read.", Assert.Single(later.Problems));
+        Assert.Equal("Dependency-Track: Plugin container 1 cannot be reached.", Assert.Single(later.Details));
         Assert.Equal(Host.Time.Now - TimeSpan.FromHours(3), later.ReadAt);
 
         var status = Assert.Single((await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content);
@@ -86,7 +88,7 @@ public sealed class PluginTests : IAsyncLifetime
         var later = await Host.GetAsync<Overview>("overview");
 
         Assert.Equal(3, later.Content.FindingsInUse);
-        Assert.Contains("The vulnerabilities of Invented scanner are from 2026-01-01 12:00 UTC", Assert.Single(later.Problems), StringComparison.Ordinal);
+        Assert.Contains("The vulnerabilities of one source are from 2026-01-01 12:00 UTC", Assert.Single(later.Problems), StringComparison.Ordinal);
         Assert.Equal(Host.Time.Now, later.ReadAt);
     }
 
@@ -100,7 +102,8 @@ public sealed class PluginTests : IAsyncLifetime
         var overview = await Host.GetAsync<Overview>("overview");
 
         Assert.Null(overview.Content.FindingsInUse);
-        Assert.Equal("The vulnerabilities of Invented scanner are not known. The scanner has a pause.", Assert.Single(overview.Problems));
+        Assert.Equal("The vulnerabilities of one source are not known, because they could not be read.", Assert.Single(overview.Problems));
+        Assert.Equal("Invented scanner: The scanner has a pause.", Assert.Single(overview.Details));
         Assert.Null((await Host.GetAsync<FindingList>("vulnerabilities")).Content.Counts);
         Assert.Null((await Host.GetAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Content.Single().Findings);
         Assert.Null((await Host.GetAsync<ProductList>("products")).Content.Containers.Single().FindingsInUse);
@@ -165,6 +168,31 @@ public sealed class PluginTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhatOnePluginMissesCountsAlsoWhenAnotherSaysNobodyCanKnowIt()
+    {
+        await StartAsync();
+        var shop = AddShop(isAffected: false);
+        var project = Host.Hub.Server.Projects.Single();
+        var component = Host.Hub.Server.Components[shop].Single();
+        Host.Hub.AddViolation(project, component, "No public source: invented");
+        _second.AddBuild(shop, knowsUnchecked: true);
+        _second.Parts.Add(new FindingsPart { Unchecked = new UncheckedComponent { BuildId = shop.ToString(), IsIdentified = true, Component = new Component { Name = component["name"]!.GetValue<string>(), Version = component["version"]!.GetValue<string>(), Purl = component["purl"]!.GetValue<string>() } } });
+
+        Assert.Equal(1, (await Host.GetAsync<Overview>("overview")).Content.NotCheckedComponents);
+    }
+
+    [Fact]
+    public async Task APluginWithoutTheSearchForFilesHasNotFailed()
+    {
+        await _second.StartAsync();
+        using var container = new PluginContainer(new Uri(_second.Address), Environment.GetEnvironmentVariable(PluginServer.KeyVariable)!, 1, null!, NullLogger<PluginContainer>.Instance);
+
+        var (items, _) = await container.FindFilesAsync(_second.Description, Quill, 1, TestContext.Current.CancellationToken);
+
+        Assert.Null(items);
+    }
+
+    [Fact]
     public async Task AnotherVersionOfTheContractIsNotUsedAndSaid()
     {
         _second.Description.ContractVersion = PluginServer.ContractVersion + 1;
@@ -174,7 +202,7 @@ public sealed class PluginTests : IAsyncLifetime
         var overview = await Host.GetAsync<Overview>("overview");
 
         Assert.Null(overview.Content.FindingsInUse);
-        Assert.Contains("version 2 of the contract", Assert.Single(overview.Problems), StringComparison.Ordinal);
+        Assert.Contains("version 2 of the contract", Assert.Single(overview.Details), StringComparison.Ordinal);
         Assert.Equal(PluginState.NotUsed, (await GetSecondAsync()).State);
         Assert.Equal(0, _second.Requests);
     }
@@ -228,12 +256,12 @@ public sealed class PluginTests : IAsyncLifetime
         var found = await Host.GetAsync<SearchResult>("search?q=CVE-2026-9");
         Assert.True(found.Content.Vulnerability!.IsKnown);
         Assert.Equal("test", Assert.Single(found.Content.Vulnerability.Usage).Environment);
-        Assert.Contains("1 builds in this result are missing", Assert.Single(found.Problems), StringComparison.Ordinal);
+        Assert.Contains("1 build in this result is missing", Assert.Single(found.Problems), StringComparison.Ordinal);
 
         _second.FailsAfter = 0;
         var partly = await Host.GetAsync<SearchResult>("search?q=CVE-2026-9");
         Assert.False(partly.Content.Vulnerability!.IsKnown);
-        Assert.Contains("Its answer is missing here.", Assert.Single(partly.Problems), StringComparison.Ordinal);
+        Assert.Contains("One of the sources of vulnerabilities did not answer", Assert.Single(partly.Problems), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -279,7 +307,7 @@ public sealed class PluginTests : IAsyncLifetime
         var overview = await Host.GetAsync<Overview>("overview");
 
         Assert.Equal(1, overview.Content.FindingsInUse);
-        Assert.Contains("The answer of Invented scanner could not be used.", Assert.Single(overview.Problems), StringComparison.Ordinal);
+        Assert.Contains("The answer of Invented scanner could not be used.", Assert.Single(overview.Details), StringComparison.Ordinal);
     }
 
     private async Task StartAsync(bool withSecond = true, params string[] options)

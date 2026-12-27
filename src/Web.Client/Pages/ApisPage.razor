@@ -1,8 +1,7 @@
 @page "/kubernetes-apis"
 @inject NavigationManager Navigation
 
-<Loaded T="ApiList" Address="@GetAddress(CurrentUse)" Title="Kubernetes APIs" Intro="Versions of APIs that charts use and that Kubernetes removes.">
-    <Crumbs><a href="support">Support</a> / Kubernetes APIs</Crumbs>
+<Loaded T="ApiList" Address="@GetAddress(CurrentUse)" Title="Kubernetes APIs" Intro="Versions of APIs that charts use and that Kubernetes removes." Crumb="Kubernetes APIs">
     <BeforeContent>
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">

@@ -259,7 +259,7 @@ authenticator app. Delete the file after that.
 - If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
 - What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the plugins are read again
 - When a plugin stops, what it found last stays, and every page says from when that is. The page "Plugins" shows the state of each. The database keeps it, so that is also true after a restart
-- The page "Support" needs the [plugin for support dates](docs/wiki/Plugins.md#the-plugin-for-support-dates), or a file of [your own](docs/wiki/Plugins.md#your-own-support-dates) in `--support-dates`.
+- The page "End of life" needs the [plugin for support dates](docs/wiki/Plugins.md#the-plugin-for-support-dates), or a file of [your own](docs/wiki/Plugins.md#your-own-support-dates) in `--support-dates`.
   `--kubernetes-version 1.33` names the lowest release of Kubernetes that you run, for the page "Kubernetes APIs"
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 

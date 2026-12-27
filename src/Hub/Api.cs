@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
@@ -12,9 +13,13 @@ internal static class Api
     private const int MaximumItems = 1000;
     private const int MaximumQuery = 200;
 
-    public static void Map(RouteGroupBuilder group)
+    // The page is complete without the files
+    private static readonly TimeSpan _filesWait = TimeSpan.FromSeconds(5);
+
+    public static void Map(RouteGroupBuilder group, SignInSettings settings)
     {
-        group.AddEndpointFilter(HandleAsync);
+        // Before the others, so no address can forget it
+        group.AddEndpointFilter(async (context, next) => Hide(await HandleAsync(context, next).ConfigureAwait(false), context.HttpContext.User, settings));
 
         group.MapGet("/overview", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, OverviewView.Create, token));
         group.MapGet("/vulnerabilities", (DecisionReader reader, FindingUse? use, bool? severe, bool? decided, string? environment, int? take, CancellationToken token) =>
@@ -31,11 +36,11 @@ internal static class Api
         group.MapGet("/environments", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
         group.MapGet("/environment", (DecisionReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
         group.MapGet("/search", SearchAsync);
-        group.MapGet("/support", async (HubReader reader, SupportReader support, FindingUse? use, SupportState? state, int? take, CancellationToken token) =>
+        group.MapGet("/support", async (HubReader reader, SupportReader support, FindingUse? use, SupportState? state, bool? toFix, int? take, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
-            return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, use, state, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
+            return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, use, state, toFix == true, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
         });
         group.MapGet("/kubernetes-apis", async (HubReader reader, SupportReader support, FindingUse? use, CancellationToken token) =>
         {
@@ -48,13 +53,14 @@ internal static class Api
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
             return SupportViews.GetDetail(snapshot, report, new SupportKey(product, line, line == null ? version ?? "" : null)) is { } detail
-                ? Results.Ok(CreateAnswer(snapshot, detail, report.Problems))
+                ? Results.Ok(CreateAnswer(snapshot, detail with { Files = await FindFilesAsync(reader, snapshot, detail, token).ConfigureAwait(false) }, report.Problems))
                 : FailNotFound(snapshot.Problems.Concat(report.Problems));
         });
-        group.MapGet("/plugins", async (HubReader reader, TimeProvider clock, CancellationToken token) =>
+        group.MapGet("/plugins", async (HubReader reader, ClaimsPrincipal user, TimeProvider clock, CancellationToken token) =>
         {
             var plugins = await reader.GetPluginsAsync(token).ConfigureAwait(false);
-            return Results.Ok(new Answer<IReadOnlyList<PluginStatus>> { ReadAt = clock.GetUtcNow(), Problems = [], Content = plugins });
+            var shown = Access.MaySeeCauses(user, settings) ? plugins : [.. plugins.Select(x => x with { Reason = null, IsReasonHidden = x.Reason != null })];
+            return Results.Ok(new Answer<IReadOnlyList<PluginStatus>> { ReadAt = clock.GetUtcNow(), Problems = [], Content = shown });
         });
 
         // Otherwise a wrong address would answer with the start page
@@ -90,9 +96,20 @@ internal static class Api
     }
 
     // Something that could not be read must not look like something that is not there
-    private static IResult FailNotFound(IEnumerable<string> problems) => SignInApi.Fail(StatusCodes.Status404NotFound, string.Join(' ', problems.Prepend("The hub had no such entry when it was read.")));
+    private static IResult FailNotFound(IEnumerable<Problem> problems)
+    {
+        List<Problem> all = [.. problems];
+        var reason = string.Join(' ', all.Select(x => x.Text).Distinct().Prepend("The hub had no such entry when it was read."));
+        return SignInApi.Fail(StatusCodes.Status404NotFound, reason, GetDetails(all));
+    }
 
-    private static Answer<T> CreateAnswer<T>(Snapshot snapshot, T content, IEnumerable<string>? problems = null) => new() { ReadAt = snapshot.ReadAt, Problems = [.. snapshot.Problems, .. problems ?? []], Content = content };
+    private static IReadOnlyList<string> GetDetails(IEnumerable<Problem> problems) => [.. problems.Select(x => x.Detail).OfType<string>().Distinct()];
+
+    private static Answer<T> CreateAnswer<T>(Snapshot snapshot, T content, IEnumerable<Problem>? problems = null)
+    {
+        List<Problem> all = [.. snapshot.Problems, .. problems ?? []];
+        return new() { ReadAt = snapshot.ReadAt, Problems = [.. all.Select(x => x.Text).Distinct()], Details = GetDetails(all), Content = content };
+    }
 
     private static async ValueTask<object?> HandleAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -104,7 +121,34 @@ internal static class Api
         catch (PluginFailureException ex)
         {
             // Whoever asked the plugin wrote it to the log
-            return SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, ex.Message);
+            return FailUnavailable(ex);
+        }
+    }
+
+    /// <summary>With the cause, which only an administrator may get.</summary>
+    public static IResult FailUnavailable(PluginFailureException exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        return SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, "The data could not be read. Try again in a moment, and tell an administrator when that does not help.", [exception.Message]);
+    }
+
+    /// <summary>Removes the causes for everybody who is no administrator.</summary>
+    public static object? Hide(object? result, ClaimsPrincipal user, SignInSettings settings) =>
+        !Access.MaySeeCauses(user, settings) && (result is IValueHttpResult { Value: IExplained answer })
+            ? Results.Json(answer.WithoutCauses(), answer.GetType(), ApiJsonContext.Default, statusCode: (result as IStatusCodeHttpResult)?.StatusCode)
+            : result;
+
+    private static async Task<IReadOnlyList<ContainingFile>?> FindFilesAsync(HubReader reader, Snapshot snapshot, SupportDetail detail, CancellationToken token)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        stop.CancelAfter(_filesWait);
+        try
+        {
+            return await SupportViews.FindFilesAsync(reader, snapshot, detail, stop.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            return null;
         }
     }
 }

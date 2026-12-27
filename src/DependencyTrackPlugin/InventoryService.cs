@@ -98,6 +98,30 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         }
     }
 
+    public override async Task FindFiles(FileSearchRequest request, IServerStreamWriter<FileSearchPart> responseStream, ServerCallContext context)
+    {
+        plugins.Require(request.PluginId, PluginKind.Inventory);
+        PluginList.RequireArgument(request.Purl.Length > 0, "The package URL is missing.");
+        PluginList.RequireArgument(request.Limit > 0, "The limit has to be at least 1.");
+
+        IReadOnlyList<(Guid Project, string Path)> items;
+        int total;
+        try
+        {
+            (items, total) = await ComponentSearch.FindFilesAsync(client, request.Purl, request.Limit, context.CancellationToken).ConfigureAwait(false);
+        }
+        catch (HubException ex)
+        {
+            throw PluginWebHost.Explain(ex, ex.Describe(Permission));
+        }
+
+        await responseStream.WriteAsync(new FileSearchPart { Total = total }, context.CancellationToken).ConfigureAwait(false);
+        foreach (var (project, path) in items)
+        {
+            await responseStream.WriteAsync(new FileSearchPart { File = new ComponentFile { BuildId = project.ToString(), Path = path } }, context.CancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public override async Task<UploadResult> Upload(IAsyncStreamReader<UploadPart> requestStream, ServerCallContext context)
     {
         var header = await requestStream.MoveNext(context.CancellationToken).ConfigureAwait(false) ? requestStream.Current.Header : null;

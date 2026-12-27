@@ -26,6 +26,9 @@ internal sealed class FakeHub : DelegatingHandler
     /// <summary>By "source/number".</summary>
     public Dictionary<string, (JsonArray Aliases, List<JsonObject> Projects)> Vulnerabilities { get; } = [];
 
+    /// <summary>Where a component is, by its id.</summary>
+    public Dictionary<string, IReadOnlyList<string>> Files { get; } = [];
+
     /// <summary>What was asked, without the part before "/v1".</summary>
     public ConcurrentQueue<string> Paths { get; } = [];
 
@@ -126,6 +129,7 @@ internal sealed class FakeHub : DelegatingHandler
             "/v1/finding" => GetPage(Findings, query),
             "/v1/violation" => GetPage(Violations, query, x => (x["project"]?["uuid"]?.GetValue<string>(), x["component"]?["name"]?.GetValue<string>(), x["component"]?["version"]?.GetValue<string>())),
             "/v1/component/identity" => GetPage(Search(query), query),
+            _ when path.EndsWith("/property", StringComparison.Ordinal) => Answer(new JsonArray([.. Files.GetValueOrDefault(path.Split('/')[3], []).Select(x => new JsonObject { ["groupName"] = "syft", ["propertyName"] = "location:0:path", ["propertyValue"] = x })])),
             _ when path.StartsWith("/v1/vulnerability/source/", StringComparison.Ordinal) => GetVulnerability(path.Split('/'), query),
             _ => null,
         };

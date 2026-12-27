@@ -38,7 +38,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
 
         if (added > 0)
         {
-            await WriteAsync(new FindingsPart { Problem = $"{added} builds were added while Dependency-Track was read. Their vulnerabilities are missing here until the next reading." }).ConfigureAwait(false);
+            await WriteAsync(new FindingsPart { Problem = $"The vulnerabilities of {added} new {(added == 1 ? "build" : "builds")} are missing here until the next reading, because the list of builds was read before." }).ConfigureAwait(false);
         }
 
         var sent = new HashSet<string>(StringComparer.Ordinal);
@@ -67,7 +67,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         {
             await WriteAsync(new FindingsPart
             {
-                Unchecked = new Plugins.V1.UncheckedComponent { BuildId = component.Project.ToString(), Component = InventoryService.Create(component.Component), IsIdentified = component.IsIdentified },
+                Unchecked = new Plugins.V1.UncheckedComponent { BuildId = component.Project.ToString(), Component = InventoryService.Create(component.Component), IsIdentified = component.IsIdentified, HasNoPublicSource = component.HasNoPublicSource },
             }).ConfigureAwait(false);
         }
     }

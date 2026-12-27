@@ -49,6 +49,15 @@ internal static class Access
 
     public static ClaimsPrincipal CreateKey(string name, KeyPurpose purpose) => Create(KeyKind, new(ClaimTypes.Name, name), new(PurposeClaim, purpose.ToString()));
 
+    /// <summary>The causes of a problem name plugins and their sources. Without a sign-in, the only reader is at this computer.</summary>
+    public static bool MaySeeCauses(ClaimsPrincipal user, SignInSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        return !settings.IsOn || (user.HasClaim(KindClaim, PersonKind) && user.IsInRole(nameof(Role.Administrator)));
+    }
+
     public static Guid GetAccountId(ClaimsPrincipal user) => Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     private static ClaimsPrincipal Create(string kind, params Claim[] claims) => new(new ClaimsIdentity([new Claim(KindClaim, kind), .. claims], SessionHandler.Scheme));

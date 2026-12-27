@@ -27,10 +27,13 @@
             else
             {
                 <p class="summary" role="status">
-                    @Text.Count(x.Total, "vulnerability", "vulnerabilities") @(x.Total == 1 ? "matches" : "match") these filters. In use: @Text.Number(x.Counts[FindingUse.InUse]). In newest builds only: @Text.Number(x.Counts[FindingUse.Newest]). In other builds: @Text.Number(x.Counts[FindingUse.Other]).
+                    @Text.Count(x.Total, "vulnerability", "vulnerabilities") @(x.Total == 1 ? "matches" : "match") these filters
+                    <span class="count">In use: <b>@Text.Number(x.Counts[FindingUse.InUse])</b></span>
+                    <span class="count">In newest builds only: <b>@Text.Number(x.Counts[FindingUse.Newest])</b></span>
+                    <span class="count">In other builds: <b>@Text.Number(x.Counts[FindingUse.Other])</b></span>
                     @if (!IsDecided && (x.Decided > 0))
                     {
-                        <text>Not in these numbers: </text><a href="@GetAddress(CurrentUse, IsSevere, true, Environment)">@Text.Number(x.Decided) with a decision</a>
+                        <span class="count">Not in these numbers: <a href="@GetAddress(CurrentUse, IsSevere, true, Environment)">@Text.Number(x.Decided) with a decision</a></span>
                     }
                 </p>
                 @if (x.Items.Count == 0)
@@ -40,24 +43,25 @@
                 else
                 {
                     <div class="scroll" tabindex="0" role="region" aria-label="Vulnerabilities">
-                        <table aria-label="Vulnerabilities">
-                            <thead><tr><th scope="col" class="w45">Vulnerability</th><th scope="col" class="number">Environments</th><th scope="col" class="w20">In</th><th scope="col" class="w20">Newest build</th></tr></thead>
+                        <table class="has-extra" aria-label="Vulnerabilities">
+                            <thead><tr><th scope="col">Severity</th><th scope="col" class="w45">Vulnerability</th><th scope="col" class="number extra">Environments</th><th scope="col" class="extra">In</th><th scope="col" class="extra">Newest build</th></tr></thead>
                             <tbody>
                                 @foreach (var finding in x.Items)
                                 {
                                     <tr>
+                                        <td><RatingBadge Value="finding.Rating" /></td>
                                         <th scope="row">
-                                            <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a> <RatingBadge Value="finding.Rating" /></div>
+                                            <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a></div>
                                             <div>@finding.Vulnerability@(string.IsNullOrWhiteSpace(finding.Title) ? "" : $". {finding.Title}")</div>
                                             @if (finding.Decisions.Count > 0)
                                             {
                                                 <small>@string.Join(", ", finding.Decisions.Select(Text.Decision))</small>
                                             }
-                                            <div class="narrow"><b>Environments: @Text.Number(finding.Environments).</b> <NewestText Value="finding.Newest" /></div>
+                                            <div class="narrow"><b>Environments: @Text.Number(finding.Environments).</b> In @Text.List(finding.Products). <NewestText Value="finding.Newest" /></div>
                                         </th>
-                                        <td class="number"><b class="big">@Text.Number(finding.Environments)</b></td>
-                                        <td>@Text.List(finding.Products)</td>
-                                        <td><NewestText Value="finding.Newest" /></td>
+                                        <td class="number extra"><b class="big">@Text.Number(finding.Environments)</b></td>
+                                        <td class="extra">@Text.List(finding.Products)</td>
+                                        <td class="extra"><NewestText Value="finding.Newest" /></td>
                                     </tr>
                                 }
                             </tbody>
@@ -76,7 +80,7 @@
                 }
             }
         </section>
-        <p class="note">A vulnerability can be open in one build and have a decision in another. Then it is in both lists. Vulnerabilities that somebody suppressed in Dependency-Track are left out, and so is what it could not check.</p>
+        <p class="note">A vulnerability can be open in one build and have a decision in another. Then it is in both lists. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked.</p>
     </ChildContent>
 </Loaded>
 

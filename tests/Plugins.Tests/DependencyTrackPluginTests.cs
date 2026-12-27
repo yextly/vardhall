@@ -307,7 +307,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
 
         var parts = await GetFindingsAsync(plugin);
 
-        Assert.StartsWith("1 builds were added", Assert.Single(parts, x => x.HasProblem).Problem, StringComparison.Ordinal);
+        Assert.StartsWith("The vulnerabilities of 1 new build are missing", Assert.Single(parts, x => x.HasProblem).Problem, StringComparison.Ordinal);
         Assert.DoesNotContain(parts, x => x.Finding?.BuildId == FakeHub.GetId(late).ToString());
     }
 

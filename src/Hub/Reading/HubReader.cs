@@ -3,6 +3,7 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Plugins;
+using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 using V1 = Yextly.Vardhall.Plugins.V1;
 
@@ -24,6 +25,7 @@ internal sealed class HubReader : IDisposable
     private readonly IRunningContainers _running;
     private readonly List<PluginContainer> _containers;
     private readonly Lock _lock = new();
+    private readonly SemaphoreSlim _fileSearch = new(1);
     private Task<Reading>? _current;
 
     private volatile IReadOnlyList<Source> _sources = [];
@@ -109,9 +111,42 @@ internal sealed class HubReader : IDisposable
         return source.Container.FindComponentsAsync(source.Plugin!, text, limit, cancellationToken);
     }
 
+    /// <summary>The files that contain a component, for a page that is complete without them.</summary>
+    /// <param name="snapshot">Keeps the result.</param>
+    /// <param name="purl">Without qualifiers, and with the version.</param>
+    /// <param name="limit">The highest number of builds with it.</param>
+    /// <param name="cancellationToken">Stops only the waiting, so the next page has the result.</param>
+    /// <returns>Null when they are not known, or more builds than the limit have it.</returns>
+    public Task<IReadOnlyList<(Guid Build, string Path)>?> FindFilesAsync(Snapshot snapshot, string purl, int limit, CancellationToken cancellationToken) =>
+        snapshot.Inventory.Files
+            .GetOrAdd(purl, x => new(() => Task.Run(() => SearchFilesAsync(snapshot.Inventory, x, limit, _lifetime.ApplicationStopping), CancellationToken.None)))
+            .Value.WaitAsync(cancellationToken);
+
+    private async Task<IReadOnlyList<(Guid Build, string Path)>?> SearchFilesAsync(InventoryAnswer inventory, string purl, int limit, CancellationToken cancellationToken)
+    {
+        // Each one reads several builds at the same time. More would slow down the inventory for everybody else
+        await _fileSearch.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var source = FindInventory();
+            var (items, total) = await source.Container.FindFilesAsync(source.Plugin!, purl, limit, cancellationToken).ConfigureAwait(false);
+            return total > limit ? null : items;
+        }
+        catch (PluginFailureException)
+        {
+            // Whoever asked the plugin wrote it to the log. The next page tries again
+            inventory.Files.TryRemove(purl, out _);
+            return null;
+        }
+        finally
+        {
+            _fileSearch.Release();
+        }
+    }
+
     /// <summary>Asks every plugin that looks for vulnerabilities.</summary>
     /// <exception cref="PluginFailureException">None of them answered.</exception>
-    public async Task<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds, IReadOnlyList<string> Problems)> FindVulnerabilityAsync(string number, CancellationToken cancellationToken)
+    public async Task<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds, IReadOnlyList<Problem> Problems)> FindVulnerabilityAsync(string number, CancellationToken cancellationToken)
     {
         var sources = _sources.Where(x => x.IsUsed && x.HasFindings).ToList();
         var answers = await Task.WhenAll(sources.Select(x => TryAsync(() => x.Container.FindVulnerabilityAsync(x.Plugin!, number, cancellationToken)))).ConfigureAwait(false);
@@ -121,7 +156,7 @@ internal sealed class HubReader : IDisposable
             ? throw new PluginFailureException(problems.FirstOrDefault() ?? "No plugin looks for vulnerabilities.")
             : ([.. answers.SelectMany(x => x.Content.Names ?? []).Distinct(StringComparer.OrdinalIgnoreCase)],
                 [.. answers.SelectMany(x => x.Content.Builds ?? []).Distinct()],
-                [.. problems.Select(x => $"{x} Its answer is missing here.")]);
+                [.. problems.Select(x => new Problem("One of the sources of vulnerabilities did not answer, so more builds can be affected than this page shows.", x))]);
     }
 
     /// <summary>Like <see cref="FindVulnerabilityAsync"/>, for an answer that has no place to say that a part is missing.</summary>
@@ -172,7 +207,11 @@ internal sealed class HubReader : IDisposable
         return new InventorySource { Container = source.Container, Plugin = source.Plugin! };
     }
 
-    public void Dispose() => _containers.ForEach(x => x.Dispose());
+    public void Dispose()
+    {
+        _containers.ForEach(x => x.Dispose());
+        _fileSearch.Dispose();
+    }
 
     // An earlier container that never answered can be the one with the builds, and then this is another inventory
     private static Source? FindFirstInventory(IReadOnlyList<Source> sources) =>
@@ -212,10 +251,10 @@ internal sealed class HubReader : IDisposable
         var answers = sources.Select(x => x.Findings).OfType<Dated<FindingsAnswer>>().Select(x => x.Content.WithoutNewer(imports, x.ReadAt)).ToList();
         // A container that never answered can hold anything
         var isComplete = sources.TrueForAll(x => (x.Plugin != null) && (!x.HasFindings || (x.Findings != null)));
-        var problems = sources.SelectMany(x => x.CreateProblems()).ToList();
+        var problems = sources.SelectMany(x => x.CreateProblems(sources.Count(s => s.HasFindings) == 1)).ToList();
         if (sources.TrueForAll(x => (x.Plugin != null) && !x.HasFindings))
         {
-            problems.Add("The vulnerabilities are not known. No plugin looks for them.");
+            problems.Add(new("The vulnerabilities are not known, because nothing looks for them.", "None of the plugins gives vulnerabilities."));
         }
 
         // It would otherwise disappear without a word
@@ -223,14 +262,14 @@ internal sealed class HubReader : IDisposable
         var other = answers.SelectMany(x => x.Findings).Select(x => x.Project).Where(x => !known.Contains(x)).Distinct().Count();
         if (other > 0)
         {
-            problems.Add($"The vulnerabilities of {other} builds are missing here until the next reading, because the list of builds changed meanwhile.");
+            problems.Add(new($"The vulnerabilities of {Text.Count(other, "build")} are missing here until the next reading, because the list of builds changed meanwhile."));
         }
 
         var running = await ReadRunningAsync(problems, cancellationToken).ConfigureAwait(false);
         return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, support), _clock.GetUtcNow());
     }
 
-    private async Task<IReadOnlyList<UncheckedContainer>> ReadRunningAsync(List<string> problems, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<UncheckedContainer>> ReadRunningAsync(List<Problem> problems, CancellationToken cancellationToken)
     {
         try
         {
@@ -238,7 +277,7 @@ internal sealed class HubReader : IDisposable
         }
         catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
         {
-            problems.Add("The containers that run without an SBOM could not be read, so they are missing here.");
+            problems.Add(new("The containers that run without an SBOM could not be read, so they are missing here.", "The database of Vardhall did not answer."));
             return [];
         }
     }
@@ -251,7 +290,7 @@ internal sealed class HubReader : IDisposable
         }
 
         List<Dated<SupportAnswer>> answers = [.. sources.Select(x => x.Support).OfType<Dated<SupportAnswer>>()];
-        return new SupportReading([.. answers.Select(x => x.Content)], answers.Count == 0 ? null : answers.Min(x => x.ReadAt), [.. sources.SelectMany(x => x.CreateSupportProblems())]);
+        return new SupportReading([.. sources.Where(x => x.Support != null).Select(x => x.Support!.Content.From(x.Plugin!.Name))], answers.Count == 0 ? null : answers.Min(x => x.ReadAt), [.. sources.SelectMany(x => x.CreateSupportProblems(sources.Count(s => s.HasSupport) == 1))]);
     }
 
     private async Task<List<Source>> DescribeAsync(CancellationToken cancellationToken)
@@ -377,27 +416,37 @@ internal sealed class HubReader : IDisposable
 
         public bool IsUsed => (plugin != null) && (Refusal == null) && !IsOtherVersion;
 
-        public IEnumerable<string> CreateProblems()
+        /// <param name="isOnlyScanner">No other plugin gives vulnerabilities, so without this one there are none.</param>
+        public IEnumerable<Problem> CreateProblems(bool isOnlyScanner)
         {
             if (plugin == null)
             {
-                return [$"{Failure} What it knows is missing here."];
+                return [new("One of the sources of these pages did not answer, so something can be missing here.", Failure)];
             }
 
-            var failures = new[] { (Content: "builds", Reason: BuildsFailure, Builds?.ReadAt), (Content: "vulnerabilities", Reason: FindingsFailure, Findings?.ReadAt) }.Where(x => x.Reason != null);
+            var failures = new[] { (Content: "builds", Reason: BuildsFailure, Builds?.ReadAt), (Content: isOnlyScanner ? "vulnerabilities" : "vulnerabilities of one source", Reason: FindingsFailure, Findings?.ReadAt) }.Where(x => x.Reason != null);
             return failures
                 .GroupBy(x => (x.Reason, IsKept: x.ReadAt != null))
                 .Select(x => (Contents: string.Join(" and ", x.Select(f => f.Content)), x.Key.Reason, ReadAt: x.Min(f => f.ReadAt)))
                 .Select(x => Describe(x.Contents, x.Reason!, x.ReadAt))
-                .Concat(Findings?.Content.Problems ?? []);
+                .Concat((Findings?.Content.Problems ?? []).Select(x => new Problem("A part of the vulnerabilities, or of what could not be checked, is missing or old.", Name(x))));
         }
 
         /// <summary>Only for the pages that show support dates.</summary>
-        public IEnumerable<string> CreateSupportProblems() => [.. SupportFailure != null ? new[] { Describe("support dates", SupportFailure, Support?.ReadAt) } : [], .. Support?.Content.Problems ?? []];
+        /// <param name="isOnlySource">No other plugin gives support dates. With several, a page can show the content of one below the failure of another.</param>
+        public IEnumerable<Problem> CreateSupportProblems(bool isOnlySource) =>
+        [
+            .. SupportFailure != null ? new[] { Describe(isOnlySource ? "support dates" : "support dates or Kubernetes APIs of one source", SupportFailure, Support?.ReadAt) } : [],
+            .. (Support?.Content.Problems ?? []).Select(x => new Problem("A part of the support dates or Kubernetes APIs is missing or old.", Name(x))),
+        ];
 
-        private string Describe(string contents, string reason, DateTimeOffset? readAt) => readAt is { } time
-            ? $"{reason} The {contents} of {plugin!.Name} are from {time.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, so they are not current."
-            : $"The {contents} of {plugin!.Name} are not known. {reason}";
+        private Problem Describe(string contents, string reason, DateTimeOffset? readAt) => new(
+            readAt is { } time
+                ? $"The {contents} are from {time.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, because newer ones could not be read."
+                : $"The {contents} are not known, because they could not be read.",
+            Name(reason));
+
+        private string Name(string reason) => reason.Contains(plugin!.Name, StringComparison.Ordinal) ? reason : $"{plugin.Name}: {reason}";
 
         // Both come from the same kind of plugin, so only the answer says which
         private PluginContent[] SupportContents => Support?.Content is not { Apis.Count: > 0 } answer ? [PluginContent.SupportDates]

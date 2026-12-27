@@ -36,4 +36,8 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 public sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <param name="Reason">Written for the reader of the page. It has no address and no key.</param>
-public sealed record Failure(string Reason);
+/// <param name="Details">The causes, only for administrators. They name plugins and their sources. Null when there is nothing to add.</param>
+public sealed record Failure(string Reason, IReadOnlyList<string>? Details = null) : IExplained
+{
+    public object WithoutCauses() => this with { Details = null };
+}

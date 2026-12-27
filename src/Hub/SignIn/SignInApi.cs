@@ -56,7 +56,7 @@ internal static class SignInApi
         MapAdministration(api.MapGroup("").RequireAuthorization(Access.Administrator), settings);
     }
 
-    public static IResult Fail(int status, string reason) => Results.Json(new Failure(reason), ApiJsonContext.Default.Failure, statusCode: status);
+    public static IResult Fail(int status, string reason, IReadOnlyList<string>? details = null) => Results.Json(new Failure(reason, details), ApiJsonContext.Default.Failure, statusCode: status);
 
     private static void MapAdministration(RouteGroupBuilder group, SignInSettings settings)
     {

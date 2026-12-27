@@ -24,6 +24,8 @@ service Inventory {
   rpc GetComponents(ComponentsRequest) returns (stream ComponentsPart);
   // Searches the components of all the active builds.
   rpc FindComponents(ComponentSearchRequest) returns (stream ComponentSearchPart);
+  // Which files of the active builds contain a component. A plugin that does not offer this answers UNIMPLEMENTED.
+  rpc FindFiles(FileSearchRequest) returns (stream FileSearchPart);
   // Stores the SBOM of a build, and creates the build when there is none. A repeated upload replaces the content, and nothing else.
   // The import can go on after the answer.
   rpc Upload(stream UploadPart) returns (UploadResult);
@@ -246,6 +248,28 @@ message FoundComponent {
   Component component = 2;
 }
 
+message FileSearchRequest {
+  string plugin_id = 1;
+  // Without qualifiers, and with the version.
+  string purl = 2;
+  // The highest number of builds with it. At least 1.
+  int32 limit = 3;
+}
+
+message FileSearchPart {
+  oneof part {
+    // Comes first: how many active builds have exactly this component. When it is higher than the limit, nothing follows, and it can be an estimate.
+    int32 total = 1;
+    ComponentFile file = 2;
+  }
+}
+
+message ComponentFile {
+  string build_id = 1;
+  // In the file system of the build, such as "/usr/bin/server".
+  string path = 2;
+}
+
 message FindingsRequest {
   string plugin_id = 1;
 }
@@ -336,6 +360,8 @@ message UncheckedComponent {
   string build_id = 1;
   Component component = 2;
   bool is_identified = 3;
+  // Nobody outside could know it, such as a project of the user or the name of an operating system. Nothing is missing then.
+  bool has_no_public_source = 4;
 }
 
 message ProductsRequest {

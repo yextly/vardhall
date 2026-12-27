@@ -1,7 +1,6 @@
 @page "/vulnerability"
 
-<Loaded @ref="_loaded" T="FindingDetail" Address="@Address" Title="Vulnerability" Heading="@(x => $"{x.Summary.ComponentName} {x.Summary.ComponentVersion}")">
-    <Crumbs><a href="vulnerabilities">Vulnerabilities</a> / @Vulnerability</Crumbs>
+<Loaded @ref="_loaded" T="FindingDetail" Address="@Address" Title="Vulnerability" Heading="@(x => $"{x.Summary.ComponentName} {x.Summary.ComponentVersion}")" Crumb="@Vulnerability">
     <Lead Context="x">@x.Summary.Vulnerability@(x.OtherNames.Count > 0 ? $", also {string.Join(", ", x.OtherNames)}" : "")@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")</Lead>
     <Aside Context="x"><RatingBadge Value="x.Summary.Rating" /></Aside>
     <ChildContent Context="x">
@@ -33,7 +32,7 @@
                                 }
                                 @if (source.FoundAt is { } time)
                                 {
-                                    <small>First found: @Text.Time(time)</small>
+                                    <small>First found: <Moment Value="time" /></small>
                                 }
                             </td>
                         </Row>

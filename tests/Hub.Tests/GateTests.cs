@@ -23,6 +23,8 @@ public sealed class GateTests : BunitContext
     public GateTests()
     {
         Services.AddSingleton<TimeProvider>(new ManualTime());
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddSingleton<DisplaySettings>();
         Services.AddSingleton(new SessionState(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
     }
 

@@ -158,6 +158,26 @@ public sealed class ViewTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhatNoPublicSourceCanKnowIsShownAndNotCountedAsMissing()
+    {
+        var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: "env:test");
+        var own = Hub.AddComponent(orders, "Orders.Core", "1.0", null);
+        var both = Hub.AddComponent(orders, "Both", "1.0", null);
+        Hub.AddViolation(orders, own, "No public source: invented");
+        Hub.AddViolation(orders, both, "No public source: invented");
+        Hub.AddViolation(orders, both, "Not checked: invented");
+        Hub.AddViolation(orders, Hub.AddComponent(orders, "Nameless", "1.0", null), "Not checked: invented");
+
+        var build = (await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(orders)}")).Content;
+
+        Assert.Equal(
+            [("Both", CheckResult.NotIdentified), ("Nameless", CheckResult.NotIdentified), ("Orders.Core", CheckResult.NoPublicSource)],
+            build.Components.Select(x => (x.Name, x.Result)));
+        var overview = (await _host.GetAsync<Overview>("overview")).Content;
+        Assert.Equal((0, 2), (overview.NotCheckedComponents, overview.NotIdentifiedComponents));
+    }
+
+    [Fact]
     public async Task ABuildThatWasNeverAnalyzedIsNotClean()
     {
         var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0");

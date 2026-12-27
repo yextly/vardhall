@@ -9,7 +9,6 @@ namespace Yextly.Vardhall.Collector.DependencyTrack;
 /// <summary>Sends requests to Dependency-Track 5, and turns every failure into a <see cref="HubException"/>.</summary>
 internal sealed class DependencyTrackClient
 {
-    private const int PageSize = 100;
     private const int MaximumReasonLength = 500;
 
     private readonly HttpClient _client;
@@ -30,16 +29,21 @@ internal sealed class DependencyTrackClient
     }
 
     /// <summary>Reads all pages of a list. Each item has to have a "uuid".</summary>
-    public async Task<IReadOnlyList<JsonObject>> GetListAsync(string path, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<JsonObject>> GetListAsync(string path, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(path);
 
+        return PagedList.ReadCompletelyAsync(path, x => ReadOnceAsync(path, x, cancellationToken));
+    }
+
+    private async Task<(IReadOnlyList<JsonObject> Items, int Total)> ReadOnceAsync(string path, int pageSize, CancellationToken cancellationToken)
+    {
         var result = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
         var separator = path.Contains('?', StringComparison.Ordinal) ? '&' : '?';
 
         for (var page = 1; ; page++)
         {
-            var (body, total) = await SendAsync(HttpMethod.Get, $"{path}{separator}pageNumber={page}&pageSize={PageSize}", null, cancellationToken).ConfigureAwait(false);
+            var (body, total) = await SendAsync(HttpMethod.Get, $"{path}{separator}pageNumber={page}&pageSize={pageSize}", null, cancellationToken).ConfigureAwait(false);
             var items = body as JsonArray ?? throw new HubException($"The answer to {path} is not a list.");
 
             foreach (var item in items)
@@ -48,13 +52,13 @@ internal sealed class DependencyTrackClient
                 result[uuid] = (JsonObject)item!;
             }
 
-            if ((items.Count == PageSize) && (result.Count < total))
+            if ((items.Count == pageSize) && (result.Count < total))
             {
                 continue;
             }
 
-            // An item that moved to another page while reading would be missed, and then treated as not in the hub
-            return result.Count == total ? [.. result.Values] : throw new HubException($"Only {result.Count} of {total} items of {path} could be read. Try again.");
+            // An item that moved to another page while reading is missing here, and must not be treated as not in the hub
+            return ([.. result.Values], total);
         }
     }
 

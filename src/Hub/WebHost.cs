@@ -106,7 +106,7 @@ internal static class WebHost
         SignInApi.Map(group, signIn, app.Services.GetServices<ISignInProvider>());
         CommandApi.Map(group);
         DecisionApi.Map(group, signIn);
-        Api.Map(group);
+        Api.Map(group, signIn);
         app.MapGet("/health", GetHealthAsync).AllowAnonymous();
         // Before the session is looked up, so it never needs the database
         app.MapGet("/alive", () => Results.Ok()).ShortCircuit();

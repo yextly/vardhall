@@ -3,9 +3,9 @@
 @inject HubApi Api
 
 @* The heading is always the same element, so it keeps the focus when the content arrives *@
-@if (Crumbs != null)
+@if (Crumb != null)
 {
-    <nav class="crumbs" aria-label="Where this page is">@Crumbs</nav>
+    <SectionContent SectionName="@Loaded.CrumbSection">@Crumb</SectionContent>
 }
 <div class="head">
     <div>
@@ -30,7 +30,8 @@
 {
     <section class="notice" role="alert">
         <h2>This page has no data</h2>
-        <p>@_failure</p>
+        <p><ZonedText Value="@_failure.Reason" /></p>
+        <Cause Details="@_failure.Details" />
         <p>This does not mean that nothing was found.</p>
         <button type="button" class="button" @onclick="LoadAsync">Try again</button>
     </section>
@@ -39,7 +40,7 @@ else if (_answer == null)
 {
     @if (Address != null)
     {
-        <p role="status">Reading the hub. The first time this can take some seconds.</p>
+        <p role="status">Reading the data. The first time this can take some seconds.</p>
     }
 }
 else
@@ -47,11 +48,12 @@ else
     @if (_answer.Problems.Count > 0)
     {
         <section class="notice" role="alert">
-            <h2>The hub was not read completely</h2>
+            <h2>Something is missing or old here</h2>
             @foreach (var problem in _answer.Problems)
             {
-                <p>@problem</p>
+                <p><ZonedText Value="@problem" /></p>
             }
+            <Cause Details="@_answer.Details" />
         </section>
     }
     @ChildContent(_answer.Content)
@@ -59,7 +61,7 @@ else
 
 @code {
     private Answer<T>? _answer;
-    private string? _failure;
+    private Failure? _failure;
     private string? _loaded;
     private CancellationTokenSource? _stop;
 
@@ -80,8 +82,9 @@ else
     [Parameter]
     public string? Intro { get; set; }
 
+    /// <summary>The name of a page below one of the menu, for the row above it.</summary>
     [Parameter]
-    public RenderFragment? Crumbs { get; set; }
+    public string? Crumb { get; set; }
 
     [Parameter]
     public RenderFragment<T>? Aside { get; set; }

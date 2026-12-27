@@ -147,6 +147,118 @@ public sealed class SupportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ToFixIsWhatHasEndedOrEndsSoon()
+    {
+        _dates.Add("Quill", "pkg:nuget/Quill", ("1", "2025-12-31"), ("2", "2026-01-01"), ("3", "2030-01-01"), ("4", "ended"));
+        var shop = AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
+        foreach (var version in new[] { "2.0", "3.0", "4.0", "5.0" })
+        {
+            Hub.AddComponent(shop, "Quill", version, $"pkg:nuget/Quill@{version}");
+        }
+
+        var list = (await Host.GetAsync<SupportList>("support?toFix=true")).Content;
+
+        Assert.Equal(["1", "4", "2"], list.Items.Select(x => x.Line));
+        // What is not shown is still counted
+        Assert.Equal((3, 1, 1), (list.Total, list.Counts![SupportState.NotKnown], list.Counts[SupportState.Supported]));
+        Assert.All(list.Items, x => Assert.Equal("Invented dates", x.Source));
+    }
+
+    [Fact]
+    public async Task ALineNamesTheFilesThatContainIt()
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        var shop = AddShop("quill", "v1.5", "pkg:golang/quill@v1.5");
+        // The search of the hub finds longer versions too
+        var other = Hub.AddComponent(shop, "quill", "v1.50", "pkg:golang/quill@v1.50");
+        Hub.Files[Hub.Server.Components[FakeHub.GetId(shop)][0]["uuid"]!.GetValue<string>()] = ["/usr/bin/scribe"];
+        Hub.Files[other["uuid"]!.GetValue<string>()] = ["/usr/bin/other"];
+
+        var files = (await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files!;
+
+        Assert.Equal(["/usr/bin/other", "/usr/bin/scribe"], files.Select(x => x.Path));
+        Assert.All(files, x => Assert.Single(x.Builds));
+        Assert.Equal(2, CountFileReads());
+
+        await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1");
+        Assert.Equal(2, CountFileReads());
+    }
+
+    [Theory]
+    [InlineData(100, 1, true)]
+    [InlineData(101, 1, false)]
+    [InlineData(60, 2, true)]
+    public async Task TheFilesAreLookedUpInUpTo100Builds(int builds, int timesInEach, bool isKnown)
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        for (var i = 0; i < builds; i++)
+        {
+            var build = AddShop("quill", "v1.5", "pkg:golang/quill@v1.5", $"shop-{i}");
+            for (var again = 1; again < timesInEach; again++)
+            {
+                Hub.AddComponent(build, "quill", "v1.5", "pkg:golang/quill@v1.5");
+            }
+        }
+
+        Assert.Equal(isKnown, (await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files != null);
+        Assert.Equal(isKnown ? builds * timesInEach : 0, CountFileReads());
+    }
+
+    [Fact]
+    public async Task TheFilesOfManyVersionsAreNotLookedUp()
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        for (var i = 0; i < 6; i++)
+        {
+            AddShop("quill", $"v1.{i}", $"pkg:golang/quill@v1.{i}", $"shop-{i}");
+        }
+
+        Assert.Null((await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files);
+        Assert.Equal(0, CountFileReads());
+    }
+
+    [Fact]
+    public async Task ASlowLookupDoesNotHoldThePageAndIsThereLater()
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        var shop = AddShop("quill", "v1.5", "pkg:golang/quill@v1.5");
+        Hub.Files[Hub.Server.Components[FakeHub.GetId(shop)][0]["uuid"]!.GetValue<string>()] = ["/usr/bin/scribe"];
+        using var gate = new ManualResetEventSlim();
+        Hub.Override = x =>
+        {
+            if (x.RequestUri!.AbsolutePath.EndsWith("/property", StringComparison.Ordinal))
+            {
+                gate.Wait(TimeSpan.FromSeconds(30));
+            }
+
+            return null;
+        };
+
+        try
+        {
+            Assert.Null((await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files);
+        }
+        finally
+        {
+            gate.Set();
+        }
+
+        var files = (await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files!;
+        Assert.Equal("/usr/bin/scribe", Assert.Single(files).Path);
+        Assert.Equal(1, CountFileReads());
+    }
+
+    [Fact]
+    public async Task ALineIsShownAlsoWhenItsFilesCannotBeRead()
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        AddShop("quill", "v1.5", "pkg:golang/quill@v1.5");
+        Hub.Override = x => x.RequestUri!.AbsolutePath.EndsWith("/property", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.InternalServerError) : null;
+
+        Assert.Null((await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files);
+    }
+
+    [Fact]
     public async Task ALineNamesWhereItRunsAndWhetherTheNewestBuildHasIt()
     {
         _dates.Add("Quill", "pkg:nuget/Quill", ("1", "2025-01-01"), ("2", ""));
@@ -290,7 +402,7 @@ public sealed class SupportTests : IAsyncLifetime
         AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
         Hub.AddBuild("CONTAINER", "registry.example.com/dark", "1.0", tags: "env:test").Remove("lastBomImport");
 
-        Assert.StartsWith("1 builds in use have no SBOM", Assert.Single((await Host.GetAsync<SupportList>("support")).Problems), StringComparison.Ordinal);
+        Assert.StartsWith("1 build in use has no SBOM", Assert.Single((await Host.GetAsync<SupportList>("support")).Problems), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -302,11 +414,27 @@ public sealed class SupportTests : IAsyncLifetime
         var answer = await Host.GetAsync<SupportList>("support");
 
         Assert.Null(answer.Content.Counts);
-        Assert.Equal("The support dates of Invented dates are not known. The source has a pause.", Assert.Single(answer.Problems));
+        Assert.Equal("The support dates are not known, because they could not be read.", Assert.Single(answer.Problems));
+        Assert.Equal("Invented dates: The source has a pause.", Assert.Single(answer.Details));
         Assert.Null((await Host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(shop)}")).Content.Support);
         // The other pages do not need them
         Assert.Empty((await Host.GetAsync<Overview>("overview")).Problems);
         Assert.Equal(PluginState.Failed, (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented dates").State);
+    }
+
+    [Fact]
+    public async Task TheFailureOfOneOfTwoSourcesDoesNotDenyTheOther()
+    {
+        await using var other = new SupportPlugin { Id = "apis", IsFailing = true };
+        await other.StartAsync();
+        await using var host = await TestHost.StartWithAsync([_dates.Address, other.Address]);
+        _dates.Add("Quill", "pkg:nuget/Quill", ("1", ""));
+        host.Hub.AddComponent(host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1.0", tags: "env:test"), "Quill", "1.0", "pkg:nuget/Quill@1.0");
+
+        var answer = await host.GetAsync<SupportList>("support");
+
+        Assert.Single(answer.Content.Items);
+        Assert.Equal("The support dates or Kubernetes APIs of one source are not known, because they could not be read.", Assert.Single(answer.Problems));
     }
 
     [Fact]
@@ -322,7 +450,7 @@ public sealed class SupportTests : IAsyncLifetime
 
         // The day passed, although nobody gave a new answer
         Assert.Equal(SupportState.Ended, Assert.Single(later.Content.Items).State);
-        Assert.Equal("The source has a pause. The support dates of Invented dates are from 2026-01-01 12:00 UTC, so they are not current.", Assert.Single(later.Problems));
+        Assert.Equal("The support dates are from 2026-01-01 12:00 UTC, because newer ones could not be read.", Assert.Single(later.Problems));
     }
 
     [Fact]
@@ -354,6 +482,35 @@ public sealed class SupportTests : IAsyncLifetime
         gate.SetResult();
     }
 
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    [InlineData(3, false)]
+    public async Task ABuildWithAGapInItsComponentsIsReadAgain(int gaps, bool isRead)
+    {
+        _dates.Add("Quill", "pkg:nuget/Quill", ("1", ""));
+        var shop = FakeHub.GetId(AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0"));
+        var attempts = 0;
+        // As when one of two items with the same name is on two pages, and the other one on none
+        Hub.Override = x =>
+        {
+            if (!x.RequestUri!.AbsolutePath.EndsWith($"/component/project/{shop}", StringComparison.Ordinal) || (++attempts > gaps))
+            {
+                return null;
+            }
+
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""[{ "uuid": "018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11", "name": "Quill", "version": "1.0" }]""") };
+            response.Headers.Add("X-Total-Count", "2");
+            return response;
+        };
+
+        var answer = await Host.GetAsync<SupportList>("support");
+
+        Assert.Equal(Math.Min(gaps + 1, 3), attempts);
+        Assert.Equal(isRead ? 1 : 0, answer.Content.Items.Count);
+        Assert.Equal(isRead ? [] : ["Dependency-Track sent only a part of a list."], answer.Details);
+    }
+
     [Fact]
     public async Task ABuildThatCannotBeReadIsSaid()
     {
@@ -365,7 +522,9 @@ public sealed class SupportTests : IAsyncLifetime
         var answer = await Host.GetAsync<SupportList>("support");
 
         Assert.Single(answer.Content.Items);
-        Assert.StartsWith("The content of 1 builds could not be read, so it is missing here.", Assert.Single(answer.Problems), StringComparison.Ordinal);
+        Assert.StartsWith("The content of broken 1.0 could not be read", Assert.Single(answer.Problems), StringComparison.Ordinal);
+        Assert.DoesNotContain("Dependency-Track", answer.Problems[0], StringComparison.Ordinal);
+        Assert.Contains("Dependency-Track answered with the error 500.", Assert.Single(answer.Details), StringComparison.Ordinal);
 
         // Tried again before the next reading, because it can have been a short failure
         Hub.Override = _ => null;
@@ -406,6 +565,8 @@ public sealed class SupportTests : IAsyncLifetime
         await _host!.DisposeAsync();
         _host = await TestHost.StartWithAsync([_dates.Address], "--support-dates", file);
     }
+
+    private int CountFileReads() => Hub.Paths.Count(x => x.EndsWith("/property", StringComparison.Ordinal));
 
     private JsonObject AddShop(string component, string version, string? purl, string name = "shop")
     {

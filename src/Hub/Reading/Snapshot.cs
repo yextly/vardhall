@@ -27,7 +27,7 @@ internal sealed class Snapshot
     /// <param name="problems">What is missing or old, in words for the reader of a page.</param>
     /// <param name="running">What the environments run without an SBOM, as the last "vardhall mark" found it.</param>
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<string> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null)
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null)
     {
         var (projects, bundles) = inventory;
         ReadAt = readAt;
@@ -113,7 +113,7 @@ internal sealed class Snapshot
     public bool IsComplete { get; }
 
     /// <summary>What could not be read, in words for the reader of a page.</summary>
-    public IReadOnlyList<string> Problems { get; }
+    public IReadOnlyList<Problem> Problems { get; }
 
     /// <summary>Also those that run nothing the hub knows.</summary>
     public IReadOnlyList<string> Environments { get; }
@@ -178,12 +178,12 @@ internal sealed class Snapshot
             return null;
         }
 
-        // What one plugin checked is checked. A plugin that did not look at the build at all says nothing about its components
+        // What is missing counts, so it comes first. What one plugin checked is checked. A plugin that did not look at the build at all says nothing about its components
         var looking = telling.Where(x => x.Builds[project.Uuid].IsChecked).ToList();
         var reports = looking.Count > 0 ? looking : telling;
         return reports.Count == 1
             ? [.. reports[0].Unchecked[project.Uuid]]
-            : [.. reports.SelectMany(x => x.Unchecked[project.Uuid].DistinctBy(c => c.Component)).GroupBy(x => x.Component).Where(x => (looking.Count == 0) || (x.Count() == looking.Count)).Select(x => x.First())];
+            : [.. reports.SelectMany(x => x.Unchecked[project.Uuid].OrderBy(c => c.HasNoPublicSource).DistinctBy(c => c.Component)).OrderBy(x => x.HasNoPublicSource).GroupBy(x => x.Component).Where(x => (looking.Count == 0) || (x.Count() == looking.Count)).Select(x => x.First())];
     }
 
     /// <summary>The different components of these builds that were not checked. Null when that is not known for one of them.</summary>
@@ -195,7 +195,8 @@ internal sealed class Snapshot
             return (null, null);
         }
 
-        var components = reports.SelectMany(x => x.Items ?? []).DistinctBy(x => x.Component).ToList();
+        // Where no source outside can know a component, none is missing
+        var components = reports.SelectMany(x => x.Items ?? []).Where(x => !x.HasNoPublicSource).DistinctBy(x => x.Component).ToList();
         return (components.Count(x => x.IsIdentified), components.Count(x => !x.IsIdentified));
     }
 
