@@ -135,6 +135,41 @@ internal sealed partial class PluginContainer : IDisposable
             return (items, total ?? throw new FormatException("The search has no total."));
         }, cancellationToken);
 
+    /// <returns>Null when the plugin does not offer it. No items when more builds than the limit have it.</returns>
+    public Task<(IReadOnlyList<(Guid Build, string Path)>? Items, int Total)> FindFilesAsync(V1.PluginDescription plugin, string purl, int limit, CancellationToken cancellationToken) =>
+        AskAsync<(IReadOnlyList<(Guid Build, string Path)>? Items, int Total)>(plugin.Name, async () =>
+        {
+            var items = new List<(Guid Build, string Path)>();
+            int? total = null;
+
+            using var call = _inventory.FindFiles(new V1.FileSearchRequest { PluginId = plugin.Id, Purl = purl, Limit = limit }, CreateOptions(_longWait, cancellationToken));
+            try
+            {
+                await foreach (var part in call.ResponseStream.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    switch (part.PartCase)
+                    {
+                        case V1.FileSearchPart.PartOneofCase.Total:
+                            total = part.Total;
+                            break;
+                        case V1.FileSearchPart.PartOneofCase.File:
+                            items.Add((Guid.Parse(part.File.BuildId), part.File.Path));
+                            break;
+                        default:
+                            // A newer plugin can send more
+                            break;
+                    }
+                }
+            }
+            catch (RpcException ex) when (ex.StatusCode == StatusCode.Unimplemented)
+            {
+                // An older plugin, which is no failure
+                return (null, 0);
+            }
+
+            return (items, total ?? throw new FormatException("The search has no total."));
+        }, cancellationToken);
+
     /// <param name="plugin">The plugin to ask.</param>
     /// <param name="refusal">Why it cannot be asked now. Null when it can.</param>
     /// <param name="cancellationToken">Stops the waiting.</param>

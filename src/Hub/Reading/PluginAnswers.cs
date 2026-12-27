@@ -9,6 +9,9 @@ internal sealed record InventoryAnswer(IReadOnlyList<HubProject> Projects, IRead
 {
     /// <summary>The components of the builds that somebody opened.</summary>
     public ConcurrentDictionary<Guid, IReadOnlyList<BuildComponent>> Components { get; } = [];
+
+    /// <summary>The files that contain the components somebody looked at, by package URL. Null when they are not known.</summary>
+    public ConcurrentDictionary<string, Lazy<Task<IReadOnlyList<(Guid Build, string Path)>?>>> Files { get; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>Everything that one plugin found.</summary>

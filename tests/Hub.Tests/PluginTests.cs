@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Logging.Abstractions;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Plugins.V1;
@@ -178,6 +179,17 @@ public sealed class PluginTests : IAsyncLifetime
         _second.Parts.Add(new FindingsPart { Unchecked = new UncheckedComponent { BuildId = shop.ToString(), IsIdentified = true, Component = new Component { Name = component["name"]!.GetValue<string>(), Version = component["version"]!.GetValue<string>(), Purl = component["purl"]!.GetValue<string>() } } });
 
         Assert.Equal(1, (await Host.GetAsync<Overview>("overview")).Content.NotCheckedComponents);
+    }
+
+    [Fact]
+    public async Task APluginWithoutTheSearchForFilesHasNotFailed()
+    {
+        await _second.StartAsync();
+        using var container = new PluginContainer(new Uri(_second.Address), Environment.GetEnvironmentVariable(PluginServer.KeyVariable)!, 1, null!, NullLogger<PluginContainer>.Instance);
+
+        var (items, _) = await container.FindFilesAsync(_second.Description, Quill, 1, TestContext.Current.CancellationToken);
+
+        Assert.Null(items);
     }
 
     [Fact]

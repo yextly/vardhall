@@ -24,6 +24,22 @@
                     </div>
                 </Card>
                 <Card Title="Where it runs" IsFlush="true"><UsageTable Rows="x.Usage" /></Card>
+                @if (x.Files == null)
+                {
+                    <p class="note">Which files contain it is not known, or it is in too many builds to look them up.</p>
+                }
+                else if (x.Files.Count > 0)
+                {
+                    <Card Title="Which files contain it" Note="Such as a program with this library inside. Then a new version of the program is needed, and not only a new build." IsFlush="true">
+                        <LongTable Items="x.Files" Label="Files" Empty="">
+                            <Header><th scope="col" class="w45">File</th><th scope="col">In</th></Header>
+                            <Row Context="file">
+                                <th scope="row"><code>@file.Path</code></th>
+                                <td><BuildRefs Builds="file.Builds" Empty="" /></td>
+                            </Row>
+                        </LongTable>
+                    </Card>
+                }
                 <Card Title="As the SBOMs list it" IsFlush="true">
                     <LongTable Items="x.Components" Label="Components" Empty="No SBOM lists it.">
                         <Header><th scope="col" class="w45">Component</th><th scope="col">Package URL</th></Header>

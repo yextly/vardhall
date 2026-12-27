@@ -98,7 +98,13 @@ public sealed record SupportDetail
     public required IReadOnlyList<UsageRow> Usage { get; init; }
 
     public required IReadOnlyList<NewestBuild> NewestBuilds { get; init; }
+
+    /// <summary>Null when they are not known, or there are too many to look them up.</summary>
+    public IReadOnlyList<ContainingFile>? Files { get; init; }
 }
+
+/// <summary>A file that contains the component, such as a program with a library inside.</summary>
+public sealed record ContainingFile(string Path, IReadOnlyList<BuildLink> Builds);
 
 public sealed record SupportComponent(string Name, string Version, string? Purl);
 

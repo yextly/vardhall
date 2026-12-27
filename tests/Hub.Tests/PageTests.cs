@@ -474,6 +474,29 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void ALineWithoutALastDayNamesItsSourceAndTheFiles()
+    {
+        Answer("support-line?product=quill&line=1%2B", new SupportDetail
+        {
+            Summary = CreateSupport() with { LastDay = null, Source = "Invented dates" },
+            IsOwn = false,
+            Components = [],
+            Containers = [],
+            Applications = [_orders],
+            Bundles = [],
+            Usage = [],
+            NewestBuilds = [],
+            Files = [new ContainingFile("/usr/bin/scribe", [_orders])],
+        });
+        Go("support-line?product=quill&line=1%2B");
+
+        var page = Render<SupportLinePage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Discontinued, according to Invented dates. No last day is published.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("/usr/bin/scribe", page.FindAll("code").Select(x => x.TextContent));
+    }
+
+    [Fact]
     public void AReaderIsToldThatAPluginHasAReason()
     {
         Answer<IReadOnlyList<PluginStatus>>("plugins", [new PluginStatus { Name = "Invented", Contents = [], State = PluginState.Working, IsReasonHidden = true }]);

@@ -13,6 +13,9 @@ internal static class Api
     private const int MaximumItems = 1000;
     private const int MaximumQuery = 200;
 
+    // The page is complete without the files
+    private static readonly TimeSpan _filesWait = TimeSpan.FromSeconds(5);
+
     public static void Map(RouteGroupBuilder group, SignInSettings settings)
     {
         // Before the others, so no address can forget it
@@ -50,7 +53,7 @@ internal static class Api
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
             return SupportViews.GetDetail(snapshot, report, new SupportKey(product, line, line == null ? version ?? "" : null)) is { } detail
-                ? Results.Ok(CreateAnswer(snapshot, detail, report.Problems))
+                ? Results.Ok(CreateAnswer(snapshot, detail with { Files = await FindFilesAsync(reader, snapshot, detail, token).ConfigureAwait(false) }, report.Problems))
                 : FailNotFound(snapshot.Problems.Concat(report.Problems));
         });
         group.MapGet("/plugins", async (HubReader reader, ClaimsPrincipal user, TimeProvider clock, CancellationToken token) =>
@@ -134,4 +137,18 @@ internal static class Api
         !Access.MaySeeCauses(user, settings) && (result is IValueHttpResult { Value: IExplained answer })
             ? Results.Json(answer.WithoutCauses(), answer.GetType(), ApiJsonContext.Default, statusCode: (result as IStatusCodeHttpResult)?.StatusCode)
             : result;
+
+    private static async Task<IReadOnlyList<ContainingFile>?> FindFilesAsync(HubReader reader, Snapshot snapshot, SupportDetail detail, CancellationToken token)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        stop.CancelAfter(_filesWait);
+        try
+        {
+            return await SupportViews.FindFilesAsync(reader, snapshot, detail, stop.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
 }

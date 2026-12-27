@@ -25,6 +25,7 @@ internal sealed class HubReader : IDisposable
     private readonly IRunningContainers _running;
     private readonly List<PluginContainer> _containers;
     private readonly Lock _lock = new();
+    private readonly SemaphoreSlim _fileSearch = new(1);
     private Task<Reading>? _current;
 
     private volatile IReadOnlyList<Source> _sources = [];
@@ -110,6 +111,39 @@ internal sealed class HubReader : IDisposable
         return source.Container.FindComponentsAsync(source.Plugin!, text, limit, cancellationToken);
     }
 
+    /// <summary>The files that contain a component, for a page that is complete without them.</summary>
+    /// <param name="snapshot">Keeps the result.</param>
+    /// <param name="purl">Without qualifiers, and with the version.</param>
+    /// <param name="limit">The highest number of builds with it.</param>
+    /// <param name="cancellationToken">Stops only the waiting, so the next page has the result.</param>
+    /// <returns>Null when they are not known, or more builds than the limit have it.</returns>
+    public Task<IReadOnlyList<(Guid Build, string Path)>?> FindFilesAsync(Snapshot snapshot, string purl, int limit, CancellationToken cancellationToken) =>
+        snapshot.Inventory.Files
+            .GetOrAdd(purl, x => new(() => Task.Run(() => SearchFilesAsync(snapshot.Inventory, x, limit, _lifetime.ApplicationStopping), CancellationToken.None)))
+            .Value.WaitAsync(cancellationToken);
+
+    private async Task<IReadOnlyList<(Guid Build, string Path)>?> SearchFilesAsync(InventoryAnswer inventory, string purl, int limit, CancellationToken cancellationToken)
+    {
+        // Each one reads several builds at the same time. More would slow down the inventory for everybody else
+        await _fileSearch.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var source = FindInventory();
+            var (items, total) = await source.Container.FindFilesAsync(source.Plugin!, purl, limit, cancellationToken).ConfigureAwait(false);
+            return total > limit ? null : items;
+        }
+        catch (PluginFailureException)
+        {
+            // Whoever asked the plugin wrote it to the log. The next page tries again
+            inventory.Files.TryRemove(purl, out _);
+            return null;
+        }
+        finally
+        {
+            _fileSearch.Release();
+        }
+    }
+
     /// <summary>Asks every plugin that looks for vulnerabilities.</summary>
     /// <exception cref="PluginFailureException">None of them answered.</exception>
     public async Task<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds, IReadOnlyList<Problem> Problems)> FindVulnerabilityAsync(string number, CancellationToken cancellationToken)
@@ -173,7 +207,11 @@ internal sealed class HubReader : IDisposable
         return new InventorySource { Container = source.Container, Plugin = source.Plugin! };
     }
 
-    public void Dispose() => _containers.ForEach(x => x.Dispose());
+    public void Dispose()
+    {
+        _containers.ForEach(x => x.Dispose());
+        _fileSearch.Dispose();
+    }
 
     // An earlier container that never answered can be the one with the builds, and then this is another inventory
     private static Source? FindFirstInventory(IReadOnlyList<Source> sources) =>

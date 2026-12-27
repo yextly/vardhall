@@ -165,6 +165,100 @@ public sealed class SupportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ALineNamesTheFilesThatContainIt()
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        var shop = AddShop("quill", "v1.5", "pkg:golang/quill@v1.5");
+        // The search of the hub finds longer versions too
+        var other = Hub.AddComponent(shop, "quill", "v1.50", "pkg:golang/quill@v1.50");
+        Hub.Files[Hub.Server.Components[FakeHub.GetId(shop)][0]["uuid"]!.GetValue<string>()] = ["/usr/bin/scribe"];
+        Hub.Files[other["uuid"]!.GetValue<string>()] = ["/usr/bin/other"];
+
+        var files = (await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files!;
+
+        Assert.Equal(["/usr/bin/other", "/usr/bin/scribe"], files.Select(x => x.Path));
+        Assert.All(files, x => Assert.Single(x.Builds));
+        Assert.Equal(2, CountFileReads());
+
+        await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1");
+        Assert.Equal(2, CountFileReads());
+    }
+
+    [Theory]
+    [InlineData(100, 1, true)]
+    [InlineData(101, 1, false)]
+    [InlineData(60, 2, true)]
+    public async Task TheFilesAreLookedUpInUpTo100Builds(int builds, int timesInEach, bool isKnown)
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        for (var i = 0; i < builds; i++)
+        {
+            var build = AddShop("quill", "v1.5", "pkg:golang/quill@v1.5", $"shop-{i}");
+            for (var again = 1; again < timesInEach; again++)
+            {
+                Hub.AddComponent(build, "quill", "v1.5", "pkg:golang/quill@v1.5");
+            }
+        }
+
+        Assert.Equal(isKnown, (await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files != null);
+        Assert.Equal(isKnown ? builds * timesInEach : 0, CountFileReads());
+    }
+
+    [Fact]
+    public async Task TheFilesOfManyVersionsAreNotLookedUp()
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        for (var i = 0; i < 6; i++)
+        {
+            AddShop("quill", $"v1.{i}", $"pkg:golang/quill@v1.{i}", $"shop-{i}");
+        }
+
+        Assert.Null((await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files);
+        Assert.Equal(0, CountFileReads());
+    }
+
+    [Fact]
+    public async Task ASlowLookupDoesNotHoldThePageAndIsThereLater()
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        var shop = AddShop("quill", "v1.5", "pkg:golang/quill@v1.5");
+        Hub.Files[Hub.Server.Components[FakeHub.GetId(shop)][0]["uuid"]!.GetValue<string>()] = ["/usr/bin/scribe"];
+        using var gate = new ManualResetEventSlim();
+        Hub.Override = x =>
+        {
+            if (x.RequestUri!.AbsolutePath.EndsWith("/property", StringComparison.Ordinal))
+            {
+                gate.Wait(TimeSpan.FromSeconds(30));
+            }
+
+            return null;
+        };
+
+        try
+        {
+            Assert.Null((await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files);
+        }
+        finally
+        {
+            gate.Set();
+        }
+
+        var files = (await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files!;
+        Assert.Equal("/usr/bin/scribe", Assert.Single(files).Path);
+        Assert.Equal(1, CountFileReads());
+    }
+
+    [Fact]
+    public async Task ALineIsShownAlsoWhenItsFilesCannotBeRead()
+    {
+        _dates.Add("Quill", "pkg:golang/quill", ("1", "ended"));
+        AddShop("quill", "v1.5", "pkg:golang/quill@v1.5");
+        Hub.Override = x => x.RequestUri!.AbsolutePath.EndsWith("/property", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.InternalServerError) : null;
+
+        Assert.Null((await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content.Files);
+    }
+
+    [Fact]
     public async Task ALineNamesWhereItRunsAndWhetherTheNewestBuildHasIt()
     {
         _dates.Add("Quill", "pkg:nuget/Quill", ("1", "2025-01-01"), ("2", ""));
@@ -471,6 +565,8 @@ public sealed class SupportTests : IAsyncLifetime
         await _host!.DisposeAsync();
         _host = await TestHost.StartWithAsync([_dates.Address], "--support-dates", file);
     }
+
+    private int CountFileReads() => Hub.Paths.Count(x => x.EndsWith("/property", StringComparison.Ordinal));
 
     private JsonObject AddShop(string component, string version, string? purl, string name = "shop")
     {
