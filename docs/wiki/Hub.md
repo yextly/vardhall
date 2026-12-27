@@ -44,7 +44,7 @@ The settings of Dependency-Track are in [a file](../../config/dependency-track.j
 | Vulnerability sources | NVD, and OSV for NuGet, npm and Ubuntu with aliases | NVD alone does not know packages by their name |
 | Daily figures | Kept for 7 days | They are most of the storage. Trends are lost after that |
 | Obsolete entries | Deleted after 30 days | See [Environment SBOMs](Environment-SBOMs.md) |
-| Policies | Three, with the state "warn" | Dependency-Track shows a component it could not check like a safe one. The policies report it. [Bundles](Bundle-SBOMs.md) are left out, because their content has SBOMs of its own |
+| Policies | Three with the state "warn", and one with "info" | Dependency-Track shows a component it could not check like a safe one. The three report it. The fourth names what no public source can know, such as your own projects. [Bundles](Bundle-SBOMs.md) are left out, because their content has SBOMs of its own |
 
 A name that is not the one a vulnerability source uses is not reported by any policy.
 

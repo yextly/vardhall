@@ -44,7 +44,7 @@ $env:VARDHALL_HUB_KEY = '<key for marking>'
 docker compose run --rm --entrypoint sh vardhall mark.sh
 ```
 
-Pages keep what they read for five minutes. After that, "Support" shows that .NET 6, Node.js 18 and Ubuntu 20.04 in the environment `contoso/test` get no more security fixes, and that
+Pages keep what they read for five minutes. After that, "End of life" shows that .NET 6, Node.js 18 and Ubuntu 20.04 in the environment `contoso/test` get no more security fixes, and that
 only Node.js is also in the newest build.
 
 ## Add many more
@@ -65,7 +65,7 @@ In PowerShell, set `$env:VARDHALL_HUB_KEY` and `$env:VARDHALL_MARK_KEY` first. T
 | `-FromOsv` | Asks [OSV](https://osv.dev) for the versions of each package with the most known vulnerabilities, instead of a fixed list. It sends only the names of public packages, and needs internet |
 
 - The names of products and customers are invented. **The packages are real,** and the older ones have known vulnerabilities. They appear after you [load them](#load-the-vulnerabilities)
-- It has .NET 6, 8 and 10, Node.js 18, 22, 24 and 26, and Ubuntu 20.04 to 26.04, so "Support" has lines that ended and lines that are supported
+- It has .NET 6, 8 and 10, Node.js 18, 22, 24 and 26, and Ubuntu 20.04 to 26.04, so "End of life" has lines that ended and lines that are supported
 - Some charts use APIs that Kubernetes 1.33 does not have any more. For another version, write `KUBERNETES_VERSION=1.36` in `compose/.env`
 - One container in use has no SBOM, and some libraries cannot be identified. Vardhall has to say so, and never show them as safe
 - The same options give the same builds, so it can run again

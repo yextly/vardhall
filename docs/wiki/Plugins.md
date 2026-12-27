@@ -92,7 +92,7 @@ One container has two plugins. Each has its own source, so one still works when 
 
 | Plugin | Gives | From |
 | --- | --- | --- |
-| endoflife.date | The support dates of about 500 products, for the page "Support" | [endoflife.date](https://endoflife.date) |
+| endoflife.date | The support dates of about 500 products, for the page "End of life" | [endoflife.date](https://endoflife.date) |
 | Kubernetes APIs | In which release Kubernetes removes an API, for the page "Kubernetes APIs" | The [list of Pluto](https://github.com/FairwindsOps/pluto/blob/master/versions.yaml) |
 
 ```bash
@@ -131,7 +131,7 @@ For a product of your own, or one with other dates because of a contract, give V
 
 - The format is the one of [endoflife.date](https://endoflife.date/docs/api/v1/), so a part of its answer works too
 - `name` is the version that the release line starts with: "7" is also for 7.1.2, but not for 70
-- `identifiers` say which components it is. With `"category": "os"`, an operating system is found by its `name`, its `label` and its `aliases` too. The page "Support" names a
+- `identifiers` say which components it is. With `"category": "os"`, an operating system is found by its `name`, its `label` and its `aliases` too. The page "End of life" names a
   product that nothing identifies
 - `eolFrom` is the last day with security fixes. With `null`, `isEol` says whether it has ended or no end is announced
 - **Your dates win.** With the `name` of a published product, only the release lines you list are replaced. Under another `name`, your product replaces the published one for its

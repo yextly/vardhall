@@ -12,7 +12,7 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Overview | The vulnerabilities in the most environments, the builds without an SBOM, and how much could not be checked |
 | Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, high and critical, one environment, with a decision |
 | Vulnerability | How it reaches the environments, what each source says, whether the newest builds still have it, and what was decided |
-| Support | Until when the products in the builds get security fixes. Filters: in use, newest builds only, other builds, and the state |
+| End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, and the state |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Products | Every application and container with its newest build and what is in use, and the bundles |
 | Build | The content of a bundle, a container or an application, the result for each component, and the difference to the version most environments use |
@@ -30,7 +30,10 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | No SBOM | A bundle lists it, but the hub has no SBOM for it. It can contain anything |
 | Not checked | A policy of the recommended settings reports the component, its type has no vulnerability data, or the hub never looked at the build |
 | Not identified | Nothing says which package the component is, so no source can find it |
+| Not in any public source | A project of your own, the name of an operating system, or the lowest .NET runtime that an application accepts. Nobody outside can know it, so it does not count as missing |
 | Ended, ends soon | The last day with security fixes has passed, or is in the next 90 days |
+| To fix | Ended, or ends soon |
+| Discontinued | It has ended, and its source publishes no last day. That can be only the opinion of the source, so the page names it |
 | Extended support | Fixes that somebody has to buy or turn on. Its date is shown, but it does not change the state |
 | Not known | It could not be read, or nobody looked at the build yet. **It is never shown as zero** |
 
@@ -39,6 +42,17 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 - Whether the newest build still has a vulnerability is decided by its number, not by the version of the component. "Not found" is no proof: the vulnerability can be suppressed
   there, or the component not checked
 - For a bundle, the pages count the environments that use all its containers. The hub does not know which bundle was installed
+
+## Dates and times
+
+| What | Shown |
+| --- | --- |
+| A moment, such as an upload, a sign-in or "data read" | As chosen with **Time** at the top right: in the time zone of the browser, or in UTC. A time in UTC says so. Hold the pointer over a time to see the other one |
+| A day, such as the end of support or the last day of a decision | As a day, and never moved to another time zone. It counts in UTC |
+| The day on which a key stops | It stops when that day **begins** in UTC. The form shows that moment |
+| A time in a warning | As the other moments. The API gives it in UTC |
+
+The theme is light or dark, as the system says or as chosen in the settings at the top right. The browser keeps both choices.
 
 ## Decisions about vulnerabilities
 
@@ -63,7 +77,7 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 - A decision changes what is counted as open. It does not change what is inside a build, so the search, the difference between two builds and `vardhall affected` still show it
 - A suppression in Dependency-Track still hides a vulnerability completely. Decide in Vardhall instead, so the reason is visible
 
-## Support
+## End of life
 
 - Vardhall compares the components of each build with the dates that a [plugin](Plugins.md#the-plugin-for-support-dates) gives, and with [your own](Plugins.md#your-own-support-dates).
   The plugin never learns what you use
@@ -73,12 +87,14 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 - An image from a registry of your own is taken for the public product with the same name
 - A component is found by its package URL. A CPE name counts only when there is none, or for a container image or a server program, because scanners guess it for libraries
 - An operating system, and the shared .NET runtime, are found by their name
+- The page of a product names the files that contain it, such as a program with an old library inside. A new build with the same program still has it. The files are not looked up when it is in more than 100 builds or has
+  more than 5 versions
 - What a server or a cluster runs on is shown when its SBOM is in the inventory
 - The first time, and when the dates change, the content of every build has to be read. The page shows what is there after 10 seconds, and says how many builds are missing
 
 ## Kubernetes APIs
 
-The page "Kubernetes APIs", behind the button on "Support", lists the APIs that charts use and that Kubernetes removes. The page of a build shows its own.
+The page "Kubernetes APIs", behind the button on "End of life", lists the APIs that charts use and that Kubernetes removes. The page of a build shows its own.
 
 | State | Means |
 | --- | --- |
@@ -94,10 +110,11 @@ The page "Kubernetes APIs", behind the button on "Support", lists the APIs that 
 
 ## When a plugin cannot be read
 
+- A warning says what is missing or old, without the names of plugins. Only administrators get the cause, below it and on the page "Plugins". The addresses that pipelines use name it to every key and account that may use them, because nobody sees a warning there
 - Its last complete answer stays, with a warning that says from when it is. [Plugins](Plugins.md#when-a-plugin-fails) has the details
 - When the list of builds was never read, a page shows only the reason
 - When the vulnerabilities were never read, or what was not checked, the rest is shown with a warning, and those figures are "not known"
-- A list that changed while it was read is not used, because a short list looks like a complete one. A reading with a problem is repeated after 30 seconds
+- A list with a missing item is read again, up to three times, and is not used when it stays incomplete, because a short list looks like a complete one. What was not checked is read only once, because the vulnerabilities wait for it. A reading with a problem is repeated after 30 seconds
 
 ## What is left out
 
