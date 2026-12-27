@@ -70,7 +70,7 @@
                                     }
                                     else
                                     {
-                                        <span class="badge @(component.Result switch { CheckResult.Clean => "good", CheckResult.Decided => "low", _ => "unknown" })">@Describe(component.Result)</span>
+                                        <span class="badge @(component.Result switch { CheckResult.Clean => "good", CheckResult.Decided or CheckResult.NoPublicSource => "low", _ => "unknown" })">@Describe(component.Result)</span>
                                     }
                                 </td>
                                 <td>
@@ -184,6 +184,7 @@
         CheckResult.Decided => "Only decided vulnerabilities",
         CheckResult.NotChecked => "Not checked",
         CheckResult.NotIdentified => "Not identified",
+        CheckResult.NoPublicSource => "Not in any public source",
         _ => "Not known",
     };
 }

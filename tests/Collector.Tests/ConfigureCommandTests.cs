@@ -259,7 +259,9 @@ public sealed class ConfigureCommandTests : IDisposable
 
         Assert.Empty(settings.Registries);
         Assert.Contains(KeyValuePair.Create("maintenance/projects.retention.days", "30"), settings.Properties);
-        Assert.Equal(3, settings.Policies.Count);
+        Assert.Equal(4, settings.Policies.Count);
+        // The names are how Vardhall finds them again
+        Assert.All(settings.Policies, x => Assert.True(x.Name.StartsWith(FindingReader.NotCheckedPolicy, StringComparison.Ordinal) || x.Name.StartsWith(FindingReader.NoPublicSourcePolicy, StringComparison.Ordinal)));
         Assert.Contains(KeyValuePair.Create("telemetry/submission.enabled", "false"), settings.Properties);
         // Everything in Dependency-Track 5.2.3 that sends names to others
         Assert.Equal(

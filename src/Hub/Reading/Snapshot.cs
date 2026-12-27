@@ -178,12 +178,12 @@ internal sealed class Snapshot
             return null;
         }
 
-        // What one plugin checked is checked. A plugin that did not look at the build at all says nothing about its components
+        // What is missing counts, so it comes first. What one plugin checked is checked. A plugin that did not look at the build at all says nothing about its components
         var looking = telling.Where(x => x.Builds[project.Uuid].IsChecked).ToList();
         var reports = looking.Count > 0 ? looking : telling;
         return reports.Count == 1
             ? [.. reports[0].Unchecked[project.Uuid]]
-            : [.. reports.SelectMany(x => x.Unchecked[project.Uuid].DistinctBy(c => c.Component)).GroupBy(x => x.Component).Where(x => (looking.Count == 0) || (x.Count() == looking.Count)).Select(x => x.First())];
+            : [.. reports.SelectMany(x => x.Unchecked[project.Uuid].OrderBy(c => c.HasNoPublicSource).DistinctBy(c => c.Component)).OrderBy(x => x.HasNoPublicSource).GroupBy(x => x.Component).Where(x => (looking.Count == 0) || (x.Count() == looking.Count)).Select(x => x.First())];
     }
 
     /// <summary>The different components of these builds that were not checked. Null when that is not known for one of them.</summary>
@@ -195,7 +195,8 @@ internal sealed class Snapshot
             return (null, null);
         }
 
-        var components = reports.SelectMany(x => x.Items ?? []).DistinctBy(x => x.Component).ToList();
+        // Where no source outside can know a component, none is missing
+        var components = reports.SelectMany(x => x.Items ?? []).Where(x => !x.HasNoPublicSource).DistinctBy(x => x.Component).ToList();
         return (components.Count(x => x.IsIdentified), components.Count(x => !x.IsIdentified));
     }
 

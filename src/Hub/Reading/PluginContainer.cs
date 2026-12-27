@@ -378,7 +378,7 @@ internal sealed partial class PluginContainer : IDisposable
                     });
                     break;
                 case V1.FindingsPart.PartOneofCase.Unchecked:
-                    uncheckedComponents.Add(new UncheckedComponent(Guid.Parse(part.Unchecked.BuildId), CreateName(part.Unchecked.Component), part.Unchecked.IsIdentified));
+                    uncheckedComponents.Add(new UncheckedComponent(Guid.Parse(part.Unchecked.BuildId), CreateName(part.Unchecked.Component), part.Unchecked.IsIdentified, part.Unchecked.HasNoPublicSource));
                     break;
                 case V1.FindingsPart.PartOneofCase.Problem:
                     problems.Add(part.Problem);

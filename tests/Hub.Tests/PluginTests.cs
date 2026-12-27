@@ -167,6 +167,20 @@ public sealed class PluginTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhatOnePluginMissesCountsAlsoWhenAnotherSaysNobodyCanKnowIt()
+    {
+        await StartAsync();
+        var shop = AddShop(isAffected: false);
+        var project = Host.Hub.Server.Projects.Single();
+        var component = Host.Hub.Server.Components[shop].Single();
+        Host.Hub.AddViolation(project, component, "No public source: invented");
+        _second.AddBuild(shop, knowsUnchecked: true);
+        _second.Parts.Add(new FindingsPart { Unchecked = new UncheckedComponent { BuildId = shop.ToString(), IsIdentified = true, Component = new Component { Name = component["name"]!.GetValue<string>(), Version = component["version"]!.GetValue<string>(), Purl = component["purl"]!.GetValue<string>() } } });
+
+        Assert.Equal(1, (await Host.GetAsync<Overview>("overview")).Content.NotCheckedComponents);
+    }
+
+    [Fact]
     public async Task AnotherVersionOfTheContractIsNotUsedAndSaid()
     {
         _second.Description.ContractVersion = PluginServer.ContractVersion + 1;

@@ -11,6 +11,9 @@ public enum CheckResult
     NotChecked,
     NotIdentified,
 
+    /// <summary>Nobody outside could know it, such as a project of the user.</summary>
+    NoPublicSource,
+
     /// <summary>The findings of the hub, or what it could not check, could not be read.</summary>
     Unknown,
 }

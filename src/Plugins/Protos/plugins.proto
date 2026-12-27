@@ -336,6 +336,8 @@ message UncheckedComponent {
   string build_id = 1;
   Component component = 2;
   bool is_identified = 3;
+  // Nobody outside could know it, such as a project of the user or the name of an operating system. Nothing is missing then.
+  bool has_no_public_source = 4;
 }
 
 message ProductsRequest {

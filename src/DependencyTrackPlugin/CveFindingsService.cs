@@ -67,7 +67,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         {
             await WriteAsync(new FindingsPart
             {
-                Unchecked = new Plugins.V1.UncheckedComponent { BuildId = component.Project.ToString(), Component = InventoryService.Create(component.Component), IsIdentified = component.IsIdentified },
+                Unchecked = new Plugins.V1.UncheckedComponent { BuildId = component.Project.ToString(), Component = InventoryService.Create(component.Component), IsIdentified = component.IsIdentified, HasNoPublicSource = component.HasNoPublicSource },
             }).ConfigureAwait(false);
         }
     }
