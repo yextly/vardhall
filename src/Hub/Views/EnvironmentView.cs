@@ -13,7 +13,7 @@ internal static class EnvironmentView
         return [.. snapshot.Environments.Select(name =>
         {
             var builds = GetBuilds(snapshot, name);
-            var (notChecked, notIdentified) = snapshot.CountUnchecked(builds);
+            var (notChecked, notIdentified) = CountUnchecked(snapshot, builds);
 
             return new EnvironmentSummary
             {
@@ -27,7 +27,7 @@ internal static class EnvironmentView
         })];
     }
 
-    /// <returns>Null when no build is in use there.</returns>
+    /// <returns>Null when nothing is known to run there.</returns>
     public static EnvironmentDetail? GetDetail(Snapshot snapshot, string name)
     {
         if (snapshot.Environments.FirstOrDefault(x => x.Equals(name, StringComparison.OrdinalIgnoreCase)) is not { } known)
@@ -36,7 +36,7 @@ internal static class EnvironmentView
         }
 
         var builds = GetBuilds(snapshot, known);
-        var (notChecked, notIdentified) = snapshot.CountUnchecked(builds);
+        var (notChecked, notIdentified) = CountUnchecked(snapshot, builds);
 
         return new EnvironmentDetail
         {
@@ -59,11 +59,14 @@ internal static class EnvironmentView
 
     private static List<HubProject> GetBuilds(Snapshot snapshot, string name) => [.. snapshot.Projects.Where(x => !x.IsBundle && snapshot.IsUsedIn(x, name))];
 
+    // Where the hub knows no build, none is not zero
+    private static (int? NotChecked, int? NotIdentified) CountUnchecked(Snapshot snapshot, List<HubProject> builds) => builds.Count == 0 ? (null, null) : snapshot.CountUnchecked(builds);
+
     // One build that is not known makes the whole number unknown
     private static int? CountFindings(Snapshot snapshot, IEnumerable<HubProject> builds)
     {
         var findings = builds.Select(snapshot.GetFindings).ToList();
-        return findings.Contains(null) ? null : findings.SelectMany(x => x!).DistinctBy(FindingKey.Create).Count();
+        return (findings.Count == 0) || findings.Contains(null) ? null : findings.SelectMany(x => x!).DistinctBy(FindingKey.Create).Count();
     }
 
     private static List<EnvironmentBuild> CreateBuilds(Snapshot snapshot, IEnumerable<HubProject> builds) =>

@@ -22,7 +22,7 @@ internal static class OverviewView
         return new Overview
         {
             // None is not zero while a build in use was not looked at
-            FindingsInUse = (snapshot.Findings == null) || ((findings.Count == 0) && (!snapshot.IsComplete || used.Exists(x => x.IsActive && !snapshot.KnowsFindings(x)))) ? null : findings.Count,
+            FindingsInUse = (snapshot.Findings == null) || ((findings.Count == 0) && (!snapshot.IsComplete || (snapshot.UncheckedContainers.Count > 0) || used.Exists(x => x.IsActive && !snapshot.KnowsFindings(x)))) ? null : findings.Count,
             DecidedInUse = FindingViews.Summarize(snapshot, isDecided: true).Count(x => x.Use == FindingUse.InUse),
             Top = [.. findings.Take(TopFindings)],
             Environments = snapshot.Environments.Count,

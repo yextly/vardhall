@@ -106,7 +106,6 @@ The page "Kubernetes APIs", behind the button on "Support", lists the APIs that 
 | "Fixed in" | The hub does not send it with the findings |
 | How much was checked without a finding | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
-| Containers in use without an SBOM | They have no entry that could get a tag. Only `vardhall mark` lists them |
 | Rules, sources | Not built yet |
 | Decisions about bundles and environments | Not built yet |
 

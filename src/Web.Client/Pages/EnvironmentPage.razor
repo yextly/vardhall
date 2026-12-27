@@ -2,7 +2,7 @@
 
 <Loaded T="EnvironmentDetail" Address="@Text.EnvironmentAddress(Name ?? "")" Title="@(Name ?? "Environment")" Heading="@(x => x.Name)">
     <Crumbs><a href="environments">Environments</a> / @Name</Crumbs>
-    <Lead Context="x">@Text.Count(x.Applications.Count, "application") in @Text.Count(x.Containers.Count, "container"). @(x.Findings is { } count ? $"The hub reports {Text.Count(count, "open finding")}." : "The number of findings is not known.")</Lead>
+    <Lead Context="x">@Text.Count(x.Applications.Count, "application") in @Text.Count(x.Containers.Count, "container"). @(x.Findings is { } count ? $"The hub reports {Text.Count(count, "open finding")}." : "The number of findings is not known.") @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM." : "")</Lead>
     <ChildContent Context="x">
         <div class="columns">
             <div class="wide-column">
@@ -12,18 +12,17 @@
                 </Card>
                 @if (x.Missing.Count > 0)
                 {
-                    <Card Title="Applications without an SBOM" Note="They run here, and nothing about their content was checked." IsFlush="true"><MissingTable Items="x.Missing" /></Card>
+                    <Card Title="Builds without an SBOM" Note="They run here, and nothing about their content was checked." IsFlush="true"><MissingTable Items="x.Missing" /></Card>
                 }
                 <Card Title="Containers" IsFlush="true"><EnvironmentBuilds Items="x.Containers" Label="Containers" Empty="No container is marked as in use here." /></Card>
             </div>
             <div class="side-column">
                 <Card Title="What could not be checked">
                     <dl class="facts">
-                        <Fact Name="Applications without an SBOM">@Text.Number(x.Missing.Count)</Fact>
+                        <Fact Name="Builds without an SBOM">@Text.Number(x.Missing.Count)</Fact>
                         <Fact Name="Components not checked">@Text.Number(x.NotCheckedComponents)</Fact>
                         <Fact Name="Components not identified">@Text.Number(x.NotIdentifiedComponents)</Fact>
                     </dl>
-                    <p class="note">A container that runs here without an SBOM in the hub is not in this list. The hub cannot mark it, and only "vardhall mark" names it.</p>
                 </Card>
                 <Card Title="Bundles" Note="How many containers of each bundle are in use here. The hub does not know which bundle was installed.">
                     @if (x.Bundles.Count == 0)

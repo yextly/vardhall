@@ -25,8 +25,9 @@ internal sealed class Snapshot
     /// <param name="answers">One for each plugin that ever told its findings.</param>
     /// <param name="isComplete">Whether that is every plugin that has findings.</param>
     /// <param name="problems">What is missing or old, in words for the reader of a page.</param>
+    /// <param name="running">What the environments run without an SBOM, as the last "vardhall mark" found it.</param>
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<string> problems, Task<SupportReading>? support = null)
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<string> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null)
     {
         var (projects, bundles) = inventory;
         ReadAt = readAt;
@@ -60,8 +61,11 @@ internal sealed class Snapshot
                 .Select(t => t[UsagePlanner.TagPrefix.Length..].Trim())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Order(StringComparer.OrdinalIgnoreCase)]);
+        // An SBOM can have come since then. The next "vardhall mark" says that its build is in use
+        UncheckedContainers = [.. running.Where(x => !GetContainers(x.Container).Any())];
         Environments = _environments.Values
             .SelectMany(x => x)
+            .Concat(running.Select(x => x.Environment))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -69,8 +73,8 @@ internal sealed class Snapshot
 
     private Snapshot(Snapshot reading, IReadOnlyList<Decision> decisions)
     {
-        (ReadAt, Inventory, IsComplete, Problems, Support, Links, Environments, WithoutDecisions) =
-            (reading.ReadAt, reading.Inventory, reading.IsComplete, reading.Problems, reading.Support, reading.Links, reading.Environments, reading);
+        (ReadAt, Inventory, IsComplete, Problems, Support, Links, Environments, UncheckedContainers, WithoutDecisions) =
+            (reading.ReadAt, reading.Inventory, reading.IsComplete, reading.Problems, reading.Support, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
         (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
         (AllFindings, _allFindings) = (reading.AllFindings, reading._allFindings);
@@ -111,7 +115,11 @@ internal sealed class Snapshot
     /// <summary>What could not be read, in words for the reader of a page.</summary>
     public IReadOnlyList<string> Problems { get; }
 
+    /// <summary>Also those that run nothing the hub knows.</summary>
     public IReadOnlyList<string> Environments { get; }
+
+    /// <summary>What the environments run and the hub has no SBOM for.</summary>
+    public IReadOnlyList<UncheckedContainer> UncheckedContainers { get; }
 
     /// <summary>Never fails. A source outside can be slow, and most pages do not need it.</summary>
     public Task<SupportReading> Support { get; }

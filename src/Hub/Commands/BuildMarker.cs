@@ -5,7 +5,7 @@ using Yextly.Vardhall.Hub.Reading;
 namespace Yextly.Vardhall.Hub.Commands;
 
 /// <summary>Records which builds are in use, and where.</summary>
-internal sealed partial class BuildMarker(HubReader reader, TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<BuildMarker> logger) : IDisposable
+internal sealed partial class BuildMarker(HubReader reader, IRunningContainers running, TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<BuildMarker> logger) : IDisposable
 {
     // A command that lost its connection can start again while the first one still changes builds
     private readonly SemaphoreSlim _place = new(1);
@@ -41,6 +41,13 @@ internal sealed partial class BuildMarker(HubReader reader, TimeProvider clock, 
         var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
         var (projects, bundles) = await source.Container.ReadCurrentBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
         var plan = UsagePlanner.Create(projects, bundles, request.Environments, request.Removed, clock.GetUtcNow(), TimeSpan.FromDays(request.MaximumAgeDays), request.DeactivateApplications);
+        var known = (await running.GetAsync(cancellationToken).ConfigureAwait(false)).Select(x => x.Environment).ToHashSet(StringComparer.Ordinal);
+        if (!request.IsDryRun)
+        {
+            // First, because nothing is marked yet when this fails
+            await running.SaveAsync(plan.UnknownByEnvironment, plan.FullyKnown, cancellationToken).ConfigureAwait(false);
+        }
+
         var (changes, failures) = request.IsDryRun ? (plan.Changes, []) : await ApplyAsync(source, plan.Changes, lifetime.ApplicationStopping).ConfigureAwait(false);
 
         if (!request.IsDryRun)
@@ -55,7 +62,7 @@ internal sealed partial class BuildMarker(HubReader reader, TimeProvider clock, 
             Planned = plan.Changes.Count,
             Failures = failures,
             Problems = plan.Problems,
-            AlreadyRemoved = plan.AlreadyRemoved,
+            AlreadyRemoved = [.. plan.AlreadyRemoved.Where(x => !known.Contains(x))],
             Unknown = [.. plan.Unknown.Select(x => x.ToString())],
             UnknownApplications = [.. plan.UnknownApplications.Select(x => new UnknownApplication { Application = x.Application.ToString(), Container = x.Container.ToString() })],
             Unlinked = [.. plan.Unlinked.Select(x => x.ToString())],
