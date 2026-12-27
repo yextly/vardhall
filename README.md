@@ -237,7 +237,7 @@ Then the pages, in another terminal:
 ```bash
 export VARDHALL_PLUGIN_KEY=...
 export VARDHALL_DATABASE='Host=localhost;Database=vardhall;Username=vardhall;Password=...'
-dotnet run --project src/Hub -- setup --password-file ./first-password
+dotnet run --project src/Hub -- setup --password-file "$HOME/vardhall-first-password"
 dotnet run --project src/Hub -- --plugins http://127.0.0.1:5100
 ```
 

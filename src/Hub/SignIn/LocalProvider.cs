@@ -57,10 +57,9 @@ internal sealed class LocalProvider : ISignInProvider
                 : account.LockoutEnd > clock.GetUtcNow() ? "Sign-in refused, locked"
                 : null;
             var needsSetUp = (account != null) && (account.HasGeneratedPassword || (settings.NeedsSecondFactor && !account.TwoFactorEnabled));
-            // Only after the right password, because the time for it would tell that there is such an account
-            var step = isRight && account is { TwoFactorEnabled: true }
-                ? AuthenticatorCode.FindStep(await accounts.GetAuthenticatorKeyAsync(account).ConfigureAwait(false), request.Code, clock.GetUtcNow(), account.LastCodeStep)
-                : null;
+            // Always read, because an answer that takes one question to the database more or less would tell something
+            var key = await accounts.GetAuthenticatorKeyAsync(account ?? _nobody).ConfigureAwait(false);
+            var step = isRight && account is { TwoFactorEnabled: true } ? AuthenticatorCode.FindStep(key, request.Code, clock.GetUtcNow(), account.LastCodeStep) : null;
 
             if ((account != null) && (problem == null))
             {
