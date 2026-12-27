@@ -13,7 +13,7 @@ internal sealed class Account : IdentityUser<Guid>
     /// <summary>The password was generated, so it opens nothing but the page to choose another.</summary>
     public bool HasGeneratedPassword { get; set; }
 
-    /// <summary>Also set when an administrator creates or unblocks the account, so it has time to be used.</summary>
+    /// <summary>Also set when an administrator creates or unblocks the account, or makes a personal link, so it has time to be used.</summary>
     public DateTimeOffset LastActivity { get; set; }
 
     public DateTimeOffset? LastSignIn { get; set; }

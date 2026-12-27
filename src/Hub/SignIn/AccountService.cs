@@ -67,17 +67,27 @@ internal sealed class AccountService(VardhallDbContext database, UserManager<Acc
         return result.Succeeded ? null : string.Join(' ', result.Errors.Select(x => x.Description));
     }
 
-    /// <summary>Lets a person choose a new password and authenticator app. The old ones work until then.</summary>
+    /// <summary>Lets a person choose a new password and authenticator app. The old password ends at once.</summary>
     public async Task<PersonalLinkInfo?> CreateLinkAsync(ClaimsPrincipal actor, Guid id, CancellationToken cancellationToken)
     {
         var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await using (transaction.ConfigureAwait(false))
         {
             await database.LockAccountsAsync(cancellationToken).ConfigureAwait(false);
-            var account = await database.Users.SingleOrDefaultAsync(x => x.Id == id, cancellationToken).ConfigureAwait(false);
-            if (account == null)
+            var name = await database.Users.Where(x => x.Id == id).Select(x => x.NormalizedUserName).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+            if (name == null)
             {
                 return null;
+            }
+
+            // Read after the lock, because a sign-in can change the account until then
+            await database.LockAccountAsync(name, cancellationToken).ConfigureAwait(false);
+            var account = await database.Users.SingleAsync(x => x.Id == id, cancellationToken).ConfigureAwait(false);
+            RemovePassword(account);
+            // Without the own session, the page could not show the link. It ends when the link is used
+            if (Access.GetAccountId(actor) != id)
+            {
+                await sessions.EndAllAsync(id, cancellationToken).ConfigureAwait(false);
             }
 
             var link = await AddLinkAsync(account, LinkLifetime, cancellationToken).ConfigureAwait(false);
@@ -104,11 +114,8 @@ internal sealed class AccountService(VardhallDbContext database, UserManager<Acc
                 return null;
             }
 
-            account.PasswordHash = null;
-            // Nobody can sign in with it until the link is used, so it does not count as an administrator that is left
-            account.LastSignIn = null;
+            RemovePassword(account);
             account.IsBlocked = false;
-            account.LastActivity = clock.GetUtcNow();
             await sessions.EndAllAsync(account.Id, cancellationToken).ConfigureAwait(false);
             var link = await AddLinkAsync(account, RecoveryLifetime, cancellationToken).ConfigureAwait(false);
             audit.Add(AuditLog.System, "Created a recovery link in the container", account.UserName);
@@ -158,6 +165,14 @@ internal sealed class AccountService(VardhallDbContext database, UserManager<Acc
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             return (true, null);
         }
+    }
+
+    private void RemovePassword(Account account)
+    {
+        account.PasswordHash = null;
+        // Nobody can sign in with it until the link is used, so it does not count as an administrator that is left
+        account.LastSignIn = null;
+        account.LastActivity = clock.GetUtcNow();
     }
 
     // One that never signed in does not count, because it is not certain that somebody can
