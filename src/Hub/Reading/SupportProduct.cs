@@ -45,6 +45,9 @@ internal sealed record SupportRelease
 
     public required string LatestVersion { get; init; }
 
+    /// <summary>The release notes of the latest version.</summary>
+    public string? NotesLink { get; init; }
+
     /// <summary>From the list of the user, and not from a plugin.</summary>
     public bool IsOwn { get; init; }
 
@@ -70,6 +73,12 @@ internal sealed record SupportProduct
 
     public required IReadOnlyList<SupportRelease> Releases { get; init; }
 
+    /// <summary>Where the maker says how long versions are supported.</summary>
+    public string? PolicyLink { get; init; }
+
+    /// <summary>The page of the source about the product.</summary>
+    public string? SourceLink { get; init; }
+
     /// <exception cref="FormatException">Something in it makes no sense.</exception>
     public static SupportProduct Create(V1.LifecycleProduct product)
     {
@@ -83,6 +92,8 @@ internal sealed record SupportProduct
             Releases = product.Releases.DistinctBy(x => x.Version, StringComparer.OrdinalIgnoreCase).Count() == product.Releases.Count
                 ? [.. product.Releases.Select(Create)]
                 : throw new FormatException("Two releases of a product have the same version."),
+            PolicyLink = ReadLink(product.PolicyLink),
+            SourceLink = ReadLink(product.SourceLink),
         };
     }
 
@@ -111,7 +122,12 @@ internal sealed record SupportProduct
         Security = SupportEnd.Create(release.SecuritySupport) ?? throw new FormatException("A release does not say whether it is supported."),
         Extended = SupportEnd.Create(release.ExtendedSupport),
         LatestVersion = release.LatestVersion,
+        NotesLink = ReadLink(release.ReleaseNotesLink),
     };
+
+    // It comes from others and becomes a link on a page, so "javascript:" must not get through. A bad link is no reason to lose the dates
+    private static string? ReadLink(string link) =>
+        Uri.TryCreate(link, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps) && (uri.UserInfo.Length == 0) ? uri.AbsoluteUri : null;
 
     private static bool IsInLine(string version, string line) =>
         version.StartsWith(line, StringComparison.OrdinalIgnoreCase)

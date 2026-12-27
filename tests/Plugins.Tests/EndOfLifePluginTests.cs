@@ -58,6 +58,8 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
                 Id = "example-os",
                 Name = "Example OS",
                 Aliases = { "example" },
+                PolicyLink = "https://os.example.com/releases",
+                SourceLink = "https://dates.example.com/example-os",
                 Cpes = { "cpe:2.3:o:example:os" },
                 IsOperatingSystem = true,
                 Releases =
@@ -70,6 +72,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
                         SecuritySupport = new SupportEnd { LastDay = "2029-05-31" },
                         ExtendedSupport = new SupportEnd { LastDay = "2034-04-25" },
                         LatestVersion = "24.04.3",
+                        ReleaseNotesLink = "https://os.example.com/notes",
                     },
                 },
             },
@@ -244,10 +247,11 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
               "result": [
                 {
                   "name": "example-os", "label": "Example OS", "category": "os", "aliases": ["example"],
+                  "links": { "icon": null, "html": "https://dates.example.com/example-os", "releasePolicy": "https://os.example.com/releases" },
                   "identifiers": [{ "type": "cpe", "id": "cpe:2.3:o:example:os" }, { "type": "repology", "id": "example" }],
                   "releases": [{
                     "name": "24.04", "label": "24.04 'Example'", "isEol": false, "eolFrom": "2029-05-31", "isEoas": true, "eoasFrom": "2025-01-31",
-                    "isEoes": false, "eoesFrom": "2034-04-25", "latest": { "name": "24.04.3", "date": "2025-08-07", "link": null }
+                    "isEoes": false, "eoesFrom": "2034-04-25", "latest": { "name": "24.04.3", "date": "2025-08-07", "link": "https://os.example.com/notes" }
                   }]
                 },
                 {

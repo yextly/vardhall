@@ -93,6 +93,8 @@ internal sealed class SupportCalendar
     {
         Keys = [.. first.Keys.Union(second.Keys, StringComparer.Ordinal)],
         Name = first.Name == first.Id ? second.Name : first.Name,
+        PolicyLink = first.PolicyLink ?? second.PolicyLink,
+        SourceLink = first.SourceLink ?? second.SourceLink,
         Releases = [.. first.Releases.Select(x => Merge(x, second.Releases.FirstOrDefault(s => s.Version.Equals(x.Version, StringComparison.OrdinalIgnoreCase)))).UnionBy(second.Releases, x => x.Version, StringComparer.OrdinalIgnoreCase)],
     };
 
@@ -101,5 +103,7 @@ internal sealed class SupportCalendar
     {
         Name = first.Name == first.Version ? second.Name : first.Name,
         LatestVersion = first.LatestVersion.Length == 0 ? second.LatestVersion : first.LatestVersion,
+        // The notes of the other one count only when they are about the same version
+        NotesLink = first.NotesLink ?? ((first.LatestVersion.Length == 0) || (first.LatestVersion == second.LatestVersion) ? second.NotesLink : null),
     };
 }

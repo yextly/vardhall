@@ -408,6 +408,10 @@ message LifecycleProduct {
   repeated LifecycleRelease releases = 6;
   // Other names at the source, such as "alpine" for "alpine-linux".
   repeated string aliases = 7;
+  // Where its maker says how long versions are supported. Vardhall shows only links with https. Empty when the source knows none.
+  string policy_link = 8;
+  // The page of the source about this product. Empty when there is none.
+  string source_link = 9;
 }
 
 // A line of versions that is supported together, such as "8" for 8.0.34.
@@ -424,6 +428,8 @@ message LifecycleRelease {
   SupportEnd extended_support = 5;
   // The newest version of this line. Empty when the source does not say it.
   string latest_version = 6;
+  // The release notes of the newest version. Empty when the source knows none.
+  string release_notes_link = 7;
 }
 
 message SupportEnd {
