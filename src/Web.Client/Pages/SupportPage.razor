@@ -1,0 +1,131 @@
+@page "/support"
+@inject NavigationManager Navigation
+
+<Loaded T="SupportList" Address="@Address" Title="Support" Intro="@Introduction">
+    <BeforeContent>
+        <div class="filters">
+            <div role="group" aria-label="Which builds" class="segments">
+                @foreach (var (use, name) in _uses)
+                {
+                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, CurrentState)">@name</button>
+                }
+            </div>
+            <div role="group" aria-label="Which state" class="segments">
+                @foreach (var (state, name) in _states)
+                {
+                    <button type="button" aria-pressed="@(CurrentState == state ? "true" : "false")" @onclick="() => Go(CurrentUse, state)">@name</button>
+                }
+            </div>
+        </div>
+    </BeforeContent>
+    <ChildContent Context="x">
+        <section class="card">
+            @if (x.Counts == null)
+            {
+                <p class="empty">No support dates are known. This does not mean that everything is supported. A plugin has to give them, or a list of your own.</p>
+            }
+            else
+            {
+                <p class="summary" role="status">
+                    @Text.Count(x.Total, "release line") match these filters. Ended: @Text.Number(x.Counts[SupportState.Ended]). Ends in 90 days: @Text.Number(x.Counts[SupportState.EndsSoon]). Not known: @Text.Number(x.Counts[SupportState.NotKnown]). Supported: @Text.Number(x.Counts[SupportState.Supported]).
+                </p>
+                @if (x.Items.Count == 0)
+                {
+                    <p class="empty">Nothing with published support dates matches these filters.</p>
+                }
+                else
+                {
+                    <div class="scroll" tabindex="0" role="region" aria-label="Support">
+                        <table aria-label="Support">
+                            <thead><tr><th scope="col" class="w45">Product</th><th scope="col" class="number">Environments</th><th scope="col" class="w20">In</th><th scope="col" class="w20">Newest build</th></tr></thead>
+                            <tbody>
+                                @foreach (var item in x.Items)
+                                {
+                                    <tr>
+                                        <th scope="row">
+                                            <div class="name"><a href="@Text.SupportAddress(item.Product, item.Line, item.Versions[0])">@item.Name</a> <SupportBadge Value="item.State" Day="item.LastDay" /></div>
+                                            <div>@(item.Versions[0].Length == 0 && item.Versions.Count == 1 ? "The SBOM has no version" : $"Version {Text.List(item.Versions.Where(v => v.Length > 0))}")@(item.ExtendedLastDay is { } day ? $". Extended support, when you have it: {Text.Day(day)}" : "")</div>
+                                            <div class="narrow"><b>Environments: @Text.Number(item.Environments).</b> <NewestText Value="item.Newest" /></div>
+                                        </th>
+                                        <td class="number"><b class="big">@Text.Number(item.Environments)</b></td>
+                                        <td>@Text.List(item.Products)</td>
+                                        <td><NewestText Value="item.Newest" /></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    @if (x.Total > x.Items.Count)
+                    {
+                        <div class="more">
+                            @if (x.Items.Count < Most)
+                            {
+                                <button type="button" class="button" @onclick="ShowMore">Show more</button>
+                            }
+                            <span>Showing @Text.Number(x.Items.Count) of @Text.Number(x.Total)@(x.Items.Count < Most ? "" : ". Use the filters to see the others")</span>
+                        </div>
+                    }
+                }
+            }
+        </section>
+        @if (x.Counts != null)
+        {
+            <p class="note">
+                <b>@Text.Count(x.NotCovered, "other component") @(x.NotCovered == 1 ? "has" : "have") no published support dates.</b> Most libraries have none. They are not known to be supported.
+                @if (x.FromDistribution > 0)
+                {
+                    <text> @Text.Count(x.FromDistribution, "package") of a Linux distribution @(x.FromDistribution == 1 ? "is" : "are") left out, because the distribution looks after them until its own end.</text>
+                }
+                @if (x.DatesFrom is { } time)
+                {
+                    <text> The dates were confirmed: @Text.Time(time).</text>
+                }
+            </p>
+        }
+    </ChildContent>
+</Loaded>
+
+@code {
+    private const int Step = 50;
+    private const int Most = 1000;
+
+    private static readonly (FindingUse Use, string Name)[] _uses = [(FindingUse.InUse, "In use"), (FindingUse.Newest, "Newest builds only"), (FindingUse.Other, "Other builds")];
+    private static readonly (SupportState? State, string Name)[] _states = [(null, "All"), (SupportState.Ended, "Ended"), (SupportState.EndsSoon, "Ends soon"), (SupportState.NotKnown, "Not known"), (SupportState.Supported, "Supported")];
+
+    private int _take = Step;
+    private string? _filters;
+
+    [SupplyParameterFromQuery]
+    public string? Use { get; set; }
+
+    [SupplyParameterFromQuery]
+    public string? State { get; set; }
+
+    private FindingUse CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : FindingUse.InUse;
+
+    private SupportState? CurrentState => Enum.TryParse<SupportState>(State, ignoreCase: true, out var state) && Enum.IsDefined(state) ? state : null;
+
+    private string Introduction => CurrentUse switch
+    {
+        FindingUse.InUse => "Until when the products in builds that an environment uses get security fixes.",
+        FindingUse.Newest => "Until when products get security fixes that no environment uses, but the next delivery would bring.",
+        _ => "Until when products get security fixes that are only in builds that no environment uses and that are not the newest.",
+    };
+
+    private string Address => $"{GetAddress(CurrentUse, CurrentState)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
+
+    protected override void OnParametersSet()
+    {
+        var filters = GetAddress(CurrentUse, CurrentState);
+        if (filters != _filters)
+        {
+            (_filters, _take) = (filters, Step);
+        }
+    }
+
+    private void ShowMore() => _take = Math.Min(_take * 2, Most);
+
+    private void Go(FindingUse use, SupportState? state) => Navigation.NavigateTo(GetAddress(use, state));
+
+    private static string GetAddress(FindingUse use, SupportState? state) => $"support?use={use}{(state == null ? "" : $"&state={state}")}";
+}

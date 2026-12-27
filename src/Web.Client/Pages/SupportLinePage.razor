@@ -1,0 +1,91 @@
+@page "/support-line"
+
+<Loaded T="SupportDetail" Address="@Address" Title="Support" Heading="@(x => x.Summary.Name)">
+    <Crumbs><a href="support">Support</a> / @Product</Crumbs>
+    <Lead Context="x">
+        @(x.Summary.State switch
+        {
+            SupportState.Ended => "It gets no more security fixes, unless you have extended support.",
+            SupportState.EndsSoon => "Security fixes end within 90 days.",
+            SupportState.Supported => x.Summary.LastDay == null ? "It gets security fixes, and no end is announced." : "It gets security fixes.",
+            _ => "The product has published support dates, but none for this version.",
+        })
+    </Lead>
+    <Aside Context="x"><SupportBadge Value="x.Summary.State" Day="x.Summary.LastDay" /></Aside>
+    <ChildContent Context="x">
+        <div class="columns">
+            <div class="wide-column">
+                <Card Title="How it reaches the environments">
+                    <div class="steps">
+                        <div class="step"><b>@Text.Number(x.Containers.Count)</b><span>@(x.Containers.Count == 1 ? "container" : "containers")</span><BuildRefs Builds="x.Containers" Empty="No container is known" /></div>
+                        <div class="step"><b>@Text.Number(x.Applications.Count)</b><span>@(x.Applications.Count == 1 ? "application" : "applications")</span><BuildRefs Builds="x.Applications" Empty="In no SBOM of an application" /></div>
+                        <div class="step"><b>@Text.Number(x.Bundles.Count)</b><span>@(x.Bundles.Count == 1 ? "bundle" : "bundles")</span><BuildRefs Builds="x.Bundles" Empty="No active bundle lists them" /></div>
+                        <div class="step"><b>@Text.Number(x.Usage.Count)</b><span>@(x.Usage.Count == 1 ? "environment" : "environments")</span></div>
+                    </div>
+                </Card>
+                <Card Title="Where it runs" IsFlush="true"><UsageTable Rows="x.Usage" /></Card>
+                <Card Title="As the SBOMs list it" IsFlush="true">
+                    <LongTable Items="x.Components" Label="Components" Empty="No SBOM lists it.">
+                        <Header><th scope="col" class="w45">Component</th><th scope="col">Package URL</th></Header>
+                        <Row Context="component">
+                            <th scope="row">@component.Name @(component.Version.Length > 0 ? component.Version : "(no version)")</th>
+                            <td>
+                                @if (component.Purl != null)
+                                {
+                                    <code>@component.Purl</code>
+                                }
+                                else
+                                {
+                                    <text>None</text>
+                                }
+                            </td>
+                        </Row>
+                    </LongTable>
+                </Card>
+            </div>
+            <div class="side-column">
+                @if (x.Summary.State != SupportState.NotKnown)
+                {
+                    <Card Title="Dates" Note="@(x.IsOwn ? "From your own list." : "As the source publishes them.")">
+                        <dl class="facts">
+                            <Fact Name="All fixes until">@(x.Active == null ? Text.NotKnown : Describe(x.Active))</Fact>
+                            <Fact Name="Security fixes until">@Describe(new SupportPeriod(x.Summary.LastDay, x.Summary.State == SupportState.Ended))</Fact>
+                            <Fact Name="Extended support until">@(x.Extended == null ? "None is known" : Describe(x.Extended))</Fact>
+                        </dl>
+                        <p class="note">Extended support has to be bought or turned on, so it does not change the state here.</p>
+                    </Card>
+                }
+                <Card Title="Newest builds" Note="Whether the next delivery would replace it.">
+                    <ul class="lines">
+                        @foreach (var newest in x.NewestBuilds)
+                        {
+                            <li>
+                                <b>@(newest.Build?.ShortName ?? newest.Name)</b>
+                                @if (newest.Build is { } build)
+                                {
+                                    <text>: </text><BuildRef Build="build" VersionOnly="true" />
+                                }
+                                <small>@(newest.IsAffected switch { true => "It has it too", false => "Not found there", _ => newest.Build == null ? "No build is marked as the newest" : Text.NotKnown })</small>
+                            </li>
+                        }
+                    </ul>
+                </Card>
+            </div>
+        </div>
+    </ChildContent>
+</Loaded>
+
+@code {
+    [SupplyParameterFromQuery]
+    public string? Product { get; set; }
+
+    [SupplyParameterFromQuery]
+    public string? Line { get; set; }
+
+    [SupplyParameterFromQuery]
+    public string? Version { get; set; }
+
+    private static string Describe(SupportPeriod period) => period.LastDay is { } day ? Text.Day(day) : period.HasEnded ? "Ended, the day is not known" : "No end announced";
+
+    private string Address => Text.SupportAddress(Product ?? "", Line, Version ?? "");
+}

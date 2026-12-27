@@ -299,6 +299,7 @@ public sealed class PageTests : BunitContext
     [InlineData("finding?vulnerability=a", "Findings")]
     [InlineData("build/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11", "Products")]
     [InlineData("environment?name=a", "Environments")]
+    [InlineData("support-line?product=a&line=1", "Support")]
     public void TheMenuShowsWhereTheReaderIs(string address, string expected)
     {
         Go(address);
@@ -306,7 +307,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
-        Assert.Equal(["Overview", "Findings", "Components", "Products", "Environments", "Plugins"], layout.FindAll("nav a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Findings", "Support", "Components", "Products", "Environments", "Plugins"], layout.FindAll("nav a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -322,6 +323,82 @@ public sealed class PageTests : BunitContext
         Go("findings");
         layout.WaitForAssertion(() => Assert.Single(layout.FindAll("nav")));
     }
+
+    [Fact]
+    public void UnknownSupportDatesAreNotCalledSupported()
+    {
+        Answer("support?use=InUse&take=50", new SupportList { Counts = null, Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 }, "The support dates of Dates are not known.");
+
+        var page = Render<SupportPage>();
+
+        page.WaitForAssertion(() => Assert.StartsWith("No support dates are known.", page.Find(".empty").TextContent, StringComparison.Ordinal));
+        Assert.Contains("not known", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("release lines", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheSupportPageShowsBothDatesAndWhatHasNone()
+    {
+        Answer("support?use=InUse&take=50", new SupportList
+        {
+            Counts = new Dictionary<SupportState, int> { [SupportState.Ended] = 1, [SupportState.EndsSoon] = 0, [SupportState.NotKnown] = 1, [SupportState.Supported] = 0 },
+            Items = [CreateSupport(), CreateSupport() with { Line = null, Name = "Quill", Versions = [""], State = SupportState.NotKnown, LastDay = null, ExtendedLastDay = null }],
+            Total = 2,
+            NotCovered = 1200,
+            FromDistribution = 1,
+            DatesFrom = _readAt,
+        });
+
+        var page = Render<SupportPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["Ended 31 Dec 2025", "Not known"], page.FindAll("tbody .badge").Select(x => x.TextContent)));
+        Assert.Equal(["support-line?product=quill&line=1%2B", "support-line?product=quill&version="], page.FindAll("tbody a").Select(x => x.GetAttribute("href")));
+        Assert.Contains("Version 1.0, 1.5. Extended support, when you have it: 31 Dec 2028", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("The SBOM has no version", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("1,200 other components have no published support dates.", page.Find(".note").TextContent, StringComparison.Ordinal);
+        Assert.Contains("1 package of a Linux distribution is left out", page.Find(".note").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALineShowsItsDates()
+    {
+        Answer("support-line?product=quill&line=1%2B", new SupportDetail
+        {
+            Summary = CreateSupport(),
+            Active = new SupportPeriod(null, HasEnded: true),
+            Extended = new SupportPeriod(null, HasEnded: false),
+            IsOwn = true,
+            Components = [new SupportComponent("Quill", "1.0", null)],
+            Containers = [],
+            Applications = [_orders],
+            Bundles = [],
+            Usage = [],
+            NewestBuilds = [new NewestBuild { Name = "Orders", Kind = BuildKind.Application, Build = null, IsAffected = null }],
+        });
+        Go("support-line?product=quill&line=1%2B");
+
+        var page = Render<SupportLinePage>();
+
+        page.WaitForAssertion(() => Assert.Equal("Quill 1", page.Find("h1").TextContent));
+        Assert.Equal(["Ended, the day is not known", "31 Dec 2025", "No end announced"], page.FindAll(".facts dd").Select(x => x.TextContent.Trim()));
+        Assert.Contains("From your own list.", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("No build is marked as the newest", page.Markup, StringComparison.Ordinal);
+    }
+
+    private static SupportSummary CreateSupport() => new()
+    {
+        Product = "quill",
+        Line = "1+",
+        Name = "Quill 1",
+        Versions = ["1.0", "1.5"],
+        State = SupportState.Ended,
+        LastDay = new DateOnly(2025, 12, 31),
+        ExtendedLastDay = new DateOnly(2028, 12, 31),
+        Environments = 1,
+        Products = ["Orders"],
+        Use = FindingUse.InUse,
+        Newest = NewestState.Free,
+    };
 
     private void Go(string address) => Services.GetRequiredService<NavigationManager>().NavigateTo(address);
 

@@ -6,11 +6,14 @@ namespace Yextly.Vardhall.Collector.DependencyTrack;
 /// <param name="Name">Its name and version.</param>
 /// <param name="IsIdentified">False when nothing says which package it is.</param>
 /// <param name="IsFile">A single file. The hub looks for no vulnerabilities in it.</param>
-internal sealed record BuildComponent(ComponentName Name, bool IsIdentified, bool IsFile)
+/// <param name="Cpe">Its CPE name. Null when there is none.</param>
+/// <param name="IsOperatingSystem">Such as Ubuntu in a container.</param>
+internal sealed record BuildComponent(ComponentName Name, bool IsIdentified, bool IsFile, string? Cpe = null, bool IsOperatingSystem = false)
 {
     public static BuildComponent Parse(JsonNode component)
     {
         var name = ComponentName.Parse(component);
-        return new BuildComponent(name, FindingReader.IsIdentified(name, component), DependencyTrackClient.GetText(component, "classifier") == "FILE");
+        var kind = DependencyTrackClient.GetText(component, "classifier");
+        return new BuildComponent(name, FindingReader.IsIdentified(name, component), kind == "FILE", DependencyTrackClient.GetText(component, "cpe"), kind == "OPERATING_SYSTEM");
     }
 }

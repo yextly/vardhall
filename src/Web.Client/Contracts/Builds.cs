@@ -42,6 +42,9 @@ public sealed record BuildDetail
     /// <summary>Empty for a bundle, because its content has SBOMs of its own.</summary>
     public required IReadOnlyList<ComponentRow> Components { get; init; }
 
+    /// <summary>Null when no support dates are known.</summary>
+    public BuildSupport? Support { get; init; }
+
     public Comparison? Comparison { get; init; }
 }
 

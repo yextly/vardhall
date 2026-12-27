@@ -69,7 +69,7 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         foreach (var component in components)
         {
             await responseStream.WriteAsync(
-                new ComponentsPart { Component = new Plugins.V1.BuildComponent { Component = Create(component.Name), IsIdentified = component.IsIdentified, IsFile = component.IsFile } },
+                new ComponentsPart { Component = new Plugins.V1.BuildComponent { Component = Create(component.Name), IsIdentified = component.IsIdentified, IsFile = component.IsFile, Cpe = component.Cpe ?? "", IsOperatingSystem = component.IsOperatingSystem } },
                 context.CancellationToken).ConfigureAwait(false);
         }
     }

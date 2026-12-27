@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -19,7 +20,9 @@ internal sealed class SourcePlugin : IAsyncDisposable
     private readonly HttpClient _client;
     private readonly WebApplication _app;
 
-    static SourcePlugin()
+    /// <summary>Other plugins of the tests need it too, and any of them can be the first.</summary>
+    [ModuleInitializer]
+    internal static void SetKeys()
     {
         Environment.SetEnvironmentVariable(PluginServer.KeyVariable, Key);
         // Not needed to connect, but to keep it out of the log
@@ -39,12 +42,6 @@ internal sealed class SourcePlugin : IAsyncDisposable
     }
 
     public string Address { get; private set; } = "";
-
-    /// <summary>For a test that needs only the variable.</summary>
-    public static void SetKey()
-    {
-        // The static constructor did it
-    }
 
     public static async Task<SourcePlugin> StartAsync(FakeHub hub, ILoggerProvider log)
     {

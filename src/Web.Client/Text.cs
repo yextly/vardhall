@@ -29,6 +29,20 @@ public static class Text
         return rating.Severity == Severity.Unassigned ? $"Severity not known{score}" : $"{rating.Severity}{score}";
     }
 
+    public static string Day(DateOnly value) => value.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+
+    /// <param name="state">The state of a release line.</param>
+    /// <param name="day">The last day with support. Null when it is not known, or not decided yet.</param>
+    public static string State(SupportState state, DateOnly? day) => state switch
+    {
+        SupportState.Ended => day is { } last ? $"Ended {Day(last)}" : "Ended",
+        SupportState.EndsSoon => day is { } last ? $"Ends {Day(last)}" : "Ends soon",
+        SupportState.Supported => day is { } last ? $"Supported until {Day(last)}" : "Supported",
+        _ => NotKnown,
+    };
+
+    public static string Content(PluginContent content) => content == PluginContent.SupportDates ? "Support dates" : content.ToString();
+
     public static string Kind(BuildKind kind) => kind switch
     {
         BuildKind.Application => "Application",
@@ -43,6 +57,12 @@ public static class Text
     }
 
     public static string FindingAddress(string vulnerability, string component) => $"finding?vulnerability={Uri.EscapeDataString(vulnerability)}&component={Uri.EscapeDataString(component)}";
+
+    /// <param name="product">The id of the product.</param>
+    /// <param name="line">Its release line. Null when it has none for the version.</param>
+    /// <param name="version">Used only without a line.</param>
+    public static string SupportAddress(string product, string? line, string version) =>
+        $"support-line?product={Uri.EscapeDataString(product)}&{(line == null ? $"version={Uri.EscapeDataString(version)}" : $"line={Uri.EscapeDataString(line)}")}";
 
     public static string EnvironmentAddress(string name) => $"environment?name={Uri.EscapeDataString(name)}";
 }

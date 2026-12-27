@@ -191,6 +191,21 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         Assert.Equal([(Purl, true), ("", false)], components.Select(x => (x.Component.Purl, x.IsIdentified)));
     }
 
+    /// <summary>The support dates are found with them.</summary>
+    [Fact]
+    public async Task AComponentSaysWhetherItIsAnOperatingSystemAndItsCpeName()
+    {
+        const string Cpe = "cpe:2.3:o:canonical:ubuntu_linux:24.04:*:*:*:*:*:*:*";
+        var os = _source.AddComponent(_shop, "ubuntu", "24.04", null);
+        (os["classifier"], os["cpe"]) = ("OPERATING_SYSTEM", Cpe);
+        await using var plugin = await StartAsync();
+
+        var components = (await TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest { PluginId = Id, BuildId = FakeHub.GetId(_shop).ToString() }, TestedPlugin.Headers()))).Select(x => x.Component).OfType<Plugins.V1.BuildComponent>().ToList();
+
+        Assert.Equal(["ubuntu"], components.Where(x => x.IsOperatingSystem).Select(x => x.Component.Name));
+        Assert.Equal([Cpe], components.Where(x => x.Cpe.Length > 0).Select(x => x.Cpe));
+    }
+
     [Fact]
     public async Task ASearchWithTooManyResultsSaysOnlyHowMany()
     {

@@ -15,6 +15,7 @@ public enum PluginContent
 {
     Builds,
     Findings,
+    SupportDates,
 }
 
 public sealed record PluginStatus

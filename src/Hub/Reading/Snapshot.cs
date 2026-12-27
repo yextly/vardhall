@@ -21,13 +21,15 @@ internal sealed class Snapshot
     /// <param name="answers">One for each plugin that ever told its findings.</param>
     /// <param name="isComplete">Whether that is every plugin that has findings.</param>
     /// <param name="problems">What is missing or old, in words for the reader of a page.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<string> problems)
+    /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<string> problems, Task<SupportReading>? support = null)
     {
         var (projects, bundles) = inventory;
         ReadAt = readAt;
         Inventory = inventory;
         IsComplete = isComplete;
         Problems = problems;
+        Support = support ?? Task.FromResult(new SupportReading([], null, []));
         _answers = answers;
         Links = new BundleLinks(projects, bundles);
 
@@ -81,6 +83,9 @@ internal sealed class Snapshot
     public IReadOnlyList<string> Problems { get; }
 
     public IReadOnlyList<string> Environments { get; }
+
+    /// <summary>Never fails. A source outside can be slow, and most pages do not need it.</summary>
+    public Task<SupportReading> Support { get; }
 
     /// <summary>An entry without an import comes from a failed upload, and says nothing about the build.</summary>
     public static bool HasSbom(HubProject project) => project.LastImport != null;

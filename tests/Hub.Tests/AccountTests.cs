@@ -76,7 +76,6 @@ public sealed class AccountTests
     public async Task WithoutASetUpTheHostDoesNotStart()
     {
         await using var database = await TestDatabase.CreateAsync();
-        SourcePlugin.SetKey();
         await using var app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--plugins", "http://127.0.0.1:1", "--VARDHALL_DATABASE", database.ConnectionString]);
 
         var failure = await Assert.ThrowsAsync<WebHostException>(() => app.StartAsync(Token));

@@ -88,7 +88,7 @@ dotnet run --project src/DependencyTrackPlugin -- --dependency-track https://dep
 
 ## The plugin for support dates
 
-It gives the dates of [endoflife.date](https://endoflife.date), which has about 500 products. **The web pages do not show them yet.**
+It gives the dates of [endoflife.date](https://endoflife.date), which has about 500 products. The page "Support" shows them.
 
 ```bash
 export VARDHALL_PLUGIN_KEY=...
@@ -101,6 +101,36 @@ dotnet run --project src/EndOfLifePlugin -- --urls http://127.0.0.1:5200
 - Some releases have ended without a known day, and others have no end announced. The answer tells the two apart
 - `--endoflife-date <address>` reads a copy of `https://endoflife.date/api/v1/products/full` at another address, for a network without internet access. The plugin needs no other address
 - It has an [image](Hub.md#images) too
+
+## Your own support dates
+
+For a product of your own, or one with other dates because of a contract, give Vardhall a file with `--support-dates <file>`. It works with and without a plugin.
+
+```json
+{
+  "result": [
+    {
+      "name": "acme-gateway",
+      "label": "Acme Gateway",
+      "identifiers": [{ "type": "purl", "id": "pkg:generic/acme-gateway" }],
+      "releases": [
+        { "name": "7", "isEol": false, "eolFrom": "2028-06-30" },
+        { "name": "6", "isEol": true, "eolFrom": null }
+      ]
+    },
+    { "name": "ubuntu", "category": "os", "releases": [{ "name": "22.04", "isEol": false, "eolFrom": "2032-04-30" }] }
+  ]
+}
+```
+
+- The format is the one of [endoflife.date](https://endoflife.date/docs/api/v1/), so a part of its answer works too
+- `name` is the version that the release line starts with: "7" is also for 7.1.2, but not for 70
+- `identifiers` say which components it is. With `"category": "os"`, an operating system is found by its `name`, its `label` and its `aliases` too. The page "Support" names a
+  product that nothing identifies
+- `eolFrom` is the last day with security fixes. With `null`, `isEol` says whether it has ended or no end is announced
+- **Your dates win.** With the `name` of a published product, only the release lines you list are replaced. Under another `name`, your product replaces the published one for its
+  identifiers, with all its lines
+- A file with a mistake stops the start. A change needs a restart
 
 ## Write a plugin
 

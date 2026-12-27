@@ -1,0 +1,325 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.Views;
+using Yextly.Vardhall.Web.Client.Contracts;
+
+namespace Yextly.Vardhall.Hub.Reading;
+
+/// <summary>What the plugins said about support, in one reading.</summary>
+/// <param name="Answers">One for each plugin that ever answered.</param>
+/// <param name="ConfirmedAt">The oldest of them. Null when there is none.</param>
+/// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
+internal sealed record SupportReading(IReadOnlyList<SupportAnswer> Answers, DateTimeOffset? ConfirmedAt, IReadOnlyList<string> Problems);
+
+/// <summary>What the support dates say about one build.</summary>
+/// <param name="Matches">Each component that is a product with dates.</param>
+/// <param name="NotCovered">The components that nobody publishes dates for.</param>
+/// <param name="FromDistribution">The packages that their operating system looks after.</param>
+internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, SupportMatch Match)> Matches, IReadOnlyList<string> NotCovered, IReadOnlyList<string> FromDistribution);
+
+/// <param name="IsKnown">Whether there are any support dates.</param>
+/// <param name="Builds">The builds that were compared.</param>
+/// <param name="Today">What the states are calculated for.</param>
+/// <param name="NotCovered">How many different components nobody publishes dates for.</param>
+/// <param name="FromDistribution">How many different packages their operating system looks after.</param>
+/// <param name="ConfirmedAt">When the oldest published dates were confirmed.</param>
+/// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
+internal sealed record SupportReport(bool IsKnown, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<string> Problems);
+
+/// <summary>Compares the components of the builds with the support dates. No plugin learns what is in use.</summary>
+internal sealed class SupportReader(HubReader reader, SupportSettings settings, TimeProvider clock, IHostApplicationLifetime lifetime)
+{
+    /// <summary>The first time, thousands of SBOMs have to be read. A page shows what is there after this time.</summary>
+    public static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(10);
+
+    /// <summary>The page of one build has more to show than the dates.</summary>
+    public static readonly TimeSpan ShortWait = TimeSpan.FromSeconds(1);
+
+    /// <summary>Older dates get a warning, also when no plugin reports a problem.</summary>
+    public static readonly TimeSpan OldAge = TimeSpan.FromDays(30);
+
+    // More would slow down Dependency-Track for everybody else
+    private const int MaximumReads = 4;
+
+    private readonly Lock _lock = new();
+    private Comparison? _comparison;
+    private Work? _work;
+
+    /// <summary>Only the dates, for the page of one build.</summary>
+    /// <returns>Null when there are none. With what is missing or old in them.</returns>
+    public async Task<(SupportCalendar? Calendar, IReadOnlyList<string> Problems)> GetCalendarAsync(Snapshot snapshot, CancellationToken cancellationToken)
+    {
+        var work = GetWork(snapshot);
+        try
+        {
+            var comparison = await work.Comparison.WaitAsync(ShortWait, cancellationToken).ConfigureAwait(false);
+            return (comparison?.Calendar, CreateProblems(work));
+        }
+        catch (TimeoutException)
+        {
+            return (null, CreateProblems(work));
+        }
+    }
+
+    public DateOnly Today => DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+
+    public static BuildMatches Compare(SupportCalendar calendar, IEnumerable<BuildComponent> components)
+    {
+        ArgumentNullException.ThrowIfNull(calendar);
+
+        var matches = new List<(ComponentName, SupportMatch)>();
+        var (notCovered, fromDistribution) = (new List<string>(), new List<string>());
+        foreach (var component in components.Where(x => !x.IsFile).DistinctBy(x => (x.Name, x.Cpe, x.IsOperatingSystem)))
+        {
+            if (SupportKeys.IsFromDistribution(component))
+            {
+                var own = calendar.FindOwn(component);
+                if (own.Count > 0)
+                {
+                    matches.AddRange(own.Select(x => (component.Name, x)));
+                    continue;
+                }
+
+                fromDistribution.Add(component.Name.Key);
+                continue;
+            }
+
+            var found = calendar.Find(component);
+            matches.AddRange(found.Select(x => (component.Name, x)));
+            if (found.Count == 0)
+            {
+                notCovered.Add(component.Name.Key);
+            }
+        }
+
+        return new BuildMatches(matches, notCovered, fromDistribution);
+    }
+
+    public async Task<SupportReport> GetAsync(Snapshot snapshot, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        var work = GetWork(snapshot);
+        Task reading;
+        lock (_lock)
+        {
+            // What failed for a moment is tried again
+            if ((work.Reading == null) || (work.Reading.IsCompleted && !work.Failures.IsEmpty && (clock.GetUtcNow() - work.EndedAt >= HubReader.IncompleteLifetime)))
+            {
+                Start(work);
+            }
+
+            reading = work.Reading!;
+        }
+
+        try
+        {
+            await reading.WaitAsync(LongestWait, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // It goes on, and the page says what is missing
+        }
+
+        return CreateReport(work);
+    }
+
+    private Work GetWork(Snapshot snapshot)
+    {
+        lock (_lock)
+        {
+            if (_work is { } current && (current.Snapshot == snapshot))
+            {
+                return current;
+            }
+
+            var work = new Work(snapshot, PrepareAsync(snapshot));
+            // A request can be late, and must not stop the reading of a newer one
+            if (_work is { } newer && (newer.Snapshot.ReadAt > snapshot.ReadAt))
+            {
+                return work;
+            }
+
+            // What it compared so far is kept, and the new one goes on with the rest
+            var previous = _work;
+            var isReading = previous?.Reading is { IsCompleted: false };
+            previous?.Stop();
+            _work = work;
+            if (isReading)
+            {
+                Start(work);
+            }
+
+            return work;
+        }
+    }
+
+    // Inside the lock
+    private void Start(Work work)
+    {
+        work.Failures.Clear();
+        work.Reading = Task.Run(() => ReadAsync(work), CancellationToken.None);
+    }
+
+    private async Task<Comparison?> PrepareAsync(Snapshot snapshot)
+    {
+        // Otherwise it could run inside the lock
+        await Task.Yield();
+        var reading = await snapshot.Support.ConfigureAwait(false);
+        if ((reading.Answers.Count == 0) && (settings.Products.Count == 0))
+        {
+            return null;
+        }
+
+        // The dates change once a day at most. What was compared with the same ones stays true
+        var stamp = string.Join(',', reading.Answers.Select(x => x.Stamp));
+        lock (_lock)
+        {
+            return _comparison?.Stamp == stamp ? _comparison : _comparison = new Comparison(stamp, new SupportCalendar(reading.Answers.SelectMany(x => x.Products), settings.Products));
+        }
+    }
+
+    private async Task ReadAsync(Work work)
+    {
+        if (await work.Comparison.ConfigureAwait(false) is not { } comparison)
+        {
+            return;
+        }
+
+        // Those in use first, because a page can come before the end
+        var missing = work.Builds.Where(x => !comparison.Builds.ContainsKey(GetKey(x))).OrderByDescending(work.Snapshot.IsInUse).ToList();
+        var options = new ParallelOptions { MaxDegreeOfParallelism = MaximumReads, CancellationToken = lifetime.ApplicationStopping };
+        await Parallel.ForEachAsync(missing, options, async (project, token) =>
+        {
+            if (work.IsStopped)
+            {
+                return;
+            }
+
+            try
+            {
+                var matches = Compare(comparison.Calendar, await reader.ReadComponentsAsync(work.Snapshot, project, token).ConfigureAwait(false));
+                comparison.Builds[GetKey(project)] = matches with { NotCovered = comparison.Share(matches.NotCovered), FromDistribution = comparison.Share(matches.FromDistribution) };
+            }
+            catch (PluginFailureException ex)
+            {
+                work.Failures[project.Uuid] = ex.Message;
+            }
+        }).ConfigureAwait(false);
+        work.EndedAt = clock.GetUtcNow();
+    }
+
+    private SupportReport CreateReport(Work work)
+    {
+        var comparison = work.Comparison.IsCompletedSuccessfully ? work.Comparison.Result : null;
+        var problems = CreateProblems(work);
+        var builds = new Dictionary<Guid, BuildMatches>();
+
+        if (comparison != null)
+        {
+            foreach (var project in work.Builds)
+            {
+                if (comparison.Builds.TryGetValue(GetKey(project), out var matches))
+                {
+                    builds.Add(project.Uuid, matches);
+                }
+            }
+
+            var withoutSbom = work.Snapshot.Projects.Count(x => !x.IsBundle && !Snapshot.HasSbom(x) && work.Snapshot.IsInUse(x));
+            if (withoutSbom > 0)
+            {
+                problems.Add($"{withoutSbom} builds in use have no SBOM, so nothing is known about their content.");
+            }
+
+            if (!work.Failures.IsEmpty)
+            {
+                problems.Add($"The content of {work.Failures.Count} builds could not be read, so it is missing here. {work.Failures.Values.First()}");
+            }
+
+            if (work.Builds.Count - builds.Count - work.Failures.Count is var waiting and > 0)
+            {
+                problems.Add($"The content of {waiting} builds is still being read, so it is missing here. Open this page again in a moment.");
+            }
+        }
+
+        // Nothing was compared, and that is not the same as nothing was found
+        var isKnown = (comparison != null) && ((builds.Count > 0) || (work.Builds.Count == 0));
+        var (notCovered, fromDistribution) = work.Count(builds);
+        return new SupportReport(isKnown, builds, notCovered, fromDistribution, Today, GetReading(work)?.ConfirmedAt, problems);
+    }
+
+    private static SupportReading? GetReading(Work work) => work.Snapshot.Support.IsCompletedSuccessfully ? work.Snapshot.Support.Result : null;
+
+    // Without those of the builds
+    private List<string> CreateProblems(Work work)
+    {
+        if (GetReading(work) is not { } reading || !work.Comparison.IsCompletedSuccessfully)
+        {
+            return ["The support dates are still being read. Open this page again in a moment."];
+        }
+
+        var problems = reading.Problems.ToList();
+        if ((problems.Count == 0) && (reading.ConfirmedAt is { } time) && (clock.GetUtcNow() - time > OldAge))
+        {
+            problems.Add($"The support dates are from {time.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing.");
+        }
+
+        if (work.Comparison.Result?.Calendar.Unused is { Count: > 0 } unused)
+        {
+            problems.Add($"These products of your own support dates are never found, because nothing identifies them: {string.Join(", ", unused)}.");
+        }
+
+        return problems;
+    }
+
+    // A new SBOM has other components
+    private static (Guid Build, DateTimeOffset? Import) GetKey(HubProject project) => (project.Uuid, project.LastImport);
+
+    private sealed class Work(Snapshot snapshot, Task<Comparison?> comparison)
+    {
+        private volatile bool _isStopped;
+        private volatile Counts? _counts;
+
+        public Snapshot Snapshot => snapshot;
+
+        public Task<Comparison?> Comparison => comparison;
+
+        /// <summary>A bundle has no content of its own.</summary>
+        public IReadOnlyList<HubProject> Builds { get; } = [.. snapshot.Projects.Where(x => !x.IsBundle && Snapshot.HasSbom(x) && (x.IsActive || snapshot.IsInUse(x)))];
+
+        public Task? Reading { get; set; }
+
+        public DateTimeOffset EndedAt { get; set; }
+
+        public ConcurrentDictionary<Guid, string> Failures { get; } = [];
+
+        public bool IsStopped => _isStopped;
+
+        public void Stop() => _isStopped = true;
+
+        /// <summary>Millions of names, so only when there is another build. The builds of one reading only get more.</summary>
+        public (IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution) Count(Dictionary<Guid, BuildMatches> builds)
+        {
+            var counts = _counts;
+            if (counts?.Builds != builds.Count)
+            {
+                _counts = counts = new Counts(builds.Count, SupportViews.CountComponents(snapshot, builds, x => x.NotCovered), SupportViews.CountComponents(snapshot, builds, x => x.FromDistribution));
+            }
+
+            return (counts.NotCovered, counts.FromDistribution);
+        }
+
+        private sealed record Counts(int Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution);
+    }
+
+    private sealed record Comparison(string Stamp, SupportCalendar Calendar)
+    {
+        private readonly ConcurrentDictionary<string, string> _names = new(StringComparer.Ordinal);
+
+        public ConcurrentDictionary<(Guid Build, DateTimeOffset? Import), BuildMatches> Builds { get; } = [];
+
+        // The same library is in most builds, and would otherwise be in the memory thousands of times
+        public IReadOnlyList<string> Share(IReadOnlyList<string> names) => [.. names.Select(x => _names.GetOrAdd(x, x))];
+    }
+}

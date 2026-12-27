@@ -60,6 +60,8 @@ internal static class WebHost
         builder.Services.AddSingleton(typeof(IAnswerStore), signIn.IsOn ? typeof(DatabaseAnswerStore) : typeof(MemoryAnswerStore));
         builder.Services.AddSingleton<AnswerCache>();
         builder.Services.AddSingleton<HubReader>();
+        builder.Services.AddSingleton(SupportSettings.Read(builder.Configuration));
+        builder.Services.AddSingleton<SupportReader>();
 
         // Without a sign-in, another web site must not reach the pages through a name that leads to this computer
         var hosts = signIn.IsOn ? builder.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries) ?? ["*"] : ["localhost", "127.0.0.1", "[::1]"];
