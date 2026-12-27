@@ -37,34 +37,24 @@ public sealed class HostTests
         Assert.Contains("without a sign-in", failure.ToString(), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task WithoutTheSecondFactorAnAddressThatOthersReachIsRefused()
-    {
-        await using var host = await SignInHost.StartAsync("--environment", "Development", "--second-factor", "false");
-        await using var app = CreateWith("--VARDHALL_DATABASE", host.Database.ConnectionString, "--environment", "Development", "--second-factor", "false", "--urls", "http://0.0.0.0:0");
-
-        var failure = await Assert.ThrowsAnyAsync<Exception>(() => app.StartAsync(Token));
-
-        Assert.Contains("without its second factor", failure.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task WithASignInOtherAddressesAreAllowed()
+    [Theory]
+    [InlineData]
+    [InlineData("--test-mode", "true")]
+    public async Task WithASignInOtherAddressesAreAllowed(params string[] options)
     {
         // Not started on such an address, because that asks for a permission on some computers
-        await using var app = CreateWith("--VARDHALL_DATABASE", "Host=database.example.com");
+        await using var app = CreateWith(["--VARDHALL_DATABASE", "Host=database.example.com", .. options]);
 
         Assert.DoesNotContain(app.Services.GetServices<IConnectionListenerFactory>(), x => x is LoopbackListenerFactory);
     }
 
     [Theory]
-    [InlineData("a second factor", "--second-factor", "false")]
-    [InlineData("a second factor", "--sign-in", "none")]
-    [InlineData("a second factor", "--environment", "Staging", "--sign-in", "none")]
+    [InlineData("needs a sign-in", "--sign-in", "none")]
+    [InlineData("needs a sign-in", "--environment", "Staging", "--sign-in", "none")]
     [InlineData("no way to sign in", "--sign-in", ",")]
     [InlineData("together", "--environment", "Development", "--sign-in", "none,local")]
     [InlineData("Known: local", "--sign-in", "local,unknown")]
-    [InlineData("true or false", "--second-factor", "maybe")]
+    [InlineData("true or false", "--test-mode", "maybe")]
     [InlineData("--audit-days", "--audit-days", "0")]
     [InlineData("--audit-days", "--audit-days", "-5")]
     [InlineData("--audit-days", "--audit-days", "many")]
@@ -91,7 +81,7 @@ public sealed class HostTests
     [Fact]
     public async Task ATestInstallationCanGoWithoutTheSecondFactor()
     {
-        await using var app = CreateWith("--VARDHALL_DATABASE", "Host=database.example.com", "--environment", "Development", "--second-factor", "false");
+        await using var app = CreateWith("--VARDHALL_DATABASE", "Host=database.example.com", "--test-mode", "true");
 
         Assert.False(app.Services.GetRequiredService<SignInSettings>().NeedsSecondFactor);
         Assert.Equal(90, app.Services.GetRequiredService<SignInSettings>().AuditDays);

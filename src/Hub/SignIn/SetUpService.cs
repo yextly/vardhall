@@ -100,7 +100,7 @@ internal sealed class SetUpService(VardhallDbContext database, UserManager<Accou
             account.HasGeneratedPassword = false;
             (account.AccessFailedCount, account.WrongCodes) = (0, 0);
             account.LockoutEnd = null;
-            audit.Add(account.UserName!, "Chose a password and an authenticator app", provider: LocalProvider.ProviderName);
+            audit.Add(account.UserName!, step != null ? "Chose a password and an authenticator app" : "Chose a password", provider: LocalProvider.ProviderName);
             await accounts.UpdateAsync(account).ConfigureAwait(false);
 
             // Whoever had the old password or another link is out

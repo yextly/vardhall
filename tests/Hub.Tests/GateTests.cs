@@ -99,6 +99,20 @@ public sealed class GateTests : BunitContext
     }
 
     [Fact]
+    public void InTestModeNobodyIsAskedForACode()
+    {
+        _host.Fail("GET session", HttpStatusCode.Forbidden, "No.");
+        _host.Answer("GET set-up", new SetUpInfo("ada", "ABCDEFGH", "otpauth://totp/x", false));
+        var page = RenderGate();
+
+        page.WaitForElement("form");
+
+        Assert.Empty(page.FindAll("input[name=code]"));
+        Assert.DoesNotContain("authenticator app:", page.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("ABCD", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void APersonalLinkIsUsedOnlyWhenThePersonContinues()
     {
         Services.GetRequiredService<NavigationManager>().NavigateTo("link#the-token");
