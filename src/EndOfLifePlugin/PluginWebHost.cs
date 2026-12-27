@@ -7,13 +7,24 @@ namespace Yextly.Vardhall.EndOfLifePlugin;
 internal static class PluginWebHost
 {
     public const string AddressOption = "endoflife-date";
+    public const string ApisOption = "kubernetes-apis";
 
     private const string DefaultAddress = "https://endoflife.date/api/v1/products/full";
+    private const string DefaultApisAddress = "https://raw.githubusercontent.com/FairwindsOps/pluto/master/versions.yaml";
 
     // The whole file has about 3 MB
     private const int MaximumBytes = 64 * 1024 * 1024;
 
-    public static PluginDescription Description => new()
+    /// <summary>A plugin of its own, so each of the two sources can fail or be old without the other.</summary>
+    public static PluginDescription Apis => new()
+    {
+        Id = "kubernetes-apis",
+        Name = "Kubernetes APIs",
+        ContractVersion = PluginServer.ContractVersion,
+        Kinds = { PluginKind.Lifecycle },
+    };
+
+    public static PluginDescription Products => new()
     {
         Id = "endoflife-date",
         Name = "endoflife.date",
@@ -27,7 +38,7 @@ internal static class PluginWebHost
     {
         var app = PluginServer.Create(
             args,
-            [Description],
+            [Products, Apis],
             services =>
             {
                 services.AddSingleton(TimeProvider.System);
@@ -38,19 +49,25 @@ internal static class PluginWebHost
                     AutomaticDecompression = DecompressionMethods.All,
                     ConnectTimeout = TimeSpan.FromSeconds(10),
                 });
-                services.AddSingleton(x => new ProductSource(
-                    ReadAddress(x.GetRequiredService<IConfiguration>()[AddressOption]),
-                    CreateClient(x.GetRequiredService<HttpMessageHandler>()),
-                    x.GetRequiredService<TimeProvider>(),
-                    x.GetRequiredService<ILogger<ProductSource>>()));
+                services.AddSingleton(x => CreateSource(x, "endoflife.date", AddressOption, DefaultAddress, file => ProductReader.Read(file)));
+                services.AddSingleton(x => CreateSource(x, "The list of Pluto", ApisOption, DefaultApisAddress, DeprecatedApiReader.Read));
                 configure?.Invoke(services);
             },
             endpoints => endpoints.MapGrpcService<LifecycleService>());
 
         // Fails now and not at the first request, when an option is wrong
-        app.Services.GetRequiredService<ProductSource>();
+        app.Services.GetRequiredService<DailySource<LifecycleProduct>>();
+        app.Services.GetRequiredService<DailySource<DeprecatedApi>>();
         return app;
     }
+
+    private static DailySource<T> CreateSource<T>(IServiceProvider services, string name, string option, string address, Func<byte[], IReadOnlyList<T>> read) => new(
+        name,
+        ReadAddress(option, services.GetRequiredService<IConfiguration>()[option], address),
+        read,
+        CreateClient(services.GetRequiredService<HttpMessageHandler>()),
+        services.GetRequiredService<TimeProvider>(),
+        services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DailySource).FullName!));
 
     private static HttpClient CreateClient(HttpMessageHandler handler)
     {
@@ -59,8 +76,8 @@ internal static class PluginWebHost
         return client;
     }
 
-    private static Uri ReadAddress(string? text) =>
-        Uri.TryCreate(text ?? DefaultAddress, UriKind.Absolute, out var address) && (address.Scheme is "https" or "http") && (address.UserInfo.Length == 0)
+    private static Uri ReadAddress(string option, string? text, string example) =>
+        Uri.TryCreate(text ?? example, UriKind.Absolute, out var address) && (address.Scheme is "https" or "http") && (address.UserInfo.Length == 0)
             ? address
-            : throw new PluginException($"--{AddressOption} needs the whole address of the file with all the products, such as {DefaultAddress}.");
+            : throw new PluginException($"--{option} needs the whole address of the file, such as {example}.");
 }

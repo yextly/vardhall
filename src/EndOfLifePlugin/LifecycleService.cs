@@ -6,13 +6,20 @@ using Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.EndOfLifePlugin;
 
-/// <summary>Offers all the products with their support dates.</summary>
-internal sealed class LifecycleService(ProductSource source, PluginList plugins) : Lifecycle.LifecycleBase
+/// <summary>Offers all the products with their support dates, and all the APIs that Kubernetes removes.</summary>
+internal sealed class LifecycleService(DailySource<LifecycleProduct> products, DailySource<DeprecatedApi> apis, PluginList plugins) : Lifecycle.LifecycleBase
 {
-    public override async Task GetProducts(ProductsRequest request, IServerStreamWriter<LifecyclePart> responseStream, ServerCallContext context)
+    public override Task GetProducts(ProductsRequest request, IServerStreamWriter<LifecyclePart> responseStream, ServerCallContext context)
     {
         plugins.Require(request.PluginId, PluginKind.Lifecycle);
 
+        return request.PluginId == PluginWebHost.Apis.Id
+            ? WriteAsync(apis, "This list is", x => new LifecyclePart { DeprecatedApi = x }, responseStream, context)
+            : WriteAsync(products, "The support dates are", x => new LifecyclePart { Product = x }, responseStream, context);
+    }
+
+    private static async Task WriteAsync<T>(DailySource<T> source, string content, Func<T, LifecyclePart> create, IServerStreamWriter<LifecyclePart> responseStream, ServerCallContext context)
+    {
         var answer = await source.GetAsync(context.CancellationToken).ConfigureAwait(false);
 
         Task WriteAsync(LifecyclePart part) => responseStream.WriteAsync(part, context.CancellationToken);
@@ -21,12 +28,12 @@ internal sealed class LifecycleService(ProductSource source, PluginList plugins)
         if (answer.Problem != null)
         {
             var day = answer.ConfirmedAt.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-            await WriteAsync(new LifecyclePart { Problem = $"{answer.Problem} The support dates are from {day}." }).ConfigureAwait(false);
+            await WriteAsync(new LifecyclePart { Problem = $"{answer.Problem} {content} from {day}." }).ConfigureAwait(false);
         }
 
-        foreach (var product in answer.Products)
+        foreach (var item in answer.Items)
         {
-            await WriteAsync(new LifecyclePart { Product = product }).ConfigureAwait(false);
+            await WriteAsync(create(item)).ConfigureAwait(false);
         }
     }
 }
