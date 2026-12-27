@@ -70,7 +70,12 @@ public sealed class ViewTests : IAsyncLifetime
 
         Assert.Equal("CVE-2026-1", Assert.Single((await _host.GetAsync<FindingList>("vulnerabilities?use=InUse")).Content.Items).Vulnerability);
         Assert.Equal("CVE-2026-2", Assert.Single((await _host.GetAsync<FindingList>("vulnerabilities?use=Newest")).Content.Items).Vulnerability);
-        Assert.Empty((await _host.GetAsync<FindingList>("vulnerabilities?use=Other&severe=true")).Content.Items);
+        Assert.Empty((await _host.GetAsync<FindingList>("vulnerabilities?use=Other&severity=Critical")).Content.Items);
+        // The severity does not change its own numbers, so the reader sees what the other choices have
+        var low = (await _host.GetAsync<FindingList>("vulnerabilities?severity=Low")).Content;
+        Assert.Equal("CVE-2026-3", Assert.Single(low.Items).Vulnerability);
+        Assert.Equal((0, 1), (low.Counts![FindingUse.InUse], low.Counts[FindingUse.Other]));
+        Assert.Equal((1, 3), (low.Severities[Severity.Low], low.Severities.Values.Sum()));
         Assert.Single((await _host.GetAsync<FindingList>("vulnerabilities?environment=TEST")).Content.Items);
         Assert.Empty((await _host.GetAsync<FindingList>("vulnerabilities?environment=other")).Content.Items);
 

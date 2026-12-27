@@ -1,0 +1,23 @@
+<Card Title="How it reaches the environments">
+    <div class="steps">
+        <div class="step"><b>@Text.Number(Containers.Count)</b><span>@(Containers.Count == 1 ? "container" : "containers")</span><BuildRefs Builds="Containers" Empty="No container is known" /></div>
+        <div class="step"><b>@Text.Number(Applications.Count)</b><span>@(Applications.Count == 1 ? "application" : "applications")</span><BuildRefs Builds="Applications" Empty="In no SBOM of an application" /></div>
+        <div class="step"><b>@Text.Number(Bundles.Count)</b><span>@(Bundles.Count == 1 ? "bundle" : "bundles")</span><BuildRefs Builds="Bundles" Empty="No active bundle lists them" /></div>
+        <div class="step"><b>@Text.Number(Usage.Count)</b><span>@(Usage.Count == 1 ? "environment" : "environments")</span></div>
+    </div>
+</Card>
+<Card Title="Environments" IsFlush="true"><UsageTable Rows="Usage" /></Card>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<BuildLink> Containers { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<BuildLink> Applications { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<BuildLink> Bundles { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<UsageRow> Usage { get; set; } = [];
+}

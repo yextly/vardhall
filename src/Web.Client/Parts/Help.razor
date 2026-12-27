@@ -1,0 +1,13 @@
+<button type="button" class="help" popovertarget="@_id" aria-label="@($"Help: {About}")"><Icon Name="IconName.Help" Size="18" /></button>
+<div id="@_id" class="pop explanation" popover>@Text</div>
+
+@code {
+    private readonly string _id = $"help-{Guid.NewGuid():N}";
+
+    /// <summary>What it explains, for a screen reader.</summary>
+    [Parameter, EditorRequired]
+    public string About { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = "";
+}

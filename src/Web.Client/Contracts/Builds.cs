@@ -48,6 +48,9 @@ public sealed record BuildDetail
     /// <summary>Empty for a bundle, because its content has SBOMs of its own.</summary>
     public required IReadOnlyList<ComponentRow> Components { get; init; }
 
+    /// <summary>The different open findings. Null when they are not known, and for a bundle.</summary>
+    public int? OpenFindings { get; init; }
+
     /// <summary>Null when no support dates are known.</summary>
     public BuildSupport? Support { get; init; }
 

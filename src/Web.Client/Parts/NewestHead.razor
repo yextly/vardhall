@@ -1,0 +1,11 @@
+@* The title of a column with a NewestText in each row *@
+<div class="title">Newest build <Help About="Newest build" Text="@($"Whether the newest build still has it. {Explain(IsVulnerability)}")" /></div>
+
+@code {
+    /// <summary>Only a vulnerability can be suppressed at its source.</summary>
+    [Parameter]
+    public bool IsVulnerability { get; set; }
+
+    public static string Explain(bool isVulnerability) =>
+        $"\"Not found\" can also mean that the component could not be checked there{(isVulnerability ? ", or that somebody suppressed the vulnerability at its source" : "")}. Open the build to see.";
+}

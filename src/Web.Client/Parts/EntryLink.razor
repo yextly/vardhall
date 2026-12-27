@@ -1,0 +1,10 @@
+@* Where the vulnerability is described. Nothing when its number does not say it *@
+@if (VulnerabilityLinks.Find(Number) is { } entry)
+{
+    <ExternalLink Address="@entry.Address">@entry.Site</ExternalLink>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string Number { get; set; } = "";
+}

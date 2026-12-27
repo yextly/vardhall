@@ -120,6 +120,17 @@ public static partial class Text
         return mark.EndsOn is { } day ? $"{Decision(mark.Kind)} until {Day(day)}" : Decision(mark.Kind);
     }
 
+    public static string Result(CheckResult result) => result switch
+    {
+        CheckResult.Clean => "No known vulnerabilities",
+        CheckResult.Found => "With open vulnerabilities",
+        CheckResult.Decided => "Only decided vulnerabilities",
+        CheckResult.NotChecked => "Not checked",
+        CheckResult.NotIdentified => "Not identified",
+        CheckResult.NoPublicSource => "Not in any public source",
+        _ => NotKnown,
+    };
+
     public static string Kind(BuildKind kind) => kind switch
     {
         BuildKind.Application => "Application",
@@ -133,13 +144,29 @@ public static partial class Text
         return all.Count <= most ? string.Join(", ", all) : $"{string.Join(", ", all.Take(most))} and {all.Count - most} more";
     }
 
-    public static string FindingAddress(string vulnerability, string component) => $"vulnerability?vulnerability={Uri.EscapeDataString(vulnerability)}&component={Uri.EscapeDataString(component)}";
+    /// <summary>The name of the site a link goes to.</summary>
+    public static string Site(string address)
+    {
+        var host = new Uri(address).Host;
+        return host.StartsWith("www.", StringComparison.Ordinal) ? host[4..] : host;
+    }
+
+    /// <summary>The name of a database, as its readers know it.</summary>
+    public static string Source(string source) => source == "GITHUB" ? "GitHub Advisories" : source;
+
+    /// <param name="vulnerability">Its number.</param>
+    /// <param name="component">Together with the number it identifies the vulnerability.</param>
+    /// <param name="tab">The id of the page about it. Empty for the first one.</param>
+    public static string FindingAddress(string vulnerability, string component, string tab = "") => $"vulnerability{Below(tab)}?vulnerability={Uri.EscapeDataString(vulnerability)}&component={Uri.EscapeDataString(component)}";
 
     /// <param name="product">The id of the product.</param>
     /// <param name="line">Its release line. Null when it has none for the version.</param>
     /// <param name="version">Used only without a line.</param>
-    public static string SupportAddress(string product, string? line, string version) =>
-        $"support-line?product={Uri.EscapeDataString(product)}&{(line == null ? $"version={Uri.EscapeDataString(version)}" : $"line={Uri.EscapeDataString(line)}")}";
+    /// <param name="tab">The id of the page about it. Empty for the first one.</param>
+    public static string SupportAddress(string product, string? line, string version, string tab = "") =>
+        $"support-line{Below(tab)}?product={Uri.EscapeDataString(product)}&{(line == null ? $"version={Uri.EscapeDataString(version)}" : $"line={Uri.EscapeDataString(line)}")}";
 
-    public static string EnvironmentAddress(string name) => $"environment?name={Uri.EscapeDataString(name)}";
+    public static string EnvironmentAddress(string name, string tab = "") => $"environment{Below(tab)}?name={Uri.EscapeDataString(name)}";
+
+    private static string Below(string tab) => tab.Length == 0 ? "" : $"/{tab}";
 }

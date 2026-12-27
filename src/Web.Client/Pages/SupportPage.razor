@@ -2,7 +2,7 @@
 @inject NavigationManager Navigation
 @inject TimeProvider Clock
 
-<Loaded T="SupportList" Address="@Address" Title="End of life" Intro="@Introduction">
+<Loaded T="SupportList" Address="@Address" Title="End of life" Intro="@Introduction" Help="The last days are calendar days, as the maker publishes them, and count in UTC. Most libraries have no published dates, and are not known to be supported. A Linux distribution looks after its packages until its own end, so they are not listed one by one. For the newest build, &quot;Not found&quot; can also mean that the component could not be checked there.">
     <BeforeContent>
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -17,7 +17,6 @@
                     <button type="button" aria-pressed="@(CurrentState == state ? "true" : "false")" @onclick="() => Go(CurrentUse, state)">@name</button>
                 }
             </div>
-            <a class="button" href="kubernetes-apis">Kubernetes APIs</a>
         </div>
     </BeforeContent>
     <ChildContent Context="x">
@@ -54,7 +53,7 @@
                 {
                     <div class="scroll" tabindex="0" role="region" aria-label="End of life">
                         <table class="has-extra" aria-label="End of life">
-                            <thead><tr><th scope="col" class="w35">Product</th><th scope="col">Security fixes</th><th scope="col" class="number extra">Environments</th><th scope="col" class="extra">In</th><th scope="col" class="extra">Newest build</th></tr></thead>
+                            <thead><tr><th scope="col" class="w35">Product</th><th scope="col">Security fixes</th><th scope="col" class="extra">Maker</th><th scope="col" class="number extra">Environments</th><th scope="col" class="extra"><NewestHead /></th></tr></thead>
                             <tbody>
                                 @foreach (var item in x.Items)
                                 {
@@ -62,7 +61,13 @@
                                         <th scope="row">
                                             <div class="name"><a href="@Text.SupportAddress(item.Product, item.Line, item.Versions[0])">@item.Name</a></div>
                                             <div>@(item.Versions[0].Length == 0 && item.Versions.Count == 1 ? "The SBOM has no version" : $"Version {Text.List(item.Versions.Where(v => v.Length > 0))}")@(item.ExtendedLastDay is { } day ? $". Extended support, when you have it: {Text.Day(day)}" : "")</div>
-                                            <div class="narrow"><b>Environments: @Text.Number(item.Environments).</b> In @Text.List(item.Products). <NewestText Value="item.Newest" /></div>
+                                            <small>In @Text.List(item.Products)</small>
+                                            <div class="narrow">Environments: @Text.Number(item.Environments). <NewestText Value="item.Newest" IsLabelled="true" />
+                                                @if ((item.PolicyLink ?? item.SourceLink) != null)
+                                                {
+                                                    <MakerLink Policy="@item.PolicyLink" Source="@item.SourceLink" />
+                                                }
+                                            </div>
                                         </th>
                                         <td>
                                             <SupportBadge Value="item.State" Day="item.LastDay" />
@@ -75,8 +80,8 @@
                                                 <small>@Text.Distance(last, Today)</small>
                                             }
                                         </td>
+                                        <td class="extra"><MakerLink Policy="@item.PolicyLink" Source="@item.SourceLink" /></td>
                                         <td class="number extra"><b class="big">@Text.Number(item.Environments)</b></td>
-                                        <td class="extra">@Text.List(item.Products)</td>
                                         <td class="extra"><NewestText Value="item.Newest" /></td>
                                     </tr>
                                 }
@@ -99,14 +104,14 @@
         @if (x.Counts != null)
         {
             <p class="note">
-                <b>@Text.Count(x.NotCovered, "other component") @(x.NotCovered == 1 ? "has" : "have") no published support dates.</b> Most libraries have none. They are not known to be supported.
+                <b>@Text.Count(x.NotCovered, "other component") @(x.NotCovered == 1 ? "has" : "have") no published support dates.</b> They are not known to be supported.
                 @if (x.FromDistribution > 0)
                 {
-                    <text> @Text.Count(x.FromDistribution, "package") of a Linux distribution @(x.FromDistribution == 1 ? "is" : "are") left out, because the distribution looks after them until its own end.</text>
+                    <text> @Text.Count(x.FromDistribution, "package") of a Linux distribution @(x.FromDistribution == 1 ? "is" : "are") left out.</text>
                 }
                 @if (x.DatesFrom is { } time)
                 {
-                    <text> The dates were confirmed: <Moment Value="time" />. The last days are calendar days, as the maker publishes them, and count in UTC.</text>
+                    <text> The dates were confirmed: <Moment Value="time" />.</text>
                 }
             </p>
         }

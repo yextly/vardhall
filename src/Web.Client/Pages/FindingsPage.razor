@@ -1,20 +1,32 @@
 @page "/vulnerabilities"
 @inject NavigationManager Navigation
 
-<Loaded T="FindingList" Address="@Address" Title="Vulnerabilities" Intro="@Introduction">
-    <BeforeContent>
+<Loaded T="FindingList" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="A vulnerability can be open in one build and have a decision in another. Then it is in both lists. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
+    <BeforeContent Context="known">
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
                 @foreach (var (use, name) in _uses)
                 {
-                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, IsSevere, IsDecided, Environment)">@name</button>
+                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, CurrentSeverity, IsDecided, Environment)">@name</button>
                 }
             </div>
-            <label class="check"><input type="checkbox" checked="@IsSevere" @onchange="() => Go(CurrentUse, !IsSevere, IsDecided, Environment)" /> High and critical only</label>
-            <label class="check"><input type="checkbox" checked="@IsDecided" @onchange="() => Go(CurrentUse, IsSevere, !IsDecided, Environment)" /> With a decision</label>
+            <div role="group" aria-label="Severity" class="segments severities">
+                <button type="button" aria-pressed="@(CurrentSeverity == null ? "true" : "false")" @onclick="() => Go(CurrentUse, null, IsDecided, Environment)">All severities</button>
+                @foreach (var severity in _severities.Where(s => (s >= Contracts.Severity.Low) || (known?.Severities.ContainsKey(s) == true) || (s == CurrentSeverity)))
+                {
+                    <button type="button" aria-pressed="@(CurrentSeverity == severity ? "true" : "false")" @onclick="() => Go(CurrentUse, severity, IsDecided, Environment)">
+                        @(severity == Contracts.Severity.Unassigned ? "Severity not known " : $"{severity} ")
+                        @if (known?.Counts != null)
+                        {
+                            <span>@Text.Number(known.Severities.GetValueOrDefault(severity))</span>
+                        }
+                    </button>
+                }
+            </div>
+            <label class="check"><input type="checkbox" checked="@IsDecided" @onchange="() => Go(CurrentUse, CurrentSeverity, !IsDecided, Environment)" /> With a decision</label>
             @if (Environment != null)
             {
-                <button type="button" class="button" @onclick="() => Go(CurrentUse, IsSevere, IsDecided, null)">Show all environments</button>
+                <button type="button" class="button" @onclick="() => Go(CurrentUse, CurrentSeverity, IsDecided, null)">Show all environments</button>
             }
         </div>
     </BeforeContent>
@@ -33,7 +45,7 @@
                     <span class="count">In other builds: <b>@Text.Number(x.Counts[FindingUse.Other])</b></span>
                     @if (!IsDecided && (x.Decided > 0))
                     {
-                        <span class="count">Not in these numbers: <a href="@GetAddress(CurrentUse, IsSevere, true, Environment)">@Text.Number(x.Decided) with a decision</a></span>
+                        <span class="count">Not in these numbers: <a href="@GetAddress(CurrentUse, CurrentSeverity, true, Environment)">@Text.Number(x.Decided) with a decision</a></span>
                     }
                 </p>
                 @if (x.Items.Count == 0)
@@ -44,23 +56,26 @@
                 {
                     <div class="scroll" tabindex="0" role="region" aria-label="Vulnerabilities">
                         <table class="has-extra" aria-label="Vulnerabilities">
-                            <thead><tr><th scope="col">Severity</th><th scope="col" class="w45">Vulnerability</th><th scope="col" class="number extra">Environments</th><th scope="col" class="extra">In</th><th scope="col" class="extra">Newest build</th></tr></thead>
+                            <thead><tr><th scope="col" class="w35">Vulnerability</th><th scope="col">Severity</th><th scope="col" class="w30 extra">Component</th><th scope="col" class="number extra">Environments</th><th scope="col" class="extra"><NewestHead IsVulnerability="true" /></th></tr></thead>
                             <tbody>
                                 @foreach (var finding in x.Items)
                                 {
                                     <tr>
-                                        <td><RatingBadge Value="finding.Rating" /></td>
                                         <th scope="row">
-                                            <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a></div>
-                                            <div>@finding.Vulnerability@(string.IsNullOrWhiteSpace(finding.Title) ? "" : $". {finding.Title}")</div>
+                                            <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> <EntryLink Number="@finding.Vulnerability" /></div>
+                                            @if (!string.IsNullOrWhiteSpace(finding.Title))
+                                            {
+                                                <div>@finding.Title</div>
+                                            }
                                             @if (finding.Decisions.Count > 0)
                                             {
                                                 <small>@string.Join(", ", finding.Decisions.Select(Text.Decision))</small>
                                             }
-                                            <div class="narrow"><b>Environments: @Text.Number(finding.Environments).</b> In @Text.List(finding.Products). <NewestText Value="finding.Newest" /></div>
+                                            <div class="narrow">@finding.ComponentName @finding.ComponentVersion. In @Text.List(finding.Products). Environments: @Text.Number(finding.Environments). <NewestText Value="finding.Newest" IsLabelled="true" /></div>
                                         </th>
+                                        <td><RatingBadge Value="finding.Rating" /></td>
+                                        <td class="extra">@finding.ComponentName @finding.ComponentVersion<small>In @Text.List(finding.Products)</small></td>
                                         <td class="number extra"><b class="big">@Text.Number(finding.Environments)</b></td>
-                                        <td class="extra">@Text.List(finding.Products)</td>
                                         <td class="extra"><NewestText Value="finding.Newest" /></td>
                                     </tr>
                                 }
@@ -80,7 +95,6 @@
                 }
             }
         </section>
-        <p class="note">A vulnerability can be open in one build and have a decision in another. Then it is in both lists. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked.</p>
     </ChildContent>
 </Loaded>
 
@@ -89,6 +103,7 @@
     private const int Most = 1000;
 
     private static readonly (FindingUse Use, string Name)[] _uses = [(FindingUse.InUse, "In use"), (FindingUse.Newest, "Newest builds only"), (FindingUse.Other, "Other builds")];
+    private static readonly Severity[] _severities = [.. Enum.GetValues<Severity>().OrderDescending()];
 
     private int _take = Step;
     private string? _filters;
@@ -96,8 +111,8 @@
     [SupplyParameterFromQuery]
     public string? Use { get; set; }
 
-    [SupplyParameterFromQuery(Name = "severe")]
-    public bool IsSevere { get; set; }
+    [SupplyParameterFromQuery]
+    public string? Severity { get; set; }
 
     [SupplyParameterFromQuery(Name = "decided")]
     public bool IsDecided { get; set; }
@@ -107,6 +122,8 @@
 
     private FindingUse CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : FindingUse.InUse;
 
+    private Severity? CurrentSeverity => Enum.TryParse<Severity>(Severity, ignoreCase: true, out var severity) && Enum.IsDefined(severity) ? severity : null;
+
     private string Introduction => Environment != null ? $"In the builds that {Environment} uses."
         : CurrentUse switch
         {
@@ -115,11 +132,11 @@
             _ => "In active builds that no environment uses and that are not the newest.",
         };
 
-    private string Address => $"{GetAddress(CurrentUse, IsSevere, IsDecided, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
+    private string Address => $"{GetAddress(CurrentUse, CurrentSeverity, IsDecided, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
 
     protected override void OnParametersSet()
     {
-        var filters = GetAddress(CurrentUse, IsSevere, IsDecided, Environment);
+        var filters = GetAddress(CurrentUse, CurrentSeverity, IsDecided, Environment);
         if (filters != _filters)
         {
             (_filters, _take) = (filters, Step);
@@ -128,8 +145,8 @@
 
     private void ShowMore() => _take = Math.Min(_take * 2, Most);
 
-    private void Go(FindingUse use, bool isSevere, bool isDecided, string? environment) => Navigation.NavigateTo(GetAddress(use, isSevere, isDecided, environment));
+    private void Go(FindingUse use, Severity? severity, bool isDecided, string? environment) => Navigation.NavigateTo(GetAddress(use, severity, isDecided, environment));
 
-    private static string GetAddress(FindingUse use, bool isSevere, bool isDecided, string? environment) =>
-        $"vulnerabilities?use={use}&severe={(isSevere ? "true" : "false")}{(isDecided ? "&decided=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
+    private static string GetAddress(FindingUse use, Severity? severity, bool isDecided, string? environment) =>
+        $"vulnerabilities?use={use}{(severity == null ? "" : $"&severity={severity}")}{(isDecided ? "&decided=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
 }

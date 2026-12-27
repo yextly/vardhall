@@ -1,15 +1,32 @@
 @typeparam T
 @implements IDisposable
 @inject HubApi Api
+@inject PagePlace Place
 
-@* The heading is always the same element, so it keeps the focus when the content arrives *@
-@if (Crumb != null)
+@if (IsBelow)
 {
-    <SectionContent SectionName="@Loaded.CrumbSection">@Crumb</SectionContent>
+    <SectionContent SectionName="@Loaded.CrumbSection">
+        @if ((CurrentTab is { } tab) && (tab != _tabs[0]))
+        {
+            <li><a href="@_tabs[0].Address">@CurrentTitle</a></li>
+            <li>@tab.Name</li>
+        }
+        else
+        {
+            <li>@CurrentTitle</li>
+        }
+    </SectionContent>
 }
+@* The heading is always the same element, so it keeps the focus when the content arrives *@
 <div class="head">
     <div>
-        <h1 tabindex="-1">@CurrentTitle</h1>
+        <div class="title">
+            <h1 tabindex="-1">@CurrentTitle</h1>
+            @if (Help != null)
+            {
+                <Help About="@Title" Text="@Help" />
+            }
+        </div>
         @if (Lead != null && _answer != null)
         {
             <p>@Lead(_answer.Content)</p>
@@ -24,8 +41,23 @@
         <div class="badges">@Aside(_answer.Content)</div>
     }
 </div>
-<PageTitle>@CurrentTitle - Vardhall</PageTitle>
-@BeforeContent
+<PageTitle>@((CurrentTab is { } shown) && (shown != _tabs[0]) ? $"{shown.Name}, " : "")@CurrentTitle - Vardhall</PageTitle>
+@if (_tabs.Count > 1)
+{
+    <nav class="tabs" aria-label="@CurrentTitle">
+        @foreach (var item in _tabs)
+        {
+            <a href="@item.Address" aria-current="@(item == CurrentTab ? "page" : null)">
+                @($"{item.Name} ")
+                @if (item.Count is { } count)
+                {
+                    <span>@Text.Number(count)</span>
+                }
+            </a>
+        }
+    </nav>
+}
+@BeforeContent?.Invoke(_answer == null ? default : _answer.Content)
 @if (_failure != null)
 {
     <section class="notice" role="alert">
@@ -62,6 +94,7 @@ else
 @code {
     private Answer<T>? _answer;
     private Failure? _failure;
+    private IReadOnlyList<Tab> _tabs = [];
     private string? _loaded;
     private CancellationTokenSource? _stop;
 
@@ -82,21 +115,41 @@ else
     [Parameter]
     public string? Intro { get; set; }
 
-    /// <summary>The name of a page below one of the menu, for the row above it.</summary>
+    /// <summary>What a reader may want to know once, behind a button next to the heading.</summary>
     [Parameter]
-    public string? Crumb { get; set; }
+    public string? Help { get; set; }
+
+    /// <summary>It is a page below one of the menu, so the row above names it.</summary>
+    [Parameter]
+    public bool IsBelow { get; set; }
+
+    /// <summary>The entry of the menu it belongs to, when only the content says it.</summary>
+    [Parameter]
+    public Func<T, string>? Menu { get; set; }
+
+    /// <summary>The pages about the same thing. All of them show parts of one answer, so going to another one asks nothing.</summary>
+    [Parameter]
+    public Func<T, IReadOnlyList<Tab>>? Tabs { get; set; }
+
+    /// <summary>The one that the address asks for.</summary>
+    [Parameter]
+    public string? TabId { get; set; }
 
     [Parameter]
     public RenderFragment<T>? Aside { get; set; }
 
-    /// <summary>Shown also while there is no content, such as a search box.</summary>
+    /// <summary>Shown also while there is no content, such as a search box or filters. Then it gets null.</summary>
     [Parameter]
-    public RenderFragment? BeforeContent { get; set; }
+    public RenderFragment<T?>? BeforeContent { get; set; }
 
     [Parameter, EditorRequired]
     public RenderFragment<T> ChildContent { get; set; } = _ => _ => { };
 
     private string CurrentTitle => (_answer != null) && (Heading != null) ? Heading(_answer.Content) : Title;
+
+    private Tab? CurrentTab => _tabs.Count == 0 ? null : Tab.Find(_tabs, TabId);
+
+    protected override void OnParametersSet() => ListTabs();
 
     protected override Task OnParametersSetAsync() => Address == _loaded ? Task.CompletedTask : LoadAsync();
 
@@ -110,6 +163,12 @@ else
     private Task LoadAsync()
     {
         (_answer, _failure, _loaded) = (null, null, Address);
+        ListTabs();
+        if (Menu != null)
+        {
+            Place.Set(null);
+        }
+
         return AskAsync();
     }
 
@@ -127,12 +186,19 @@ else
         try
         {
             (_answer, _failure) = await Api.GetAsync<T>(Address, token).ConfigureAwait(true);
+            ListTabs();
+            if ((Menu != null) && (_answer != null))
+            {
+                Place.Set(Menu(_answer.Content));
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             // The reader went on to something else
         }
     }
+
+    private void ListTabs() => _tabs = (Tabs != null) && (_answer != null) ? Tabs(_answer.Content) : [];
 
     private void Stop()
     {

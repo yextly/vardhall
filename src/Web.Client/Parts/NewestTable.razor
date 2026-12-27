@@ -1,0 +1,36 @@
+<LongTable Items="Items" Label="Newest builds" Empty="No build has it.">
+    <Header><th scope="col" class="w35">Product</th><th scope="col" class="w35">Newest build</th><th scope="col">State there</th></Header>
+    <Row Context="newest">
+        <th scope="row"><b>@(newest.Build?.ShortName ?? newest.Name)</b><small>@Text.Kind(newest.Kind)</small></th>
+        <td>
+            @if (newest.Build is { } build)
+            {
+                <BuildRef Build="build" VersionOnly="true" />
+            }
+            else
+            {
+                <text>No build is marked as the newest</text>
+            }
+        </td>
+        <td>
+            <NewestText Value="@(newest.IsAffected switch { true => NewestState.Affected, false => NewestState.Free, _ => NewestState.Unknown })" />
+            @if ((newest.IsAffected == true) && newest.Build?.Id is { } id && Decided.Contains(id))
+            {
+                <small>With a decision</small>
+            }
+        </td>
+    </Row>
+</LongTable>
+<p class="card-foot">@NewestHead.Explain(IsVulnerability)</p>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<NewestBuild> Items { get; set; } = [];
+
+    [Parameter]
+    public bool IsVulnerability { get; set; }
+
+    /// <summary>The builds where somebody decided about it.</summary>
+    [Parameter]
+    public IReadOnlyCollection<Guid> Decided { get; set; } = [];
+}

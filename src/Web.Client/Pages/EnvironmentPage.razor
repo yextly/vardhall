@@ -1,50 +1,60 @@
-@page "/environment"
+@page "/environment/{TabId?}"
 
-<Loaded T="EnvironmentDetail" Address="@Text.EnvironmentAddress(Name ?? "")" Title="@(Name ?? "Environment")" Heading="@(x => x.Name)" Crumb="@Name">
-    <Lead Context="x">@Text.Count(x.Applications.Count, "application") in @Text.Count(x.Containers.Count, "container"). @(x.Findings is { } count ? $"The hub reports {Text.Count(count, "open vulnerability", "open vulnerabilities")}." : "The number of vulnerabilities is not known.") @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM." : "")</Lead>
+<Loaded T="EnvironmentDetail" Address="@GetAddress("")" Title="@(Name ?? "Environment")" Heading="@(x => x.Name)" IsBelow="true" Tabs="GetTabs" TabId="@TabId">
+    <Lead Context="x">@(x.Findings is { } count ? Text.Count(count, "open vulnerability", "open vulnerabilities") : "The number of vulnerabilities is not known"). @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM. " : "")@(CountUnchecked(x) switch { null => "The number of components that were not checked is not known.", 0 => "", var missing => $"{Text.Count(missing.Value, "component")} not checked." })</Lead>
+    <Aside Context="x"><a class="button" href="vulnerabilities?use=InUse&environment=@Uri.EscapeDataString(x.Name)">See vulnerabilities</a></Aside>
     <ChildContent Context="x">
-        <div class="columns">
-            <div class="wide-column">
-                <Card Title="What runs here" IsFlush="true">
-                    <Link><a href="vulnerabilities?use=InUse&environment=@Uri.EscapeDataString(x.Name)">See vulnerabilities</a></Link>
-                    <ChildContent><EnvironmentBuilds Items="x.Applications" Label="Applications" Empty="No application is known. A bundle has to say which ones the containers ship." /></ChildContent>
-                </Card>
-                @if (x.Missing.Count > 0)
-                {
-                    <Card Title="Builds without an SBOM" Note="They run here, and nothing about their content was checked." IsFlush="true"><MissingTable Items="x.Missing" /></Card>
-                }
-                <Card Title="Containers" IsFlush="true"><EnvironmentBuilds Items="x.Containers" Label="Containers" Empty="No container is marked as in use here." /></Card>
-            </div>
-            <div class="side-column">
-                <Card Title="What could not be checked">
-                    <dl class="facts">
+        @switch (Tab.Find(GetTabs(x), TabId).Id)
+        {
+            case Containers:
+                <section class="card"><EnvironmentBuilds Items="x.Containers" Label="Containers" Empty="No container is marked as in use here." /></section>
+                break;
+            case Bundles:
+                <section class="card">
+                    <LongTable Items="x.Bundles" Label="Bundles" Empty="No active bundle lists these containers.">
+                        <Header><th scope="col" class="w45">Bundle</th><th scope="col"><div class="title">Its containers here <Help About="Its containers here" Text="How many containers of the bundle are in use here. The hub does not know which bundle was installed." /></div></th></Header>
+                        <Row Context="match"><th scope="row"><BuildRef Build="match.Bundle" /></th><td>@match.Used of @Text.Number(match.Total)</td></Row>
+                    </LongTable>
+                </section>
+                break;
+            case NotChecked:
+                <section class="card">
+                    <dl class="tiles top-tiles">
                         <Fact Name="Builds without an SBOM">@Text.Number(x.Missing.Count)</Fact>
                         <Fact Name="Components not checked">@Text.Number(x.NotCheckedComponents)</Fact>
                         <Fact Name="Components not identified">@Text.Number(x.NotIdentifiedComponents)</Fact>
                     </dl>
-                </Card>
-                <Card Title="Bundles" Note="How many containers of each bundle are in use here. The hub does not know which bundle was installed.">
-                    @if (x.Bundles.Count == 0)
-                    {
-                        <p>No active bundle lists these containers.</p>
-                    }
-                    <ul class="lines">
-                        @foreach (var match in x.Bundles.Take(10))
-                        {
-                            <li><BuildRef Build="match.Bundle" /><small>@match.Used of @Text.Count(match.Total, "container")</small></li>
-                        }
-                    </ul>
-                    @if (x.Bundles.Count > 10)
-                    {
-                        <p class="note">And @Text.Number(x.Bundles.Count - 10) more with fewer of them.</p>
-                    }
-                </Card>
-            </div>
-        </div>
+                </section>
+                <Card Title="Builds without an SBOM" Note="They run here, and nothing about their content was checked." IsFlush="true"><MissingTable Items="x.Missing" /></Card>
+                break;
+            default:
+                <section class="card"><EnvironmentBuilds Items="x.Applications" Label="Applications" Empty="No application is known. A bundle has to say which ones the containers ship." /></section>
+                break;
+        }
     </ChildContent>
 </Loaded>
 
 @code {
+    private const string Containers = "containers";
+    private const string Bundles = "bundles";
+    private const string NotChecked = "not-checked";
+
+    [Parameter]
+    public string? TabId { get; set; }
+
     [SupplyParameterFromQuery]
     public string? Name { get; set; }
+
+    private List<Tab> GetTabs(EnvironmentDetail environment) =>
+    [
+        new("", "Applications", GetAddress(""), environment.Applications.Count),
+        new(Containers, "Containers", GetAddress(Containers), environment.Containers.Count),
+        new(Bundles, "Bundles", GetAddress(Bundles), environment.Bundles.Count),
+        new(NotChecked, "Not checked", GetAddress(NotChecked), environment.Missing.Count + CountUnchecked(environment)),
+    ];
+
+    // Null when a part of it is not known, so it never looks smaller than it is
+    private static int? CountUnchecked(EnvironmentDetail environment) => environment.NotCheckedComponents + environment.NotIdentifiedComponents;
+
+    private string GetAddress(string tab) => Text.EnvironmentAddress(Name ?? "", tab);
 }

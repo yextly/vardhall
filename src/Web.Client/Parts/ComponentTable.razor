@@ -1,0 +1,78 @@
+@inject NavigationManager Navigation
+
+<div role="group" aria-label="Which components" class="segments">
+    @foreach (var (id, name) in _filters)
+    {
+        <button type="button" aria-pressed="@(id == Current ? "true" : "false")" @onclick="() => Navigation.NavigateTo(GetAddress(id))">@name <span>@Text.Number(Get(id).Count)</span></button>
+    }
+</div>
+<section class="card">
+    <LongTable Items="Get(Current)" Label="Components" Empty="@(Items.Count == 0 ? "The SBOM lists no component." : "No component is in this list.")">
+        <Header><th scope="col" class="w45">Component</th><th scope="col" class="w30">Result</th><th scope="col">Vulnerabilities</th></Header>
+        <Row Context="component">
+            <th scope="row">@component.Name @(component.Version.Length > 0 ? component.Version : "(no version)")
+                @if (component.Purl != null)
+                {
+                    <small><code>@component.Purl</code></small>
+                }
+            </th>
+            <td>
+                @if (component.Rating is { } rating)
+                {
+                    <RatingBadge Value="rating" />
+                }
+                else
+                {
+                    <span class="badge @(component.Result switch { CheckResult.Clean => "good", CheckResult.Decided or CheckResult.NoPublicSource => "low", _ => "unknown" })">@Text.Result(component.Result)</span>
+                }
+            </td>
+            <td>
+                <ul class="plain">
+                    @foreach (var finding in component.Findings)
+                    {
+                        <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> <EntryLink Number="@finding.Vulnerability" /></li>
+                    }
+                    @foreach (var finding in component.Decided)
+                    {
+                        <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> (decided) <EntryLink Number="@finding.Vulnerability" /></li>
+                    }
+                </ul>
+            </td>
+        </Row>
+    </LongTable>
+</section>
+
+@code {
+    public const string NotChecked = "NotChecked";
+
+    private const string ToFix = "ToFix";
+    private const string All = "All";
+
+    private static readonly (string Id, string Name)[] _filters = [(ToFix, "To fix"), (NotChecked, "Not checked"), (All, "All")];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ComponentRow> Items { get; set; } = [];
+
+    /// <summary>The page with this table.</summary>
+    [Parameter, EditorRequired]
+    public string Address { get; set; } = "";
+
+    /// <summary>The filter in the address.</summary>
+    [Parameter]
+    public string? Show { get; set; }
+
+    // Without a choice, an empty list must not look like a build without components
+    private string Current => _filters.Select(x => x.Id).FirstOrDefault(x => x.Equals(Show, StringComparison.OrdinalIgnoreCase)) ?? (Get(ToFix).Count > 0 ? ToFix : All);
+
+    /// <summary>What nobody could look at. It is never counted as safe.</summary>
+    public static bool IsMissing(ComponentRow component) => component.Result is CheckResult.NotChecked or CheckResult.NotIdentified or CheckResult.Unknown;
+
+    private IReadOnlyList<ComponentRow> Get(string filter) => filter switch
+    {
+        ToFix => [.. Items.Where(x => x.Findings.Count > 0)],
+        NotChecked => [.. Items.Where(IsMissing)],
+        _ => Items,
+    };
+
+    private string GetAddress(string filter) => $"{Address}?show={filter}";
+}

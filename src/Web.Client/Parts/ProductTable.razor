@@ -1,43 +1,62 @@
-<LongTable Items="Items" Label="@Label" Empty="The hub has none.">
-    <Header>
-        <th scope="col" class="w30">Name</th><th scope="col" class="w20">Newest build</th><th scope="col" class="w20">In use</th><th scope="col" class="number">Vulnerabilities in use</th><th scope="col" class="number">Vulnerabilities in newest build</th>
-    </Header>
-    <Row Context="product">
-        <th scope="row"><b>@product.Name</b></th>
-        <td>
-            @if (product.Newest is { } newest)
-            {
-                <BuildRef Build="newest" VersionOnly="true" />
-                @if (product.NewestImportedAt is { } time)
+<section class="card">
+    <div class="search">
+        <Icon Name="IconName.Search" />
+        <input type="search" placeholder="Find by name" aria-label="@($"Find in {Label}")" maxlength="200" @bind="_filter" @bind:event="oninput" />
+    </div>
+    <LongTable Items="Shown" Label="@Label" Empty="@(Items.Count == 0 ? "The hub has none." : "No name here contains that text.")">
+        <Header>
+            <th scope="col" class="w30">Name</th><th scope="col" class="w20">Newest build</th><th scope="col" class="w20">In use</th><th scope="col" class="number">Vulnerabilities in use</th><th scope="col" class="number">Vulnerabilities in newest build</th>
+        </Header>
+        <Row Context="product">
+            <th scope="row">
+                @if ((product.MostUsed ?? product.Newest)?.Id is { } id)
                 {
-                    <small><Moment Value="time" /></small>
+                    <a href="build/@id">@product.Name</a>
                 }
-            }
-            else
-            {
-                <text>No build is marked as the newest</text>
-            }
-        </td>
-        <td>
-            @if (product.MostUsed is { } most)
-            {
-                @Text.Count(product.Environments, "environment")
-                <small>@(product.VersionsInUse == 1 ? "All with " : $"{product.VersionsInUse} versions, mostly ")<BuildRef Build="most" VersionOnly="true" /></small>
-            }
-            else
-            {
-                <text>No known environment</text>
-            }
-        </td>
-        <td class="number"><b class="big">@Text.Number(product.FindingsInUse)</b></td>
-        <td class="number"><b class="big">@Text.Number(product.FindingsInNewest)</b></td>
-    </Row>
-</LongTable>
+                else
+                {
+                    <b>@product.Name</b>
+                }
+            </th>
+            <td>
+                @if (product.Newest is { } newest)
+                {
+                    <BuildRef Build="newest" VersionOnly="true" />
+                    @if (product.NewestImportedAt is { } time)
+                    {
+                        <small><Moment Value="time" /></small>
+                    }
+                }
+                else
+                {
+                    <text>No build is marked as the newest</text>
+                }
+            </td>
+            <td>
+                @if (product.MostUsed is { } most)
+                {
+                    @Text.Count(product.Environments, "environment")
+                    <small>@(product.VersionsInUse == 1 ? "All with " : $"{product.VersionsInUse} versions, mostly ")<BuildRef Build="most" VersionOnly="true" /></small>
+                }
+                else
+                {
+                    <text>No known environment</text>
+                }
+            </td>
+            <td class="number"><b class="big">@Text.Number(product.FindingsInUse)</b></td>
+            <td class="number"><b class="big">@Text.Number(product.FindingsInNewest)</b></td>
+        </Row>
+    </LongTable>
+</section>
 
 @code {
+    private string _filter = "";
+
     [Parameter, EditorRequired]
     public IReadOnlyList<Product> Items { get; set; } = [];
 
     [Parameter, EditorRequired]
     public string Label { get; set; } = "";
+
+    private IReadOnlyList<Product> Shown => _filter.Trim() is { Length: > 0 } text ? [.. Items.Where(x => x.Name.Contains(text, StringComparison.OrdinalIgnoreCase))] : Items;
 }
