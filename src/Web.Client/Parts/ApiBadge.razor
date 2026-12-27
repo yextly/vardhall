@@ -1,0 +1,6 @@
+<span class="badge @(Value.State switch { ApiState.Gone => "high", ApiState.Leaving => "medium", _ => "low" })">@Text.State(Value)</span>
+
+@code {
+    [Parameter, EditorRequired]
+    public ApiEntry Value { get; set; } = null!;
+}

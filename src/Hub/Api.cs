@@ -37,6 +37,12 @@ internal static class Api
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, use, state, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
         });
+        group.MapGet("/kubernetes-apis", async (HubReader reader, SupportReader support, FindingUse? use, CancellationToken token) =>
+        {
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, ApiViews.GetList(snapshot, report, use, support.LowestKubernetes), report.Problems));
+        });
         group.MapGet("/support-line", async (HubReader reader, SupportReader support, string product, string? line, string? version, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);

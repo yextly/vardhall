@@ -88,18 +88,24 @@ dotnet run --project src/DependencyTrackPlugin -- --dependency-track https://dep
 
 ## The plugin for support dates
 
-It gives the dates of [endoflife.date](https://endoflife.date), which has about 500 products. The page "Support" shows them.
+One container has two plugins. Each has its own source, so one still works when the other fails.
+
+| Plugin | Gives | From |
+| --- | --- | --- |
+| endoflife.date | The support dates of about 500 products, for the page "Support" | [endoflife.date](https://endoflife.date) |
+| Kubernetes APIs | In which release Kubernetes removes an API, for the page "Kubernetes APIs" | The [list of Pluto](https://github.com/FairwindsOps/pluto/blob/master/versions.yaml) |
 
 ```bash
 export VARDHALL_PLUGIN_KEY=...
 dotnet run --project src/EndOfLifePlugin -- --urls http://127.0.0.1:5200
 ```
 
-- **It is never told what you use.** It gives all the products, and Vardhall compares them with the builds
-- It downloads one file, and asks once a day whether that changed. It keeps nothing on disk
-- When endoflife.date does not answer, or something in its file cannot be read, the last good dates stay, and the answer says from when they are. It tries again after 15 minutes
+- **It is never told what you use.** It gives everything, and Vardhall compares them with the builds
+- It downloads one file from each source, and asks once a day whether that changed. It keeps nothing on disk
+- When a source does not answer, or something in its file cannot be read, its last good data stays, and the answer says from when it is. It tries again after 15 minutes
 - Some releases have ended without a known day, and others have no end announced. The answer tells the two apart
-- `--endoflife-date <address>` reads a copy of `https://endoflife.date/api/v1/products/full` at another address, for a network without internet access. The plugin needs no other address
+- `--endoflife-date <address>` reads a copy of `https://endoflife.date/api/v1/products/full` at another address, for a network without internet access. `--kubernetes-apis <address>` does the same for
+  `https://raw.githubusercontent.com/FairwindsOps/pluto/master/versions.yaml`. The container needs no other address
 - It has an [image](Hub.md#images) too
 
 ## Your own support dates

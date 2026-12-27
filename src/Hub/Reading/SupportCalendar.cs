@@ -10,11 +10,14 @@ internal sealed record SupportMatch(SupportProduct Product, SupportRelease? Rele
 internal sealed class SupportCalendar
 {
     private readonly Dictionary<string, List<SupportProduct>> _byKey = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DeprecatedApi> _apis = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="published">From the plugins. Of two that know the same product, the first one counts.</param>
     /// <param name="own">From the user.</param>
-    public SupportCalendar(IEnumerable<SupportProduct> published, IEnumerable<SupportProduct> own)
+    /// <param name="apis">From the plugins. Of two that know the same one, the first one counts.</param>
+    public SupportCalendar(IEnumerable<SupportProduct> published, IEnumerable<SupportProduct> own, IEnumerable<DeprecatedApi> apis)
     {
+        ArgumentNullException.ThrowIfNull(apis);
         ArgumentNullException.ThrowIfNull(published);
         ArgumentNullException.ThrowIfNull(own);
 
@@ -27,6 +30,11 @@ internal sealed class SupportCalendar
         Products = [.. all.GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase).Select(x => x.Aggregate(Merge))];
 
         Unused = [.. mine.Select(x => x.Id).Where(x => Products.Any(p => p.Id.Equals(x, StringComparison.OrdinalIgnoreCase) && (p.Keys.Count == 0)))];
+
+        foreach (var api in apis)
+        {
+            _apis.TryAdd(api.Key, api);
+        }
 
         foreach (var product in Products)
         {
@@ -44,8 +52,17 @@ internal sealed class SupportCalendar
 
     public IReadOnlyList<SupportProduct> Products { get; }
 
+    /// <summary>Whether anybody says which APIs go away.</summary>
+    public bool KnowsApis => _apis.Count > 0;
+
     /// <summary>The products of the user that nothing identifies, so no component is ever one of them.</summary>
     public IReadOnlyList<string> Unused { get; }
+
+    public DeprecatedApi? FindApi(ComponentName component)
+    {
+        ArgumentNullException.ThrowIfNull(component);
+        return component.Purl is { } purl ? _apis.GetValueOrDefault(purl) : null;
+    }
 
     /// <returns>Empty when no source has dates for it. More than one when an identifier belongs to several products and all of them have such a version.</returns>
     public IReadOnlyList<SupportMatch> Find(BuildComponent component)

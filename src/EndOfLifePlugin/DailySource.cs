@@ -1,32 +1,38 @@
 using System.Net;
 using System.Net.Http.Headers;
 using Yextly.Vardhall.Plugins;
-using Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.EndOfLifePlugin;
 
-/// <param name="Products">All of them.</param>
+/// <param name="Items">All that the source has.</param>
 /// <param name="ConfirmedAt">When the source last said that these are current.</param>
 /// <param name="ValidFor">How long the source is not asked again.</param>
 /// <param name="Problem">Why they are not newer, for people. Null when they are current.</param>
-internal sealed record ProductAnswer(IReadOnlyList<LifecycleProduct> Products, DateTimeOffset ConfirmedAt, TimeSpan ValidFor, string? Problem);
+internal sealed record DailyAnswer<T>(IReadOnlyList<T> Items, DateTimeOffset ConfirmedAt, TimeSpan ValidFor, string? Problem);
 
-/// <summary>Asks the source once a day whether something changed, and keeps the last good answer when that fails.</summary>
-internal sealed class ProductSource(Uri address, HttpClient client, TimeProvider clock, ILogger<ProductSource> logger) : IDisposable
+internal static class DailySource
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
 
     /// <summary>Vardhall can ask again after seconds when something failed. The source must not notice that.</summary>
     public static readonly TimeSpan PauseAfterFailure = TimeSpan.FromMinutes(15);
+}
 
-    private const string Name = "endoflife.date";
-
+/// <summary>Asks the source once a day whether something changed, and keeps the last good answer when that fails.</summary>
+/// <param name="name">For people.</param>
+/// <param name="address">The file to read.</param>
+/// <param name="read">Reads the file. It fails when something in it cannot be used.</param>
+/// <param name="client">For this source only.</param>
+/// <param name="clock">What the day is counted with.</param>
+/// <param name="logger">The log.</param>
+internal sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadOnlyList<T>> read, HttpClient client, TimeProvider clock, ILogger logger) : IDisposable
+{
     private readonly SemaphoreSlim _lock = new(1);
     private Download? _last;
     private (string Reason, DateTimeOffset Time)? _failure;
 
     /// <exception cref="PluginException">The source was never read.</exception>
-    public async Task<ProductAnswer> GetAsync(CancellationToken cancellationToken)
+    public async Task<DailyAnswer<T>> GetAsync(CancellationToken cancellationToken)
     {
         // Who asks at the same time waits for the same download
         await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -38,7 +44,7 @@ internal sealed class ProductSource(Uri address, HttpClient client, TimeProvider
             }
 
             return _last != null
-                ? new ProductAnswer(_last.Products, _last.ConfirmedAt, GetNextTime() - clock.GetUtcNow(), _failure?.Reason)
+                ? new DailyAnswer<T>(_last.Items, _last.ConfirmedAt, GetNextTime() - clock.GetUtcNow(), _failure?.Reason)
                 : throw new PluginException(_failure!.Value.Reason, canPassByItself: true);
         }
         finally
@@ -54,8 +60,8 @@ internal sealed class ProductSource(Uri address, HttpClient client, TimeProvider
     }
 
     private DateTimeOffset GetNextTime() =>
-        _failure is { } failure ? failure.Time + PauseAfterFailure
-        : _last != null ? _last.ConfirmedAt + Lifetime
+        _failure is { } failure ? failure.Time + DailySource.PauseAfterFailure
+        : _last != null ? _last.ConfirmedAt + DailySource.Lifetime
         : DateTimeOffset.MinValue;
 
     private async Task UpdateAsync(CancellationToken cancellationToken)
@@ -67,8 +73,8 @@ internal sealed class ProductSource(Uri address, HttpClient client, TimeProvider
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (ex is HttpRequestException or OperationCanceledException or FormatException))
         {
-            Log.NotUpdated(logger, ex.InnerException == null ? ex.Message : $"{ex.Message} {ex.InnerException.Message}");
-            _failure = (ex is FormatException ? $"The answer of {Name} could not be used." : $"{Name} did not answer as expected.", clock.GetUtcNow());
+            Log.NotUpdated(logger, name, ex.InnerException == null ? ex.Message : $"{ex.Message} {ex.InnerException.Message}");
+            _failure = (ex is FormatException ? $"The answer of {name} could not be used." : $"{name} did not answer as expected.", clock.GetUtcNow());
         }
     }
 
@@ -83,7 +89,7 @@ internal sealed class ProductSource(Uri address, HttpClient client, TimeProvider
         using var response = await SendAsync(request, cancellationToken).ConfigureAwait(false);
         if ((response.StatusCode == HttpStatusCode.NotModified) && (_last != null))
         {
-            Log.NotChanged(logger);
+            Log.NotChanged(logger, name);
             return _last with { ConfirmedAt = clock.GetUtcNow() };
         }
 
@@ -92,9 +98,9 @@ internal sealed class ProductSource(Uri address, HttpClient client, TimeProvider
             throw new HttpRequestException($"The answer was {(int)response.StatusCode}.");
         }
 
-        var products = ProductReader.Read(await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false));
-        Log.Downloaded(logger, products.Count);
-        return new Download(products, response.Headers.ETag, clock.GetUtcNow());
+        var items = read(await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false));
+        Log.Downloaded(logger, name, items.Count);
+        return new Download(items, response.Headers.ETag, clock.GetUtcNow());
     }
 
     // It reads the whole answer, so a damaged one fails here
@@ -110,8 +116,8 @@ internal sealed class ProductSource(Uri address, HttpClient client, TimeProvider
         }
     }
 
-    /// <param name="Products">What the file says.</param>
+    /// <param name="Items">What the file says.</param>
     /// <param name="Tag">The version tag. Null when the source gave none.</param>
     /// <param name="ConfirmedAt">When it was downloaded, or found unchanged.</param>
-    private sealed record Download(IReadOnlyList<LifecycleProduct> Products, EntityTagHeaderValue? Tag, DateTimeOffset ConfirmedAt);
+    private sealed record Download(IReadOnlyList<T> Items, EntityTagHeaderValue? Tag, DateTimeOffset ConfirmedAt);
 }

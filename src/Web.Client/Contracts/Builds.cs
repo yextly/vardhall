@@ -48,6 +48,9 @@ public sealed record BuildDetail
     /// <summary>Null when no support dates are known.</summary>
     public BuildSupport? Support { get; init; }
 
+    /// <summary>The APIs of Kubernetes that it uses and that go away.</summary>
+    public IReadOnlyList<ApiEntry> Apis { get; init; } = [];
+
     public Comparison? Comparison { get; init; }
 }
 

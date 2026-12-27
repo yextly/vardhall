@@ -17,6 +17,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
 {
     private const string Id = "endoflife-date";
     private const string Address = "http://dates.internal.example.com/full";
+    private const string ApisAddress = "http://apis.internal.example.com/versions.yaml";
 
     private readonly FakeSource _source = new();
     private readonly ManualTime _clock = new();
@@ -29,7 +30,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
     }
 
     private protected override Task<TestedPlugin> StartAsync() => TestedPlugin.StartAsync(
-        PluginWebHost.Create([.. TestedPlugin.Options, "--endoflife-date", Address], services =>
+        PluginWebHost.Create([.. TestedPlugin.Options, "--endoflife-date", Address, "--kubernetes-apis", ApisAddress], services =>
         {
             services.AddSingleton<HttpMessageHandler>(_source);
             services.AddSingleton<TimeProvider>(_clock);
@@ -115,7 +116,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
         await ReadAsync(plugin);
 
         _source.Change(x => x["result"]![1]!["releases"]![0]!["eolFrom"] = "2027-01-31");
-        _clock.Now += ProductSource.Lifetime;
+        _clock.Now += DailySource.Lifetime;
         var parts = await ReadAsync(plugin);
 
         Assert.Equal("2027-01-31", parts[2].Product.Releases[0].SecuritySupport.LastDay);
@@ -160,12 +161,12 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
             default: Assert.Fail("There is no such problem."); break;
         }
 
-        _clock.Now += ProductSource.Lifetime;
+        _clock.Now += DailySource.Lifetime;
         var parts = await ReadAsync(plugin);
         await ReadAsync(plugin);
 
         Assert.Equal(firstTime, parts[0].Validity.ConfirmedAt.ToDateTimeOffset());
-        Assert.Equal(ProductSource.PauseAfterFailure, parts[0].Validity.ValidFor.ToTimeSpan());
+        Assert.Equal(DailySource.PauseAfterFailure, parts[0].Validity.ValidFor.ToTimeSpan());
         Assert.Contains("The support dates are from 2026-01-01.", parts[1].Problem, StringComparison.Ordinal);
         Assert.DoesNotContain("example.com", parts[1].Problem, StringComparison.Ordinal);
         Assert.Equal(2, parts.Count(x => x.PartCase == LifecyclePart.PartOneofCase.Product));
@@ -173,7 +174,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
 
         // It works again, and says so
         _source.Reset();
-        _clock.Now += ProductSource.PauseAfterFailure;
+        _clock.Now += DailySource.PauseAfterFailure;
         parts = await ReadAsync(plugin);
         Assert.Equal(_clock.Now, parts[0].Validity.ConfirmedAt.ToDateTimeOffset());
         Assert.DoesNotContain(parts, x => x.PartCase == LifecyclePart.PartOneofCase.Problem);
@@ -202,7 +203,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
         await ReadAsync(plugin);
 
         isDamaged = true;
-        _clock.Now += ProductSource.Lifetime;
+        _clock.Now += DailySource.Lifetime;
         var parts = await ReadAsync(plugin);
 
         Assert.NotEmpty(parts[1].Problem);
@@ -231,6 +232,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
     [InlineData("--endoflife-date", "endoflife.date")]
     [InlineData("--endoflife-date", "file:///dates.json")]
     [InlineData("--endoflife-date", "https://user:password@example.com/full")]
+    [InlineData("--kubernetes-apis", "versions.yaml")]
     public void AWrongOptionStopsTheStart(string option, string value) => Assert.Throws<PluginException>(() => PluginWebHost.Create([.. TestedPlugin.Options, option, value]));
 
     /// <summary>Answers as endoflife.date does, with a version tag.</summary>
@@ -289,8 +291,10 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            Assert.Equal(Address, request.RequestUri?.AbsoluteUri);
-            Requests++;
+            // The other plugin of the container has tests of its own, and only takes part in those of the contract
+            var isOther = request.RequestUri?.AbsoluteUri == ApisAddress;
+            Assert.True(isOther || (request.RequestUri?.AbsoluteUri == Address));
+            Requests += isOther ? 0 : 1;
             if (_isBlocked)
             {
                 await using var registration = cancellationToken.Register(() => _isGivenUp.TrySetResult());
@@ -300,6 +304,11 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
             if (IsDown)
             {
                 throw new HttpRequestException($"No connection to {Address}");
+            }
+
+            if (isOther)
+            {
+                return new HttpResponseMessage(Status) { Content = new StringContent("deprecated-versions: [{ version: v1, kind: Example, component: k8s }]") };
             }
 
             // Something that is not JSON comes with a new version too
