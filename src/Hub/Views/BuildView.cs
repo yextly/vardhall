@@ -18,6 +18,7 @@ internal static class BuildView
         var components = project.IsBundle ? [] : await reader.GetComponentsAsync(snapshot, project, cancellationToken).ConfigureAwait(false);
         var other = project.IsBundle ? null : FindMostUsed(snapshot, project);
         var (calendar, problems) = project.IsBundle ? (null, []) : await support.GetCalendarAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        var matches = calendar == null ? null : SupportReader.Compare(calendar, components);
         var bundle = snapshot.Bundles.FirstOrDefault(x => x.Project.Uuid == id);
 
         return (new BuildDetail
@@ -37,7 +38,8 @@ internal static class BuildView
                 : project.IsContainer ? Snapshot.Sort(snapshot.Links.GetApplications(project.Name, project.Version).Select(snapshot.CreateLink))
                 : snapshot.CreateLinks(snapshot.GetContainers(project)),
             Components = CreateRows(snapshot, project, components),
-            Support = calendar == null ? null : SupportViews.CreateForBuild(SupportReader.Compare(calendar, components), support.Today),
+            Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(matches!, support.Today) : null,
+            Apis = matches == null ? [] : ApiViews.CreateForBuild(matches, support.LowestKubernetes),
             Comparison = other == null ? null : Compare(snapshot, other, await reader.GetComponentsAsync(snapshot, other, cancellationToken).ConfigureAwait(false), project, components),
         }, problems);
     }

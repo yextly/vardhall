@@ -41,6 +41,23 @@ public static class Text
         _ => NotKnown,
     };
 
+    public static string State(ApiEntry api)
+    {
+        ArgumentNullException.ThrowIfNull(api);
+        return api.State switch
+        {
+            ApiState.Gone => $"Gone since {api.RemovedIn}",
+            ApiState.Leaving => $"Removed in {api.RemovedIn}",
+            _ => "Deprecated",
+        };
+    }
+
+    public static string Replacement(ApiEntry api)
+    {
+        ArgumentNullException.ThrowIfNull(api);
+        return api.Replacement == null ? "No replacement is known" : api.ReplacementSince == null ? api.Replacement : $"{api.Replacement}, since {api.ReplacementSince}";
+    }
+
     public static string Content(PluginContent content) => content == PluginContent.SupportDates ? "Support dates" : content.ToString();
 
     public static string Kind(BuildKind kind) => kind switch

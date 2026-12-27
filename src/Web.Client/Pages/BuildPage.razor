@@ -112,6 +112,17 @@
                             </ul>
                         }
                     </Card>
+                    @if (x.Apis.Count > 0)
+                    {
+                        <Card Title="Kubernetes APIs" Note="Kubernetes removes these.">
+                            <ul class="lines">
+                                @foreach (var api in x.Apis)
+                                {
+                                    <li>@api.Name <ApiBadge Value="api" /><small>@Text.Replacement(api)</small></li>
+                                }
+                            </ul>
+                        </Card>
+                    }
                     <Card Title="In use at">
                         <ul class="lines">
                             @foreach (var environment in x.Environments)
