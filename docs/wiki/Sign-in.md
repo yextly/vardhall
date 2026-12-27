@@ -62,6 +62,17 @@ They apply to signing in, to opening a personal link and to setting up an accoun
   by commas
 - The limits are counted by each running hub, and start again when it starts
 
+## Before others can reach it
+
+- **HTTPS in front of the hub.** Let the proxy refuse plain HTTP or redirect it, and send `Strict-Transport-Security`. The hub does not send it
+- Name the network of the proxy with `--proxy-network`, and the names it answers to with `--AllowedHosts`
+- **Encrypt the way to the database** with `SSL Mode=VerifyFull` in `VARDHALL_DATABASE`, unless both are in the same private network. The default of the driver uses encryption only
+  when the server offers it
+- Set `Maximum Pool Size` there too, below what the database server allows, for example 50. The driver opens up to 100 connections, which is all that PostgreSQL allows by default
+- Let the proxy limit the requests of each client. The limits above are only for signing in
+- Sign in for the first time right after `setup`, delete the file with the password, and make a second administrator
+- Run `recover` by hand. It prints a link that opens the account, so its output must not stay in the log of a job
+
 ## Is it running?
 
 | Address | Says | For |

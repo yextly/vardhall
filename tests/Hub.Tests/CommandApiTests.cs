@@ -84,6 +84,51 @@ public sealed class CommandApiTests
             (await ReadAuditAsync(administrator)).Skip(before));
     }
 
+    [Fact]
+    public async Task AnUploadIsRecordedAlsoWhenTheSenderIsGone()
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (administrator, _) = await host.SignInFirstAsync();
+        var upload = (await CreateKeyAsync(administrator, KeyPurpose.Upload)).Key;
+        var arrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Hub.Override = x =>
+        {
+            if ((x.Method == HttpMethod.Get) || !x.RequestUri!.AbsolutePath.EndsWith("/v1/bom", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            arrived.TrySetResult();
+            // The fake answers at once otherwise
+#pragma warning disable xUnit1031
+            answer.Task.Wait(TimeSpan.FromSeconds(30), Token);
+#pragma warning restore xUnit1031
+            return null;
+        };
+
+        using (var stop = CancellationTokenSource.CreateLinkedTokenSource(Token))
+        using (var request = CreateRequest("POST", UploadAddress, upload))
+        {
+            request.Content = new StringContent(Sbom, Encoding.UTF8, "application/json");
+            var sending = host.Client.SendAsync(request, stop.Token);
+            await arrived.Task.WaitAsync(TimeSpan.FromSeconds(30), Token);
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
+        }
+
+        // Time for the host to notice it
+        await Task.Delay(500, Token);
+        answer.SetResult();
+
+        var limit = System.Diagnostics.Stopwatch.StartNew();
+        while (!(await ReadAuditAsync(administrator)).Contains("Key pipeline Upload: Sent an SBOM shop-service:2.0"))
+        {
+            Assert.True(limit.Elapsed < TimeSpan.FromSeconds(30), "The upload is not in the audit log.");
+            await Task.Delay(100, Token);
+        }
+    }
+
     /// <summary>PostgreSQL takes no zero character, and a name can be longer than the column.</summary>
     [Fact]
     public async Task NoNameKeepsAnEntryOutOfTheAuditLog()
