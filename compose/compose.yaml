@@ -6,7 +6,10 @@ services:
   hub:
     build: &hub-build { context: .., dockerfile: src/Hub/Dockerfile }
     image: vardhall-hub
-    command: ["--plugins", "http://dependency-track-plugin:8080,http://end-of-life-plugin:8080"]
+    command:
+      - --plugins=http://dependency-track-plugin:8080,http://end-of-life-plugin:8080
+      # The lowest release of Kubernetes that the invented environments run
+      - --kubernetes-version=${KUBERNETES_VERSION:-1.33}
     environment: &hub
       VARDHALL_DATABASE: Host=database;Database=vardhall;Username=vardhall;Password=vardhall
     env_file: &plugin-key [{ path: keys/plugins.env, required: false }]
@@ -108,9 +111,12 @@ services:
     entrypoint: [vardhall]
     profiles: [tools]
     networks: [pages]
-    environment: [VARDHALL_HUB_KEY]
+    environment:
+      VARDHALL_HUB_KEY:
+      VARDHALL_MARK_KEY:
+      SSL_CERT_DIR: "/etc/ssl/certs:/certificates"
     working_dir: /work
-    volumes: ["${VARDHALL_FILES:-./examples}:/work:ro"]
+    volumes: ["${VARDHALL_FILES:-./examples}:/work:ro", "./certificates:/certificates:ro"]
 
 networks:
   pages:
