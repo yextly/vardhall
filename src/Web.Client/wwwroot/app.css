@@ -33,7 +33,7 @@ code { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
 .top a { color: #C9DAD6; }
 .top a.brand, .top a:hover, .top a[aria-current] { color: #FFFFFF; }
 .menu.wide { display: flex; }
-.menu a { display: flex; align-items: center; min-height: 56px; padding: 0 12px; text-decoration: none; }
+.menu a { display: flex; align-items: center; min-height: 56px; padding: 0 8px; text-decoration: none; }
 .menu a[aria-current] { font-weight: 700; box-shadow: inset 0 -3px 0 #7FD1BF; }
 .menu.narrow { padding: 0 8px 12px; }
 .menu.narrow a { min-height: 48px; box-shadow: none; }
@@ -122,6 +122,7 @@ tbody tr:last-child > * { border-bottom: 0; }
 
 /* Controls */
 .button, .segments button { min-height: 44px; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: 5px; background: #FFFFFF; color: var(--text); font-weight: 600; cursor: pointer; }
+td .button + .button { margin-left: 8px; }
 .button.primary { background: var(--link); border-color: var(--link); color: #FFFFFF; }
 .button.primary:hover { background: #063F3B; }
 .segments { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -137,9 +138,12 @@ tbody tr:last-child > * { border-bottom: 0; }
 .search input { flex: 1 1 240px; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 5px; background: #FFFFFF; font-size: 16px; }
 
 .narrow { display: none; }
-@media (max-width: 1000px) {
+@media (max-width: 1240px) {
   .menu.wide, .menu-button.wide { display: none; }
-  .narrow, .menu.narrow { display: block; }
+  .menu.narrow, .menu-button.narrow { display: block; }
+}
+@media (max-width: 1000px) {
+  div.narrow { display: block; }
 }
 
 /* Sign-in and forms */
@@ -155,4 +159,6 @@ tbody tr:last-child > * { border-bottom: 0; }
 .form input, .form textarea, select { min-height: 44px; padding: 0 12px; border: 1px solid var(--control-line); border-radius: 5px; background: #FFFFFF; font: inherit; font-weight: 400; max-width: 100%; }
 .form textarea { padding: 10px 12px; resize: vertical; }
 .menu a, .menu-button { white-space: nowrap; }
+/* A long user name must not push the page wider than the screen */
+.menu-button.wide { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 a.button { display: inline-flex; align-items: center; text-decoration: none; }
