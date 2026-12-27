@@ -96,6 +96,12 @@ internal sealed partial class BuildMarker(HubReader reader, TimeProvider clock, 
                 failures.Add("Stopped. This last build may have been changed. It is safe to run it again.");
                 break;
             }
+            catch (OperationCanceledException)
+            {
+                // What was changed until now still has to be recorded
+                failures.Add($"{change.Project}: Vardhall is stopping. This build may have been changed. It is safe to run it again.");
+                break;
+            }
         }
 
         return (changed, failures);
