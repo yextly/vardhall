@@ -49,10 +49,14 @@ internal static class WebHost
         builder.Services.AddSingleton(TimeProvider.System);
         // Fails now and not at the first page, when an address or the key is missing
         builder.Services.AddSingleton(PluginSettings.Read(builder.Configuration));
-        builder.Services.AddSingleton<HubReader>();
 
         var signIn = SignInSettings.Read(builder.Configuration, builder.Environment);
         SignInSetup.AddServices(builder.Services, signIn);
+
+        // Without a sign-in there is no database
+        builder.Services.AddSingleton(typeof(IAnswerStore), signIn.IsOn ? typeof(DatabaseAnswerStore) : typeof(MemoryAnswerStore));
+        builder.Services.AddSingleton<AnswerCache>();
+        builder.Services.AddSingleton<HubReader>();
 
         // Without a sign-in, another web site must not reach the pages through a name that leads to this computer
         var hosts = signIn.IsOn ? builder.Configuration["AllowedHosts"]?.Split(';', StringSplitOptions.RemoveEmptyEntries) ?? ["*"] : ["localhost", "127.0.0.1", "[::1]"];

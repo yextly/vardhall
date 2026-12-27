@@ -133,9 +133,19 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
         await Database.DisposeAsync().ConfigureAwait(false);
     }
 
+    /// <summary>As if the container was replaced. The database and the plugin stay.</summary>
+    public async Task RestartAsync()
+    {
+        Client.Dispose();
+        await _app!.DisposeAsync().ConfigureAwait(false);
+        await StartAsync([], TestContext.Current.CancellationToken).ConfigureAwait(false);
+    }
+
+    public Task StopPluginAsync() => _plugin!.StopAsync();
+
     private async Task StartAsync(string[] options, CancellationToken cancellationToken)
     {
-        _plugin = await SourcePlugin.StartAsync(Hub, this).ConfigureAwait(false);
+        _plugin ??= await SourcePlugin.StartAsync(Hub, this).ConfigureAwait(false);
         _app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--plugins", _plugin.Address, "--VARDHALL_DATABASE", Database.ConnectionString, .. options], services =>
         {
             services.AddSingleton<TimeProvider>(Time);

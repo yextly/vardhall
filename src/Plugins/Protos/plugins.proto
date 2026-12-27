@@ -19,9 +19,9 @@ service PluginHost {
 
 // Builds with their content, and where they run. For a plugin of the kind INVENTORY.
 service Inventory {
-  rpc GetBuilds(BuildsRequest) returns (stream Build);
+  rpc GetBuilds(BuildsRequest) returns (stream BuildsPart);
   // NOT_FOUND when there is no such build.
-  rpc GetComponents(ComponentsRequest) returns (stream BuildComponent);
+  rpc GetComponents(ComponentsRequest) returns (stream ComponentsPart);
   // Searches the components of all the active builds.
   rpc FindComponents(ComponentSearchRequest) returns (stream ComponentSearchPart);
 }
@@ -39,11 +39,12 @@ service Lifecycle {
   rpc GetProducts(ProductsRequest) returns (stream LifecyclePart);
 }
 
-// Says how long Vardhall can use its copy of an answer, instead of asking again.
+// Says how long Vardhall can use its copy of an answer, instead of asking again. There is one at most in each answer.
+// Without it, Vardhall asks at every reading, and uses its copy only when the plugin fails.
 message Validity {
-  // When the source last said that this is current.
+  // When the source last said that this is current. Missing when that is now.
   google.protobuf.Timestamp confirmed_at = 1;
-  // From now on. Not a time, because the clocks of two computers can differ.
+  // From now on, and 30 days at most. Not a time, because the clocks of two computers can differ.
   google.protobuf.Duration valid_for = 2;
 }
 
@@ -74,6 +75,13 @@ enum PluginKind {
 
 message BuildsRequest {
   string plugin_id = 1;
+}
+
+message BuildsPart {
+  oneof part {
+    Validity validity = 1;
+    Build build = 2;
+  }
 }
 
 message Build {
@@ -131,6 +139,14 @@ message Component {
   string version = 2;
   // Without qualifiers. Empty when there is none.
   string purl = 3;
+}
+
+message ComponentsPart {
+  oneof part {
+    // Vardhall asks again anyway when the build gets a new SBOM.
+    Validity validity = 1;
+    BuildComponent component = 2;
+  }
 }
 
 message BuildComponent {
@@ -191,6 +207,8 @@ message FindingsPart {
     UncheckedComponent unchecked = 4;
     // What is missing in this answer, in words for the reader of a page. Without an address or a key.
     string problem = 5;
+    // Better short. A build with a newer SBOM than this answer is shown as not known until the next one.
+    Validity validity = 6;
   }
 }
 
@@ -258,7 +276,6 @@ message ProductsRequest {
 
 message LifecyclePart {
   oneof part {
-    // Comes first, and once.
     Validity validity = 1;
     LifecycleProduct product = 2;
     // What is missing or old in this answer, in words for the reader of a page. Without an address or a key.

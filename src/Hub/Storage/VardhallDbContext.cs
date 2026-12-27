@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Yextly.Vardhall.Hub.Storage;
 
@@ -8,6 +10,9 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
 {
     // Any number, as long as nothing else in the database uses it
     private const long AccountsLock = 7_305_811;
+    private const long TablesLock = 7_305_812;
+
+    private static readonly TimeSpan _longestUpdate = TimeSpan.FromMinutes(10);
 
     public DbSet<Session> Sessions => Set<Session>();
 
@@ -18,6 +23,40 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
     public DbSet<Installation> Installations => Set<Installation>();
+
+    public DbSet<PluginAnswer> PluginAnswers => Set<PluginAnswer>();
+
+    /// <summary>Brings the tables up to date, one set-up at a time. The lock of the framework ends after each step, so two of them could do the next one twice.</summary>
+    public async Task UpdateTablesAsync(CancellationToken cancellationToken)
+    {
+        // Another set-up can take long, and so can a change of a large table
+        Database.SetCommandTimeout(_longestUpdate);
+        var creator = this.GetService<IRelationalDatabaseCreator>();
+        if (!await creator.ExistsAsync(cancellationToken).ConfigureAwait(false))
+        {
+            await creator.CreateAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        // The lock belongs to the connection, so that has to stay open
+        await Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({TablesLock})", cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                await Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({TablesLock})", CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            await Database.CloseConnectionAsync().ConfigureAwait(false);
+            Database.SetCommandTimeout((int?)null);
+        }
+    }
 
     /// <summary>Lets one transaction at a time change who is an administrator. Two of them could otherwise remove the last two.</summary>
     public Task LockAccountsAsync(CancellationToken cancellationToken) =>
@@ -76,6 +115,14 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
         {
             x.ToTable("installation");
             x.Property(i => i.Id).ValueGeneratedNever();
+        });
+        builder.Entity<PluginAnswer>(x =>
+        {
+            x.ToTable("plugin_answers");
+            x.HasKey(a => new { a.Source, a.Plugin, a.Question });
+            x.Property(a => a.Source).HasMaxLength(64);
+            x.Property(a => a.Plugin).HasMaxLength(100);
+            x.Property(a => a.Question).HasMaxLength(200);
         });
     }
 }

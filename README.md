@@ -248,7 +248,7 @@ authenticator app. Delete the file after that.
   say which figures are not known. It stays in the plugin, and is never sent to the pages
 - If access to projects is limited in Dependency-Track, the key needs access to all of them. Otherwise builds are missing and nothing says so
 - What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the plugins are read again
-- When a plugin stops, its last findings stay, and every page says from when they are. The page "Plugins" shows the state of each. After a restart nothing is kept
+- When a plugin stops, its last findings stay, and every page says from when they are. The page "Plugins" shows the state of each. The database keeps them, so that is also true after a restart
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 
 For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. Any address that other computers can reach then stops the start.

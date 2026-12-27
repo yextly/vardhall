@@ -20,6 +20,12 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
 
         Task WriteAsync(FindingsPart part) => responseStream.WriteAsync(part, context.CancellationToken);
 
+        // A build uploaded after the list of builds was read. It would otherwise disappear without a word
+        var known = projects.Select(x => x.Uuid).ToHashSet();
+        var added = findings.Select(x => x.Project).Where(x => !known.Contains(x)).Distinct().Count();
+
+        // Many problems pass by themselves
+        await WriteAsync(new FindingsPart { Validity = PluginWebHost.CreateValidity((problem == null) && (added == 0) ? PluginWebHost.Validity : TimeSpan.Zero) }).ConfigureAwait(false);
         if (problem != null)
         {
             await WriteAsync(new FindingsPart { Problem = problem }).ConfigureAwait(false);
@@ -30,9 +36,6 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
             await WriteAsync(new FindingsPart { Build = CreateResult(project, uncheckedComponents != null) }).ConfigureAwait(false);
         }
 
-        // A build uploaded after the list of builds was read. It would otherwise disappear without a word
-        var known = projects.Select(x => x.Uuid).ToHashSet();
-        var added = findings.Select(x => x.Project).Where(x => !known.Contains(x)).Distinct().Count();
         if (added > 0)
         {
             await WriteAsync(new FindingsPart { Problem = $"{added} builds were added while Dependency-Track was read. Their findings are missing here until the next reading." }).ConfigureAwait(false);

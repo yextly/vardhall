@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using Google.Protobuf;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Yextly.Vardhall.Collector.DependencyTrack;
@@ -10,6 +13,7 @@ namespace Yextly.Vardhall.Hub.Reading;
 internal sealed partial class PluginContainer : IDisposable
 {
     private const int MaximumReason = 500;
+    private const int MaximumId = 100;
 
     private static readonly TimeSpan _shortWait = TimeSpan.FromSeconds(15);
 
@@ -18,16 +22,20 @@ internal sealed partial class PluginContainer : IDisposable
 
     private readonly Uri _address;
     private readonly string _key;
+    private readonly string _source;
+    private readonly AnswerCache _cache;
     private readonly ILogger _logger;
     private readonly GrpcChannel _channel;
     private readonly V1.PluginHost.PluginHostClient _host;
     private readonly V1.Inventory.InventoryClient _inventory;
     private readonly V1.CveFindings.CveFindingsClient _findings;
 
-    public PluginContainer(Uri address, string key, int position, ILogger<PluginContainer> logger)
+    public PluginContainer(Uri address, string key, int position, AnswerCache cache, ILogger<PluginContainer> logger)
     {
         _address = address;
         _key = key;
+        _source = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(address.AbsoluteUri)));
+        _cache = cache;
         _logger = logger;
         Label = $"Plugin container {position}";
         _channel = GrpcChannel.ForAddress(address, new GrpcChannelOptions
@@ -45,50 +53,45 @@ internal sealed partial class PluginContainer : IDisposable
     /// <summary>Its place in the settings. A page or a log cannot say the address.</summary>
     public string Label { get; }
 
-    public Task<IReadOnlyList<V1.PluginDescription>> DescribeAsync(CancellationToken cancellationToken) => AskAsync<IReadOnlyList<V1.PluginDescription>>(Label, async () =>
-    {
-        using var call = _host.DescribeAsync(new V1.DescribeRequest(), CreateOptions(_shortWait, cancellationToken));
-        var plugins = (await call.ConfigureAwait(false)).Plugins;
-        return plugins.Any(x => (x.Id.Length == 0) || (x.Name.Length == 0)) ? throw new FormatException("A plugin has no id or no name.") : plugins;
-    }, cancellationToken);
-
-    public Task<InventoryAnswer> ReadBuildsAsync(V1.PluginDescription plugin, CancellationToken cancellationToken) => AskAsync(plugin.Name, async () =>
-    {
-        var projects = new List<HubProject>();
-        var bundles = new List<Bundle>();
-
-        using var call = _inventory.GetBuilds(new V1.BuildsRequest { PluginId = plugin.Id }, CreateOptions(_longWait, cancellationToken));
-        await foreach (var build in call.ResponseStream.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+    /// <summary>Always asked, because it says whether the container works. The kept answer is for the time when it does not.</summary>
+    public Task<CachedAnswer<IReadOnlyList<V1.PluginDescription>>> DescribeAsync(CancellationToken cancellationToken) => _cache.GetAsync(
+        new Question<V1.HostDescription, IReadOnlyList<V1.PluginDescription>>
         {
-            var project = CreateProject(build);
-            projects.Add(project);
-            if (project.IsBundle)
+            Key = new AnswerKey(_source, "", "plugins"),
+            Parser = V1.HostDescription.Parser,
+            Create = ReadDescriptions,
+            AskAsync = x => AskAsync(Label, async () =>
             {
-                bundles.Add(new Bundle
-                {
-                    Project = project,
-                    Containers = build.Containers.ToDictionary(
-                        x => new ContainerReference { Name = x.Name, Version = x.Version },
-                        x => (IReadOnlySet<ApplicationReference>)x.Applications.Select(a => new ApplicationReference { Name = a.Name, Version = a.Version }).ToHashSet()),
-                });
-            }
-        }
+                using var call = _host.DescribeAsync(new V1.DescribeRequest(), CreateOptions(_shortWait, x));
+                List<V1.HostDescription> parts = [await call.ConfigureAwait(false)];
+                return PluginReply<V1.HostDescription, IReadOnlyList<V1.PluginDescription>>.Create(parts, ReadDescriptions(parts), null);
+            }, x),
+        },
+        null,
+        cancellationToken);
 
-        return projects.DistinctBy(x => x.Uuid).Count() == projects.Count ? new InventoryAnswer(projects, bundles) : throw new FormatException("Two builds have the same id.");
-    }, cancellationToken);
+    /// <param name="plugin">The plugin to ask.</param>
+    /// <param name="refusal">Why it cannot be asked now. Null when it can.</param>
+    /// <param name="cancellationToken">Stops the waiting.</param>
+    public Task<CachedAnswer<InventoryAnswer>> ReadBuildsAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
+        plugin, "builds", refusal, V1.BuildsPart.Parser, x => _inventory.GetBuilds(new V1.BuildsRequest { PluginId = plugin.Id }, x), x => x.Validity, CreateInventory, cancellationToken);
 
-    public Task<IReadOnlyList<BuildComponent>> ReadComponentsAsync(V1.PluginDescription plugin, Guid build, CancellationToken cancellationToken) => AskAsync<IReadOnlyList<BuildComponent>>(plugin.Name, async () =>
+    /// <exception cref="PluginFailureException">They were never read.</exception>
+    public async Task<IReadOnlyList<BuildComponent>> ReadComponentsAsync(V1.PluginDescription plugin, HubProject build, CancellationToken cancellationToken)
     {
-        var components = new List<BuildComponent>();
-
-        using var call = _inventory.GetComponents(new V1.ComponentsRequest { PluginId = plugin.Id, BuildId = build.ToString() }, CreateOptions(_longWait, cancellationToken));
-        await foreach (var component in call.ResponseStream.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-        {
-            components.Add(new BuildComponent(CreateName(component.Component), component.IsIdentified, component.IsFile));
-        }
-
-        return components;
-    }, cancellationToken);
+        // With the time of the import, because a new SBOM has other components. The old ones stay true for the old one, also when the plugin fails
+        var question = $"components/{build.Uuid}/{build.LastImport?.UtcTicks}";
+        var (answer, failure) = await ReadAsync(
+            plugin,
+            question,
+            null,
+            V1.ComponentsPart.Parser,
+            x => _inventory.GetComponents(new V1.ComponentsRequest { PluginId = plugin.Id, BuildId = build.Uuid.ToString() }, x),
+            x => x.Validity,
+            x => (IReadOnlyList<BuildComponent>)[.. x.Where(c => c.PartCase == V1.ComponentsPart.PartOneofCase.Component).Select(c => new BuildComponent(CreateName(c.Component.Component), c.Component.IsIdentified, c.Component.IsFile))],
+            cancellationToken).ConfigureAwait(false);
+        return answer?.Content ?? throw new PluginFailureException(failure!);
+    }
 
     /// <returns>No items when there are more than the limit.</returns>
     public Task<(IReadOnlyList<(ComponentName Component, Guid Build)> Items, int Total)> FindComponentsAsync(V1.PluginDescription plugin, string text, int limit, CancellationToken cancellationToken) =>
@@ -117,50 +120,11 @@ internal sealed partial class PluginContainer : IDisposable
             return (items, total ?? throw new FormatException("The search has no total."));
         }, cancellationToken);
 
-    public Task<FindingsAnswer> ReadFindingsAsync(V1.PluginDescription plugin, CancellationToken cancellationToken) => AskAsync(plugin.Name, async () =>
-    {
-        var vulnerabilities = new Dictionary<string, Vulnerability>(StringComparer.Ordinal);
-        var findings = new List<Finding>();
-        var builds = new Dictionary<Guid, BuildCheck>();
-        var uncheckedComponents = new List<UncheckedComponent>();
-        var problems = new List<string>();
-
-        using var call = _findings.GetFindings(new V1.FindingsRequest { PluginId = plugin.Id }, CreateOptions(_longWait, cancellationToken));
-        await foreach (var part in call.ResponseStream.ReadAllAsync(cancellationToken).ConfigureAwait(false))
-        {
-            switch (part.PartCase)
-            {
-                case V1.FindingsPart.PartOneofCase.Vulnerability:
-                    vulnerabilities.Add(part.Vulnerability.Id, CreateVulnerability(part.Vulnerability));
-                    break;
-                case V1.FindingsPart.PartOneofCase.Build:
-                    builds.Add(Guid.Parse(part.Build.BuildId), new BuildCheck(part.Build.Outcome == V1.Outcome.Checked, part.Build.KnowsUnchecked));
-                    break;
-                case V1.FindingsPart.PartOneofCase.Finding:
-                    findings.Add(new Finding
-                    {
-                        Project = Guid.Parse(part.Finding.BuildId),
-                        Component = CreateName(part.Finding.Component),
-                        Vulnerability = vulnerabilities[part.Finding.VulnerabilityId],
-                        Analyzer = part.Finding.FoundBy.Length == 0 ? null : part.Finding.FoundBy,
-                        FoundAt = part.Finding.FoundAt?.ToDateTimeOffset(),
-                        Plugin = plugin.Name,
-                    });
-                    break;
-                case V1.FindingsPart.PartOneofCase.Unchecked:
-                    uncheckedComponents.Add(new UncheckedComponent(Guid.Parse(part.Unchecked.BuildId), CreateName(part.Unchecked.Component), part.Unchecked.IsIdentified));
-                    break;
-                case V1.FindingsPart.PartOneofCase.Problem:
-                    problems.Add(Clean(part.Problem));
-                    break;
-                default:
-                    // A newer plugin can send more
-                    break;
-            }
-        }
-
-        return new FindingsAnswer { Findings = findings, Builds = builds, Unchecked = uncheckedComponents.Distinct().ToLookup(x => x.Project), Problems = problems };
-    }, cancellationToken);
+    /// <param name="plugin">The plugin to ask.</param>
+    /// <param name="refusal">Why it cannot be asked now. Null when it can.</param>
+    /// <param name="cancellationToken">Stops the waiting.</param>
+    public Task<CachedAnswer<FindingsAnswer>> ReadFindingsAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
+        plugin, "findings", refusal, V1.FindingsPart.Parser, x => _findings.GetFindings(new V1.FindingsRequest { PluginId = plugin.Id }, x), x => x.Validity, x => CreateFindings(plugin.Name, x), cancellationToken);
 
     /// <returns>No names when the plugin does not know the vulnerability.</returns>
     public Task<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds)> FindVulnerabilityAsync(V1.PluginDescription plugin, string number, CancellationToken cancellationToken) =>
@@ -172,6 +136,42 @@ internal sealed partial class PluginContainer : IDisposable
         }, cancellationToken);
 
     public void Dispose() => _channel.Dispose();
+
+    private Task<CachedAnswer<T>> ReadAsync<TPart, T>(
+        V1.PluginDescription plugin,
+        string question,
+        string? refusal,
+        MessageParser<TPart> parser,
+        Func<CallOptions, AsyncServerStreamingCall<TPart>> ask,
+        Func<TPart, V1.Validity?> findValidity,
+        Func<IReadOnlyList<TPart>, T> create,
+        CancellationToken cancellationToken)
+        where TPart : IMessage<TPart> => _cache.GetAsync(
+        new Question<TPart, T>
+        {
+            Key = new AnswerKey(_source, plugin.Id, question),
+            Parser = parser,
+            Create = create,
+            AskAsync = x => AskAsync(plugin.Name, async () =>
+            {
+                var parts = new List<TPart>();
+                using var call = ask(CreateOptions(_longWait, x));
+                await foreach (var part in call.ResponseStream.ReadAllAsync(x).ConfigureAwait(false))
+                {
+                    if (part is V1.FindingsPart { PartCase: V1.FindingsPart.PartOneofCase.Problem } findings)
+                    {
+                        // Before it is kept, and not only before it is shown
+                        findings.Problem = Clean(findings.Problem);
+                    }
+
+                    parts.Add(part);
+                }
+
+                return PluginReply<TPart, T>.Create(parts, create(parts), parts.Select(findValidity).SingleOrDefault(v => v != null));
+            }, x),
+        },
+        refusal,
+        cancellationToken);
 
     // The real time, because the answer comes from another process
     private CallOptions CreateOptions(TimeSpan wait, CancellationToken cancellationToken) =>
@@ -235,6 +235,80 @@ internal sealed partial class PluginContainer : IDisposable
         return new[] { _address.Authority, _address.Host }
             .Where(x => x.Contains('.', StringComparison.Ordinal) || x.Contains(':', StringComparison.Ordinal))
             .Aggregate(clean, (x, address) => x.Replace(address, "(address)", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static List<V1.PluginDescription> ReadDescriptions(IReadOnlyList<V1.HostDescription> parts)
+    {
+        var plugins = parts.Single().Plugins;
+        return plugins.Any(x => (x.Id.Length is 0 or > MaximumId) || (x.Name.Length == 0)) ? throw new FormatException("A plugin has no usable id or no name.") : [.. plugins];
+    }
+
+    private static InventoryAnswer CreateInventory(IReadOnlyList<V1.BuildsPart> parts)
+    {
+        var projects = new List<HubProject>();
+        var bundles = new List<Bundle>();
+
+        foreach (var build in parts.Where(x => x.PartCase == V1.BuildsPart.PartOneofCase.Build).Select(x => x.Build))
+        {
+            var project = CreateProject(build);
+            projects.Add(project);
+            if (project.IsBundle)
+            {
+                bundles.Add(new Bundle
+                {
+                    Project = project,
+                    Containers = build.Containers.ToDictionary(
+                        x => new ContainerReference { Name = x.Name, Version = x.Version },
+                        x => (IReadOnlySet<ApplicationReference>)x.Applications.Select(a => new ApplicationReference { Name = a.Name, Version = a.Version }).ToHashSet()),
+                });
+            }
+        }
+
+        return projects.DistinctBy(x => x.Uuid).Count() == projects.Count ? new InventoryAnswer(projects, bundles) : throw new FormatException("Two builds have the same id.");
+    }
+
+    private static FindingsAnswer CreateFindings(string plugin, IReadOnlyList<V1.FindingsPart> parts)
+    {
+        var vulnerabilities = new Dictionary<string, Vulnerability>(StringComparer.Ordinal);
+        var findings = new List<Finding>();
+        var builds = new Dictionary<Guid, BuildCheck>();
+        var uncheckedComponents = new List<UncheckedComponent>();
+        var problems = new List<string>();
+
+        foreach (var part in parts)
+        {
+            switch (part.PartCase)
+            {
+                case V1.FindingsPart.PartOneofCase.Vulnerability:
+                    vulnerabilities.Add(part.Vulnerability.Id, CreateVulnerability(part.Vulnerability));
+                    break;
+                case V1.FindingsPart.PartOneofCase.Build:
+                    builds.Add(Guid.Parse(part.Build.BuildId), new BuildCheck(part.Build.Outcome == V1.Outcome.Checked, part.Build.KnowsUnchecked));
+                    break;
+                case V1.FindingsPart.PartOneofCase.Finding:
+                    findings.Add(new Finding
+                    {
+                        Project = Guid.Parse(part.Finding.BuildId),
+                        Component = CreateName(part.Finding.Component),
+                        Vulnerability = vulnerabilities[part.Finding.VulnerabilityId],
+                        Analyzer = part.Finding.FoundBy.Length == 0 ? null : part.Finding.FoundBy,
+                        FoundAt = part.Finding.FoundAt?.ToDateTimeOffset(),
+                        Plugin = plugin,
+                    });
+                    break;
+                case V1.FindingsPart.PartOneofCase.Unchecked:
+                    uncheckedComponents.Add(new UncheckedComponent(Guid.Parse(part.Unchecked.BuildId), CreateName(part.Unchecked.Component), part.Unchecked.IsIdentified));
+                    break;
+                case V1.FindingsPart.PartOneofCase.Problem:
+                    problems.Add(part.Problem);
+                    break;
+                default:
+                    // A newer plugin can send more
+                    break;
+            }
+        }
+
+        return new FindingsAnswer { Findings = findings, Builds = builds, Unchecked = uncheckedComponents.Distinct().ToLookup(x => x.Project), Problems = problems };
     }
 
     private static HubProject CreateProject(V1.Build build) => new()

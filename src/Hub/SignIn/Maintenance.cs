@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -26,6 +27,10 @@ internal sealed partial class Maintenance(IServiceScopeFactory scopes, SignInSet
             await database.AuditEntries.Where(x => x.Time < oldest).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
 
             await BlockUnusedAsync(database, scope.ServiceProvider.GetRequiredService<AuditLog>(), now - UnusedLimit, cancellationToken).ConfigureAwait(false);
+
+            // Last, because the accounts matter more
+            var unused = now - DatabaseAnswerStore.UnusedLimit;
+            await database.PluginAnswers.Where(x => x.ValidUntil < unused).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -69,6 +74,6 @@ internal sealed partial class Maintenance(IServiceScopeFactory scopes, SignInSet
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Old sessions and audit entries were not deleted. It is tried again in an hour.")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "The hourly clean-up of accounts, sessions, audit entries and kept answers did not finish. It is tried again in an hour.")]
     private partial void LogFailure(Exception exception);
 }
