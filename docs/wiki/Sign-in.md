@@ -25,7 +25,7 @@ There are no limits for single environments yet. **Everybody who can sign in see
 ## Accounts
 
 1. An administrator adds the account, and gets a personal link
-2. The person opens the link, chooses a password, and adds an authenticator app. The link works once, and for 24 hours
+2. The person opens the link, chooses a password, and scans the QR code with an authenticator app. The link works once, and for 24 hours
 3. After that, the person signs in with user name, password and code
 
 - A lost password or authenticator app needs a new personal link. It ends the old password and the open sessions at once, and only the newest link works
