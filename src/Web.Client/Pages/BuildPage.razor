@@ -93,6 +93,25 @@
                             }
                         </dl>
                     </Card>
+                    <Card Title="Support" Note="@(x.Support == null ? null : $"{Text.Count(x.Support.NotCovered, "component")} without published dates. Packages of a Linux distribution follow the distribution.")">
+                        @if (x.Support == null)
+                        {
+                            <p>The support dates are not known.</p>
+                        }
+                        else if (x.Support.Rows.Count == 0)
+                        {
+                            <p>Nothing in this build has published support dates.</p>
+                        }
+                        else
+                        {
+                            <ul class="lines">
+                                @foreach (var row in x.Support.Rows)
+                                {
+                                    <li><a href="@Text.SupportAddress(row.Product, row.Line, row.Version)">@row.Name</a> <SupportBadge Value="row.State" Day="row.LastDay" /><small>@(row.Version.Length > 0 ? $"Version {row.Version}" : "No version")</small></li>
+                                }
+                            </ul>
+                        }
+                    </Card>
                     <Card Title="In use at">
                         <ul class="lines">
                             @foreach (var environment in x.Environments)

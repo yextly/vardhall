@@ -109,14 +109,29 @@ internal static class FindingViews
 
     private static (string? Plugin, string Source, string Name) GetSource(Finding finding) => (finding.Plugin, finding.Vulnerability.Source, finding.Vulnerability.Name);
 
+    public static FindingUse GetUse(Snapshot snapshot, IReadOnlyCollection<HubProject> projects) =>
+        projects.Any(snapshot.IsInUse) ? FindingUse.InUse : projects.Any(x => x.IsLatest) ? FindingUse.Newest : FindingUse.Other;
+
+    /// <summary>The applications in use, or the containers when there is none. Those that are not in use only when nothing is.</summary>
+    public static IReadOnlyList<string> GetProducts(Snapshot snapshot, IReadOnlyCollection<HubProject> projects)
+    {
+        var used = projects.Where(snapshot.IsInUse).ToList();
+        var shown = used.Count > 0 ? used : [.. projects];
+        var products = shown.Exists(x => x.IsApplication) ? shown.Where(x => x.IsApplication) : shown;
+        return [.. products.Select(x => snapshot.CreateLink(x).ShortName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    public static NewestState Summarize(IReadOnlyCollection<bool?> newest) =>
+        newest.Contains(null) ? NewestState.Unknown
+        : newest.All(x => x == true) ? NewestState.Affected
+        : newest.Contains(true) ? NewestState.Some
+        : NewestState.Free;
+
     private static List<HubProject> GetProjects(Snapshot snapshot, IEnumerable<Finding> findings) => [.. findings.Select(x => snapshot.Find(x.Project)!).DistinctBy(x => x.Uuid)];
 
     private static FindingSummary Summarize(Snapshot snapshot, FindingKey key, IReadOnlyList<Finding> findings, HashSet<(Guid Project, string Vulnerability)> affected)
     {
         var projects = GetProjects(snapshot, findings);
-        var used = projects.Where(snapshot.IsInUse).ToList();
-        var shown = used.Count > 0 ? used : projects;
-        var products = shown.Exists(x => x.IsApplication) ? shown.Where(x => x.IsApplication) : shown;
         var newest = projects.DistinctBy(x => (x.IsContainer, x.Name.ToUpperInvariant())).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability, affected).IsAffected).ToList();
         var worst = findings.MaxBy(x => (x.Vulnerability.GetRating().Severity, x.Vulnerability.GetRating().Score ?? 0))!;
 
@@ -128,13 +143,10 @@ internal static class FindingViews
             ComponentVersion = worst.Component.Version,
             Rating = worst.Vulnerability.GetRating(),
             Title = findings.Select(x => x.Vulnerability.Title).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
-            Environments = used.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-            Products = [.. products.Select(x => snapshot.CreateLink(x).ShortName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)],
-            Use = used.Count > 0 ? FindingUse.InUse : projects.Exists(x => x.IsLatest) ? FindingUse.Newest : FindingUse.Other,
-            Newest = newest.Contains(null) ? NewestState.Unknown
-                : newest.TrueForAll(x => x == true) ? NewestState.Affected
-                : newest.Contains(true) ? NewestState.Some
-                : NewestState.Free,
+            Environments = projects.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            Products = GetProducts(snapshot, projects),
+            Use = GetUse(snapshot, projects),
+            Newest = Summarize(newest),
         };
     }
 

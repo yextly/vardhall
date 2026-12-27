@@ -119,7 +119,6 @@ public sealed class HostTests
     [InlineData("http://hidden.example.com,http://hidden.example.com/")]
     public void AWrongAddressOfAPluginIsRefusedWithoutRepeatingIt(string address)
     {
-        SourcePlugin.SetKey();
         var failure = Assert.Throws<WebHostException>(() => WebHost.Create(["--plugins", address, .. TestHost.WithoutSignIn]));
 
         Assert.DoesNotContain("hidden", failure.Message, StringComparison.Ordinal);
@@ -202,7 +201,6 @@ public sealed class HostTests
 
     private static WebApplication CreateWith(params string[] options)
     {
-        SourcePlugin.SetKey();
         return WebHost.Create(["--plugins", "http://127.0.0.1:1", .. options]);
     }
 }

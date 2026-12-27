@@ -418,7 +418,6 @@ public sealed class CommandApiTests
     [Fact]
     public async Task ASearchWithoutTheAnswerOfOnePluginIsNoResult()
     {
-        SourcePlugin.SetKey();
         await using var other = new InventedPlugin { FailsAfter = 0 };
         await other.StartAsync();
         await using var host = await CommandHost.StartAsync(other.Address);
@@ -455,7 +454,6 @@ public sealed class CommandApiTests
     [Fact]
     public async Task ASearchNamesThePluginsThatItMayNotAsk()
     {
-        SourcePlugin.SetKey();
         await using var other = new InventedPlugin();
         other.Description.SendsNamesOutside = true;
         await other.StartAsync();

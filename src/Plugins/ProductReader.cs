@@ -3,15 +3,17 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Yextly.Vardhall.Plugins.V1;
 
-namespace Yextly.Vardhall.EndOfLifePlugin;
+namespace Yextly.Vardhall.Plugins;
 
-/// <summary>Reads the file with all the products, in version 1 of the format of endoflife.date.</summary>
-internal static partial class ProductReader
+/// <summary>Reads support dates in version 1 of the format of endoflife.date. Also those that somebody wrote by hand.</summary>
+public static partial class ProductReader
 {
     private const string Version = "1.";
 
+    /// <param name="file">The content of the file.</param>
+    /// <param name="isOwn">Somebody wrote it by hand, so it does not have to repeat the version and the number of products.</param>
     /// <exception cref="FormatException">Something in it cannot be read. Then nothing of it is used, because a product that is left out looks like one without dates.</exception>
-    public static IReadOnlyList<LifecycleProduct> Read(ReadOnlySpan<byte> file)
+    public static IReadOnlyList<LifecycleProduct> Read(ReadOnlySpan<byte> file, bool isOwn = false)
     {
         SourceFile content;
         try
@@ -23,20 +25,20 @@ internal static partial class ProductReader
             throw new FormatException($"The file has another format. {ex.Message}", ex);
         }
 
-        if (!content.SchemaVersion.StartsWith(Version, StringComparison.Ordinal))
+        if (content.SchemaVersion?.StartsWith(Version, StringComparison.Ordinal) != true && !(isOwn && (content.SchemaVersion == null)))
         {
-            throw new FormatException($"The file has version {content.SchemaVersion} of the format, and this plugin reads only version 1.");
+            throw new FormatException($"The file has version {content.SchemaVersion} of the format, and only version 1 can be read.");
         }
 
         // The settings of the reader do not cover the elements of a list
-        if (content.Result.Any(x => (x == null) || x.Identifiers.Contains(null!) || x.Releases.Contains(null!)))
+        if (content.Result.Any(x => (x == null) || (x.Identifiers?.Contains(null!) == true) || x.Releases.Contains(null!)))
         {
             throw new FormatException("A list has an empty entry.");
         }
 
-        if ((content.Result.Count == 0) || (content.Result.Count != content.Total))
+        if ((content.Result.Count == 0) || (content.Result.Count != (isOwn ? content.Total ?? content.Result.Count : content.Total)))
         {
-            throw new FormatException($"The file has {content.Result.Count} products and says that it has {content.Total}.");
+            throw new FormatException($"The file has {content.Result.Count} products and says that it has {content.Total?.ToString(CultureInfo.InvariantCulture) ?? "none"}.");
         }
 
         List<LifecycleProduct> products = [.. content.Result.Select(Create)];
@@ -53,8 +55,8 @@ internal static partial class ProductReader
     {
         Id = Require(product.Name, "A product has no name."),
         Name = string.IsNullOrWhiteSpace(product.Label) ? product.Name : product.Label,
-        Purls = { product.Identifiers.Where(x => x.Type == "purl").Select(x => x.Id) },
-        Cpes = { product.Identifiers.Where(x => x.Type == "cpe").Select(x => x.Id) },
+        Purls = { (product.Identifiers ?? []).Where(x => x.Type == "purl").Select(x => x.Id) },
+        Cpes = { (product.Identifiers ?? []).Where(x => x.Type == "cpe").Select(x => x.Id) },
         IsOperatingSystem = product.Category == "os",
         Releases = { product.Releases.Select(x => Create(product.Name, x)) },
         Aliases = { (product.Aliases ?? []).Where(x => !string.IsNullOrWhiteSpace(x)) },
@@ -87,16 +89,16 @@ internal static partial class ProductReader
     private static string Require(string text, string problem) => string.IsNullOrWhiteSpace(text) ? throw new FormatException(problem) : text;
 
     private sealed record SourceFile(
-        [property: JsonPropertyName("schema_version")] string SchemaVersion,
-        [property: JsonPropertyName("total")] int Total,
-        [property: JsonPropertyName("result")] IReadOnlyList<SourceProduct> Result);
+        [property: JsonPropertyName("result")] IReadOnlyList<SourceProduct> Result,
+        [property: JsonPropertyName("schema_version")] string? SchemaVersion = null,
+        [property: JsonPropertyName("total")] int? Total = null);
 
     private sealed record SourceProduct(
         [property: JsonPropertyName("name")] string Name,
-        [property: JsonPropertyName("label")] string? Label,
-        [property: JsonPropertyName("category")] string? Category,
-        [property: JsonPropertyName("identifiers")] IReadOnlyList<SourceIdentifier> Identifiers,
         [property: JsonPropertyName("releases")] IReadOnlyList<SourceRelease> Releases,
+        [property: JsonPropertyName("label")] string? Label = null,
+        [property: JsonPropertyName("category")] string? Category = null,
+        [property: JsonPropertyName("identifiers")] IReadOnlyList<SourceIdentifier>? Identifiers = null,
         [property: JsonPropertyName("aliases")] IReadOnlyList<string>? Aliases = null);
 
     private sealed record SourceIdentifier(

@@ -1,0 +1,123 @@
+namespace Yextly.Vardhall.Web.Client.Contracts;
+
+/// <summary>What needs attention is first.</summary>
+public enum SupportState
+{
+    Ended,
+
+    /// <summary>Within 90 days.</summary>
+    EndsSoon,
+
+    /// <summary>The product has published dates, but not for this version.</summary>
+    NotKnown,
+
+    /// <summary>Also when no end is announced.</summary>
+    Supported,
+}
+
+/// <param name="LastDay">Null when it is not known, or not decided yet.</param>
+/// <param name="HasEnded">Only counts without a day.</param>
+public sealed record SupportPeriod(DateOnly? LastDay, bool HasEnded);
+
+public sealed record SupportList
+{
+    /// <summary>How many there are in each state, for these builds. Null when no support dates are known.</summary>
+    public required IReadOnlyDictionary<SupportState, int>? Counts { get; init; }
+
+    public required IReadOnlyList<SupportSummary> Items { get; init; }
+
+    /// <summary>How many match all the filters. More than the items when the list is cut.</summary>
+    public required int Total { get; init; }
+
+    /// <summary>The different components that nobody publishes dates for.</summary>
+    public required int NotCovered { get; init; }
+
+    /// <summary>The different packages that their operating system looks after.</summary>
+    public required int FromDistribution { get; init; }
+
+    /// <summary>When the oldest of the published dates were confirmed. Null when there are only own ones.</summary>
+    public DateTimeOffset? DatesFrom { get; init; }
+}
+
+/// <summary>One release line of one product, such as .NET 8.</summary>
+public sealed record SupportSummary
+{
+    public required string Product { get; init; }
+
+    /// <summary>Null when the product has no line for this version.</summary>
+    public string? Line { get; init; }
+
+    public required string Name { get; init; }
+
+    /// <summary>What the SBOMs say.</summary>
+    public required IReadOnlyList<string> Versions { get; init; }
+
+    public required SupportState State { get; init; }
+
+    /// <summary>The last day of security fixes for everybody. Null when it is not known, or not decided yet.</summary>
+    public DateOnly? LastDay { get; init; }
+
+    /// <summary>The last day of the support that has to be bought or turned on.</summary>
+    public DateOnly? ExtendedLastDay { get; init; }
+
+    public required int Environments { get; init; }
+
+    /// <summary>The names of the applications that contain it, or of the containers when there is no application.</summary>
+    public required IReadOnlyList<string> Products { get; init; }
+
+    public required FindingUse Use { get; init; }
+
+    /// <summary>Whether the newest builds of the same products still have this line.</summary>
+    public required NewestState Newest { get; init; }
+}
+
+public sealed record SupportDetail
+{
+    public required SupportSummary Summary { get; init; }
+
+    /// <summary>Fixes of every kind. Null when nobody says it.</summary>
+    public SupportPeriod? Active { get; init; }
+
+    /// <summary>The support that has to be bought or turned on. Null when none is known.</summary>
+    public SupportPeriod? Extended { get; init; }
+
+    /// <summary>The dates come from the list of the user.</summary>
+    public required bool IsOwn { get; init; }
+
+    public required IReadOnlyList<SupportComponent> Components { get; init; }
+
+    public required IReadOnlyList<BuildLink> Containers { get; init; }
+
+    public required IReadOnlyList<BuildLink> Applications { get; init; }
+
+    public required IReadOnlyList<BuildLink> Bundles { get; init; }
+
+    public required IReadOnlyList<UsageRow> Usage { get; init; }
+
+    public required IReadOnlyList<NewestBuild> NewestBuilds { get; init; }
+}
+
+public sealed record SupportComponent(string Name, string Version, string? Purl);
+
+/// <summary>For the page of a build.</summary>
+public sealed record BuildSupport
+{
+    public required IReadOnlyList<BuildSupportRow> Rows { get; init; }
+
+    public required int NotCovered { get; init; }
+}
+
+public sealed record BuildSupportRow
+{
+    public required string Product { get; init; }
+
+    public string? Line { get; init; }
+
+    public required string Name { get; init; }
+
+    public required string Version { get; init; }
+
+    public required SupportState State { get; init; }
+
+    public DateOnly? LastDay { get; init; }
+}
