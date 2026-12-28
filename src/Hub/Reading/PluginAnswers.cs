@@ -18,6 +18,9 @@ internal sealed record InventoryAnswer(IReadOnlyList<HubProject> Projects, IRead
 /// <summary>Everything that one plugin found.</summary>
 internal sealed record FindingsAnswer
 {
+    /// <summary>The name of the plugin, for people.</summary>
+    public string Plugin { get; init; } = "";
+
     public required IReadOnlyList<Finding> Findings { get; init; }
 
     public required IReadOnlyDictionary<Guid, BuildCheck> Builds { get; init; }

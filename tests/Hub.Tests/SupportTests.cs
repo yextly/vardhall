@@ -517,6 +517,20 @@ public sealed class SupportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ASecondPluginWithTheSameIdDoesNotHideHowOldTheDatesAre()
+    {
+        _dates.Validity.ConfirmedAt = Host.Time.Now.AddDays(-31).ToTimestamp();
+        await using var second = new SupportPlugin();
+        await second.StartAsync();
+        await using var host = await TestHost.StartWithAsync([_dates.Address, second.Address]);
+
+        var problems = (await host.GetAsync<SupportList>("support")).Problems;
+
+        Assert.Contains("The support dates are from 2025-12-01, so newer ones are missing.", problems);
+        Assert.Contains(problems, x => x.Contains("because of a mistake in the settings", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ASlowSourceDelaysOnlyThePagesThatNeedIt()
     {
         var gate = new TaskCompletionSource();

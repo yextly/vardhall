@@ -1,4 +1,5 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.FalseAlarms;
@@ -15,12 +16,14 @@ internal sealed class FalseAlarmSet
 
     public static FalseAlarmSet Empty { get; } = new();
 
-    public static FalseAlarmSet Create(IEnumerable<Finding> findings, FixCatalog fixes, FalseAlarmSettings settings)
+    public static FalseAlarmSet Create(IReadOnlyCollection<Finding> findings, FixCatalog fixes, FalseAlarmSettings settings)
     {
         ArgumentNullException.ThrowIfNull(findings);
         ArgumentNullException.ThrowIfNull(settings);
 
         var result = new FalseAlarmSet();
+        // Another source can say it under another number
+        var exploited = LinkedNumbers.Find(findings, x => x.IsExploited == true);
         // Other sources can report the same problem in the same build. One that is not proven wrong keeps it open
         foreach (var records in findings.GroupBy(x => (x.Project, x.Vulnerability.Id, Origin: FalseAlarmRules.GetOrigin(x))))
         {
@@ -31,7 +34,7 @@ internal sealed class FalseAlarmSet
             }
 
             // Only a person can close what attackers use, or what nobody says this of
-            var isClosed = all.TrueForAll(x => (settings.Modes[x.Evidence!.Check] == CheckMode.On) && (x.Finding.Vulnerability.IsExploited == false));
+            var isClosed = all.TrueForAll(x => (settings.Modes[x.Evidence!.Check] == CheckMode.On) && (x.Finding.Vulnerability.IsExploited == false) && !LinkedNumbers.HasAny(x.Finding.Vulnerability, exploited));
             foreach (var (finding, evidence) in all)
             {
                 result._evidence.Add(finding, evidence!);

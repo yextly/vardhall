@@ -78,6 +78,7 @@ thead .title { white-space: nowrap; }
 .menu { position: sticky; top: 44px; display: flex; flex-direction: column; height: calc(100vh - 44px); padding: 0 8px; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--line); }
 .menu p { margin: 16px 12px 4px; font-size: 13px; font-weight: 600; color: var(--quiet); }
 .menu > a { display: flex; align-items: center; flex: none; gap: 10px; min-height: 34px; padding: 0 9px; border-left: 3px solid transparent; border-radius: 4px; color: var(--text); text-decoration: none; }
+.menu > .missing { margin: 16px 12px 4px; }
 .menu > a:hover { background: var(--hover); color: var(--text); }
 .menu > a[aria-current] { background: var(--soft); border-left-color: var(--link); font-weight: 600; }
 

@@ -54,7 +54,7 @@
                     {
                         <option value="@($"{DecisionScope.Build} {item.Build.Id}")">Only @item.Build.ShortName @item.Build.Version</option>
                     }
-                    @foreach (var item in Finding.Builds.DistinctBy(x => (x.Build.Kind, x.Build.Name.ToUpperInvariant())))
+                    @foreach (var item in Finding.Builds.DistinctBy(x => (x.Build.Kind, x.Build.Kind == BuildKind.Cluster ? x.Build.Name : x.Build.Name.ToUpperInvariant())))
                     {
                         <option value="@($"{DecisionScope.Product} {item.Build.Id}")">All builds of @item.Build.ShortName (@Text.Kind(item.Build.Kind).ToLowerInvariant()), later ones too</option>
                     }

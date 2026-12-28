@@ -108,6 +108,20 @@ public sealed class PageTests : BunitContext
         Assert.Equal(new DecisionRequest("CVE-2026-1", "x", DecisionKind.NotAffected, DecisionScope.Product, _orders.Id, "Never called", null), sent! with { Component = "x" });
     }
 
+    [Theory]
+    [InlineData(BuildKind.Cluster, 2)]
+    [InlineData(BuildKind.Application, 1)]
+    public async Task ADecisionCanBeAboutEachClusterWhoseNameDiffersInCase(BuildKind kind, int expected)
+    {
+        await SignInAsync(Role.Editor);
+        var cluster = new BuildLink { Id = Guid.NewGuid(), Kind = kind, Name = "East", Version = "1", IsActive = true };
+        ShowFinding(CreateDetail() with { Builds = [new FindingBuild(cluster, false), new FindingBuild(cluster with { Id = Guid.NewGuid(), Name = "east" }, false)] });
+
+        var page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
+
+        page.WaitForAssertion(() => Assert.Equal(expected, page.FindAll("form option").Count(x => x.TextContent.StartsWith("All builds of", StringComparison.Ordinal))));
+    }
+
     [Fact]
     public void UnknownFindingsAreNotAZero()
     {
@@ -504,18 +518,24 @@ public sealed class PageTests : BunitContext
     }
 
     [Theory]
-    [InlineData(-1, false, true)]
-    [InlineData(-1, true, false)]
-    [InlineData(1, true, false)]
-    public void ABuildSaysWhenItsLastSbomWasNotChecked(int minutes, bool isAnalyzed, bool isSaid)
+    [InlineData(-1, false, "", "The last SBOM was not checked yet.")]
+    [InlineData(-1, true, "", null)]
+    [InlineData(1, true, "", null)]
+    [InlineData(1, true, "Invented scanner", "Not checked by Invented scanner, so there can be more vulnerabilities.")]
+    public void ABuildSaysWhatWasNotChecked(int minutes, bool isAnalyzed, string notCheckedBy, string? note)
     {
-        var build = new BuildDetail { Build = _orders, IsLatest = false, Lines = [], IsClosed = false, Environments = [], Contents = [], Bundles = [], Related = [], Components = [], OpenFindings = null, ImportedAt = _readAt, AnalyzedAt = _readAt.AddMinutes(minutes), IsAnalyzed = isAnalyzed };
+        var build = new BuildDetail { Build = _orders, IsLatest = false, Lines = [], IsClosed = false, Environments = [], Contents = [], Bundles = [], Related = [], Components = [], OpenFindings = null, ImportedAt = _readAt, AnalyzedAt = _readAt.AddMinutes(minutes), IsAnalyzed = isAnalyzed, NotCheckedBy = notCheckedBy.Length > 0 ? [notCheckedBy] : [] };
         Answer($"builds/{_orders.Id}", build);
 
         var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
 
         page.WaitForAssertion(() => Assert.Contains("Last checked", page.Markup, StringComparison.Ordinal));
-        Assert.Equal(isSaid, page.Markup.Contains("The last SBOM was not checked yet.", StringComparison.Ordinal));
+        foreach (var text in new[] { "The last SBOM was not checked yet.", "Not checked by" })
+        {
+            Assert.Equal(note?.StartsWith(text, StringComparison.Ordinal) == true, page.Markup.Contains(text, StringComparison.Ordinal));
+        }
+
+        Assert.Contains(note ?? "", page.Markup, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -828,6 +848,7 @@ public sealed class PageTests : BunitContext
         Answer<IReadOnlyList<PlatformLink>>("platforms", [cloud], "A plugin has not answered yet.");
         var layout = Render<MainLayout>();
         layout.WaitForAssertion(() => Assert.Contains("Invented Cloud", layout.Find("#menu").TextContent, StringComparison.Ordinal));
+        Assert.Equal("A plugin has not answered yet.", layout.Find("#menu .missing").TextContent);
 
         Answer<IReadOnlyList<PlatformLink>>("platforms", [cloud, new("kubernetes", "Kubernetes")]);
         Go("vulnerabilities");

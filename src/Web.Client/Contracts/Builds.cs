@@ -43,6 +43,9 @@ public sealed record BuildDetail
     /// <summary>Whether any source looked at the last SBOM.</summary>
     public bool IsAnalyzed { get; init; }
 
+    /// <summary>The sources that did not look at it, while another one did.</summary>
+    public IReadOnlyList<string> NotCheckedBy { get; init; } = [];
+
     public required IReadOnlyList<string> Environments { get; init; }
 
     /// <summary>For a bundle: what each container ships.</summary>

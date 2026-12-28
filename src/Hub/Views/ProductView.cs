@@ -22,9 +22,9 @@ internal static class ProductView
     private static List<Product> CreateProducts(Snapshot snapshot, IEnumerable<HubProject> projects) =>
         [.. projects
             .Where(Snapshot.HasSbom)
-            .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(x => CreateProduct(snapshot, x.Key, [.. x]))];
+            .GroupBy(x => x.ProductKey)
+            .Select(x => CreateProduct(snapshot, x.First().Name, [.. x]))
+            .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)];
 
     private static Product CreateProduct(Snapshot snapshot, string name, IReadOnlyList<HubProject> versions)
     {

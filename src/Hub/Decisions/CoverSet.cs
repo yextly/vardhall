@@ -31,7 +31,7 @@ internal sealed class CoverSet
         var result = new CoverSet();
         var byLine = exceptions.ToLookup(x => (x.Product, x.Line));
         var findings = snapshot.AllFindings ?? [];
-        var dangerous = FindDangerous([.. findings.Select(x => x.Vulnerability).Distinct(ReferenceEqualityComparer.Instance).Cast<Vulnerability>()]);
+        var dangerous = LinkedNumbers.Find(findings, IsDangerous);
         // One source with a likelihood is enough. Without any, nobody knows whether it is likely
         var rated = findings.Where(x => x.Vulnerability.Likelihood != null).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
 
@@ -51,7 +51,7 @@ internal sealed class CoverSet
                 .Where(x => x.Exception.IsEverywhere || environments.Any(e => ExceptionRules.Includes(x.Exception, e)))
                 .ToLookup(x => x.Key, x => x.Exception);
 
-            foreach (var finding in build.Where(x => components.Contains(x.Component.Key) && rated.Contains(x.Vulnerability.Id) && !GetNumbers(x.Vulnerability).Any(dangerous.Contains)))
+            foreach (var finding in build.Where(x => components.Contains(x.Component.Key) && rated.Contains(x.Vulnerability.Id) && !LinkedNumbers.HasAny(x.Vulnerability, dangerous)))
             {
                 result._exceptions.Add(finding, [.. components[finding.Component.Key].Distinct()]);
             }
@@ -62,25 +62,6 @@ internal sealed class CoverSet
 
     /// <summary>The exceptions that count for a finding in at least one environment.</summary>
     public IReadOnlyList<SupportException> Find(Finding finding) => _exceptions.GetValueOrDefault(finding) ?? [];
-
-    // One source can know that attackers use it while another does not say so, and has it under another number. A third one can be the only link between the two
-    private static HashSet<string> FindDangerous(List<Vulnerability> vulnerabilities)
-    {
-        var numbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        while (vulnerabilities.RemoveAll(x => (IsDangerous(x) || GetNumbers(x).Any(numbers.Contains)) && Add(x)) > 0)
-        {
-        }
-
-        return numbers;
-
-        bool Add(Vulnerability vulnerability)
-        {
-            numbers.UnionWith(GetNumbers(vulnerability));
-            return true;
-        }
-    }
-
-    private static IEnumerable<string> GetNumbers(Vulnerability vulnerability) => vulnerability.Names.Append(vulnerability.Id);
 
     // What nobody says this of could be used by attackers
     private static bool IsDangerous(Vulnerability vulnerability) => (vulnerability.IsExploited != false) || (vulnerability.Likelihood >= Likely);

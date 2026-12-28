@@ -38,8 +38,8 @@ internal sealed record HubProject
     /// <summary>Everything that is nothing of the above.</summary>
     public bool IsApplication => !IsContainer && !IsBundle && !IsCluster;
 
-    /// <summary>The same for all the versions of a product. Two kinds can have the same name.</summary>
-    public (bool IsContainer, bool IsCluster, string Name) ProductKey => (IsContainer, IsCluster, Name.ToUpperInvariant());
+    /// <summary>The same for all the versions of a product. Two kinds can have the same name. Two clusters can have names that differ only in their case, and each runs its own release.</summary>
+    public (bool IsContainer, bool IsCluster, string Name) ProductKey => (IsContainer, IsCluster, IsCluster ? Name : Name.ToUpperInvariant());
 
     public override string ToString() => $"{Name}:{Version}";
 }

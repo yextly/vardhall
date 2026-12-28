@@ -44,6 +44,10 @@
                 <a href="@item.Address" aria-current="@(item == Place ? "page" : null)"><Icon Name="item.Icon" />@item.Name</a>
             }
         }
+        @foreach (var problem in Platforms.Problems)
+        {
+            <small class="missing">@problem</small>
+        }
         <small class="version">Vardhall <ExternalLink Address="@AppVersion.Releases">@AppVersion.Current</ExternalLink></small>
     </nav>
     <div class="content">

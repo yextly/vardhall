@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Hub.Views;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -36,6 +39,43 @@ public sealed class ViewTests : IAsyncLifetime
         Assert.Equal("Suite", Assert.Single(finding.Bundles).Name);
         Assert.Equal(FindingUse.InUse, finding.Summary.Use);
         Assert.Equal(2, finding.Summary.Environments);
+    }
+
+    [Theory]
+    [InlineData("PLATFORM", 2)]
+    [InlineData("APPLICATION", 1)]
+    public async Task OnlyClustersAreToldApartByTheCaseOfTheirName(string classifier, int expected)
+    {
+        foreach (var (name, version) in new[] { ("East", "1.33.4"), ("east", "1.31.0") })
+        {
+            var build = Hub.AddBuild(classifier, name, version, latest: true, tags: $"env:{version}");
+            Hub.AddFinding(build, Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0"), "CVE-2026-1");
+            if (classifier == "PLATFORM")
+            {
+                build["purl"] = $"pkg:k8s/k8s.io%2Fkubernetes@{version}";
+            }
+        }
+
+        var products = (await _host.GetAsync<ProductList>("products")).Content;
+        Assert.Equal(expected, (classifier == "PLATFORM" ? products.Clusters : products.Applications).Count);
+        var finding = (await _host.GetAsync<FindingDetail>("vulnerability?vulnerability=CVE-2026-1&component=pkg%3Anuget%2FQuill%401.0")).Content;
+        Assert.Equal((expected, expected), (finding.NewestBuilds.Count, finding.Summary.Products.Count));
+        if (expected == 2)
+        {
+            Assert.Equal(["1.31.0", "1.33.4"], finding.NewestBuilds.Select(x => x.Build!.Version).Order(StringComparer.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ADecisionAboutAClusterIsOnlyForItsExactName(bool isCluster, bool expected)
+    {
+        var project = new HubProject { Uuid = Guid.NewGuid(), Name = "east", IsContainer = false, IsCluster = isCluster, IsLatest = true, IsActive = true, Tags = [] };
+        var finding = new Finding { Project = project.Uuid, Component = new() { Name = "quill", Version = "1.0" }, Vulnerability = new() { Id = "CVE-2026-1", Name = "CVE-2026-1", Names = ["CVE-2026-1"], Source = "NVD" } };
+        var decision = new Decision { Id = Guid.NewGuid(), Vulnerability = "CVE-2026-1", Component = finding.Component.Key, Kind = DecisionKind.NotAffected, Scope = DecisionScope.Product, Product = "East", IsCluster = isCluster, Reason = "x", MadeBy = "x", MadeAt = default };
+
+        Assert.Equal((expected, true), (DecisionRules.Covers(decision, project, finding), DecisionRules.Covers(decision, project with { Name = "East" }, finding)));
     }
 
     [Fact]

@@ -332,9 +332,108 @@ public sealed class PluginTests : IAsyncLifetime
     {
         _second.Description.Id = "dependency-track";
         await StartAsync();
+        AddShop(isAffected: false);
 
-        Assert.Empty((await Host.GetAsync<Overview>("overview")).Problems);
+        // It can have found something, so none is not zero
+        var overview = await Host.GetAsync<Overview>("overview");
+        Assert.Null(overview.Content.FindingsInUse);
+        Assert.Equal("The vulnerabilities of one source are missing here, because of a mistake in the settings.", Assert.Single(overview.Problems));
+        Assert.Equal("Invented scanner: Another plugin has the same id.", Assert.Single(overview.Details));
         Assert.Equal(PluginState.NotUsed, (await GetSecondAsync()).State);
+        Assert.Equal(0, _second.Requests);
+    }
+
+    [Theory]
+    [InlineData(PluginKind.Lifecycle, "support", "The support dates of one source are missing here")]
+    [InlineData(PluginKind.Fixes, "vulnerabilities", "A part of the false alarms is not recognized")]
+    public async Task ASecondPluginWithTheSameIdIsSaidOnlyWhereItsDataAreMissing(PluginKind kind, string address, string problem)
+    {
+        _second.Description.Id = "dependency-track";
+        _second.Description.Kinds.Clear();
+        _second.Description.Kinds.Add(kind);
+        await StartAsync();
+        AddShop(isAffected: false);
+
+        var overview = await Host.GetAsync<Overview>("overview");
+        Assert.Equal(0, overview.Content.FindingsInUse);
+        var (_, body) = await Host.SendAsync($"api/{address}");
+        Assert.Contains(problem, body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABuildSaysWhichSourceDidNotCheckIt(bool isChecked)
+    {
+        await StartAsync();
+        var shop = AddShop(isAffected: false);
+        _second.AddBuild(shop, isChecked);
+
+        var overview = (await Host.GetAsync<Overview>("overview")).Content;
+        Assert.Equal((0, !isChecked), (overview.FindingsInUse, overview.CanBeMore));
+        Assert.Equal(!isChecked, (await Host.GetAsync<FindingList>("vulnerabilities?environment=test")).Content.CanBeMore);
+        var build = (await Host.GetAsync<BuildDetail>($"builds/{shop}")).Content;
+        Assert.Equal((0, true), (build.OpenFindings, build.IsAnalyzed));
+        Assert.Equal(isChecked ? [] : ["Invented scanner"], build.NotCheckedBy);
+    }
+
+    [Fact]
+    public async Task ASourceWithoutAResultForABuildDidNotCheckIt()
+    {
+        await StartAsync();
+        var shop = AddShop();
+
+        var build = (await Host.GetAsync<BuildDetail>($"builds/{shop}")).Content;
+        Assert.Equal((1, true), (build.OpenFindings, build.IsAnalyzed));
+        Assert.Equal(["Invented scanner"], build.NotCheckedBy);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NothingIsGoneBecauseASourceDidNotLookAgain(bool isChecked)
+    {
+        await StartAsync();
+        var old = AddShop(isAffected: false);
+        var newest = Host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "2.0", latest: true);
+        Host.Hub.Server.Projects[0]["isLatest"] = false;
+        Host.Hub.AddComponent(newest, "Quill", "1.0", Quill);
+        _second.AddBuild(old);
+        _second.AddFinding(old, "CVE-2026-9", "Quill", "1.0", Quill);
+        _second.AddBuild(FakeHub.GetId(newest), isChecked);
+
+        var comparison = (await Host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(newest)}")).Content.Comparison!;
+        Assert.Equal(isChecked ? ["CVE-2026-9"] : null, comparison.Fixed);
+        Assert.Equal(isChecked ? [] : null, comparison.Introduced);
+        var finding = (await Host.GetAsync<FindingDetail>($"vulnerability?vulnerability=CVE-2026-9&component={Uri.EscapeDataString(Quill)}")).Content;
+        Assert.Equal(isChecked ? false : null, Assert.Single(finding.NewestBuilds).IsAffected);
+        Assert.Equal((0, !isChecked), ((await Host.GetAsync<FindingList>("vulnerabilities?use=Newest")).Content is var list ? (list.Total, list.CanBeMore) : default));
+        Assert.False((await Host.GetAsync<FindingList>("vulnerabilities?use=InUse")).Content.CanBeMore);
+        Assert.False((await Host.GetAsync<FindingList>("vulnerabilities?use=Other")).Content.CanBeMore);
+        Assert.False((await Host.GetAsync<FindingList>("vulnerabilities?environment=test")).Content.CanBeMore);
+    }
+
+    [Theory]
+    [InlineData("prune", false)]
+    [InlineData("other", true)]
+    public async Task ANewestBuildThatIsNotCheckedAnyMoreCountsUnlessItIsMarkedForPruning(string tag, bool canBeMore)
+    {
+        await StartAsync(withSecond: false);
+        Host.Hub.AddBuild("CONTAINER", "registry.example.com/old", "1.0", latest: true, active: false, tags: tag);
+
+        Assert.Equal(canBeMore, (await Host.GetAsync<FindingList>("vulnerabilities?use=Newest")).Content.CanBeMore);
+    }
+
+    [Fact]
+    public async Task ABuildThatNoSourceCheckedNamesNone()
+    {
+        await StartAsync();
+        var shop = AddShop(isAffected: false);
+        Host.Hub.Server.Projects.Single().Remove("lastVulnerabilityAnalysis");
+        _second.AddBuild(shop, isChecked: false);
+
+        var build = (await Host.GetAsync<BuildDetail>($"builds/{shop}")).Content;
+        Assert.Equal((null, false, 0), (build.OpenFindings, build.IsAnalyzed, build.NotCheckedBy.Count));
     }
 
     [Fact]

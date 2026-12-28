@@ -20,6 +20,7 @@ internal sealed class Snapshot
     private readonly ILookup<Guid, Finding>? _findings;
     private readonly ILookup<string, Decision>? _decisions;
     private readonly IReadOnlyList<FindingsAnswer> _answers;
+    private readonly Lazy<HashSet<string>> _exploited;
     private readonly FalseAlarmSet _falseAlarmSet = FalseAlarmSet.Empty;
     private readonly CoverSet _coverSet = CoverSet.Empty;
 
@@ -55,6 +56,7 @@ internal sealed class Snapshot
             .ToLookup(x => x.Key, x => x.Bundle);
         AllFindings = answers.Count == 0 ? null : [.. answers.SelectMany(x => x.Findings).Where(x => _byId.ContainsKey(x.Project))];
         _allFindings = AllFindings?.ToLookup(x => x.Project);
+        _exploited = new(() => LinkedNumbers.Find(AllFindings ?? [], x => x.IsExploited == true));
         (Findings, _findings, Decided, FalseAlarms, Covered) = (AllFindings, _allFindings, [], [], []);
 
         // An application gets the tags of its containers only at the next "vardhall mark"
@@ -82,7 +84,7 @@ internal sealed class Snapshot
             (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
         (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
-        (AllFindings, _allFindings) = (reading.AllFindings, reading._allFindings);
+        (AllFindings, _allFindings, _exploited) = (reading.AllFindings, reading._allFindings, reading._exploited);
 
         (_decisions, _falseAlarmSet, _coverSet) = (decisions, falseAlarms, covers);
         var sorted = AllFindings?.ToLookup(GetGroup);
@@ -173,6 +175,9 @@ internal sealed class Snapshot
     /// <summary>Why a finding is a false alarm, also when it stays open. Null when nothing says that it is one.</summary>
     public Evidence? GetEvidence(Finding finding) => _falseAlarmSet.Find(finding);
 
+    /// <summary>Whether a source says that attackers use it, also under a linked number.</summary>
+    public bool IsExploited(Finding finding) => LinkedNumbers.HasAny(finding.Vulnerability, _exploited.Value);
+
     /// <summary>The decisions that count for a finding.</summary>
     public IEnumerable<Decision> GetDecisions(Finding finding) =>
         _decisions?[finding.Component.Key].Where(x => DecisionRules.Covers(x, _byId[finding.Project], finding)) ?? [];
@@ -227,6 +232,25 @@ internal sealed class Snapshot
         !IsComplete
         || UncheckedContainers.Any(x => (environment == null) || x.Environment.Equals(environment, StringComparison.OrdinalIgnoreCase))
         || Projects.Any(x => !x.IsBundle && (environment == null ? IsInUse(x) : IsUsedIn(x, environment)) && (!HasSbom(x) || !KnowsFindings(x)));
+
+    /// <summary>The plugins that did not look at a build, while another one did. Its findings are known, but there can be more.</summary>
+    public IReadOnlyList<string> GetNotLooking(HubProject project)
+    {
+        // One that has no result for it did not look at its last SBOM
+        var checks = _answers.ToLookup(x => x.Builds.GetValueOrDefault(project.Uuid).IsChecked, x => x.Plugin);
+        return checks.Contains(true) ? [.. checks[false].Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)] : [];
+    }
+
+    /// <summary>Whether every source looked at a build, so what is not found is not there.</summary>
+    public bool KnowsAllFindings(HubProject project) => KnowsFindings(project) && (GetNotLooking(project).Count == 0);
+
+    /// <summary>Whether there can be more in use than what was found, because a source did not look at something.</summary>
+    /// <param name="environment">Null for all of them.</param>
+    public bool CanHaveMoreInUse(string? environment = null) =>
+        HasUnknownInUse(environment) || Projects.Any(x => !x.IsBundle && (environment == null ? IsInUse(x) : IsUsedIn(x, environment)) && !KnowsAllFindings(x));
+
+    /// <summary>The same for the newest builds that nobody uses yet. One marked for pruning is never looked at again, on purpose.</summary>
+    public bool CanHaveMoreInNewest() => Projects.Any(x => !x.IsBundle && x.IsLatest && !IsInUse(x) && !VersionLines.IsMarkedForPruning(x) && !KnowsAllFindings(x));
 
     /// <summary>The open ones. Null when they are not known. Never empty because a plugin did not answer or did not look.</summary>
     public IReadOnlyList<Finding>? GetFindings(HubProject project) => GetFindings(_findings, project);

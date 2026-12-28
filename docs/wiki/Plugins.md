@@ -20,6 +20,7 @@ A plugin says which kinds it has. Dependency-Track has the first two, because it
 - **Every call needs the key of the plugin.** It is in the variable `VARDHALL_PLUGIN_KEY` of both sides, and has at least 32 random characters, such as from `openssl rand -hex 32`
 - **An answer has no address and no key in it,** not even when something fails. Those details are only in the log of the plugin, and the key is not even there
 - **A plugin that gives names of components to a service outside says so.** It is used only when somebody allows it
+- **Each plugin has an id of its own.** A second one with the same id is not used, and the pages say that its data are missing until the settings are corrected
 - **A plugin says how long its answer is valid,** so Vardhall can use its [copy](#kept-answers)
 - Only Vardhall reaches a plugin. It has no address outside the network
 

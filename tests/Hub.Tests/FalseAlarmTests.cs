@@ -371,6 +371,43 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Equal(isExploited == false, set.IsClosed(finding));
     }
 
+    [Theory]
+    [InlineData("GHSA-a", true, false)]
+    // Only a third source links the two, in another build
+    [InlineData("GHSA-b", true, false)]
+    [InlineData("GHSA-c", true, true)]
+    [InlineData("GHSA-a", null, true)]
+    public void WhatAttackersUseUnderALinkedNumberStaysOpen(string number, bool? isExploited, bool isClosed)
+    {
+        Finding Other(string id, string[] names, bool? used) =>
+            CreateFinding(new SourcePackage("ubuntu-24.04", "inkpot", "1.0")) with { Vulnerability = new Vulnerability { Id = id, Name = id, Names = names, Source = "GITHUB", IsExploited = used } };
+        var finding = CreateFinding(new SourcePackage("ubuntu-24.04", "quill", "2.0-1ubuntu3.8"));
+        finding = finding with { Vulnerability = finding.Vulnerability with { Names = [Number, "GHSA-a"] } };
+
+        var set = FalseAlarmSet.Create([finding, Other(number, [number], isExploited), Other("OSV-1", ["OSV-1", "ghsa-a", "GHSA-b"], false)], Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1")), AllOn);
+
+        Assert.NotNull(set.Find(finding));
+        Assert.Equal(isClosed, set.IsClosed(finding));
+    }
+
+    [Fact]
+    public async Task WhatAttackersUseUnderALinkedNumberIsUrgent()
+    {
+        await StartAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        var build = AddUbuntu();
+        Assert.Equal((0, 1), await CountAsync());
+
+        var alias = new JsonObject { ["cveId"] = Number, ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" };
+        Host.Hub.AddFinding(build, Host.Hub.AddComponent(build, "ink", "1.0", "pkg:npm/ink@1.0"), "GHSA-aaaa-bbbb-cccc", source: "GITHUB", alias: alias, isExploited: true);
+        Host.Time.Now += HubReader.Lifetime;
+
+        Assert.Equal((2, 0), await CountAsync());
+        var finding = (await Host.GetAsync<FindingDetail>($"vulnerability?vulnerability={Number}&component={Uri.EscapeDataString(Ubuntu.Split('?')[0])}")).Content;
+        Assert.Equal((true, true, 1), (finding.Summary.IsExploited, finding.Summary.IsUrgent, finding.Evidence.Count));
+        Assert.Equal(2, (await Host.GetAsync<FindingList>("vulnerabilities?use=InUse&urgent=true")).Content.Total);
+    }
+
     [Fact]
     public void ADecisionOfAPersonComesFirst()
     {
