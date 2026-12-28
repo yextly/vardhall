@@ -134,28 +134,26 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 ## When a plugin cannot be read
 
 - A warning says what is missing or old, without the names of plugins. Only administrators get the cause, below it and on the page "Plugins". The addresses that pipelines use name it to every key and account that may use them, because nobody sees a warning there
-- Its last complete answer stays, with a warning that says from when it is. [Plugins](Plugins.md#when-a-plugin-fails) has the details
+- [Plugins](Plugins.md#when-a-plugin-fails) says what happens to its last answer
 - When the list of builds was never read, a page shows only the reason
 - When the vulnerabilities were never read, or what was not checked, the rest is shown with a warning, and those figures are "not known"
-- A list with a missing item is read again, up to three times, and is not used when it stays incomplete, because a short list looks like a complete one. What was not checked is read only once, because the vulnerabilities wait for it. A reading with a problem is repeated after 30 seconds
+- A list with a missing item is read again, up to three times, and is not used when it stays incomplete, because a short list looks like a complete one. What was not checked is read only once, because the vulnerabilities wait for it
 
 ## What is left out
 
 | Left out | Why |
 | --- | --- |
-| Vulnerabilities used in attacks | The recommended settings load no source for it. A "no" would look like an answer |
 | "Fixed in" | The hub does not send it with the vulnerabilities |
 | How much was checked without a vulnerability | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
-| Rules, sources | Not built yet |
+| Rules and exceptions | [Decided, not built yet](Hub.md#decided-not-built-yet) |
 | Decisions about bundles and environments | Not built yet |
 
 ## How it works
 
 - The pages are Blazor WebAssembly, in `src/Web.Client`. A small ASP.NET Core host in `src/Hub` serves them, with a JSON API of its own
-- Only the host talks to the [plugins](Plugins.md), and only a plugin talks to its source. The browser never gets a key or an address
-- The host reads all builds, bundles and vulnerabilities at once, and keeps them for 5 minutes. Requests at the same time wait for one reading. The components of a build are read
-  when somebody opens it
+- The browser never gets a key or an address of a [plugin](Plugins.md)
+- The host reads all builds, bundles and vulnerabilities at once, and the components of a build when somebody opens it. [Plugins](Plugins.md#kept-answers) says how long they are kept
 - The pages load nothing from other servers, and the Content-Security-Policy forbids it. The fonts of the design are used only when they are installed
 - Without a sign-in, which only a test installation can have, the host listens only on the computer it runs on, and answers only to the names of that computer. So another web
   site cannot read the pages through the browser either

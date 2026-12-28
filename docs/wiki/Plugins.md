@@ -3,8 +3,6 @@
 Vardhall asks plugins for what it does not know itself. Each runs in a container of its own, and answers over [gRPC](https://grpc.io), so it can be written in any language.
 The contract is [plugins.proto](../../src/Plugins/Protos/plugins.proto).
 
-The web pages and the commands `upload`, `mark` and `affected` reach a source only through its plugin.
-
 | Kind | Answers |
 | --- | --- |
 | Inventory | Which builds there are, what is in them, and where they run. It also stores new SBOMs, and which builds are in use |
@@ -20,8 +18,7 @@ A plugin says which kinds it has. Dependency-Track has the first two, because it
 - **Every call needs the key of the plugin.** It is in the variable `VARDHALL_PLUGIN_KEY` of both sides, and has at least 32 random characters, such as from `openssl rand -hex 32`
 - **An answer has no address and no key in it,** not even when something fails. Those details are only in the log of the plugin, and the key is not even there
 - **A plugin that gives names of components to a service outside says so.** It is used only when somebody allows it
-- **A plugin says how long its answer is valid,** so Vardhall can use its [copy](#kept-answers) and does not even ask. A service outside is asked only when that
-  time is over, and then only whether something changed
+- **A plugin says how long its answer is valid,** so Vardhall can use its [copy](#kept-answers)
 - Only Vardhall reaches a plugin. It has no address outside the network
 
 ## Use plugins

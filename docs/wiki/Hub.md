@@ -68,34 +68,23 @@ projects does not follow from the CVE to the GHSA number of the same problem. So
 - A search that stops halfway shows no result, because a short list looks like a complete one
 - A number that is not known is reported as such, never as safe
 
-## Technology
-
-- C# on .NET 11, with PostgreSQL
-- Web pages in Blazor, running in the browser with WebAssembly
-
-## Import
-
-- Importers convert each SBOM format to one internal format
-- What customers run comes from an SBOM of the delivered software
-- API versions are written into the SBOM as components with their own meaning
-
-## Products
+## Products and builds
 
 - A bundle is a collection of products. A product is a collection of Helm charts and containers
-- SBOMs of containers and products are combined at every level
 - Every build is a release that can reach a customer, so no build is ever deleted. Only its entry in Dependency-Track is removed, 30 days after the
   [environment SBOMs](Environment-SBOMs.md) show that nobody uses it
 
-## Vulnerabilities and end of life
+## Technology
 
-- Several plugins can look for vulnerabilities
-- Plugins run in containers separate from the hub. One container can host several
-- All requests to outside services go through one cache, so those services are not overloaded
-- What could not be checked is shown as such, never as safe
+C# on .NET 11, with PostgreSQL. The pages are Blazor, running in the browser with WebAssembly.
 
-## Access
+## Decided, not built yet
 
-- Accounts are local and for staff only. Sign-in is with an external provider, a passkey or a password
-- A password works only together with a second factor, unless the installation is in [test mode](Sign-in.md#test-mode)
-- The password of the first administrator is generated once, at the first setup
-- Automation uses API keys with limited rights
+| What | Decision |
+| --- | --- |
+| Rules | A rule can set vulnerabilities aside without a person looking at each one, such as those of low or medium severity with a [likelihood](Web-UI.md#what-the-words-mean) below 1 %. They are shown as set aside, never as "not affected" |
+| Exceptions | An editor can record that something has to stay although it has ended, with the person responsible. It can last longer than a year, with a review at least once a year. It covers the vulnerabilities of the component too, future ones included, except those that attackers use or are likely to use |
+| Accepted risks | "Risk accepted" opens again when attackers start to use the vulnerability. "Not affected" stays, and is listed for a new look |
+| Platforms | A general kind of plugin says what a platform removes and when. Kubernetes becomes the first one, and Azure can follow |
+| Azure | The services in use are read from Bicep, ARM and Terraform files, and optionally from Azure with a role that only reads |
+| Passkeys | They replace the authenticator app |
