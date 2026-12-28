@@ -485,6 +485,18 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void ABuildWarnsOnEveryTabThatItsSbomIsShort()
+    {
+        Answer($"builds/{_orders.Id}", new BuildDetail { Build = _orders, IsLatest = true, Lines = [], IsClosed = false, Environments = [], Contents = [], Bundles = [], Related = [], Components = [], Shorter = new(_orders with { Version = "4.1.0" }, 120, 1) });
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
+
+        page.WaitForAssertion(() => Assert.Contains("It has 1 component, and an earlier build, 4.1.0, has 120.", Normalize(page.Find(".notice").TextContent), StringComparison.Ordinal));
+
+        page.Render(x => x.Add(p => p.TabId, "components"));
+        Assert.Single(page.FindAll(".notice"));
+    }
+
+    [Fact]
     public void ABuildShowsWhatWasNotChecked()
     {
         var address = $"builds/{_orders.Id}";

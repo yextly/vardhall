@@ -70,6 +70,19 @@ public sealed record BuildDetail
     public IReadOnlyList<BuildPlatform> Platforms { get; init; } = [];
 
     public Comparison? Comparison { get; init; }
+
+    /// <summary>An earlier build, when this one has far fewer components. Null when it does not, and when nobody knows.</summary>
+    public ShorterSbom? Shorter { get; init; }
+}
+
+/// <summary>An SBOM can become short because what creates it is broken. Then vulnerabilities are missing, and it looks like progress.</summary>
+/// <param name="Before">The last build of the same product before it that was not short itself.</param>
+/// <param name="ComponentsBefore">How many different components that one has.</param>
+/// <param name="Components">How many this one has.</param>
+public sealed record ShorterSbom(BuildLink Before, int ComponentsBefore, int Components)
+{
+    /// <summary>In percent. With this many fewer, somebody should look.</summary>
+    public const int Fewer = 50;
 }
 
 public sealed record BundleContent

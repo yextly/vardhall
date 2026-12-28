@@ -42,6 +42,92 @@ public sealed class ViewTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData(4, 2, true)]
+    [InlineData(4, 0, true)]
+    [InlineData(5, 3, false)]
+    [InlineData(2, 4, false)]
+    public async Task ABuildWithHalfTheComponentsOfTheOneBeforeGetsAWarning(int before, int after, bool isShorter)
+    {
+        // The one before is the last one uploaded, whatever the version says, and nobody needs to use it
+        AddBuild("9.0", 1, 6);
+        var old = AddBuild("1.0", 2, before, isActive: false);
+        var current = AddBuild("1.1", 3, after);
+        AddBuild("1.2", 4, 9);
+
+        var build = (await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(current)}")).Content;
+
+        Assert.Equal(isShorter ? (FakeHub.GetId(old), before, after) : ((Guid, int, int)?)null, build.Shorter is { } x ? (x.Before.Id!.Value, x.ComponentsBefore, x.Components) : null);
+        Assert.Null((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(Hub.Server.Projects[0])}")).Content.Shorter);
+    }
+
+    [Fact]
+    public async Task ACorrectionIsComparedWithItsOwnVersionLine()
+    {
+        AddBuild("1.0", 1, 4, tags: "line:1");
+        AddBuild("2.0", 2, 40, tags: "line:2");
+        var correction = AddBuild("1.1", 3, 4, tags: "LINE:1");
+        var third = AddBuild("3.0", 4, 2, tags: "line:3");
+
+        Assert.Null((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(correction)}")).Content.Shorter);
+        // The first one of a line has only the others, and 1.1 is much shorter than 2.0
+        Assert.Equal("2.0", (await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(third)}")).Content.Shorter!.Before.Version);
+    }
+
+    [Fact]
+    public async Task TheWarningStaysWhileTheSbomsAreShort()
+    {
+        AddBuild("1.0", 1, 8);
+        // What creates it is broken from here
+        List<JsonObject> builds = [.. Enumerable.Range(2, 6).Select(x => AddBuild($"1.{x}", x, 1))];
+        var empty = Hub.AddBuild("CONTAINER", "Orders", "1.8");
+
+        List<string?> found = [];
+        foreach (var build in builds)
+        {
+            found.Add((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(build)}")).Content.Shorter?.Before.Version);
+        }
+
+        // Only the last five are read, so it can also be on purpose
+        Assert.Equal(["1.0", "1.0", "1.0", "1.0", "1.0", null], found);
+        Assert.Null((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(empty)}")).Content.Shorter);
+    }
+
+    [Fact]
+    public async Task TwoEmptyBuildsAreNotShorterThanEachOther()
+    {
+        AddBuild("1.0", 1, 0);
+        var current = AddBuild("1.1", 2, 0);
+
+        Assert.Null((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(current)}")).Content.Shorter);
+    }
+
+    [Fact]
+    public async Task FilesAndRepeatedComponentsAreNotCounted()
+    {
+        AddBuild("1.0", 1, 4);
+        var current = AddBuild("1.1", 2, 2);
+        Hub.AddComponent(current, "Part0", "1.0", "pkg:nuget/Part0@1.0");
+        Hub.AddComponent(current, "orders.dll", "", null)["classifier"] = "FILE";
+
+        var shorter = (await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(current)}")).Content.Shorter;
+
+        Assert.Equal((4, 2), (shorter?.ComponentsBefore, shorter?.Components));
+    }
+
+    [Fact]
+    public async Task ABuildIsShownWhenTheOneBeforeCannotBeRead()
+    {
+        var old = AddBuild("1.0", 1, 4);
+        var current = AddBuild("1.1", 2, 1);
+        Hub.Override = x => x.RequestUri!.AbsolutePath.Contains(FakeHub.GetId(old).ToString(), StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.Forbidden) : null;
+
+        var answer = await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(current)}");
+
+        Assert.Null(answer.Content.Shorter);
+        Assert.Contains(answer.Problems, x => x.Contains("An earlier build, 1.0, could not be read", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("PLATFORM", 2)]
     [InlineData("APPLICATION", 1)]
     public async Task OnlyClustersAreToldApartByTheCaseOfTheirName(string classifier, int expected)
@@ -462,6 +548,18 @@ public sealed class ViewTests : IAsyncLifetime
     [InlineData("api/vulnerability?vulnerability=CVE-2026-1&component=x")]
     [InlineData("api/builds/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11")]
     public async Task WhatTheHubDoesNotHaveIsNotFound(string address) => Assert.Equal(HttpStatusCode.NotFound, (await _host.SendAsync(address)).Status);
+
+    private JsonObject AddBuild(string version, int day, int components, bool isActive = true, params string[] tags)
+    {
+        var build = Hub.AddBuild("APPLICATION", "Orders", version, active: isActive, tags: tags);
+        build["lastBomImport"] = new DateTimeOffset(2025, 12, day, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        foreach (var number in Enumerable.Range(0, components))
+        {
+            Hub.AddComponent(build, $"Part{number}", "1.0", $"pkg:nuget/Part{number}@1.0");
+        }
+
+        return build;
+    }
 
     private void Find(JsonObject project, string number = "CVE-2026-1", string severity = "HIGH", double score = 7.5) =>
         Hub.AddFinding(project, Hub.AddComponent(project, "Newtonsoft.Json", "12.0.1", Newtonsoft), number, severity, score);

@@ -17,6 +17,13 @@ internal static partial class VersionLines
         return project.Tags.Any(x => x.Trim().Equals(PruneTag, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>The names of its lines, such as 1.4.</summary>
+    public static IReadOnlySet<string> GetLines(HubProject project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        return project.Tags.Select(x => x.Trim()).Where(IsLineTag).Select(x => x[TagPrefix.Length..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>The newest builds, without the ones marked for pruning. The build before a marked one does not take its place.</summary>
     /// <remarks>A version may be no number, and an old build can be uploaded again. So the highest version and the last upload both count.</remarks>
     public static IReadOnlySet<Guid> FindNewest(IReadOnlyList<HubProject> containers)

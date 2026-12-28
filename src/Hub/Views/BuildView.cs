@@ -9,6 +9,11 @@ namespace Yextly.Vardhall.Hub.Views;
 
 internal static class BuildView
 {
+    // More would only make the page slower. A product that became smaller on purpose warns until as many builds came after that
+    private const int MostBefore = 5;
+
+    private static readonly TimeSpan _wait = TimeSpan.FromSeconds(10);
+
     /// <returns>Null when the hub has no such build. With what is missing in the support dates.</returns>
     public static async Task<(BuildDetail? Build, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, SupportReader support, IReadOnlyList<SupportException> exceptions, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
     {
@@ -22,12 +27,13 @@ internal static class BuildView
         var (calendar, problems) = project.IsBundle ? (null, []) : await support.GetCalendarAsync(snapshot.WithoutDecisions, cancellationToken).ConfigureAwait(false);
         var matches = calendar == null ? null : SupportReader.Compare(calendar, components);
         var bundle = snapshot.Bundles.FirstOrDefault(x => x.Project.Uuid == id);
+        var (shorter, notRead) = project.IsBundle ? (null, null) : await FindShorterAsync(reader, snapshot, project, components, cancellationToken).ConfigureAwait(false);
 
         return (new BuildDetail
         {
             Build = snapshot.CreateLink(project),
             IsLatest = project.IsLatest,
-            Lines = [.. project.Tags.Select(x => x.Trim()).Where(x => x.StartsWith(VersionLines.TagPrefix, StringComparison.OrdinalIgnoreCase)).Select(x => x[VersionLines.TagPrefix.Length..]).Order(StringComparer.Ordinal)],
+            Lines = [.. VersionLines.GetLines(project).Order(StringComparer.Ordinal)],
             IsClosed = VersionLines.IsMarkedForPruning(project),
             ImportedAt = project.LastImport,
             AnalyzedAt = project.LastAnalysis,
@@ -46,8 +52,61 @@ internal static class BuildView
             Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(snapshot, project, matches!, exceptions, support.Today) : null,
             Platforms = matches == null ? [] : PlatformViews.CreateForBuild(matches, calendar!.Platforms, x => support.FindLowestRelease(x, snapshot), support.Today),
             Comparison = other == null ? null : Compare(snapshot, other, await reader.GetComponentsAsync(snapshot, other, cancellationToken).ConfigureAwait(false), project, components),
-        }, problems);
+            Shorter = shorter,
+        }, notRead == null ? problems : [.. problems, notRead]);
     }
+
+    private static async Task<(ShorterSbom? Shorter, Problem? Problem)> FindShorterAsync(HubReader reader, Snapshot snapshot, HubProject project, IReadOnlyList<BuildComponent> components, CancellationToken cancellationToken)
+    {
+        var answers = await Task.WhenAll(FindBefore(snapshot, project).Select(ReadAsync)).ConfigureAwait(false);
+        // One that is short itself says nothing about the next one. Otherwise the warning would go away with the next upload, and what creates the SBOM can still be broken
+        (HubProject Project, int Count)? usual = null;
+        foreach (var (before, count, _) in answers)
+        {
+            if ((count is { } known) && (usual is not { } last || !IsShorter(last.Count, known)))
+            {
+                usual = (before, known);
+            }
+        }
+
+        var current = CountComponents(components);
+        if (usual is { } found && IsShorter(found.Count, current))
+        {
+            return (new ShorterSbom(snapshot.CreateLink(found.Project), found.Count, current), null);
+        }
+
+        return answers.FirstOrDefault(x => x.Failure != null) is { Failure: { } failure } failed
+            ? (null, new Problem($"An earlier build{(string.IsNullOrEmpty(failed.Before.Version) ? "" : $", {failed.Before.Version},")} could not be read, so nobody knows whether this SBOM is much shorter.", failure))
+            : (null, null);
+
+        // The rest of the page does not need it, so it waits only a short time. A slow answer is kept for the next time
+        async Task<(HubProject Before, int? Count, string? Failure)> ReadAsync(HubProject before)
+        {
+            try
+            {
+                return (before, CountComponents(await reader.GetComponentsAsync(snapshot, before, cancellationToken).WaitAsync(_wait, cancellationToken).ConfigureAwait(false)), null);
+            }
+            catch (Exception ex) when (ex is PluginFailureException or TimeoutException)
+            {
+                return (before, null, ex.Message);
+            }
+        }
+    }
+
+    private static bool IsShorter(int before, int after) => (before > 0) && ((before - after) * 100L >= before * (long)ShorterSbom.Fewer);
+
+    /// <summary>The last ones that were uploaded before, the oldest first. A build of a version line follows those of the same line, because a correction of an old version can come after a new one.</summary>
+    private static IEnumerable<HubProject> FindBefore(Snapshot snapshot, HubProject project)
+    {
+        // With the same time nobody knows which one was first
+        var earlier = snapshot.GetVersions(project).Where(x => (x.Uuid != project.Uuid) && (x.LastImport <= project.LastImport)).OrderBy(x => x.LastImport).ToList();
+        var lines = VersionLines.GetLines(project);
+        var same = earlier.Where(x => VersionLines.GetLines(x).Overlaps(lines)).ToList();
+        return (same.Count > 0 ? same : earlier).TakeLast(MostBefore);
+    }
+
+    // As on the tab of the components
+    private static int CountComponents(IReadOnlyList<BuildComponent> components) => components.Where(x => !x.IsFile).DistinctBy(x => x.Name).Count();
 
     // Only when it is another one, because that is what a delivery would replace
     private static HubProject? FindMostUsed(Snapshot snapshot, HubProject project)
