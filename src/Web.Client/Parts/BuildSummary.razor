@@ -1,0 +1,82 @@
+<section class="card">
+    <dl class="tiles top-tiles">
+        <Fact Name="Open vulnerabilities">@Text.Number(Build.OpenFindings)</Fact>
+        <Fact Name="Ended or ending soon">@Text.Number(Build.Support?.Rows.Count(IsToFix))</Fact>
+        <Fact Name="Environments">@Text.Number(Build.Environments.Count)</Fact>
+        <Fact Name="Components not checked"><a href="@ComponentsAddress?show=@ComponentTable.NotChecked">@Text.Number(NotChecked)</a></Fact>
+    </dl>
+</section>
+<div class="columns">
+    <div class="wide-column">
+        <Card Title="To fix first">
+            <Link><a href="@ComponentsAddress">All components</a></Link>
+            <ChildContent>
+                <ul class="lines">
+                    @foreach (var component in Build.Components.Where(c => c.Findings.Count > 0).Take(Most))
+                    {
+                        <li>
+                            <div class="name">
+                                @if (component.Rating is { } rating)
+                                {
+                                    <RatingBadge Value="rating" />
+                                }
+                                <b>@component.Name @component.Version</b>
+                            </div>
+                            @foreach (var finding in component.Findings.Take(3))
+                            {
+                                <a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a>
+                                <text> </text>
+                            }
+                            @if (component.Findings.Count > 3)
+                            {
+                                <text>and @(component.Findings.Count - 3) more</text>
+                            }
+                        </li>
+                    }
+                    @foreach (var row in (Build.Support?.Rows ?? []).Where(IsToFix).Take(Most))
+                    {
+                        <li><div class="name"><SupportBadge Value="row.State" Day="row.LastDay" /><a href="@Text.SupportAddress(row.Product, row.Line, row.Version)">@row.Name</a></div>@(row.Version.Length > 0 ? $"Version {row.Version}" : "No version")</li>
+                    }
+                </ul>
+                @if (!Build.Components.Any(c => c.Findings.Count > 0) && !(Build.Support?.Rows ?? []).Any(IsToFix))
+                {
+                    <p>@(Build.Components.Count == 0 ? "The hub does not know what is in this build. It can contain anything." : "Nothing is known to need a fix. This does not count what was not checked, or has no published support dates.")</p>
+                }
+            </ChildContent>
+        </Card>
+    </div>
+    <div class="side-column">
+        <Card Title="Checks" Note="@(Build.AnalyzedAt == null ? "The hub never checked this build." : null)">
+            <dl class="facts">
+                @if (Build.AnalyzedAt is { } analyzed)
+                {
+                    <Fact Name="Last checked"><Moment Value="analyzed" /></Fact>
+                }
+                <Fact Name="Different components">@Text.Number(Build.Components.Count)</Fact>
+                @foreach (var result in Enum.GetValues<CheckResult>())
+                {
+                    @if (result is not (CheckResult.Unknown or CheckResult.Decided) || Build.Components.Any(c => c.Result == result))
+                    {
+                        <Fact Name="@Text.Result(result)">@Text.Number(Build.Components.Count(c => c.Result == result))</Fact>
+                    }
+                }
+            </dl>
+        </Card>
+    </div>
+</div>
+
+@code {
+    private const int Most = 5;
+
+    [Parameter, EditorRequired]
+    public BuildDetail Build { get; set; } = null!;
+
+    /// <summary>The page with all its components.</summary>
+    [Parameter, EditorRequired]
+    public string ComponentsAddress { get; set; } = "";
+
+    // Without an SBOM nothing is listed, and a zero would look like an answer
+    private int? NotChecked => Build.Components.Count == 0 ? null : Build.Components.Count(ComponentTable.IsMissing);
+
+    private static bool IsToFix(BuildSupportRow row) => row.State is SupportState.Ended or SupportState.EndsSoon;
+}

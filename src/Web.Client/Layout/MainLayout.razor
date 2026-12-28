@@ -3,17 +3,18 @@
 @inject DisplaySettings Display
 @inject HubApi Api
 @inject NavigationManager Navigation
+@inject PagePlace PagePlace
 @inject SessionState State
 
 <header class="bar">
     <button type="button" class="menu-button" aria-expanded="@(_isOpen ? "true" : "false")" aria-controls="menu" @onclick="() => _isOpen = !_isOpen">Menu</button>
     <a class="brand" href="" aria-label="Vardhall overview">
-        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 26 26"><path d="M2 12 13 3l11 9"></path><path d="M6 11v12M20 11v12M11 23v-8h4v8"></path></svg>
+        <Brand Size="26" />
         <span>Vardhall</span>
     </a>
     <div class="bar-end">
         <button type="button" class="icon" popovertarget="settings" aria-label="Settings" title="Settings">
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"></circle><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"></path></svg>
+            <Icon Name="IconName.Settings" />
         </button>
         @if (State.Session is { IsSignInOn: true } session)
         {
@@ -39,9 +40,10 @@
             <p>@group.Title</p>
             @foreach (var item in group.Items)
             {
-                <a href="@item.Address" aria-current="@(item.Pages.Contains(Current) ? "page" : null)">@item.Name</a>
+                <a href="@item.Address" aria-current="@(item == Place ? "page" : null)"><Icon Name="item.Icon" />@item.Name</a>
             }
         }
+        <small class="version">Vardhall <ExternalLink Address="@AppVersion.Releases">@AppVersion.Current</ExternalLink></small>
     </nav>
     <div class="content">
         <div class="top">
@@ -53,16 +55,16 @@
                     }
                     @if (Place is { } place)
                     {
-                        @if (place.Pages[0] == Current)
+                        @if (place.Address == Current)
                         {
                             <li>@place.Name</li>
                         }
                         else
                         {
                             <li><a href="@place.Address">@place.Name</a></li>
-                            <li><SectionOutlet SectionName="@Loaded.CrumbSection" /></li>
                         }
                     }
+                    <SectionOutlet SectionName="@Loaded.CrumbSection" />
                 </ol>
             </nav>
             <div class="top-end">
@@ -71,7 +73,7 @@
                     <span class="read-at">Data read <Moment Value="time" /></span>
                 }
                 <button type="button" class="button" popovertarget="times">
-                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3.5 2.5"></path></svg>
+                    <Icon Name="IconName.Time" Size="18" />
                     Time: @(Display.UsesUtc ? "UTC" : "Local")
                 </button>
             </div>
@@ -95,43 +97,44 @@
 </div>
 
 @code {
-    // The first page of an item is its own, and the others are below it
-    private static readonly (string Title, (string Address, string Name, string[] Pages)[] Items)[] _groups =
+    private static readonly MenuGroup[] _groups =
     [
-        ("Risks",
+        new("Risks",
         [
-            ("", "Overview", [""]),
-            ("vulnerabilities", "Vulnerabilities", ["vulnerabilities", "vulnerability"]),
-            ("support", "End of life", ["support", "support-line", "kubernetes-apis"]),
+            new("", "Overview", IconName.Overview),
+            new("vulnerabilities", "Vulnerabilities", IconName.Vulnerabilities, "vulnerability"),
+            new("support", "End of life", IconName.EndOfLife, "support-line"),
         ]),
-        ("Inventory",
+        new("Platforms", [new("kubernetes", "Kubernetes", IconName.Kubernetes, "kubernetes-apis")]),
+        new("Inventory",
         [
-            ("components", "Components", ["components"]),
-            ("products", "Products", ["products", "build"]),
-            ("environments", "Environments", ["environments", "environment"]),
+            new("components", "Components", IconName.Components),
+            new("applications", "Applications", IconName.Applications, "products"),
+            new("containers", "Containers", IconName.Containers),
+            new("bundles", "Bundles", IconName.Bundles),
+            new("environments", "Environments", IconName.Environments, "environment"),
         ]),
-        ("Sources", [("plugins", "Plugins", ["plugins"])]),
+        new("Sources", [new("plugins", "Plugins", IconName.Plugins)]),
     ];
 
-    private static readonly (string Title, (string Address, string Name, string[] Pages)[] Items) _administration =
-        ("Administration",
-        [
-            ("accounts", "Accounts", ["accounts"]),
-            ("keys", "Keys", ["keys"]),
-            ("audit", "Audit log", ["audit"]),
-        ]);
+    private static readonly MenuGroup _administration = new("Administration",
+    [
+        new("accounts", "Accounts", IconName.Accounts),
+        new("keys", "Keys", IconName.Keys),
+        new("audit", "Audit log", IconName.AuditLog),
+    ]);
 
     private bool _isOpen;
 
     private string Current => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#', '/')[0];
 
-    // Null on a page that does not exist
-    private (string Address, string Name, string[] Pages)? Place =>
-        _groups.Append(_administration).SelectMany(x => x.Items).Where(x => x.Pages.Contains(Current)).Select(x => ((string, string, string[])?)x).FirstOrDefault();
+    // Null on a page that does not exist, and until a build says what it is
+    private MenuItem? Place => _groups.Append(_administration).SelectMany(x => x.Items).FirstOrDefault(x => Current == "build" ? x.Address == PagePlace.Menu : (x.Address == Current) || (x.Below == Current));
 
     protected override void OnInitialized()
     {
         Api.ReadAtChanged += StateHasChanged;
+        PagePlace.Changed += StateHasChanged;
         Display.Changed += StateHasChanged;
         Navigation.LocationChanged += OnLocationChanged;
     }
@@ -139,6 +142,7 @@
     public void Dispose()
     {
         Api.ReadAtChanged -= StateHasChanged;
+        PagePlace.Changed -= StateHasChanged;
         Display.Changed -= StateHasChanged;
         Navigation.LocationChanged -= OnLocationChanged;
     }
@@ -148,4 +152,12 @@
         _isOpen = false;
         StateHasChanged();
     }
+
+    private sealed record MenuGroup(string Title, MenuItem[] Items);
+
+    /// <param name="Address">Its page.</param>
+    /// <param name="Name">For people.</param>
+    /// <param name="Icon">In front of the name.</param>
+    /// <param name="Below">The first part of the address of the pages below it.</param>
+    private sealed record MenuItem(string Address, string Name, IconName Icon, string? Below = null);
 }

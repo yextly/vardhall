@@ -63,6 +63,12 @@ public sealed record SupportSummary
     /// <summary>The last day of the support that has to be bought or turned on.</summary>
     public DateOnly? ExtendedLastDay { get; init; }
 
+    /// <summary>Where the maker says how long versions are supported. Null when nobody knows it.</summary>
+    public string? PolicyLink { get; init; }
+
+    /// <summary>The page of the source about the product.</summary>
+    public string? SourceLink { get; init; }
+
     public required int Environments { get; init; }
 
     /// <summary>The names of the applications that contain it, or of the containers when there is no application.</summary>
@@ -87,6 +93,15 @@ public sealed record SupportDetail
     /// <summary>The dates come from the list of the user.</summary>
     public required bool IsOwn { get; init; }
 
+    /// <summary>The newest version of the line. Null when it is not known.</summary>
+    public string? LatestVersion { get; init; }
+
+    /// <summary>The release notes of that version.</summary>
+    public string? NotesLink { get; init; }
+
+    /// <summary>The line of the same product that is supported the longest. Null when this one is supported, or there is none.</summary>
+    public SupportSuccessor? Successor { get; init; }
+
     public required IReadOnlyList<SupportComponent> Components { get; init; }
 
     public required IReadOnlyList<BuildLink> Containers { get; init; }
@@ -102,6 +117,10 @@ public sealed record SupportDetail
     /// <summary>Null when they are not known, or there are too many to look them up.</summary>
     public IReadOnlyList<ContainingFile>? Files { get; init; }
 }
+
+/// <param name="Name">Of the product with its line.</param>
+/// <param name="LastDay">Null when no end is announced.</param>
+public sealed record SupportSuccessor(string Name, DateOnly? LastDay);
 
 /// <summary>A file that contains the component, such as a program with a library inside.</summary>
 public sealed record ContainingFile(string Path, IReadOnlyList<BuildLink> Builds);
@@ -129,4 +148,8 @@ public sealed record BuildSupportRow
     public required SupportState State { get; init; }
 
     public DateOnly? LastDay { get; init; }
+
+    public string? PolicyLink { get; init; }
+
+    public string? SourceLink { get; init; }
 }

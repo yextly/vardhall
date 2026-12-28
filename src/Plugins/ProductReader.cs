@@ -60,6 +60,8 @@ public static partial class ProductReader
         IsOperatingSystem = product.Category == "os",
         Releases = { product.Releases.Select(x => Create(product.Name, x)) },
         Aliases = { (product.Aliases ?? []).Where(x => !string.IsNullOrWhiteSpace(x)) },
+        PolicyLink = product.Links?.ReleasePolicy ?? "",
+        SourceLink = product.Links?.Html ?? "",
     };
 
     private static LifecycleRelease Create(string product, SourceRelease release)
@@ -73,6 +75,7 @@ public static partial class ProductReader
             SecuritySupport = CreateEnd(product, version, release.SecurityEnded, release.SecurityEnd),
             ExtendedSupport = CreateEnd(product, version, release.ExtendedEnded, release.ExtendedEnd),
             LatestVersion = release.Latest?.Name ?? "",
+            ReleaseNotesLink = release.Latest?.Link ?? "",
         };
     }
 
@@ -99,7 +102,12 @@ public static partial class ProductReader
         [property: JsonPropertyName("label")] string? Label = null,
         [property: JsonPropertyName("category")] string? Category = null,
         [property: JsonPropertyName("identifiers")] IReadOnlyList<SourceIdentifier>? Identifiers = null,
-        [property: JsonPropertyName("aliases")] IReadOnlyList<string>? Aliases = null);
+        [property: JsonPropertyName("aliases")] IReadOnlyList<string>? Aliases = null,
+        [property: JsonPropertyName("links")] SourceLinks? Links = null);
+
+    private sealed record SourceLinks(
+        [property: JsonPropertyName("html")] string? Html = null,
+        [property: JsonPropertyName("releasePolicy")] string? ReleasePolicy = null);
 
     private sealed record SourceIdentifier(
         [property: JsonPropertyName("type")] string Type,
@@ -136,7 +144,9 @@ public static partial class ProductReader
         public SourceVersion? Latest { get; init; }
     }
 
-    private sealed record SourceVersion([property: JsonPropertyName("name")] string? Name);
+    private sealed record SourceVersion(
+        [property: JsonPropertyName("name")] string? Name,
+        [property: JsonPropertyName("link")] string? Link = null);
 
     [JsonSourceGenerationOptions(RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
     [JsonSerializable(typeof(SourceFile))]

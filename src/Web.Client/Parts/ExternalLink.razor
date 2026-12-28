@@ -1,0 +1,13 @@
+@* The host sends no referrer, so the other site does not learn the address of these pages *@
+<a class="@(IsButton ? "button outside" : "outside")" href="@Address" target="_blank" rel="noopener noreferrer">@ChildContent<Icon Name="IconName.External" Size="15" /><span class="unseen"> (another site)</span></a>
+
+@code {
+    [Parameter, EditorRequired]
+    public string Address { get; set; } = "";
+
+    [Parameter]
+    public bool IsButton { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

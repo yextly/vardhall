@@ -1,73 +1,90 @@
-@page "/vulnerability"
+@page "/vulnerability/{TabId?}"
+@inject SessionState State
 
-<Loaded @ref="_loaded" T="FindingDetail" Address="@Address" Title="Vulnerability" Heading="@(x => $"{x.Summary.ComponentName} {x.Summary.ComponentVersion}")" Crumb="@Vulnerability">
-    <Lead Context="x">@x.Summary.Vulnerability@(x.OtherNames.Count > 0 ? $", also {string.Join(", ", x.OtherNames)}" : "")@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")</Lead>
-    <Aside Context="x"><RatingBadge Value="x.Summary.Rating" /></Aside>
+<Loaded @ref="_loaded" T="FindingDetail" Address="@Text.FindingAddress(Number, Id)" Title="@(Number.Length > 0 ? Number : "Vulnerability")" Heading="@(x => x.Summary.Vulnerability)" IsBelow="true" Tabs="GetTabs" TabId="@TabId">
+    <Lead Context="x"><b>@x.Summary.ComponentName @x.Summary.ComponentVersion</b>@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")@(x.OtherNames.Count > 0 ? $". Also {string.Join(", ", x.OtherNames)}" : "")</Lead>
+    <Aside Context="x">
+        <RatingBadge Value="x.Summary.Rating" />
+        @if (VulnerabilityLinks.Find(x.Summary.Vulnerability) is { } entry)
+        {
+            <ExternalLink Address="@entry.Address" IsButton="true">Open on @entry.Site</ExternalLink>
+        }
+        @if (State.Session?.Role is Role.Editor or Role.Administrator)
+        {
+            <a class="button primary" href="@GetAddress(Decisions)">Decide</a>
+        }
+    </Aside>
     <ChildContent Context="x">
-        <div class="columns">
-            <div class="wide-column">
-                <Card Title="How it reaches the environments">
-                    <div class="steps">
-                        <div class="step"><b>@Text.Number(x.Containers.Count)</b><span>@(x.Containers.Count == 1 ? "container" : "containers")</span><BuildRefs Builds="x.Containers" Empty="No container is known" /></div>
-                        <div class="step"><b>@Text.Number(x.Applications.Count)</b><span>@(x.Applications.Count == 1 ? "application" : "applications")</span><BuildRefs Builds="x.Applications" Empty="In no SBOM of an application" /></div>
-                        <div class="step"><b>@Text.Number(x.Bundles.Count)</b><span>@(x.Bundles.Count == 1 ? "bundle" : "bundles")</span><BuildRefs Builds="x.Bundles" Empty="No active bundle lists them" /></div>
-                        <div class="step"><b>@Text.Number(x.Usage.Count)</b><span>@(x.Usage.Count == 1 ? "environment" : "environments")</span></div>
-                    </div>
-                </Card>
-                <Card Title="Where it runs" IsFlush="true"><UsageTable Rows="x.Usage" /></Card>
+        @switch (Tab.Find(GetTabs(x), TabId).Id)
+        {
+            case Usage:
+                <ReachCards Containers="x.Containers" Applications="x.Applications" Bundles="x.Bundles" Usage="x.Usage" />
+                break;
+            case Newest:
+                <section class="card"><NewestTable Items="x.NewestBuilds" IsVulnerability="true" Decided="@([.. x.Builds.Where(b => b.IsDecided).Select(b => b.Build.Id).OfType<Guid>()])" /></section>
+                break;
+            case Decisions:
+                break;
+            default:
+                @if (!string.IsNullOrWhiteSpace(x.Description))
+                {
+                    <Card Title="Description"><p class="description">@x.Description</p></Card>
+                }
                 <Card Title="What each source says" IsFlush="true">
                     <LongTable Items="x.Sources" Label="Sources" Empty="The hub names no source.">
-                        <Header><th scope="col" class="w30">Source</th><th scope="col" class="w20">Severity</th><th scope="col">Matched by</th></Header>
+                        <Header><th scope="col" class="w30">Source</th><th scope="col">Severity</th><th scope="col" class="w45">Entry</th><th scope="col">First found</th></Header>
                         <Row Context="source">
-                            <th scope="row">@source.Source<small>@source.Name</small><small>Reported by: @source.Plugin</small></th>
+                            <th scope="row"><b>@Text.Source(source.Source)</b><small>Reported by: @source.Plugin</small></th>
                             <td><RatingBadge Value="source.Rating" /></td>
                             <td>
-                                @if (source.Purl != null)
+                                @if (VulnerabilityLinks.Find(source.Source, source.Name) is { } address)
                                 {
-                                    <code>@source.Purl</code>
+                                    <ExternalLink Address="@address">@source.Name</ExternalLink>
                                 }
                                 else
                                 {
-                                    <text>No package URL</text>
+                                    @source.Name
                                 }
+                                <small>
+                                    @if (source.Purl != null)
+                                    {
+                                        <code>@source.Purl</code>
+                                    }
+                                    else
+                                    {
+                                        <text>Matched without a package URL</text>
+                                    }
+                                </small>
+                            </td>
+                            <td>
                                 @if (source.FoundAt is { } time)
                                 {
-                                    <small>First found: <Moment Value="time" /></small>
+                                    <Moment Value="time" />
+                                }
+                                else
+                                {
+                                    @Text.NotKnown
                                 }
                             </td>
                         </Row>
                     </LongTable>
                 </Card>
-                @if (!string.IsNullOrWhiteSpace(x.Description))
-                {
-                    <Card Title="Description"><p class="description">@x.Description</p></Card>
-                }
-            </div>
-            <div class="side-column">
-                <DecisionsCard Finding="x" Changed="() => _loaded!.ReloadAsync()" />
-                <Card Title="Newest builds" Note="Whether the next delivery would remove it.">
-                    <ul class="lines">
-                        @foreach (var newest in x.NewestBuilds)
-                        {
-                            <li>
-                                <b>@(newest.Build?.ShortName ?? newest.Name)</b>
-                                @if (newest.Build is { } build)
-                                {
-                                    <text>: </text><BuildRef Build="build" VersionOnly="true" />
-                                }
-                                <small>@(newest.IsAffected switch { true => newest.Build is { } known && x.Builds.Any(b => (b.Build.Id == known.Id) && b.IsDecided) ? "It has it too, with a decision" : "It has it too", false => "Not found there", _ => newest.Build == null ? "No build is marked as the newest" : Text.NotKnown })</small>
-                            </li>
-                        }
-                    </ul>
-                    <p class="note">"Not found" can also mean that the component could not be checked there, or that somebody suppressed the vulnerability. Open the build to see.</p>
-                </Card>
-            </div>
-        </div>
+                break;
+        }
+        @* Always there, so a reader can look at another tab without losing what is written in the form *@
+        <div hidden="@(Tab.Find(GetTabs(x), TabId).Id != Decisions)"><DecisionsCard Finding="x" Changed="() => _loaded!.ReloadAsync()" /></div>
     </ChildContent>
 </Loaded>
 
 @code {
+    private const string Usage = "usage";
+    private const string Newest = "newest";
+    private const string Decisions = "decisions";
+
     private Loaded<FindingDetail>? _loaded;
+
+    [Parameter]
+    public string? TabId { get; set; }
 
     [SupplyParameterFromQuery]
     public string? Vulnerability { get; set; }
@@ -75,5 +92,17 @@
     [SupplyParameterFromQuery]
     public string? Component { get; set; }
 
-    private string Address => Text.FindingAddress(Vulnerability ?? "", Component ?? "");
+    private string Number => Vulnerability ?? "";
+
+    private string Id => Component ?? "";
+
+    private List<Tab> GetTabs(FindingDetail finding) =>
+    [
+        new("", "Summary", GetAddress("")),
+        new(Usage, "Where it runs", GetAddress(Usage), finding.Usage.Count),
+        new(Newest, "Newest builds", GetAddress(Newest), finding.NewestBuilds.Count),
+        new(Decisions, "Decisions", GetAddress(Decisions), finding.Decisions.Count),
+    ];
+
+    private string GetAddress(string tab) => Text.FindingAddress(Number, Id, tab);
 }

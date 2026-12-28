@@ -26,6 +26,9 @@ public sealed record FindingList
     /// <summary>How many there are for each use, with the other filters applied. Null when the findings could not be read.</summary>
     public required IReadOnlyDictionary<FindingUse, int>? Counts { get; init; }
 
+    /// <summary>How many there are of each severity, with the other filters applied. One that is missing has none.</summary>
+    public IReadOnlyDictionary<Severity, int> Severities { get; init; } = new Dictionary<Severity, int>();
+
     public required IReadOnlyList<FindingSummary> Items { get; init; }
 
     /// <summary>How many match all the filters. More than the items when the list is cut.</summary>

@@ -11,11 +11,11 @@ internal static class FindingViews
 {
     /// <param name="snapshot">The reading.</param>
     /// <param name="use">Which builds. Null for all.</param>
-    /// <param name="isSevere">Only high and critical ones.</param>
+    /// <param name="severity">Only this one. Null for all.</param>
     /// <param name="isDecided">Those with a decision, instead of the open ones.</param>
     /// <param name="environment">Only what this environment uses. Null for all.</param>
     /// <param name="take">The longest list to return.</param>
-    public static FindingList GetList(Snapshot snapshot, FindingUse? use, bool isSevere, bool isDecided, string? environment, int take)
+    public static FindingList GetList(Snapshot snapshot, FindingUse? use, Severity? severity, bool isDecided, string? environment, int take)
     {
         var all = Summarize(snapshot, environment, isDecided).ToList();
         if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete))
@@ -23,7 +23,7 @@ internal static class FindingViews
             return new FindingList { Counts = null, Items = [], Total = 0 };
         }
 
-        bool HasSeverity(FindingSummary summary) => !isSevere || (summary.Rating.Severity >= Severity.High);
+        bool HasSeverity(FindingSummary summary) => (severity == null) || (summary.Rating.Severity == severity);
         bool HasUse(FindingSummary summary) => (use == null) || (summary.Use == use);
 
         var summaries = all.Where(HasSeverity).ToList();
@@ -32,6 +32,7 @@ internal static class FindingViews
         return new FindingList
         {
             Counts = Enum.GetValues<FindingUse>().ToDictionary(x => x, x => summaries.Count(s => s.Use == x)),
+            Severities = all.Where(HasUse).CountBy(x => x.Rating.Severity).ToDictionary(),
             Items = [.. matching.Take(take)],
             Total = matching.Count,
             Decided = isDecided ? matching.Count : Summarize(snapshot, environment, isDecided: true).Count(x => HasSeverity(x) && HasUse(x)),

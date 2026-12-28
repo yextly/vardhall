@@ -1,12 +1,28 @@
-@(Value switch
+@if (IsLabelled)
 {
-    NewestState.Free => "Not found in the newest build",
-    NewestState.Affected => "The newest build has it too",
-    NewestState.Some => "Some of the newest builds have it",
-    _ => "Newest build not known",
-})
+    <text>Newest build: </text>
+}
+@switch (Value)
+{
+    case NewestState.Free:
+        <span class="badge good">Not found</span>
+        break;
+    case NewestState.Affected:
+        <text>Still there</text>
+        break;
+    case NewestState.Some:
+        <text>In some</text>
+        break;
+    default:
+        <span class="badge unknown">Not known</span>
+        break;
+}
 
 @code {
     [Parameter, EditorRequired]
     public NewestState Value { get; set; }
+
+    /// <summary>Where no title of a column says what it is about.</summary>
+    [Parameter]
+    public bool IsLabelled { get; set; }
 }

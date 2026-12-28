@@ -1,7 +1,13 @@
 <section class="card">
     <div class="card-head">
         <div>
-            <h2>@Title</h2>
+            <div class="title">
+                <h2>@Title</h2>
+                @if (Help != null)
+                {
+                    <Help About="@Title" Text="@Help" />
+                }
+            </div>
             @if (Note != null)
             {
                 <p>@Note</p>
@@ -25,6 +31,10 @@
 
     [Parameter]
     public string? Note { get; set; }
+
+    /// <summary>What a reader may want to know once, behind a button next to the title.</summary>
+    [Parameter]
+    public string? Help { get; set; }
 
     /// <summary>At the right of the title.</summary>
     [Parameter]

@@ -76,6 +76,9 @@ internal static class SupportViews
             Active = CreatePeriod(release?.Active),
             Extended = CreatePeriod(release?.Extended),
             IsOwn = release?.IsOwn == true,
+            LatestVersion = release is { LatestVersion.Length: > 0 } ? release.LatestVersion : null,
+            NotesLink = release?.NotesLink,
+            Successor = FindSuccessor(entries[0].Match, report.Today),
             Components = [.. entries.Select(x => x.Component).Distinct().OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Version, StringComparer.Ordinal).Select(x => new SupportComponent(x.Name, x.Version, x.Purl))],
             Containers = snapshot.CreateLinks(projects.Where(x => x.IsContainer).Concat(projects.Where(x => x.IsApplication).SelectMany(snapshot.GetContainers))),
             Applications = snapshot.CreateLinks(projects.Where(x => x.IsApplication)),
@@ -122,6 +125,8 @@ internal static class SupportViews
                     Version = x.Component.Version,
                     State = GetState(x.Match, today),
                     LastDay = x.Match.Release?.Security.LastDay,
+                    PolicyLink = x.Match.Product.PolicyLink,
+                    SourceLink = x.Match.Product.SourceLink,
                 })
                 .Distinct()
                 .OrderBy(x => x.State)
@@ -171,6 +176,8 @@ internal static class SupportViews
             LastDay = match.Release?.Security.LastDay,
             Source = match.Release?.Source,
             ExtendedLastDay = match.Release?.Extended?.LastDay,
+            PolicyLink = match.Product.PolicyLink,
+            SourceLink = match.Product.SourceLink,
             Environments = projects.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             Products = FindingViews.GetProducts(snapshot, projects),
             Use = FindingViews.GetUse(snapshot, projects),
@@ -193,6 +200,12 @@ internal static class SupportViews
                 IsAffected = (newest != null) && report.Builds.TryGetValue(newest.Uuid, out var matches) ? matches.Matches.Any(m => SupportKey.Create(m.Component, m.Match) == key) : null,
             };
         });
+
+    private static SupportSuccessor? FindSuccessor(SupportMatch match, DateOnly today) =>
+        (GetState(match, today) != SupportState.Supported)
+        && (match.Product.Releases.Where(x => x.GetState(today) == SupportState.Supported).MaxBy(x => x.Security.LastDay ?? DateOnly.MaxValue) is { } release)
+            ? new SupportSuccessor(GetName(match with { Release = release }), release.Security.LastDay)
+            : null;
 
     private static SupportPeriod? CreatePeriod(SupportEnd? end) => end is { } value ? new SupportPeriod(value.LastDay, value.HasEnded) : null;
 

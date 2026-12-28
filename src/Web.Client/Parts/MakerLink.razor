@@ -1,0 +1,21 @@
+@* Not every maker publishes a policy. Then the page of the source is the best there is *@
+@if (Policy != null)
+{
+    <ExternalLink Address="@Policy">Support policy</ExternalLink>
+}
+else if (Source != null)
+{
+    <ExternalLink Address="@Source">@Text.Site(Source)</ExternalLink>
+}
+else
+{
+    <text>None is known</text>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string? Policy { get; set; }
+
+    [Parameter, EditorRequired]
+    public string? Source { get; set; }
+}

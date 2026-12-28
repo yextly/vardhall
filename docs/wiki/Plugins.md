@@ -92,8 +92,8 @@ One container has two plugins. Each has its own source, so one still works when 
 
 | Plugin | Gives | From |
 | --- | --- | --- |
-| endoflife.date | The support dates of about 500 products, for the page "End of life" | [endoflife.date](https://endoflife.date) |
-| Kubernetes APIs | In which release Kubernetes removes an API, for the page "Kubernetes APIs" | The [list of Pluto](https://github.com/FairwindsOps/pluto/blob/master/versions.yaml) |
+| endoflife.date | The support dates of about 500 products, and links to the support policy and the release notes of their makers, for the page "End of life" | [endoflife.date](https://endoflife.date) |
+| Kubernetes APIs | In which release Kubernetes removes an API, for the page "Kubernetes" | The [list of Pluto](https://github.com/FairwindsOps/pluto/blob/master/versions.yaml) |
 
 ```bash
 export VARDHALL_PLUGIN_KEY=...
@@ -134,6 +134,7 @@ For a product of your own, or one with other dates because of a contract, give V
 - `identifiers` say which components it is. With `"category": "os"`, an operating system is found by its `name`, its `label` and its `aliases` too. The page "End of life" names a
   product that nothing identifies
 - `eolFrom` is the last day with security fixes. With `null`, `isEol` says whether it has ended or no end is announced
+- `links` with `releasePolicy` and `html`, and `latest` of a release with `link`, are optional. Only an address with `https` is shown. Without them, a published product keeps the links of the plugin. It keeps the release notes only when your list names no other newest version
 - **Your dates win.** With the `name` of a published product, only the release lines you list are replaced. Under another `name`, your product replaces the published one for its
   identifiers, with all its lines
 - A file with a mistake stops the start. A change needs a restart

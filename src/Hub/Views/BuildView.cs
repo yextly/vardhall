@@ -38,6 +38,7 @@ internal static class BuildView
                 : project.IsContainer ? Snapshot.Sort(snapshot.Links.GetApplications(project.Name, project.Version).Select(snapshot.CreateLink))
                 : snapshot.CreateLinks(snapshot.GetContainers(project)),
             Components = CreateRows(snapshot, project, components),
+            OpenFindings = project.IsBundle ? null : snapshot.CountFindings(project),
             Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(matches!, support.Today) : null,
             Apis = matches == null ? [] : ApiViews.CreateForBuild(matches, support.LowestKubernetes),
             Comparison = other == null ? null : Compare(snapshot, other, await reader.GetComponentsAsync(snapshot, other, cancellationToken).ConfigureAwait(false), project, components),

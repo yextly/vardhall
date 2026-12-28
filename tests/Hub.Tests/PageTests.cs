@@ -29,6 +29,7 @@ public sealed class PageTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(TimeProvider.System);
         Services.AddSingleton<DisplaySettings>();
+        Services.AddSingleton<PagePlace>();
         Services.AddSingleton(new HubApi(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
         Services.AddSingleton(new SessionState(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
     }
@@ -46,14 +47,15 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void TheOverviewShowsTheFindingsInUse()
     {
-        Answer("overview", CreateOverview() with { FindingsInUse = 1, Top = [CreateFinding()] });
+        Answer("overview", CreateOverview() with { FindingsInUse = 1, Top = [CreateFinding() with { Vulnerability = "CVE-2026-1234" }] });
 
         var page = Render<OverviewPage>();
 
         page.WaitForAssertion(() => Assert.Equal("1 vulnerability in use", page.Find("h1").TextContent));
         Assert.Equal("Newtonsoft.Json 12.0.1", page.Find(".findings a").TextContent);
         Assert.Equal("High 7.5", page.Find(".findings .badge").TextContent);
-        Assert.Contains("Not found in the newest build", page.Find(".findings").TextContent, StringComparison.Ordinal);
+        Assert.Equal("Not found", page.Find(".findings .next .badge").TextContent);
+        Assert.Equal("https://www.cve.org/CVERecord?id=CVE-2026-1234", page.Find(".findings .outside").GetAttribute("href"));
         Assert.Equal(_readAt, Services.GetRequiredService<HubApi>().ReadAt);
     }
 
@@ -78,7 +80,7 @@ public sealed class PageTests : BunitContext
         await SignInAsync(role);
         ShowFinding(CreateDetail() with { Decisions = [CreateDecision()] });
 
-        var page = Render<FindingPage>();
+        var page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
 
         page.WaitForAssertion(() => Assert.Contains("Never called", page.Markup, StringComparison.Ordinal));
         Assert.Equal(isShown, page.FindAll("form").Count == 1);
@@ -90,7 +92,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Editor);
         ShowFinding(CreateDetail() with { Builds = [new FindingBuild(_orders, false)] });
-        var page = Render<FindingPage>();
+        var page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
         page.WaitForAssertion(() => Assert.Single(page.FindAll("form")));
         _host.Answers["decisions"] = (HttpStatusCode.OK, """{"step":"Done"}""");
         ShowFinding(CreateDetail() with { Builds = [new FindingBuild(_orders, true)], Decisions = [CreateDecision()] });
@@ -192,9 +194,13 @@ public sealed class PageTests : BunitContext
 
         var page = Render<FindingPage>();
 
-        page.WaitForAssertion(() => Assert.Equal($"{Name} 12.0.1", page.Find("h1").TextContent));
+        page.WaitForAssertion(() => Assert.Contains($"{Name} 12.0.1", page.Find(".head").TextContent, StringComparison.Ordinal));
         Assert.Empty(page.FindAll("img"));
         Assert.Equal(Name, page.Find(".description").TextContent);
+
+        page.Render(x => x.Add(p => p.TabId, "usage"));
+
+        Assert.Empty(page.FindAll("img"));
         Assert.Equal($"environment?name={Uri.EscapeDataString(Name)}", page.Find("tbody th a").GetAttribute("href"));
     }
 
@@ -293,23 +299,23 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void TheFiltersOfTheFindingsAreInTheAddress()
     {
-        Answer("vulnerabilities?use=InUse&severe=false&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
-        Answer("vulnerabilities?use=Newest&severe=false&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [], Total = 0 });
+        Answer("vulnerabilities?use=InUse&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
+        Answer("vulnerabilities?use=Newest&environment=a%2Fb&take=50", new FindingList { Counts = CreateCounts(), Items = [], Total = 0 });
         Go("vulnerabilities?environment=a%2Fb");
         var page = Render<FindingsPage>();
         page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
 
         page.FindAll(".segments button")[1].Click();
 
-        Assert.EndsWith("vulnerabilities?use=Newest&severe=false&environment=a%2Fb", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        Assert.EndsWith("vulnerabilities?use=Newest&environment=a%2Fb", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
         page.WaitForAssertion(() => Assert.Contains("nothing that matches", page.Markup, StringComparison.Ordinal));
     }
 
     [Fact]
     public void MoreFindingsAreAskedForWhenTheListIsCut()
     {
-        Answer("vulnerabilities?use=InUse&severe=false&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 2 });
-        Answer("vulnerabilities?use=InUse&severe=false&take=100", new FindingList { Counts = CreateCounts(), Items = [CreateFinding(), CreateFinding() with { Vulnerability = "CVE-2026-2" }], Total = 2 });
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 2 });
+        Answer("vulnerabilities?use=InUse&take=100", new FindingList { Counts = CreateCounts(), Items = [CreateFinding(), CreateFinding() with { Vulnerability = "CVE-2026-2" }], Total = 2 });
         Go("vulnerabilities");
         var page = Render<FindingsPage>();
         page.WaitForAssertion(() => Assert.Contains("Showing 1 of 2", page.Find(".more").TextContent, StringComparison.Ordinal));
@@ -357,14 +363,216 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal("Orders 4.2.96", page.Find("h1").TextContent));
         Assert.Contains("The hub never checked this build.", page.Markup, StringComparison.Ordinal);
-        Assert.Equal("Not identified", page.Find("tbody .badge").TextContent);
         Assert.Equal(["Line 4.2", "Line closed"], page.FindAll(".head .badge").Select(x => x.TextContent));
+        Assert.Equal(["Not known", "Not known", "0", "1"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+        Assert.Equal($"build/{_orders.Id}/components?show=NotChecked", page.Find(".tiles a").GetAttribute("href"));
+        Assert.Equal("applications", Services.GetRequiredService<PagePlace>().Menu);
+
+        page.Render(x => x.Add(p => p.TabId, "components"));
+
+        Assert.Equal("Not identified", page.Find("tbody .badge").TextContent);
+        Assert.Equal(["To fix 0", "Not checked 1", "All 1"], page.FindAll(".segments button").Select(x => x.TextContent));
+        Assert.Equal("true", page.FindAll(".segments button")[2].GetAttribute("aria-pressed"));
+    }
+
+    [Fact]
+    public void ABuildHasATabOnlyForWhatItHas()
+    {
+        var support = new BuildSupport { Rows = [new BuildSupportRow { Product = "quill", Line = "1", Name = "Quill 1", Version = "1.0", State = SupportState.Ended, PolicyLink = "https://quill.example.com/support" }], NotCovered = 0 };
+        var build = new BuildDetail
+        {
+            Build = _orders,
+            IsLatest = false,
+            Lines = [],
+            IsClosed = false,
+            Environments = ["test"],
+            Contents = [],
+            Bundles = [],
+            Related = [],
+            Components = [new ComponentRow { Name = "Quill", Version = "1.0", Result = CheckResult.Found, Rating = new Rating(Severity.High, 7.5), Findings = [new ComponentFinding("CVE-2026-1", "x")] }],
+            OpenFindings = 1,
+            Support = support,
+        };
+        Answer($"builds/{_orders.Id}", build);
+
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
+
+        page.WaitForAssertion(() => Assert.Equal(["Summary", "Components 1", "End of life 1", "Where it is used 1"], GetTabs(page)));
+        Assert.Equal(["1", "1", "1", "0"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+
+        page.Render(x => x.Add(p => p.TabId, "end-of-life"));
+        Assert.Equal("https://quill.example.com/support", page.Find("tbody .outside").GetAttribute("href"));
+        Assert.Equal("End of life 1", GetTab(page));
+
+        // An address from before, or a wrong one, leads to the first tab
+        page.Render(x => x.Add(p => p.TabId, "changes"));
+        Assert.Equal("Summary", GetTab(page));
+        Assert.Single(_host.Paths);
+    }
+
+    [Fact]
+    public void ABuildWithoutContentIsNotCalledSafe()
+    {
+        Answer($"builds/{_orders.Id}", new BuildDetail { Build = _orders, IsLatest = false, Lines = [], IsClosed = false, Environments = [], Contents = [], Bundles = [], Related = [], Components = [] });
+
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
+
+        page.WaitForAssertion(() => Assert.Equal(["Not known", "Not known", "0", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent)));
+        Assert.Contains("It can contain anything.", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ABundleHasOnlyItsContent()
+    {
+        var bundle = _orders with { Kind = BuildKind.Bundle, Name = "Suite" };
+        Answer($"builds/{bundle.Id}", new BuildDetail { Build = bundle, IsLatest = true, Lines = [], IsClosed = false, Environments = [], Contents = [new BundleContent { Container = _orders with { Kind = BuildKind.Container }, Applications = [_orders] }], Bundles = [], Related = [], Components = [] });
+
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, bundle.Id!.Value));
+
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
+        Assert.Empty(page.FindAll(".tabs"));
+        Assert.Equal("bundles", Services.GetRequiredService<PagePlace>().Menu);
+    }
+
+    [Fact]
+    public void AVulnerabilityLinksToItsDatabases()
+    {
+        ShowFinding(CreateDetail() with
+        {
+            Summary = CreateFinding() with { Vulnerability = "CVE-2026-1234" },
+            OtherNames = ["GHSA-aaaa-bbbb-cccc"],
+            Sources =
+            [
+                new FindingSource { Plugin = "Invented", Source = "NVD", Name = "CVE-2026-1234", Rating = new Rating(Severity.High, 7.5) },
+                new FindingSource { Plugin = "Invented", Source = "GITHUB", Name = "GHSA-aaaa-bbbb-cccc", Rating = new Rating(Severity.High, null) },
+                new FindingSource { Plugin = "Invented", Source = "INTERNAL", Name = "INT-7", Rating = new Rating(Severity.Low, null) },
+            ],
+        });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("CVE-2026-1234", page.Find("h1").TextContent));
+        Assert.Equal("https://www.cve.org/CVERecord?id=CVE-2026-1234", page.Find(".head .outside").GetAttribute("href"));
+        Assert.Equal(["https://nvd.nist.gov/vuln/detail/CVE-2026-1234", "https://github.com/advisories/GHSA-aaaa-bbbb-cccc"], page.FindAll("tbody .outside").Select(x => x.GetAttribute("href")));
+        Assert.All(page.FindAll(".outside"), x => Assert.Equal(("_blank", "noopener noreferrer"), (x.GetAttribute("target"), x.GetAttribute("rel"))));
+        Assert.Contains("INT-7", page.FindAll("tbody tr")[2].TextContent, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("NVD", "CVE-2026-1", null)]
+    [InlineData("NVD", "CVE-2026-1234", "https://nvd.nist.gov/vuln/detail/CVE-2026-1234")]
+    [InlineData("OSV", "DEBIAN-CVE-2026-1234", "https://osv.dev/vulnerability/DEBIAN-CVE-2026-1234")]
+    [InlineData("OSV", "../../login?x=1", null)]
+    [InlineData("OSV", "MAL-2026-1\n", null)]
+    [InlineData("SNYK", "SNYK-JS-1", null)]
+    [InlineData("SNYK", "CVE-2026-1234", "https://www.cve.org/CVERecord?id=CVE-2026-1234")]
+    [InlineData("GITHUB", "GHSA-aaaa-bbbb-cccc/../..", null)]
+    public void OnlyANumberWithAKnownFormBecomesALink(string source, string number, string? expected) =>
+        Assert.Equal(expected, VulnerabilityLinks.Find(source, number));
+
+    [Fact]
+    public void TheListOfVulnerabilitiesFiltersBySeverity()
+    {
+        var list = new FindingList { Counts = CreateCounts(), Severities = new Dictionary<Severity, int> { [Severity.High] = 1, [Severity.Unassigned] = 2 }, Items = [CreateFinding()], Total = 3 };
+        Answer("vulnerabilities?use=InUse&take=50", list);
+        Answer("vulnerabilities?use=InUse&severity=High&take=50", list with { Total = 1 });
+        Go("vulnerabilities");
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Equal(["All severities", "Critical 0", "High 1", "Medium 0", "Low 0", "Severity not known 2"], page.FindAll(".severities button").Select(x => Normalize(x.TextContent))));
+
+        var gate = _host.Gate = new TaskCompletionSource();
+        page.FindAll(".severities button")[2].Click();
+
+        // The filters stay while the list is read, so the keyboard keeps its place
+        Assert.Empty(page.FindAll("table"));
+        Assert.Equal("High", Normalize(page.Find(".severities [aria-pressed=true]").TextContent));
+        gate.SetResult();
+
+        Assert.EndsWith("vulnerabilities?use=InUse&severity=High", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Equal("High 1", Normalize(page.Find(".severities [aria-pressed=true]").TextContent)));
+        Assert.StartsWith("1 vulnerability matches these filters", page.Find("[role=status]").TextContent.Trim(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheProductsHavePagesOfTheirOwn()
+    {
+        var product = new Product { Name = "Orders", Newest = _orders, Environments = 1, VersionsInUse = 1, MostUsed = _orders, FindingsInUse = 2, FindingsInNewest = null };
+        Answer("products", new ProductList { Applications = [product, product with { Name = "Shop" }], Containers = [product with { Name = "registry/orders" }], Bundles = [] });
+
+        var applications = Render<ApplicationsPage>();
+        applications.WaitForAssertion(() => Assert.Equal(["Orders", "Shop"], applications.FindAll("tbody th a").Select(x => x.TextContent)));
+        applications.Find("input").Input("sho");
+        Assert.Equal("Shop", Assert.Single(applications.FindAll("tbody th a")).TextContent);
+
+        var containers = Render<ContainersPage>();
+        containers.WaitForAssertion(() => Assert.Equal("registry/orders", Assert.Single(containers.FindAll("tbody th a")).TextContent));
+
+        var bundles = Render<BundlesPage>();
+        bundles.WaitForAssertion(() => Assert.Contains("The hub has no bundle.", bundles.Find(".empty").TextContent, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnEnvironmentSaysOnItsFirstTabWhatIsMissing()
+    {
+        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = null, Missing = [new MissingBuild { Build = _orders with { Id = null }, Bundles = [], Environments = ["test"] }], Bundles = [new BundleMatch(_orders, 1, 3)], NotCheckedComponents = 4, NotIdentifiedComponents = null });
+        Go("environment?name=test");
+
+        var page = Render<EnvironmentPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["Applications 0", "Containers 0", "Bundles 1", "Not checked"], GetTabs(page)));
+        Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known.", page.Find(".head p").TextContent.Trim());
+
+        page.Render(x => x.Add(p => p.TabId, "bundles"));
+        Assert.Equal("1 of 3", page.Find("tbody td").TextContent);
+
+        page.Render(x => x.Add(p => p.TabId, "not-checked"));
+        Assert.Equal(["1", "4", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+    }
+
+    [Fact]
+    public void ComponentsThatWereNotCheckedAreCountedOnTheTab()
+    {
+        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 500, NotIdentifiedComponents = 2 });
+        Go("environment?name=test");
+
+        var page = Render<EnvironmentPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("Not checked 502", GetTabs(page).Last()));
+        Assert.Equal("0 open vulnerabilities. 502 components not checked.", Normalize(page.Find(".head p").TextContent));
+    }
+
+    [Fact]
+    public void ATabHasItsPlaceAboveThePage()
+    {
+        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 0, NotIdentifiedComponents = 0 });
+        Go("environment/bundles?name=test");
+
+        var layout = Render<MainLayout>(x => x.Add(l => l.Body, b =>
+        {
+            b.OpenComponent<EnvironmentPage>(0);
+            b.AddComponentParameter(1, nameof(EnvironmentPage.TabId), "bundles");
+            b.CloseComponent();
+        }));
+
+        layout.WaitForAssertion(() => Assert.Equal(["Overview", "Environments", "test", "Bundles"], layout.FindAll(".crumbs li").Select(x => x.TextContent.Trim())));
+        Assert.Equal("environment?name=test", layout.FindAll(".crumbs a")[2].GetAttribute("href"));
+    }
+
+    [Fact]
+    public void TheMenuShowsTheVersion()
+    {
+        var version = Render<MainLayout>().Find(".version");
+
+        Assert.Matches(@"^Vardhall [0-9]+\.[0-9]+\.[0-9]+", version.TextContent);
+        Assert.DoesNotContain("+", version.TextContent, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("", "Overview")]
     [InlineData("vulnerability?vulnerability=a", "Vulnerabilities")]
-    [InlineData("build/018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11", "Products")]
+    [InlineData("environment/bundles?name=a", "Environments")]
+    [InlineData("products", "Applications")]
+    [InlineData("kubernetes-apis", "Kubernetes")]
     [InlineData("environment?name=a", "Environments")]
     [InlineData("support-line?product=a&line=1", "End of life")]
     public void TheMenuShowsWhereTheReaderIs(string address, string expected)
@@ -374,7 +582,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Components", "Products", "Environments", "Plugins"], layout.FindAll("#menu a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Kubernetes", "Components", "Applications", "Containers", "Bundles", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -417,13 +625,23 @@ public sealed class PageTests : BunitContext
         Answer("kubernetes-apis", list);
         Answer("kubernetes-apis?use=InUse", list with { Counts = new Dictionary<ApiState, int> { [ApiState.Gone] = 0, [ApiState.Leaving] = 0, [ApiState.Deprecated] = 0 }, Items = [], LowestRelease = null });
 
-        var page = Render<ApisPage>();
+        var page = Render<KubernetesPage>();
 
-        page.WaitForAssertion(() => Assert.StartsWith("Gone in Kubernetes 1.33: 1.", page.Find(".summary").TextContent.Trim(), StringComparison.Ordinal));
+        page.WaitForAssertion(() => Assert.Equal(["All 1", "Gone 1", "Goes away 0", "No release announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
+        Assert.Equal("https://kubernetes.io/docs/reference/using-api/deprecation-guide/#v1-25", page.Find("tbody .outside").GetAttribute("href"));
         Assert.Equal("Gone since 1.25", page.Find("tbody .badge").TextContent);
         Assert.Contains("policy/v1, since 1.21", page.Find("tbody").TextContent, StringComparison.Ordinal);
 
-        Go("kubernetes-apis?use=InUse");
+        Go("kubernetes?state=Leaving");
+        page.WaitForAssertion(() => Assert.Equal("No API here has this state.", page.Find(".empty").TextContent));
+
+        // Without a release, an address that asks for what is gone must not say that nothing is
+        Answer("kubernetes-apis?use=Other", list with { LowestRelease = null });
+        Go("kubernetes?use=Other&state=Gone");
+        page.WaitForAssertion(() => Assert.Equal(["All 1", "Goes away 0", "No release announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
+        Assert.Single(page.FindAll("tbody tr"));
+
+        Go("kubernetes?use=InUse");
         page.WaitForAssertion(() => Assert.Contains("--kubernetes-version", page.Find(".note").TextContent, StringComparison.Ordinal));
         Assert.DoesNotContain("Gone", page.Find(".summary").TextContent, StringComparison.Ordinal);
     }
@@ -434,7 +652,7 @@ public sealed class PageTests : BunitContext
         Answer("support?use=InUse&toFix=true&take=50", new SupportList
         {
             Counts = new Dictionary<SupportState, int> { [SupportState.Ended] = 1, [SupportState.EndsSoon] = 0, [SupportState.NotKnown] = 1, [SupportState.Supported] = 0 },
-            Items = [CreateSupport(), CreateSupport() with { Line = null, Name = "Quill", Versions = [""], State = SupportState.NotKnown, LastDay = null, ExtendedLastDay = null }],
+            Items = [CreateSupport() with { PolicyLink = "https://quill.example.com/support", SourceLink = "https://dates.example.com/quill" }, CreateSupport() with { Line = null, SourceLink = "https://www.dates.example.com/quill", Name = "Quill", Versions = [""], State = SupportState.NotKnown, LastDay = null, ExtendedLastDay = null }],
             Total = 2,
             NotCovered = 1200,
             FromDistribution = 1,
@@ -443,8 +661,10 @@ public sealed class PageTests : BunitContext
 
         var page = Render<SupportPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(["Ended 2025-12-31", "Not known"], page.FindAll("tbody .badge").Select(x => x.TextContent)));
-        Assert.Equal(["support-line?product=quill&line=1%2B", "support-line?product=quill&version="], page.FindAll("tbody a").Select(x => x.GetAttribute("href")));
+        page.WaitForAssertion(() => Assert.Equal(["Ended 2025-12-31", "Not known"], page.FindAll("tbody td:nth-child(2) .badge").Select(x => x.TextContent)));
+        Assert.Equal(["support-line?product=quill&line=1%2B", "support-line?product=quill&version="], page.FindAll("tbody .name a").Select(x => x.GetAttribute("href")));
+        Assert.Equal(["https://quill.example.com/support", "https://www.dates.example.com/quill"], page.FindAll("tbody td .outside").Select(x => x.GetAttribute("href")));
+        Assert.StartsWith("dates.example.com", page.FindAll("tbody td .outside")[1].TextContent, StringComparison.Ordinal);
         Assert.Contains("Version 1.0, 1.5. Extended support, when you have it: 2028-12-31", page.Markup, StringComparison.Ordinal);
         Assert.Contains("The SBOM has no version", page.Markup, StringComparison.Ordinal);
         Assert.Contains("1,200 other components have no published support dates.", page.Find(".note").TextContent, StringComparison.Ordinal);
@@ -466,8 +686,8 @@ public sealed class PageTests : BunitContext
         Assert.Equal(["In use", "To fix"], page.FindAll("[aria-pressed=true]").Select(x => x.TextContent));
 
         Go(page.Find(".empty a").GetAttribute("href")!);
-        page.WaitForAssertion(() => Assert.Equal("Discontinued", page.Find("tbody .badge").TextContent));
-        Assert.Equal("according to Invented dates", page.Find("tbody small").TextContent);
+        page.WaitForAssertion(() => Assert.Equal("Discontinued", page.Find("tbody td .badge").TextContent));
+        Assert.Equal("according to Invented dates", page.Find("tbody td small").TextContent);
 
         Go("support?state=notknown");
         page.WaitForAssertion(() => Assert.Equal(["In use", "Not known"], page.FindAll("[aria-pressed=true]").Select(x => x.TextContent)));
@@ -493,6 +713,9 @@ public sealed class PageTests : BunitContext
         var page = Render<SupportLinePage>();
 
         page.WaitForAssertion(() => Assert.Contains("Discontinued, according to Invented dates. No last day is published.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("names no page about it", page.Markup, StringComparison.Ordinal);
+
+        page.Render(x => x.Add(p => p.TabId, "files"));
         Assert.Contains("/usr/bin/scribe", page.FindAll("code").Select(x => x.TextContent));
     }
 
@@ -512,7 +735,10 @@ public sealed class PageTests : BunitContext
     {
         Answer("support-line?product=quill&line=1%2B", new SupportDetail
         {
-            Summary = CreateSupport(),
+            Summary = CreateSupport() with { PolicyLink = "https://quill.example.com/support", SourceLink = "https://dates.example.com/quill" },
+            LatestVersion = "1.9",
+            NotesLink = "https://quill.example.com/notes/1.9",
+            Successor = new SupportSuccessor("Quill 2", new DateOnly(2030, 1, 31)),
             Active = new SupportPeriod(null, HasEnded: true),
             Extended = new SupportPeriod(null, HasEnded: false),
             IsOwn = true,
@@ -528,8 +754,12 @@ public sealed class PageTests : BunitContext
         var page = Render<SupportLinePage>();
 
         page.WaitForAssertion(() => Assert.Equal("Quill 1", page.Find("h1").TextContent));
-        Assert.Equal(["Ended, the day is not known", "2025-12-31", "No end announced"], page.FindAll(".facts dd").Select(x => x.TextContent.Trim()));
+        Assert.Equal(["Ended, the day is not known", "2025-12-31", "No end announced", "1.9", "Quill 2, until 2030-01-31"], page.FindAll(".facts dd").Select(x => x.TextContent.Trim()));
         Assert.Contains("From your own list.", page.Markup, StringComparison.Ordinal);
+        Assert.Equal(["https://quill.example.com/support", "https://quill.example.com/notes/1.9", "https://dates.example.com/quill"], page.FindAll(".lines .outside").Select(x => x.GetAttribute("href")));
+        Assert.DoesNotContain("the source of these dates", page.Markup, StringComparison.Ordinal);
+
+        page.Render(x => x.Add(p => p.TabId, "newest"));
         Assert.Contains("No build is marked as the newest", page.Markup, StringComparison.Ordinal);
     }
 
@@ -620,7 +850,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Editor);
         ShowFinding(CreateDetail());
-        var page = Render<FindingPage>();
+        var page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
         page.WaitForAssertion(() => Assert.Single(page.FindAll("form")));
         Assert.DoesNotContain("The day is over", page.Markup, StringComparison.Ordinal);
 
@@ -640,6 +870,12 @@ public sealed class PageTests : BunitContext
     [InlineData("2027-06-27", "In 6 months")]
     public void ADayIsComparedAsADay(string day, string expected) =>
         Assert.Equal(expected, Text.Distance(DateOnly.Parse(day, CultureInfo.InvariantCulture), new DateOnly(2026, 12, 27)));
+
+    private static IEnumerable<string> GetTabs(IRenderedComponent<IComponent> page) => page.FindAll(".tabs a").Select(x => Normalize(x.TextContent));
+
+    private static string GetTab(IRenderedComponent<IComponent> page) => Normalize(page.Find(".tabs [aria-current]").TextContent);
+
+    private static string Normalize(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static SupportSummary CreateSupport() => new()
     {
@@ -716,6 +952,9 @@ public sealed class PageTests : BunitContext
 
         public List<string> Paths { get; } = [];
 
+        /// <summary>The answers wait for it.</summary>
+        public TaskCompletionSource? Gate { get; set; }
+
         public List<string> Bodies { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -725,6 +964,11 @@ public sealed class PageTests : BunitContext
             if (request.Content != null)
             {
                 Bodies.Add(await request.Content.ReadAsStringAsync(cancellationToken));
+            }
+
+            if (Gate != null)
+            {
+                await Gate.Task.WaitAsync(cancellationToken);
             }
 
             var (status, body) = Answers.TryGetValue(path, out var answer) ? answer : (HttpStatusCode.NotFound, $$"""{"reason":"No answer for {{path}}"}""");

@@ -289,6 +289,59 @@ public sealed class SupportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ALineLinksToItsMaker()
+    {
+        var quill = _dates.Add("Quill", "pkg:nuget/Quill", ("1", "2025-01-01"), ("2", ""), ("3", "2100-01-01"));
+        (quill.PolicyLink, quill.SourceLink) = ("https://quill.example.com/support", "https://dates.example.com/quill");
+        (quill.Releases[0].LatestVersion, quill.Releases[0].ReleaseNotesLink) = ("1.9", "https://quill.example.com/notes/1.9");
+        var shop = AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
+        Hub.AddComponent(shop, "Quill", "2.0", "pkg:nuget/Quill@2.0");
+
+        var item = Assert.Single(await GetItemsAsync("?state=Ended"));
+        Assert.Equal(("https://quill.example.com/support", "https://dates.example.com/quill"), (item.PolicyLink, item.SourceLink));
+
+        var detail = (await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=1")).Content;
+        Assert.Equal(("1.9", "https://quill.example.com/notes/1.9"), (detail.LatestVersion, detail.NotesLink));
+        Assert.Equal(new SupportSuccessor("Quill 2", null), detail.Successor);
+        Assert.Null((await Host.GetAsync<SupportDetail>("support-line?product=Quill&line=2")).Content.Successor);
+
+        var build = (await Host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(shop)}")).Content.Support!;
+        Assert.All(build.Rows, x => Assert.Equal("https://quill.example.com/support", x.PolicyLink));
+    }
+
+    [Theory]
+    [InlineData("""{ "name": "1.9" }""", "1.9", "https://quill.example.com/notes/1.9")]
+    [InlineData("""{ "name": "1.10" }""", "1.10", null)]
+    [InlineData("""{ "name": "1.10", "link": "https://own.example.com/notes" }""", "1.10", "https://own.example.com/notes")]
+    public async Task TheOwnListKeepsTheLinksOfTheMaker(string latest, string version, string? notes)
+    {
+        await RestartWithAsync($$"""{ "result": [{ "name": "quill", "releases": [{ "name": "1", "isEol": false, "eolFrom": "2027-06-30", "latest": {{latest}} }] }] }""");
+        var quill = _dates.Add("quill", "pkg:nuget/Quill", ("1", "2025-01-01"));
+        quill.PolicyLink = "https://quill.example.com/support";
+        (quill.Releases[0].LatestVersion, quill.Releases[0].ReleaseNotesLink) = ("1.9", "https://quill.example.com/notes/1.9");
+        AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
+
+        var detail = (await Host.GetAsync<SupportDetail>("support-line?product=quill&line=1")).Content;
+
+        Assert.Equal((true, "https://quill.example.com/support", version, notes), (detail.IsOwn, detail.Summary.PolicyLink, detail.LatestVersion, detail.NotesLink));
+    }
+
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("http://quill.example.com/support")]
+    [InlineData("https://quill.example.com@other.example.com/")]
+    [InlineData("/support")]
+    public async Task ALinkThatIsNotSafeIsLeftOut(string link)
+    {
+        _dates.Add("Quill", "pkg:nuget/Quill", ("1", "2025-01-01")).PolicyLink = link;
+        AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
+
+        var item = Assert.Single(await GetItemsAsync());
+
+        Assert.Equal((new DateOnly(2025, 1, 1), null), (item.LastDay, item.PolicyLink));
+    }
+
+    [Fact]
     public async Task TheOwnListWins()
     {
         await RestartWithAsync("""
