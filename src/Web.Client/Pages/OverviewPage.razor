@@ -19,7 +19,7 @@
         </Card>
         <div class="columns">
             <div class="wide-column">
-                <Card Title="In the most environments" Help="@NewestHead.Explain(isVulnerability: true)" IsFlush="true">
+                <Card Title="Look at these first" Help="@($"What attackers use, or are likely to use, comes first. Then what is in the most environments. {NewestHead.Explain(isVulnerability: true)}")" IsFlush="true">
                     <Link><a href="vulnerabilities">All vulnerabilities</a></Link>
                     <ChildContent>
                         @if (x.DecidedInUse > 0)
@@ -36,7 +36,7 @@
                                 <li>
                                     <div class="count"><b>@Text.Number(finding.Environments)</b> @(finding.Environments == 1 ? "environment" : "environments")</div>
                                     <div class="what">
-                                        <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a> <RatingBadge Value="finding.Rating" /></div>
+                                        <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a> <RatingBadge Value="finding.Rating" /> <RiskText Finding="finding" /></div>
                                         <div>@finding.Vulnerability <EntryLink Number="@finding.Vulnerability" />@(string.IsNullOrWhiteSpace(finding.Title) ? "" : $". {finding.Title}")</div>
                                         <small>In @Text.List(finding.Products)</small>
                                     </div>

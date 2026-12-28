@@ -68,6 +68,9 @@ public static partial class Text
         return rating.Severity == Severity.Unassigned ? $"Severity not known{score}" : $"{rating.Severity}{score}";
     }
 
+    /// <param name="value">From 0 to 1.</param>
+    public static string Likelihood(double value) => value < 0.001 ? "under 0.1\u00a0%" : $"{(value * 100).ToString(value < 0.1 ? "0.0" : "0", CultureInfo.InvariantCulture)}\u00a0%";
+
     public static string Day(DateOnly value) => value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     /// <param name="state">The state of a release line.</param>

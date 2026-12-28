@@ -1,0 +1,13 @@
+@if (Finding.IsExploited)
+{
+    <span class="badge critical">Used by attackers</span>
+}
+@if (Finding.Likelihood is { } likelihood)
+{
+    <small>Likelihood @Text.Likelihood(likelihood)</small>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public FindingSummary Finding { get; set; } = null!;
+}

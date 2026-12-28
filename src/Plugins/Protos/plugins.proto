@@ -320,6 +320,10 @@ message Vulnerability {
   Severity severity = 7;
   // The CVSS score. Missing when there is none.
   optional double score = 8;
+  // Whether attackers are known to use it, such as in the list of CISA. Missing when the source does not know.
+  optional bool is_exploited = 9;
+  // How likely it is that somebody uses it in the next 30 days, from 0 to 1, as EPSS says. Missing when there is no value.
+  optional double likelihood = 10;
 }
 
 enum Severity {
