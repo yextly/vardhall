@@ -52,7 +52,8 @@ internal sealed class DependencyTrackClient
                 result[uuid] = (JsonObject)item!;
             }
 
-            if ((items.Count == pageSize) && (result.Count < total))
+            // A server that ignores the page number would repeat the first page without end
+            if ((items.Count == pageSize) && (result.Count < total) && (page * pageSize < total))
             {
                 continue;
             }
