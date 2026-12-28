@@ -16,6 +16,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 [JsonSerializable(typeof(Answer<SupportDetail>))]
 [JsonSerializable(typeof(Answer<ApiList>))]
 [JsonSerializable(typeof(Answer<IReadOnlyList<PluginStatus>>))]
+[JsonSerializable(typeof(Answer<IReadOnlyList<FalseAlarmCheckStatus>>))]
 [JsonSerializable(typeof(Failure))]
 [JsonSerializable(typeof(IReadOnlyList<SignInChoice>))]
 [JsonSerializable(typeof(PasswordSignIn))]

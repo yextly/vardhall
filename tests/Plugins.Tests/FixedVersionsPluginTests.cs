@@ -1,0 +1,210 @@
+using System.Net;
+using System.Text;
+using Grpc.Core;
+using ICSharpCode.SharpZipLib.BZip2;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Yextly.Vardhall.FixedVersionsPlugin;
+using Yextly.Vardhall.Hub.Tests;
+using Yextly.Vardhall.Plugins.V1;
+
+namespace Yextly.Vardhall.Plugins.Tests;
+
+public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
+{
+    private const string Ubuntu = "http://ubuntu.internal.example.com/oval";
+    private const string DotNet = "http://dotnet.internal.example.com/metadata/";
+
+    private readonly FakeSource _source = new();
+    private readonly ManualTime _clock = new();
+
+    public void Dispose() => _source.Dispose();
+
+    private protected override Task<TestedPlugin> StartAsync() => TestedPlugin.StartAsync(
+        PluginWebHost.Create([.. TestedPlugin.Options, "--ubuntu-security", Ubuntu, "--ubuntu-releases", "noble, resolute", "--dotnet-metadata", DotNet, "--dotnet-releases", "11.0"], services =>
+        {
+            services.AddSingleton<HttpMessageHandler>(_source);
+            services.AddSingleton<TimeProvider>(_clock);
+            services.AddLogging(x => x.ClearProviders());
+        }),
+        () => _source.Failing = "",
+        _source.BlockAsync,
+        "internal.example.com");
+
+    private static Task<List<FixesPart>> ReadAsync(TestedPlugin plugin, string id = "ubuntu-security") =>
+        TestedPlugin.ReadAsync(plugin.Fixes.GetFixes(new FixesRequest { PluginId = id }, TestedPlugin.Headers()));
+
+    [Fact]
+    public async Task ItGivesOnlyWhatIsFixedForEverybody()
+    {
+        await using var plugin = await StartAsync();
+
+        var parts = await ReadAsync(plugin);
+
+        Assert.Equal(_clock.Now, parts[0].Validity.ConfirmedAt.ToDateTimeOffset());
+        // Without what is still open, the kernel, Ubuntu Pro, and a package with one part that is still open
+        Assert.Equal(
+            ["ubuntu-24.04 quill CVE-2026-1 2.0-1ubuntu3.1", "ubuntu-24.04 quill CVE-2026-6 2.0-1ubuntu3.2", "ubuntu-24.04 quill CVE-2026-6 2.0-1ubuntu3.4", "ubuntu-26.04 quill CVE-2026-1 3.0-1ubuntu1"],
+            parts.Where(x => x.Package != null).SelectMany(x => x.Package.Fixes.Select(f => $"{x.Package.Release} {x.Package.Name} {f.Number} {f.Version}")));
+        Assert.Equal("https://ubuntu.com/security/CVE-2026-1", parts[1].Package.Fixes[0].Link);
+    }
+
+    [Fact]
+    public async Task ItGivesTheReleasesOfDotNet()
+    {
+        await using var plugin = await StartAsync();
+
+        var parts = await ReadAsync(plugin, "dotnet-releases");
+
+        Assert.Equal(
+            [
+                "dotnet-11.0 Microsoft.NETCore.App CVE-2026-7 11.0.1", "dotnet-11.0 Microsoft.NETCore.App CVE-2026-8 11.0.0-rc.1.26425.128",
+                "dotnet-11.0 Microsoft.AspNetCore.App CVE-2026-7 11.0.1-servicing.1", "dotnet-11.0 Microsoft.AspNetCore.App CVE-2026-8 11.0.0-rc.1.26425.128",
+            ],
+            parts.Where(x => x.Package != null).SelectMany(x => x.Package.Fixes.Select(f => $"{x.Package.Release} {x.Package.Name} {f.Number} {f.Version}")));
+        Assert.Equal("https://example.com/notes", parts[1].Package.Fixes[0].Link);
+    }
+
+    [Theory]
+    [InlineData("status")]
+    [InlineData("not packed")]
+    [InlineData("cut")]
+    [InlineData("another release")]
+    [InlineData("no fix")]
+    public async Task OneReleaseThatFailsHidesNoOther(string problem)
+    {
+        _source.Failing = problem == "status" ? "noble" : null;
+        _source.Noble = problem switch
+        {
+            "not packed" => "<html>"u8.ToArray(),
+            "cut" => _source.Noble[..(_source.Noble.Length / 2)],
+            "another release" => _source.Resolute,
+            "no fix" => FakeSource.Pack(FakeSource.CreateOval("noble", "24.04", ("CVE-2026-2", ["quill source package in noble, might be affected and may need fixing."]))),
+            _ => _source.Noble,
+        };
+        await using var plugin = await StartAsync();
+
+        var parts = await ReadAsync(plugin);
+
+        Assert.Equal(DailySource.PauseAfterFailure, parts[0].Validity.ValidFor.ToTimeSpan());
+        var text = Assert.Single(parts, x => x.PartCase == FixesPart.PartOneofCase.Problem).Problem;
+        Assert.Contains("Ubuntu security data for noble", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("example.com", text, StringComparison.Ordinal);
+        Assert.Equal("ubuntu-26.04", Assert.Single(parts, x => x.Package != null).Package.Release);
+    }
+
+    [Fact]
+    public async Task TheLastGoodFixesStayWithTheirAge()
+    {
+        await using var plugin = await StartAsync();
+        await ReadAsync(plugin);
+        var firstTime = _clock.Now;
+
+        _source.Failing = "noble";
+        _clock.Now += DailySource.Lifetime;
+        var parts = await ReadAsync(plugin);
+
+        Assert.Equal(firstTime, parts[0].Validity.ConfirmedAt.ToDateTimeOffset());
+        Assert.Contains("Its fixes are from 2026-01-01.", parts[1].Problem, StringComparison.Ordinal);
+        Assert.Equal(2, parts.Count(x => x.Package != null));
+    }
+
+    [Fact]
+    public async Task OneMakerThatFailsDoesNotStopTheOther()
+    {
+        _source.Failing = "oval";
+        await using var plugin = await StartAsync();
+
+        Assert.Equal(StatusCode.Unavailable, (await Assert.ThrowsAsync<RpcException>(() => ReadAsync(plugin))).StatusCode);
+        Assert.Equal(2, (await ReadAsync(plugin, "dotnet-releases")).Count(x => x.Package != null));
+    }
+
+    [Theory]
+    [InlineData("--ubuntu-security", "security.example.com")]
+    [InlineData("--dotnet-metadata", "https://user:password@example.com/")]
+    [InlineData("--ubuntu-releases", "24.04")]
+    [InlineData("--ubuntu-releases", "noble/../x")]
+    [InlineData("--ubuntu-releases", ",")]
+    [InlineData("--dotnet-releases", "eleven")]
+    public void AWrongOptionStopsTheStart(string option, string value) => Assert.Throws<PluginException>(() => PluginWebHost.Create([.. TestedPlugin.Options, option, value]));
+
+    private sealed class FakeSource : HttpMessageHandler
+    {
+        private const string Releases = """
+            {
+              "channel-version": "11.0",
+              "releases": [
+                { "release-notes": "https://example.com/notes", "cve-list": [{ "cve-id": "CVE-2026-7" }], "runtime": { "version": "11.0.1" }, "aspnetcore-runtime": { "version": "11.0.1-servicing.1" } },
+                { "cve-list": [{ "cve-id": "CVE-2026-9" }], "runtime": null },
+                { "cve-list": null, "runtime": { "version": "11.0.0" }, "aspnetcore-runtime": { "version": "11.0.0" } },
+                { "cve-list": [{ "cve-id": "CVE-2026-8" }], "runtime": { "version": "11.0.0-rc.1.26425.128" }, "aspnetcore-runtime": { "version": "11.0.0-rc.1.26425.128" } }
+              ]
+            }
+            """;
+
+        private readonly TaskCompletionSource _isGivenUp = new();
+        private bool _isBlocked;
+
+        /// <summary>A part of the addresses that fail. Null for none, and empty for all.</summary>
+        public string? Failing { get; set; }
+
+        public byte[] Noble { get; set; } = Pack(CreateOval(
+            "noble",
+            "24.04 LTS",
+            ("CVE-2026-1", ["quill source package in noble, is affected and has been fixed (note: '2.0-1ubuntu3.1')."]),
+            ("CVE-2026-2", ["quill source package in noble, might be affected and may need fixing."]),
+            ("CVE-2026-3", ["linux kernel in noble was vulnerable but has been fixed (note: '6.8.0-1')."]),
+            ("CVE-2026-4", ["quill source package in esm-apps/noble, is affected and has been fixed (note: '2.0-1ubuntu3.1+esm1')."]),
+            ("CVE-2026-5", ["quill source package in noble, is affected and has been fixed (note: '2.0-1ubuntu3.1').", "quill source package in noble, might be affected and may need fixing."]),
+            ("CVE-2026-6", ["quill source package in noble, is affected and has been fixed (note: '2.0-1ubuntu3.2').", "quill source package in noble, is affected and has been fixed (note: '2.0-1ubuntu3.4')."])));
+
+        public byte[] Resolute { get; } = Pack(CreateOval("resolute", "26.04 LTS", ("CVE-2026-1", ["quill source package in resolute, is affected and has been fixed (note: '3.0-1ubuntu1')."])));
+
+        /// <summary>With the names and sentences of the files of Canonical.</summary>
+        public static string CreateOval(string codename, string release, params (string Number, string[] Statements)[] definitions) => $"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5">
+              <definitions>
+                <definition class="inventory" id="oval:com.ubuntu.{codename}:def:100" version="1"><metadata><title>Check that Ubuntu is installed.</title></metadata><criteria><criterion test_ref="t" comment="The host is part of the unix family." /></criteria></definition>
+                {string.Concat(definitions.Select(x => $"""<definition class="vulnerability"><metadata><title>{x.Number} on Ubuntu {release} ({codename}) - medium.</title><description>Invented</description></metadata><criteria><criteria operator="OR">{string.Concat(x.Statements.Select(s => $"""<criterion test_ref="t" comment="{s}" />"""))}</criteria></criteria></definition>"""))}
+              </definitions>
+            </oval_definitions>
+            """;
+
+        public static byte[] Pack(string text)
+        {
+            using var result = new MemoryStream();
+            using (var stream = new BZip2OutputStream(result) { IsStreamOwner = false })
+            {
+                stream.Write(Encoding.UTF8.GetBytes(text));
+            }
+
+            return result.ToArray();
+        }
+
+        public Task BlockAsync()
+        {
+            _isBlocked = true;
+            return _isGivenUp.Task;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (_isBlocked)
+            {
+                await using var registration = cancellationToken.Register(() => _isGivenUp.TrySetResult());
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            var address = request.RequestUri!.AbsoluteUri;
+            byte[] content = address switch
+            {
+                $"{Ubuntu}/com.ubuntu.noble.cve.oval.xml.bz2" => Noble,
+                $"{Ubuntu}/com.ubuntu.resolute.cve.oval.xml.bz2" => Resolute,
+                $"{DotNet}11.0/releases.json" => Encoding.UTF8.GetBytes(Releases),
+                _ => throw new InvalidOperationException($"Nobody should ask {address}."),
+            };
+            return (Failing != null) && address.Contains(Failing, StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(content) };
+        }
+    }
+}

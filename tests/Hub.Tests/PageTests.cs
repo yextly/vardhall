@@ -151,6 +151,69 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void ThePageOfThePluginsShowsTheChecks()
+    {
+        Answer<IReadOnlyList<PluginStatus>>("plugins", [new() { Name = "Makers", Contents = [PluginContent.Fixes], State = PluginState.Working }]);
+        Answer<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", [new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 96, 0), new(FalseAlarmCheck.DotNetPreviews, CheckMode.Count, 0, 35)]);
+
+        var page = Render<PluginsPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("tbody tr").Count));
+        Assert.Matches("Ubuntu packages.*Takes them out of the list.*96", page.FindAll("tbody tr")[1].TextContent.ReplaceLineEndings(" "));
+        Assert.Matches("Final versions of .NET.*Only marks them.*35", page.FindAll("tbody tr")[2].TextContent.ReplaceLineEndings(" "));
+        Assert.Single(page.FindAll("h1"));
+    }
+
+    [Fact]
+    public void FalseAlarmsHaveAListOfTheirOwn()
+    {
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding() with { IsProbablyFalse = true }], Total = 1, FalseAlarms = 2 });
+        Answer("vulnerabilities?use=InUse&falseAlarms=true&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding() with { IsProbablyFalse = true }], Total = 2, FalseAlarms = 2 });
+
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Contains("Probably a false alarm", page.Find("tbody").TextContent, StringComparison.Ordinal));
+        Assert.Equal("2 false alarms", page.Find("[role=status] a").TextContent);
+
+        page.FindAll("label.check").Single(x => x.TextContent.Contains("False alarms", StringComparison.Ordinal)).QuerySelector("input")!.Change(true);
+
+        page.WaitForAssertion(() => Assert.Contains("2 vulnerabilities match", page.Find("[role=status]").TextContent, StringComparison.Ordinal));
+        Assert.DoesNotContain("Probably", page.Find("tbody").TextContent, StringComparison.Ordinal);
+        Assert.Contains("False alarm", page.Find("tbody").TextContent, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, true, "False alarm", "comes back by itself")]
+    [InlineData(true, false, "Probably a false alarm", "attackers use")]
+    [InlineData(false, false, "Probably a false alarm", "until a person confirms")]
+    public void TheProofIsOnThePageOfTheVulnerability(bool isExploited, bool isFalseAlarm, string title, string note)
+    {
+        var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Container, Name = "shop", Version = "1", IsActive = true };
+        Services.GetRequiredService<NavigationManager>().NavigateTo("vulnerability?vulnerability=CVE-2026-1&component=quill");
+        Answer("vulnerability?vulnerability=CVE-2026-1&component=quill", new FindingDetail
+        {
+            Summary = CreateFinding() with { IsExploited = isExploited, IsProbablyFalse = true },
+            OtherNames = [],
+            Containers = [],
+            Applications = [],
+            Bundles = [],
+            Usage = [],
+            Sources = [],
+            NewestBuilds = [],
+            Builds = [new FindingBuild(build, false, isFalseAlarm)],
+            Evidence = [new(FalseAlarmCheck.UbuntuFixed, "Canonical fixed it in version 1.", "https://example.com/fix", "Makers")],
+        });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Canonical fixed it in version 1.", page.Markup, StringComparison.Ordinal));
+        var card = page.FindAll("section.card").Single(x => x.TextContent.Contains("Canonical", StringComparison.Ordinal));
+        Assert.Equal(title, card.QuerySelector("h2")!.TextContent.Trim());
+        Assert.Contains(note, card.TextContent, StringComparison.Ordinal);
+        Assert.Contains("version 1. What the maker says", string.Join(' ', card.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal);
+        Assert.Equal("https://example.com/fix", card.QuerySelector("a")!.GetAttribute("href"));
+    }
+
+    [Fact]
     public void AFailureSaysThatNothingIsKnown()
     {
         _host.Answers["overview"] = (HttpStatusCode.ServiceUnavailable, """{"reason":"Dependency-Track cannot be reached."}""");

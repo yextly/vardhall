@@ -1,20 +1,20 @@
 @page "/vulnerabilities"
 @inject NavigationManager Navigation
 
-<Loaded T="FindingList" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
+<Loaded T="FindingList" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. A false alarm is one that the maker of the component proves wrong, for example because the installed version has the fix. The page of a vulnerability shows the proof. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
     <BeforeContent Context="known">
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
                 @foreach (var (use, name) in _uses)
                 {
-                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, _current, IsDecided, IsUrgent, Environment)">@name</button>
+                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, _current, CurrentGroup, IsUrgent, Environment)">@name</button>
                 }
             </div>
             <div role="group" aria-label="Severity" class="segments severities">
-                <button type="button" aria-pressed="@(_current.Count == 0 ? "true" : "false")" @onclick="() => Go(CurrentUse, [], IsDecided, IsUrgent, Environment)">All severities</button>
+                <button type="button" aria-pressed="@(_current.Count == 0 ? "true" : "false")" @onclick="() => Go(CurrentUse, [], CurrentGroup, IsUrgent, Environment)">All severities</button>
                 @foreach (var severity in _severities.Where(s => (s != Contracts.Severity.Info) || (known?.Severities.ContainsKey(s) == true) || _current.Contains(s)))
                 {
-                    <button type="button" aria-pressed="@(_current.Contains(severity) ? "true" : "false")" @onclick="() => Go(CurrentUse, Toggle(severity), IsDecided, IsUrgent, Environment)">
+                    <button type="button" aria-pressed="@(_current.Contains(severity) ? "true" : "false")" @onclick="() => Go(CurrentUse, Toggle(severity), CurrentGroup, IsUrgent, Environment)">
                         @(severity == Contracts.Severity.Unassigned ? "Severity not known " : $"{severity} ")
                         @if (known?.Counts != null)
                         {
@@ -23,11 +23,12 @@
                     </button>
                 }
             </div>
-            <label class="check"><input type="checkbox" checked="@IsUrgent" @onchange="() => Go(CurrentUse, _current, IsDecided, !IsUrgent, Environment)" /> Urgent@(known?.Counts == null ? "" : $" ({Text.Number(known.Urgent)})")</label>
-            <label class="check"><input type="checkbox" checked="@IsDecided" @onchange="() => Go(CurrentUse, _current, !IsDecided, IsUrgent, Environment)" /> With a decision</label>
+            <label class="check"><input type="checkbox" checked="@IsUrgent" @onchange="() => Go(CurrentUse, _current, CurrentGroup, !IsUrgent, Environment)" /> Urgent@(known?.Counts == null ? "" : $" ({Text.Number(known.Urgent)})")</label>
+            <label class="check"><input type="checkbox" checked="@IsDecided" @onchange="() => Go(CurrentUse, _current, IsDecided ? Group.Open : Group.Decided, IsUrgent, Environment)" /> With a decision</label>
+            <label class="check"><input type="checkbox" checked="@IsFalseAlarm" @onchange="() => Go(CurrentUse, _current, IsFalseAlarm ? Group.Open : Group.FalseAlarm, IsUrgent, Environment)" /> False alarms</label>
             @if (Environment != null)
             {
-                <button type="button" class="button" @onclick="() => Go(CurrentUse, _current, IsDecided, IsUrgent, null)">Show all environments</button>
+                <button type="button" class="button" @onclick="() => Go(CurrentUse, _current, CurrentGroup, IsUrgent, null)">Show all environments</button>
             }
         </div>
     </BeforeContent>
@@ -44,9 +45,22 @@
                     <span class="count">In use: <b>@Text.Number(x.Counts[FindingUse.InUse])</b></span>
                     <span class="count">In newest builds only: <b>@Text.Number(x.Counts[FindingUse.Newest])</b></span>
                     <span class="count">In other builds: <b>@Text.Number(x.Counts[FindingUse.Other])</b></span>
-                    @if (!IsDecided && (x.Decided > 0))
+                    @if ((CurrentGroup == Group.Open) && ((x.Decided > 0) || (x.FalseAlarms > 0)))
                     {
-                        <span class="count">Not in these numbers: <a href="@GetAddress(CurrentUse, _current, true, IsUrgent, Environment)">@Text.Number(x.Decided) with a decision</a></span>
+                        <span class="count">Not in these numbers:
+                            @if (x.Decided > 0)
+                            {
+                                <a href="@GetAddress(CurrentUse, _current, Group.Decided, IsUrgent, Environment)">@Text.Number(x.Decided) with a decision</a>
+                            }
+                            @if ((x.Decided > 0) && (x.FalseAlarms > 0))
+                            {
+                                <text> and </text>
+                            }
+                            @if (x.FalseAlarms > 0)
+                            {
+                                <a href="@GetAddress(CurrentUse, _current, Group.FalseAlarm, IsUrgent, Environment)">@Text.Count(x.FalseAlarms, "false alarm")</a>
+                            }
+                        </span>
                     }
                 </p>
                 @if (x.Items.Count == 0)
@@ -74,7 +88,7 @@
                                             }
                                             <div class="narrow">@finding.ComponentName @finding.ComponentVersion. In @Text.List(finding.Products). Environments: @Text.Number(finding.Environments). <NewestText Value="finding.Newest" IsLabelled="true" /></div>
                                         </th>
-                                        <td><div class="badges"><RatingBadge Value="finding.Rating" /><RiskText Finding="finding" /></div></td>
+                                        <td><div class="badges"><RatingBadge Value="finding.Rating" /><RiskText Finding="finding" IsFalseAlarm="IsFalseAlarm" /></div></td>
                                         <td class="extra">@finding.ComponentName @finding.ComponentVersion<small>In @Text.List(finding.Products)</small></td>
                                         <td class="number extra"><b class="big">@Text.Number(finding.Environments)</b></td>
                                         <td class="extra"><NewestText Value="finding.Newest" /></td>
@@ -123,11 +137,23 @@
     [SupplyParameterFromQuery(Name = "decided")]
     public bool IsDecided { get; set; }
 
+    [SupplyParameterFromQuery(Name = "falseAlarms")]
+    public bool IsFalseAlarm { get; set; }
+
     [SupplyParameterFromQuery(Name = "urgent")]
     public bool IsUrgent { get; set; }
 
     [SupplyParameterFromQuery]
     public string? Environment { get; set; }
+
+    private enum Group
+    {
+        Open,
+        Decided,
+        FalseAlarm,
+    }
+
+    private Group CurrentGroup => IsFalseAlarm ? Group.FalseAlarm : IsDecided ? Group.Decided : Group.Open;
 
     private FindingUse CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : FindingUse.InUse;
 
@@ -142,7 +168,7 @@
             _ => "In active builds that no environment uses and that are not the newest.",
         };
 
-    private string Address => $"{GetAddress(CurrentUse, _current, IsDecided, IsUrgent, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
+    private string Address => $"{GetAddress(CurrentUse, _current, CurrentGroup, IsUrgent, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
 
     protected override void OnParametersSet()
     {
@@ -152,7 +178,7 @@
             _current = [Contracts.Severity.Critical, Contracts.Severity.High];
         }
 
-        var filters = GetAddress(CurrentUse, _current, IsDecided, IsUrgent, Environment);
+        var filters = GetAddress(CurrentUse, _current, CurrentGroup, IsUrgent, Environment);
         if (filters != _filters)
         {
             (_filters, _take) = (filters, Step);
@@ -161,8 +187,8 @@
 
     private void ShowMore() => _take = Math.Min(_take * 2, Most);
 
-    private void Go(FindingUse use, IReadOnlyList<Severity> severities, bool isDecided, bool isUrgent, string? environment) => Navigation.NavigateTo(GetAddress(use, severities, isDecided, isUrgent, environment));
+    private void Go(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment) => Navigation.NavigateTo(GetAddress(use, severities, group, isUrgent, environment));
 
-    private static string GetAddress(FindingUse use, IReadOnlyList<Severity> severities, bool isDecided, bool isUrgent, string? environment) =>
-        $"vulnerabilities?use={use}{string.Concat(severities.Select(x => $"&severity={x}"))}{(isDecided ? "&decided=true" : "")}{(isUrgent ? "&urgent=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
+    private static string GetAddress(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment) =>
+        $"vulnerabilities?use={use}{string.Concat(severities.Select(x => $"&severity={x}"))}{group switch { Group.Decided => "&decided=true", Group.FalseAlarm => "&falseAlarms=true", _ => "" }}{(isUrgent ? "&urgent=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
 }

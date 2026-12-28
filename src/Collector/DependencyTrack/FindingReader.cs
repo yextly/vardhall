@@ -46,6 +46,8 @@ internal static class FindingReader
         {
             Project = GetId(DependencyTrackClient.GetText(node["component"], "project")),
             Component = ComponentName.Parse(node["component"]),
+            Cpe = DependencyTrackClient.GetText(node["component"], "cpe"),
+            SourcePackage = SourcePackage.Find(DependencyTrackClient.GetText(node["component"], "purl")),
             Vulnerability = known.GetOrAdd(id, _ => ParseVulnerability(vulnerability!)),
             Analyzer = DependencyTrackClient.GetText(node["attribution"], "analyzerIdentity"),
             FoundAt = (node["attribution"]?["attributedOn"] as JsonValue)?.TryGetValue<long>(out var time) == true ? DateTimeOffset.FromUnixTimeMilliseconds(time) : null,

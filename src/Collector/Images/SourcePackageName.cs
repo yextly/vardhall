@@ -40,6 +40,10 @@ internal sealed partial record SourcePackageName
             : (separator > 0) && (separator < source.Length - 1) ? installed with { Name = source[..separator], Version = source[(separator + 1)..] } : null;
     }
 
+    /// <summary>What Ubuntu or Debian publishes the fixes for: the source, or the package itself when it has the name and the version of its source.</summary>
+    /// <returns>Null also when the source cannot be read.</returns>
+    public static SourcePackageName? FindOrigin(string purl) => Parse(purl) is { Source: null, Installed: var installed } ? installed : FindSource(purl);
+
     private static (SourcePackageName Installed, string? Source)? Parse(string purl)
     {
         ArgumentNullException.ThrowIfNull(purl);

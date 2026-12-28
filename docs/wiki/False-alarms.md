@@ -1,0 +1,38 @@
+# False alarms
+
+A source of vulnerabilities can be wrong about a component. Vardhall compares each finding with what the maker of the component says. When the maker proves that the installed version
+does not have it, the finding leaves the open list. The rules are fixed, so the same data always give the same result.
+
+| Check | Setting | A finding is a false alarm when all of this is true |
+| --- | --- | --- |
+| Ubuntu packages that Canonical already fixed | `ubuntu-fixed` | The SBOM says which source package and which release of Ubuntu it is. Canonical fixed the CVE in this version of the package, or in an earlier one |
+| Final versions of .NET where only the previews have it | `dotnet-previews` | It is a runtime in the first final version, such as 11.0.0. NVD lists only previews of it, and no range that contains it. Microsoft fixed the CVE in this version or in a preview |
+
+The data come from the [plugin for fixed versions](Plugins.md#the-plugin-for-fixed-versions). Without it, nothing is a false alarm.
+
+## Settings
+
+Both checks are on. Each has a mode, as an option of the hub such as `--false-alarms:ubuntu-fixed=count`:
+
+| Mode | Effect |
+| --- | --- |
+| `on` | A false alarm leaves the open list |
+| `count` | It stays open and is marked, so you can look at the result first |
+| `off` | Nothing is compared |
+
+A name or a mode that does not exist stops the start. The page "Plugins" shows each check with its mode and its numbers.
+
+## Where they are
+
+- The page "Vulnerabilities" has a filter for them, and the page of each vulnerability shows the proof with a link to the maker
+- Open ones, those with a decision and false alarms together are everything that was found
+- **Nothing is stored.** They are worked out at each reading, so one comes back by itself when the data change
+- The search, the difference between two builds and `vardhall affected` still show them
+
+## What is never a false alarm
+
+- **What attackers use.** It stays open and is marked "Probably a false alarm". A person confirms it with a [decision](Web-UI.md#decisions-about-vulnerabilities)
+- What another source reports in the same build without being proven wrong. Only findings of NVD can be wrong in these two ways
+- What Canonical lists as still affected, also in a part only, or fixes only with Ubuntu Pro
+- What is missing something: the release, the source package, a CVE number, or the data of the maker
+- What two makers say differently. For example, Microsoft can name a version as fixed that is in a range of NVD

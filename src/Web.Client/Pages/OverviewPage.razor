@@ -26,9 +26,13 @@
                         {
                             <p class="summary">Not counted: <a href="vulnerabilities?use=InUse&decided=true">@Text.Count(x.DecidedInUse, "vulnerability", "vulnerabilities") in use with a decision</a></p>
                         }
+                        @if (x.FalseAlarmsInUse > 0)
+                        {
+                            <p class="summary">Not counted: <a href="vulnerabilities?use=InUse&falseAlarms=true">@Text.Count(x.FalseAlarmsInUse, "false alarm") in use</a></p>
+                        }
                         @if (x.Top.Count == 0)
                         {
-                            <p class="empty">@(x.FindingsInUse == null ? "The vulnerabilities are not known." : x.Environments == 0 ? "No build is marked as in use." : x.DecidedInUse > 0 ? "No open vulnerability in the builds in use. What could not be checked is above." : "The hub reports no vulnerability in the builds in use. What it could not check is above.")</p>
+                            <p class="empty">@(x.FindingsInUse == null ? "The vulnerabilities are not known." : x.Environments == 0 ? "No build is marked as in use." : (x.DecidedInUse > 0) || (x.FalseAlarmsInUse > 0) ? "No open vulnerability in the builds in use. What could not be checked is above." : "The hub reports no vulnerability in the builds in use. What it could not check is above.")</p>
                         }
                         <ul class="findings">
                             @foreach (var finding in x.Top)

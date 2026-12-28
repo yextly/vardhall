@@ -8,6 +8,9 @@ public enum CheckResult
 
     /// <summary>Found, and somebody decided about all of it.</summary>
     Decided,
+
+    /// <summary>Found, and all of it is a false alarm, or decided.</summary>
+    FalseAlarm,
     NotChecked,
     NotIdentified,
 
@@ -84,6 +87,8 @@ public sealed record ComponentRow
     public required IReadOnlyList<ComponentFinding> Findings { get; init; }
 
     public IReadOnlyList<ComponentFinding> Decided { get; init; } = [];
+
+    public IReadOnlyList<ComponentFinding> FalseAlarms { get; init; } = [];
 }
 
 /// <param name="Vulnerability">Its number.</param>

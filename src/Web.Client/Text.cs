@@ -107,11 +107,27 @@ public static partial class Text
         return api.Replacement == null ? "No replacement is known" : api.ReplacementSince == null ? api.Replacement : $"{api.Replacement}, since {api.ReplacementSince}";
     }
 
+    public static string Check(FalseAlarmCheck check) => check switch
+    {
+        FalseAlarmCheck.UbuntuFixed => "Ubuntu packages that Canonical already fixed",
+        FalseAlarmCheck.DotNetPreviews => "Final versions of .NET where only the previews have it",
+        _ => check.ToString(),
+    };
+
+    public static string Mode(CheckMode mode) => mode switch
+    {
+        CheckMode.On => "Takes them out of the list",
+        CheckMode.Count => "Only marks them",
+        CheckMode.Off => "Off",
+        _ => mode.ToString(),
+    };
+
     public static string Content(PluginContent content) => content switch
     {
         PluginContent.Findings => "Vulnerabilities",
         PluginContent.SupportDates => "Support dates",
         PluginContent.KubernetesApis => "Kubernetes APIs",
+        PluginContent.Fixes => "Fixed versions, for the false alarms",
         _ => content.ToString(),
     };
 
@@ -128,6 +144,7 @@ public static partial class Text
         CheckResult.Clean => "No known vulnerabilities",
         CheckResult.Found => "With open vulnerabilities",
         CheckResult.Decided => "Only decided vulnerabilities",
+        CheckResult.FalseAlarm => "Only false alarms or decided",
         CheckResult.NotChecked => "Not checked",
         CheckResult.NotIdentified => "Not identified",
         CheckResult.NoPublicSource => "Not in any public source",

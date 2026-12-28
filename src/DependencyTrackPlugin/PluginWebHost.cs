@@ -32,6 +32,8 @@ internal static class PluginWebHost
                 services.AddSingleton(x => DependencyTrackConnection.Open(x.GetRequiredService<IConfiguration>()[AddressOption] ?? throw new PluginException($"The address of Dependency-Track is missing. Add --{AddressOption} https://dependency-track.example.com.")));
                 services.AddSingleton(x => x.GetRequiredService<DependencyTrackConnection>().Client);
                 services.AddSingleton(x => x.GetRequiredService<DependencyTrackConnection>().Hub);
+                services.AddSingleton(TimeProvider.System);
+                services.AddSingleton<PreviewReader>();
                 configure?.Invoke(services);
             },
             endpoints =>

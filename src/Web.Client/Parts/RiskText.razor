@@ -2,6 +2,10 @@
 {
     <span class="badge critical">Used by attackers</span>
 }
+@if (Finding.IsProbablyFalse)
+{
+    <span class="badge low">@(IsFalseAlarm ? "False alarm" : "Probably a false alarm")</span>
+}
 @if (Finding.Likelihood is { } likelihood)
 {
     <small>Likelihood @Text.Likelihood(likelihood)</small>
@@ -10,4 +14,8 @@
 @code {
     [Parameter, EditorRequired]
     public FindingSummary Finding { get; set; } = null!;
+
+    /// <summary>It is in the list of the false alarms.</summary>
+    [Parameter]
+    public bool IsFalseAlarm { get; set; }
 }

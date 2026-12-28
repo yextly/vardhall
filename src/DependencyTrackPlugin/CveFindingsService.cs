@@ -8,7 +8,7 @@ using Yextly.Vardhall.Plugins.V1;
 namespace Yextly.Vardhall.DependencyTrackPlugin;
 
 /// <summary>Offers what Dependency-Track found, and what it did not check.</summary>
-internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub, PluginList plugins, ILogger<CveFindingsService> logger) : CveFindings.CveFindingsBase
+internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub, PreviewReader previews, PluginList plugins, ILogger<CveFindingsService> logger) : CveFindings.CveFindingsBase
 {
     public override async Task GetFindings(FindingsRequest request, IServerStreamWriter<FindingsPart> responseStream, ServerCallContext context)
     {
@@ -41,6 +41,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
             await WriteAsync(new FindingsPart { Problem = $"The vulnerabilities of {added} new {(added == 1 ? "build" : "builds")} are missing here until the next reading, because the list of builds was read before." }).ConfigureAwait(false);
         }
 
+        var onlyPreviews = await previews.ReadAsync(findings, context.CancellationToken).ConfigureAwait(false);
         var sent = new HashSet<string>(StringComparer.Ordinal);
         foreach (var finding in findings.Where(x => known.Contains(x.Project)))
         {
@@ -50,17 +51,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
                 await WriteAsync(new FindingsPart { Vulnerability = Create(id, finding.Vulnerability) }).ConfigureAwait(false);
             }
 
-            await WriteAsync(new FindingsPart
-            {
-                Finding = new Plugins.V1.Finding
-                {
-                    BuildId = finding.Project.ToString(),
-                    VulnerabilityId = id,
-                    Component = InventoryService.Create(finding.Component),
-                    FoundBy = finding.Analyzer ?? "",
-                    FoundAt = finding.FoundAt?.ToTimestamp(),
-                },
-            }).ConfigureAwait(false);
+            await WriteAsync(new FindingsPart { Finding = Create(id, finding, onlyPreviews) }).ConfigureAwait(false);
         }
 
         foreach (var component in uncheckedComponents?.Where(x => known.Contains(x.Project)) ?? [])
@@ -127,6 +118,29 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
             Reason = reason ?? "",
             KnowsUnchecked = knowsUnchecked,
         };
+    }
+
+    private static Plugins.V1.Finding Create(string id, Collector.DependencyTrack.Finding finding, IReadOnlyDictionary<(string Vulnerability, string Cpe), bool> onlyPreviews)
+    {
+        var result = new Plugins.V1.Finding
+        {
+            BuildId = finding.Project.ToString(),
+            VulnerabilityId = id,
+            Component = InventoryService.Create(finding.Component),
+            FoundBy = finding.Analyzer ?? "",
+            FoundAt = finding.FoundAt?.ToTimestamp(),
+        };
+        if (finding.SourcePackage is { } source)
+        {
+            result.SourcePackage = new Plugins.V1.SourcePackage { Release = source.Release, Name = source.Name, Version = source.Version };
+        }
+
+        if (PreviewReader.IsCandidate(finding) && onlyPreviews.TryGetValue((finding.Vulnerability.Name, finding.Cpe!), out var hasOnlyPreviews))
+        {
+            result.HasOnlyPreviews = hasOnlyPreviews;
+        }
+
+        return result;
     }
 
     private static Plugins.V1.Vulnerability Create(string id, Collector.DependencyTrack.Vulnerability vulnerability)

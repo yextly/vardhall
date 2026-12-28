@@ -1,4 +1,3 @@
-using System.Net;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Plugins.V1;
 
@@ -11,9 +10,6 @@ internal static class PluginWebHost
 
     private const string DefaultAddress = "https://endoflife.date/api/v1/products/full";
     private const string DefaultApisAddress = "https://raw.githubusercontent.com/FairwindsOps/pluto/master/versions.yaml";
-
-    // The whole file has about 3 MB
-    private const int MaximumBytes = 64 * 1024 * 1024;
 
     /// <summary>A plugin of its own, so each of the two sources can fail or be old without the other.</summary>
     public static PluginDescription Apis => new()
@@ -42,13 +38,7 @@ internal static class PluginWebHost
             services =>
             {
                 services.AddSingleton(TimeProvider.System);
-                services.AddSingleton<HttpMessageHandler>(_ => new SocketsHttpHandler
-                {
-                    // It reaches only the address that somebody chose
-                    AllowAutoRedirect = false,
-                    AutomaticDecompression = DecompressionMethods.All,
-                    ConnectTimeout = TimeSpan.FromSeconds(10),
-                });
+                services.AddSingleton(_ => DailySource.CreateHandler());
                 services.AddSingleton(x => CreateSource(x, "endoflife.date", AddressOption, DefaultAddress, file => ProductReader.Read(file)));
                 services.AddSingleton(x => CreateSource(x, "The list of Pluto", ApisOption, DefaultApisAddress, DeprecatedApiReader.Read));
                 configure?.Invoke(services);
@@ -63,21 +53,9 @@ internal static class PluginWebHost
 
     private static DailySource<T> CreateSource<T>(IServiceProvider services, string name, string option, string address, Func<byte[], IReadOnlyList<T>> read) => new(
         name,
-        ReadAddress(option, services.GetRequiredService<IConfiguration>()[option], address),
+        DailySource.ReadAddress(option, services.GetRequiredService<IConfiguration>()[option], address),
         read,
-        CreateClient(services.GetRequiredService<HttpMessageHandler>()),
+        DailySource.CreateClient(services.GetRequiredService<HttpMessageHandler>(), TimeSpan.FromMinutes(1)),
         services.GetRequiredService<TimeProvider>(),
         services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DailySource).FullName!));
-
-    private static HttpClient CreateClient(HttpMessageHandler handler)
-    {
-        var client = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(1), MaxResponseContentBufferSize = MaximumBytes };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("Vardhall");
-        return client;
-    }
-
-    private static Uri ReadAddress(string option, string? text, string example) =>
-        Uri.TryCreate(text ?? example, UriKind.Absolute, out var address) && (address.Scheme is "https" or "http") && (address.UserInfo.Length == 0)
-            ? address
-            : throw new PluginException($"--{option} needs the whole address of the file, such as {example}.");
 }

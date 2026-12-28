@@ -26,6 +26,9 @@ internal sealed class FakeHub : DelegatingHandler
     /// <summary>By "source/number".</summary>
     public Dictionary<string, (JsonArray Aliases, List<JsonObject> Projects)> Vulnerabilities { get; } = [];
 
+    /// <summary>The entries of NVD, by the number of the vulnerability.</summary>
+    public Dictionary<string, JsonArray> Affected { get; } = [];
+
     /// <summary>Where a component is, by its id.</summary>
     public Dictionary<string, IReadOnlyList<string>> Files { get; } = [];
 
@@ -155,7 +158,8 @@ internal sealed class FakeHub : DelegatingHandler
 
     // /v1/vulnerability/source/<source>/vuln/<number>[/projects]
     private HttpResponseMessage GetVulnerability(string[] parts, System.Collections.Specialized.NameValueCollection query) =>
-        !Vulnerabilities.TryGetValue($"{parts[4]}/{parts[6]}", out var record) ? Refuse(HttpStatusCode.NotFound, "The vulnerability could not be found.")
+        (parts is [_, _, _, _, "NVD", _, var number]) && Affected.TryGetValue(number, out var affected) ? Answer(new JsonObject { ["vulnId"] = number, ["affectedComponents"] = affected.DeepClone() })
+        : !Vulnerabilities.TryGetValue($"{parts[4]}/{parts[6]}", out var record) ? Refuse(HttpStatusCode.NotFound, "The vulnerability could not be found.")
         : parts.Length > 7 ? GetPage([.. record.Projects.Where(x => (query["excludeInactive"] == "false") || x["active"]!.GetValue<bool>())], query)
         : Answer(new JsonObject { ["vulnId"] = parts[6], ["aliases"] = record.Aliases.DeepClone() });
 

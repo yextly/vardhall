@@ -126,7 +126,7 @@ internal sealed record SupportProduct
     };
 
     // It comes from others and becomes a link on a page, so "javascript:" must not get through. A bad link is no reason to lose the dates
-    private static string? ReadLink(string link) =>
+    internal static string? ReadLink(string link) =>
         Uri.TryCreate(link, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps) && (uri.UserInfo.Length == 0) ? uri.AbsoluteUri : null;
 
     private static bool IsInLine(string version, string line) =>

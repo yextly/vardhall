@@ -10,6 +10,7 @@ The web pages and the commands `upload`, `mark` and `affected` reach a source on
 | Inventory | Which builds there are, what is in them, and where they run. It also stores new SBOMs, and which builds are in use |
 | Vulnerabilities | What was found in each build, and what was not checked |
 | Support dates | Until when each version of a product is supported |
+| Fixed versions | In which version the maker of a package fixed a vulnerability |
 
 A plugin says which kinds it has. Dependency-Track has the first two, because it keeps the SBOMs too.
 
@@ -28,7 +29,7 @@ A plugin says which kinds it has. Dependency-Track has the first two, because it
 
 ```bash
 export VARDHALL_PLUGIN_KEY=...
-dotnet run --project src/Hub -- --plugins http://127.0.0.1:5100,http://127.0.0.1:5200
+dotnet run --project src/Hub -- --plugins http://127.0.0.1:5100,http://127.0.0.1:5200,http://127.0.0.1:5300
 ```
 
 - `--plugins` has the address of each container, with a comma between them. Nothing else is needed for a new source of vulnerabilities
@@ -106,6 +107,27 @@ dotnet run --project src/EndOfLifePlugin -- --urls http://127.0.0.1:5200
 - Some releases have ended without a known day, and others have no end announced. The answer tells the two apart
 - `--endoflife-date <address>` reads a copy of `https://endoflife.date/api/v1/products/full` at another address, for a network without internet access. `--kubernetes-apis <address>` does the same for
   `https://raw.githubusercontent.com/FairwindsOps/pluto/master/versions.yaml`. The container needs no other address
+- It has an [image](Hub.md#images) too
+
+## The plugin for fixed versions
+
+One container has two plugins. Vardhall compares what they say with what was found, and recognizes [false alarms](False-alarms.md).
+
+| Plugin | Gives | From |
+| --- | --- | --- |
+| Ubuntu security data | The version of each source package that fixed a vulnerability | The [OVAL files of Canonical](https://ubuntu.com/security/oval), one for each release |
+| .NET releases | The vulnerabilities that each release of .NET fixed | The [release metadata of Microsoft](https://github.com/dotnet/core/blob/main/release-notes/releases-index.json) |
+
+```bash
+export VARDHALL_PLUGIN_KEY=...
+dotnet run --project src/FixedVersionsPlugin -- --urls http://127.0.0.1:5300
+```
+
+- **It is never told what you use.** It gives everything, and asks each source once a day whether something changed. When one does not answer, its last good data stays
+- `--ubuntu-releases jammy,noble,resolute` names the releases of Ubuntu, and `--dotnet-releases 8.0,9.0,10.0,11.0` those of .NET. These are the defaults
+- `--ubuntu-security <address>` and `--dotnet-metadata <address>` read a copy of the folders `https://security-metadata.canonical.com/oval/` and
+  `https://builds.dotnet.microsoft.com/dotnet/release-metadata/`, for a network without internet access. The container needs no other address
+- The first answer takes up to a minute, because the files are large. The pages do not wait for it
 - It has an [image](Hub.md#images) too
 
 ## Your own support dates
