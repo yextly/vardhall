@@ -93,13 +93,16 @@
                     </LongTable>
                 </section>
                 break;
-            case KubernetesApis:
-                <section class="card">
-                    <LongTable Items="x.Apis" Label="Kubernetes APIs" Empty="">
-                        <Header><th scope="col" class="w45">API</th><th scope="col">Goes away</th><th scope="col">Use instead</th><th scope="col">More</th></Header>
-                        <Row Context="api"><th scope="row">@api.Name</th><td><ApiBadge Value="api" /></td><td>@Text.Replacement(api)</td><td><GuideLink Value="api" /></td></Row>
-                    </LongTable>
-                </section>
+            case Platforms:
+                @foreach (var platform in x.Platforms)
+                {
+                    <section class="card">
+                        <LongTable Items="platform.Entries" Label="@platform.Name" Empty="">
+                            <Header><th scope="col" class="w45">@platform.Name</th><th scope="col">Goes away</th><th scope="col">Use instead</th><th scope="col">More</th></Header>
+                            <Row Context="entry"><th scope="row">@entry.Name</th><td><RetirementBadge Value="entry" /></td><td>@Text.Replacement(entry)</td><td><RetirementLink Value="entry" /></td></Row>
+                        </LongTable>
+                    </section>
+                }
                 break;
             case Usage:
                 <div class="columns">
@@ -132,7 +135,7 @@
     private const string Components = "components";
     private const string EndOfLife = "end-of-life";
     private const string Changes = "changes";
-    private const string KubernetesApis = "kubernetes";
+    private const string Platforms = "platforms";
     private const string Usage = "usage";
 
     [Parameter]
@@ -170,9 +173,9 @@
             tabs.Add(new Tab(Changes, "Changes", GetAddress(Changes), comparison.Changes.Count));
         }
 
-        if (build.Apis.Count > 0)
+        if (build.Platforms.Count > 0)
         {
-            tabs.Add(new Tab(KubernetesApis, "Kubernetes APIs", GetAddress(KubernetesApis), build.Apis.Count));
+            tabs.Add(new Tab(Platforms, build.Platforms.Count == 1 ? build.Platforms[0].Name : "Platforms", GetAddress(Platforms), build.Platforms.Sum(x => x.Entries.Count)));
         }
 
         tabs.Add(new Tab(Usage, "Where it is used", GetAddress(Usage), build.Environments.Count));

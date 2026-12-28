@@ -8,6 +8,7 @@ The contract is [plugins.proto](../../src/Plugins/Protos/plugins.proto).
 | Inventory | Which builds there are, what is in them, and where they run. It also stores new SBOMs, and which builds are in use |
 | Vulnerabilities | What was found in each build, and what was not checked |
 | Support dates | Until when each version of a product is supported |
+| Platform | What a platform removes, and when. Each platform is a plugin of its own, with an entry in the menu |
 
 A plugin says which kinds it has. Dependency-Track has the first two, because it keeps the SBOMs too.
 
@@ -25,7 +26,7 @@ A plugin says which kinds it has. Dependency-Track has the first two, because it
 
 ```bash
 export VARDHALL_PLUGIN_KEY=...
-dotnet run --project src/Hub -- --plugins http://127.0.0.1:5100,http://127.0.0.1:5200
+dotnet run --project src/Hub -- --plugins http://127.0.0.1:5100,http://127.0.0.1:5200,http://127.0.0.1:5300
 ```
 
 - `--plugins` has the address of each container, with a comma between them. Nothing else is needed for a new source of vulnerabilities
@@ -85,12 +86,7 @@ dotnet run --project src/DependencyTrackPlugin -- --dependency-track https://dep
 
 ## The plugin for support dates
 
-One container has two plugins. Each has its own source, so one still works when the other fails.
-
-| Plugin | Gives | From |
-| --- | --- | --- |
-| endoflife.date | The support dates of about 500 products, and links to the support policy and the release notes of their makers, for the page "End of life" | [endoflife.date](https://endoflife.date) |
-| Kubernetes APIs | In which release Kubernetes removes an API, for the page "Kubernetes" | The [list of Pluto](https://github.com/FairwindsOps/pluto/blob/master/versions.yaml) |
+It gives the support dates of about 500 products, and links to the support policy and the release notes of their makers, for the page "End of life". They come from [endoflife.date](https://endoflife.date).
 
 ```bash
 export VARDHALL_PLUGIN_KEY=...
@@ -98,12 +94,33 @@ dotnet run --project src/EndOfLifePlugin -- --urls http://127.0.0.1:5200
 ```
 
 - **It is never told what you use.** It gives everything, and Vardhall compares them with the builds
-- It downloads one file from each source, and asks once a day whether that changed. It keeps nothing on disk
-- When a source does not answer, or something in its file cannot be read, its last good data stays, and the answer says from when it is. It tries again after 15 minutes
+- It downloads one file, and asks once a day whether that changed. It keeps nothing on disk
+- When the source does not answer, or something in its file cannot be read, its last good data stays, and the answer says from when it is. It tries again after 15 minutes
 - Some releases have ended without a known day, and others have no end announced. The answer tells the two apart
-- `--endoflife-date <address>` reads a copy of `https://endoflife.date/api/v1/products/full` at another address, for a network without internet access. `--kubernetes-apis <address>` does the same for
-  `https://raw.githubusercontent.com/FairwindsOps/pluto/master/versions.yaml`. The container needs no other address
+- `--endoflife-date <address>` reads a copy of `https://endoflife.date/api/v1/products/full` at another address, for a network without internet access. The container needs no other address
 - It has an [image](Hub.md#images) too
+
+## The plugin for Kubernetes
+
+It says in which release Kubernetes removes an API, for the page "Kubernetes". The list is the one of [Pluto](https://github.com/FairwindsOps/pluto/blob/master/versions.yaml).
+
+```bash
+export VARDHALL_PLUGIN_KEY=...
+dotnet run --project src/KubernetesPlugin -- --urls http://127.0.0.1:5300
+```
+
+- **It is never told what you use,** and it downloads and keeps its list in the same way as the plugin for support dates
+- `--list <address>` reads a copy of `https://raw.githubusercontent.com/FairwindsOps/pluto/master/versions.yaml` at another address. The container needs no other address
+- It has an [image](Hub.md#images) too
+
+## A platform of your own
+
+A plugin of the kind "platform" adds a page without a change of Vardhall. It gives the start of the package URLs of its platform, and everything that goes away.
+
+- The end is a **release** or a **day**. A day is over when it has passed. For Kubernetes, Vardhall knows the [lowest release](Web-UI.md#kubernetes) that you run. For another platform with releases it does not, so nothing is called gone
+- When only a part of the users is affected, the entry says so. Then the page writes "may be affected", and never "gone"
+- An answer with a mistake, such as two entries with the same id, is not used at all. The last good one stays
+- The name in the menu and the address of the page are the name and the id of the plugin. It sends data, and never pages or pictures
 
 ## Your own support dates
 

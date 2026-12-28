@@ -6,10 +6,9 @@ namespace Yextly.Vardhall.Hub.Reading;
 
 /// <summary>All the support dates of one plugin.</summary>
 /// <param name="Products">Everything it knows.</param>
-/// <param name="Apis">The APIs of Kubernetes that go away.</param>
 /// <param name="Problems">What is missing or old in it, in words for the reader of a page.</param>
 /// <param name="Stamp">The same for the same content.</param>
-internal sealed record SupportAnswer(IReadOnlyList<SupportProduct> Products, IReadOnlyList<DeprecatedApi> Apis, IReadOnlyList<string> Problems, string Stamp)
+internal sealed record SupportAnswer(IReadOnlyList<SupportProduct> Products, IReadOnlyList<string> Problems, string Stamp)
 {
     /// <param name="source">The name of the plugin.</param>
     public SupportAnswer From(string source) => this with { Products = [.. Products.Select(x => x with { Releases = [.. x.Releases.Select(r => r with { Source = source })] })] };
@@ -126,7 +125,7 @@ internal sealed record SupportProduct
     };
 
     // It comes from others and becomes a link on a page, so "javascript:" must not get through. A bad link is no reason to lose the dates
-    private static string? ReadLink(string link) =>
+    public static string? ReadLink(string link) =>
         Uri.TryCreate(link, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps) && (uri.UserInfo.Length == 0) ? uri.AbsoluteUri : null;
 
     private static bool IsInLine(string version, string line) =>

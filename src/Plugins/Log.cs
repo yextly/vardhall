@@ -1,4 +1,6 @@
-namespace Yextly.Vardhall.EndOfLifePlugin;
+using Microsoft.Extensions.Logging;
+
+namespace Yextly.Vardhall.Plugins;
 
 internal static partial class Log
 {

@@ -22,6 +22,7 @@ updates:
       - "/src/DependencyTrackPlugin"
       - "/src/EndOfLifePlugin"
       - "/src/Hub"
+      - "/src/KubernetesPlugin"
       - "/tests/collectors/npm"
       - "/tests/collectors/python"
       - "/tests/collectors/syft"

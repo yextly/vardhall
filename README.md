@@ -268,7 +268,7 @@ authenticator app. Delete the file after that.
 - What was read is kept for 5 minutes, and the top of each page shows its time. The first page after that waits until the plugins are read again
 - When a plugin stops, what it found last stays, and every page says from when that is. The page "Plugins" shows the state of each. The database keeps it, so that is also true after a restart
 - The page "End of life" needs the [plugin for support dates](docs/wiki/Plugins.md#the-plugin-for-support-dates), or a file of [your own](docs/wiki/Plugins.md#your-own-support-dates) in `--support-dates`.
-  `--kubernetes-version 1.33` names the lowest release of Kubernetes that you run, for the page "Kubernetes"
+- The page "Kubernetes" needs the [plugin for Kubernetes](docs/wiki/Plugins.md#the-plugin-for-kubernetes). `--kubernetes-version 1.33` names the lowest release that you run, when not every cluster has an SBOM
 - What could not be checked needs the policies of the [recommended settings](#configure-dependency-track). Run `vardhall mark` first, or nothing is shown as in use
 
 For a look on your own computer without accounts, `--environment Development --sign-in none` needs no database. It has no keys, so nobody can upload or mark there. Any address that

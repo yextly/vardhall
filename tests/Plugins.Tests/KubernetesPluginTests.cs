@@ -1,17 +1,18 @@
 using System.Net;
 using System.Text;
-using Grpc.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Yextly.Vardhall.EndOfLifePlugin;
+using Yextly.Vardhall.KubernetesPlugin;
 using Yextly.Vardhall.Hub.Tests;
 using Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.Plugins.Tests;
 
-/// <summary>The second plugin in the container of the support dates, with a list as Pluto writes it.</summary>
-public sealed class KubernetesApisPluginTests : IDisposable
+/// <summary>With a list as Pluto writes it.</summary>
+public sealed class KubernetesPluginTests : PluginContractTests, IDisposable
 {
+    private const string Address = "http://apis.internal.example.com/versions.yaml";
+
     private const string List = """
         # A comment
         deprecated-versions:
@@ -50,10 +51,21 @@ public sealed class KubernetesApisPluginTests : IDisposable
         Assert.Equal(_clock.Now, parts[0].Validity.ConfirmedAt.ToDateTimeOffset());
         Assert.Equal(
             [
-                new DeprecatedApi { Group = "policy", Version = "v1beta1", Kind = "PodDisruptionBudget", DeprecatedIn = "1.21", RemovedIn = "1.25", Replacement = "policy/v1", ReplacementSince = "1.21" },
-                new DeprecatedApi { Version = "v1", Kind = "Example", DeprecatedIn = "1.33" },
+                new Retirement
+                {
+                    Id = "policy/v1beta1 PodDisruptionBudget",
+                    Name = "policy/v1beta1 PodDisruptionBudget",
+                    // As "vardhall apis" writes it
+                    Purl = "pkg:generic/kubernetes-api/policy/PodDisruptionBudget@v1beta1",
+                    Deprecated = new Milestone { Release = "1.21" },
+                    Retired = new Milestone { Release = "1.25" },
+                    Replacement = "policy/v1",
+                    ReplacementSince = new Milestone { Release = "1.21" },
+                    Link = "https://kubernetes.io/docs/reference/using-api/deprecation-guide/#v1-25",
+                },
+                new Retirement { Id = "v1 Example", Name = "v1 Example", Purl = "pkg:generic/kubernetes-api/core/Example@v1", Deprecated = new Milestone { Release = "1.33" } },
             ],
-            parts.Skip(1).Select(x => x.DeprecatedApi));
+            parts.Skip(2).Select(x => x.Retirement));
     }
 
     /// <summary>The real list has the policy of the audit log twice.</summary>
@@ -71,7 +83,7 @@ public sealed class KubernetesApisPluginTests : IDisposable
             """;
         await using var plugin = await StartAsync();
 
-        Assert.Equal("1.24", Assert.Single(await ReadAsync(plugin), x => x.DeprecatedApi != null).DeprecatedApi.RemovedIn);
+        Assert.Equal("1.24", Assert.Single(await ReadAsync(plugin), x => x.Retirement != null).Retirement.Retired.Release);
     }
 
     [Theory]
@@ -93,45 +105,54 @@ public sealed class KubernetesApisPluginTests : IDisposable
         _clock.Now += DailySource.Lifetime;
         var parts = await ReadAsync(plugin);
 
-        Assert.EndsWith("This list is from 2026-01-01.", parts[1].Problem, StringComparison.Ordinal);
-        Assert.Equal(2, parts.Count(x => x.DeprecatedApi != null));
+        Assert.EndsWith("This list is from 2026-01-01.", parts[2].Problem, StringComparison.Ordinal);
+        Assert.Equal(2, parts.Count(x => x.Retirement != null));
     }
 
-    [Fact]
-    public async Task EachSourceFailsAlone()
-    {
-        _source.AreDatesDown = true;
-        await using var plugin = await StartAsync();
+    [Theory]
+    [InlineData("versions.yaml")]
+    [InlineData("file:///versions.yaml")]
+    public void AWrongAddressStopsTheStart(string value) => Assert.Throws<PluginException>(() => PluginWebHost.Create([.. TestedPlugin.Options, "--list", value]));
 
-        await Assert.ThrowsAsync<RpcException>(() => ReadAsync(plugin, "endoflife-date"));
-
-        Assert.Equal(3, (await ReadAsync(plugin)).Count);
-    }
-
-    private Task<TestedPlugin> StartAsync() => TestedPlugin.StartAsync(
-        PluginWebHost.Create([.. TestedPlugin.Options, "--endoflife-date", "http://dates.example.com/full", "--kubernetes-apis", "http://apis.example.com/versions.yaml"], services =>
+    private protected override Task<TestedPlugin> StartAsync() => TestedPlugin.StartAsync(
+        PluginWebHost.Create([.. TestedPlugin.Options, "--list", Address], services =>
         {
             services.AddSingleton<HttpMessageHandler>(_source);
             services.AddSingleton<TimeProvider>(_clock);
             services.AddLogging(x => x.ClearProviders());
         }),
-        () => { },
-        () => Task.CompletedTask);
+        () => _source.IsDown = true,
+        () => _source.BlockAsync(),
+        "internal.example.com");
 
-    private static Task<List<LifecyclePart>> ReadAsync(TestedPlugin plugin, string id = "kubernetes-apis") =>
-        TestedPlugin.ReadAsync(plugin.Lifecycle.GetProducts(new ProductsRequest { PluginId = id }, TestedPlugin.Headers()));
+    private static Task<List<RetirementsPart>> ReadAsync(TestedPlugin plugin) =>
+        TestedPlugin.ReadAsync(plugin.Platforms.GetRetirements(new RetirementsRequest { PluginId = "kubernetes" }, TestedPlugin.Headers()));
 
     private sealed class Source : HttpMessageHandler
     {
+        private readonly TaskCompletionSource _isGivenUp = new();
+        private bool _isBlocked;
+
         public string Content { get; set; } = List;
 
-        public bool AreDatesDown { get; set; }
+        public bool IsDown { get; set; }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public Task BlockAsync()
         {
-            var isList = request.RequestUri?.AbsoluteUri == "http://apis.example.com/versions.yaml";
-            Assert.True(isList || AreDatesDown);
-            return Task.FromResult(new HttpResponseMessage(isList ? HttpStatusCode.OK : HttpStatusCode.BadGateway) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(Content)) });
+            _isBlocked = true;
+            return _isGivenUp.Task;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(Address, request.RequestUri?.AbsoluteUri);
+            if (_isBlocked)
+            {
+                await using var registration = cancellationToken.Register(() => _isGivenUp.TrySetResult());
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            return new HttpResponseMessage(IsDown ? HttpStatusCode.BadGateway : HttpStatusCode.OK) { Content = new ByteArrayContent(Encoding.UTF8.GetBytes(Content)) };
         }
     }
 }

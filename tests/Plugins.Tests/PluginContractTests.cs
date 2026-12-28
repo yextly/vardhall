@@ -45,6 +45,7 @@ public abstract class PluginContractTests
         var inventory = kinds.Contains(PluginKind.Inventory) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
         var findings = kinds.Contains(PluginKind.CveFindings) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
         var lifecycle = kinds.Contains(PluginKind.Lifecycle) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
+        var platform = kinds.Contains(PluginKind.Platform) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest(), headers)));
@@ -54,6 +55,7 @@ public abstract class PluginContractTests
         await AssertFailsAsync(plugin, findings, () => TestedPlugin.ReadAsync(plugin.Findings.GetFindings(new FindingsRequest(), headers)));
         await AssertFailsAsync(plugin, findings, async () => await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest(), headers));
         await AssertFailsAsync(plugin, lifecycle, () => TestedPlugin.ReadAsync(plugin.Lifecycle.GetProducts(new ProductsRequest(), headers)));
+        await AssertFailsAsync(plugin, platform, () => TestedPlugin.ReadAsync(plugin.Platforms.GetRetirements(new RetirementsRequest(), headers)));
     }
 
     [Fact]
@@ -337,16 +339,7 @@ public abstract class PluginContractTests
 
             AssertValidity(parts.Select(x => x.Validity));
             Assert.DoesNotContain(parts, x => x.PartCase == LifecyclePart.PartOneofCase.None);
-            // A plugin can also give only the APIs of Kubernetes
-            var apis = parts.Where(x => x.PartCase == LifecyclePart.PartOneofCase.DeprecatedApi).Select(x => x.DeprecatedApi).ToList();
-            Assert.True(products.Count + apis.Count > 0);
-            Assert.Equal(apis.Count, apis.DistinctBy(x => (x.Group, x.Version, x.Kind)).Count());
-            Assert.All(apis, x =>
-            {
-                Assert.NotEmpty(x.Version);
-                Assert.NotEmpty(x.Kind);
-                Assert.All([x.DeprecatedIn, x.RemovedIn, x.ReplacementSince], r => Assert.Matches(@"^(\d+\.\d+)?$", r));
-            });
+            Assert.NotEmpty(products);
             Assert.Equal(products.Count, products.Select(x => x.Id).Distinct().Count());
             Assert.All(products, x =>
             {
@@ -367,10 +360,39 @@ public abstract class PluginContractTests
         }
     }
 
+    [Fact]
+    public async Task EveryRetirementBelongsToThePlatform()
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in (await DescribeAsync(plugin)).Where(x => x.Kinds.Contains(PluginKind.Platform)).Select(x => x.Id))
+        {
+            var parts = await TestedPlugin.ReadAsync(plugin.Platforms.GetRetirements(new RetirementsRequest { PluginId = id }, TestedPlugin.Headers()));
+            var retirements = parts.Select(x => x.Retirement).OfType<Retirement>().ToList();
+
+            AssertValidity(parts.Select(x => x.Validity));
+            Assert.DoesNotContain(parts, x => x.PartCase == RetirementsPart.PartOneofCase.None);
+            var platform = Assert.Single(parts.Select(x => x.Platform).OfType<Platform>());
+            Assert.StartsWith("pkg:", platform.PurlPrefix, StringComparison.Ordinal);
+            Assert.True(parts.FindIndex(x => x.Platform != null) < parts.FindIndex(x => x.Retirement != null));
+            Assert.Equal(retirements.Count, retirements.Select(x => x.Id).Distinct().Count());
+            Assert.All(retirements, x =>
+            {
+                Assert.NotEmpty(x.Id);
+                Assert.NotEmpty(x.Name);
+                Assert.StartsWith(platform.PurlPrefix, x.Purl, StringComparison.Ordinal);
+                Assert.True((x.Link.Length == 0) || x.Link.StartsWith("https://", StringComparison.Ordinal));
+                Assert.All(new[] { x.Deprecated, x.Retired, x.ReplacementSince }.OfType<Milestone>(), m => Assert.Matches(m.WhenCase == Milestone.WhenOneofCase.Release ? @"^\d+\.\d+$" : @"^\d{4}-\d\d-\d\d$", m.Release + m.Day));
+            });
+        }
+    }
+
     /// <summary>Otherwise such a plugin would learn what somebody uses.</summary>
     [Fact]
-    public void AQuestionAboutSupportDatesNamesOnlyThePlugin()
+    public void AQuestionAboutSupportDatesOrAPlatformNamesOnlyThePlugin()
     {
+        Assert.Equal(nameof(Platforms.PlatformsClient.GetRetirements), Assert.Single(Platforms.Descriptor.Methods).Name);
+        Assert.Equal("plugin_id", Assert.Single(RetirementsRequest.Descriptor.Fields.InDeclarationOrder()).Name);
         Assert.Equal(nameof(Lifecycle.LifecycleClient.GetProducts), Assert.Single(Lifecycle.Descriptor.Methods).Name);
         Assert.Equal("plugin_id", Assert.Single(ProductsRequest.Descriptor.Fields.InDeclarationOrder()).Name);
     }
@@ -417,6 +439,11 @@ public abstract class PluginContractTests
             if (description.Kinds.Contains(PluginKind.Lifecycle))
             {
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Lifecycle.GetProducts(new ProductsRequest { PluginId = id }, TestedPlugin.Headers(), x)));
+            }
+
+            if (description.Kinds.Contains(PluginKind.Platform))
+            {
+                result.Add(x => TestedPlugin.ReadAsync(plugin.Platforms.GetRetirements(new RetirementsRequest { PluginId = id }, TestedPlugin.Headers(), x)));
             }
         }
 

@@ -17,8 +17,6 @@ internal sealed class SupportPlugin : IAsyncDisposable
 
     public List<LifecycleProduct> Products { get; } = [];
 
-    public List<DeprecatedApi> Apis { get; } = [];
-
     public Validity Validity { get; } = new() { ValidFor = TimeSpan.FromDays(1).ToDuration() };
 
     public bool IsFailing { get; set; }
@@ -79,11 +77,6 @@ internal sealed class SupportPlugin : IAsyncDisposable
             foreach (var product in plugin.Products)
             {
                 await responseStream.WriteAsync(new LifecyclePart { Product = product }).ConfigureAwait(false);
-            }
-
-            foreach (var api in plugin.Apis)
-            {
-                await responseStream.WriteAsync(new LifecyclePart { DeprecatedApi = api }).ConfigureAwait(false);
             }
         }
     }

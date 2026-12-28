@@ -1,21 +1,74 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using Yextly.Vardhall.Plugins;
+using Google.Protobuf.WellKnownTypes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Yextly.Vardhall.Plugins.V1;
 
-namespace Yextly.Vardhall.EndOfLifePlugin;
+namespace Yextly.Vardhall.Plugins;
 
 /// <param name="Items">All that the source has.</param>
 /// <param name="ConfirmedAt">When the source last said that these are current.</param>
 /// <param name="ValidFor">How long the source is not asked again.</param>
 /// <param name="Problem">Why they are not newer, for people. Null when they are current.</param>
-internal sealed record DailyAnswer<T>(IReadOnlyList<T> Items, DateTimeOffset ConfirmedAt, TimeSpan ValidFor, string? Problem);
-
-internal static class DailySource
+public sealed record DailyAnswer<T>(IReadOnlyList<T> Items, DateTimeOffset ConfirmedAt, TimeSpan ValidFor, string? Problem)
 {
+    public Validity CreateValidity() => new() { ConfirmedAt = ConfirmedAt.ToTimestamp(), ValidFor = ValidFor.ToDuration() };
+
+    /// <param name="subject">Such as "This list is".</param>
+    /// <returns>Null when there is no problem.</returns>
+    public string? DescribeProblem(string subject) => Problem == null ? null : $"{Problem} {subject} from {ConfirmedAt.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.";
+}
+
+/// <summary>A public file that a plugin reads once a day.</summary>
+public static class DailySource
+{
+    // The largest of them has about 3 MB
+    private const int MaximumBytes = 64 * 1024 * 1024;
+
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
 
     /// <summary>Vardhall can ask again after seconds when something failed. The source must not notice that.</summary>
     public static readonly TimeSpan PauseAfterFailure = TimeSpan.FromMinutes(15);
+
+    /// <param name="services">Gets the source.</param>
+    /// <param name="name">For people.</param>
+    /// <param name="option">The option of the user for another address.</param>
+    /// <param name="address">Where the file is when the user says nothing.</param>
+    /// <param name="read">Reads the file. It fails with a <see cref="FormatException"/> when something in it cannot be used.</param>
+    public static IServiceCollection AddDailySource<T>(this IServiceCollection services, string name, string option, string address, Func<byte[], IReadOnlyList<T>> read)
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton<HttpMessageHandler>(_ => new SocketsHttpHandler
+        {
+            // It reaches only the address that somebody chose
+            AllowAutoRedirect = false,
+            AutomaticDecompression = DecompressionMethods.All,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+        });
+        return services.AddSingleton(x => new DailySource<T>(
+            name,
+            ReadAddress(option, x.GetRequiredService<IConfiguration>()[option], address),
+            read,
+            CreateClient(x.GetRequiredService<HttpMessageHandler>()),
+            x.GetRequiredService<TimeProvider>(),
+            x.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DailySource).FullName!)));
+    }
+
+    private static HttpClient CreateClient(HttpMessageHandler handler)
+    {
+        var client = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(1), MaxResponseContentBufferSize = MaximumBytes };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Vardhall");
+        return client;
+    }
+
+    private static Uri ReadAddress(string option, string? text, string example) =>
+        Uri.TryCreate(text ?? example, UriKind.Absolute, out var address) && (address.Scheme is "https" or "http") && (address.UserInfo.Length == 0)
+            ? address
+            : throw new PluginException($"--{option} needs the whole address of the file, such as {example}.");
 }
 
 /// <summary>Asks the source once a day whether something changed, and keeps the last good answer when that fails.</summary>
@@ -25,7 +78,7 @@ internal static class DailySource
 /// <param name="client">For this source only.</param>
 /// <param name="clock">What the day is counted with.</param>
 /// <param name="logger">The log.</param>
-internal sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadOnlyList<T>> read, HttpClient client, TimeProvider clock, ILogger logger) : IDisposable
+public sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadOnlyList<T>> read, HttpClient client, TimeProvider clock, ILogger logger) : IDisposable
 {
     private readonly SemaphoreSlim _lock = new(1);
     private Download? _last;
