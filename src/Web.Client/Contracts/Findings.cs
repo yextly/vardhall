@@ -152,4 +152,7 @@ public sealed record NewestBuild
 
     /// <summary>Null when that is not known.</summary>
     public bool? IsAffected { get; init; }
+
+    /// <summary>A source reports it there, and the maker proves that wrong.</summary>
+    public bool IsFalseAlarm { get; init; }
 }

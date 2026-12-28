@@ -18,7 +18,7 @@
             {
                 <small>With a decision</small>
             }
-            @if ((newest.IsAffected == true) && newest.Build?.Id is { } other && FalseAlarms.Contains(other))
+            @if (newest.IsFalseAlarm)
             {
                 <small>False alarm</small>
             }
@@ -37,8 +37,4 @@
     /// <summary>The builds where somebody decided about it.</summary>
     [Parameter]
     public IReadOnlyCollection<Guid> Decided { get; set; } = [];
-
-    /// <summary>The builds where it is a false alarm.</summary>
-    [Parameter]
-    public IReadOnlyCollection<Guid> FalseAlarms { get; set; } = [];
 }

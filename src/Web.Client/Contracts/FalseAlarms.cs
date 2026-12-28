@@ -23,7 +23,8 @@ public enum CheckMode
 /// <summary>One check, as the installation uses it.</summary>
 /// <param name="Closed">How many false alarms it recognized. Null when the vulnerabilities are not known.</param>
 /// <param name="Open">How many of its false alarms stay open, because attackers use them or the mode is to count only.</param>
-public sealed record FalseAlarmCheckStatus(FalseAlarmCheck Check, CheckMode Mode, int? Closed, int? Open);
+/// <param name="Unknown">How many of the open ones stay open because no source says whether attackers use them.</param>
+public sealed record FalseAlarmCheckStatus(FalseAlarmCheck Check, CheckMode Mode, int? Closed, int? Open, int Unknown = 0);
 
 /// <summary>Why a finding is a false alarm.</summary>
 /// <param name="Text">What the maker says, and what is installed.</param>

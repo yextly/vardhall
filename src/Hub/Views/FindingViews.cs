@@ -159,7 +159,7 @@ internal static class FindingViews
 
     private static List<HubProject> GetProjects(Snapshot snapshot, IEnumerable<Finding> findings) => [.. findings.Select(x => snapshot.Find(x.Project)!).DistinctBy(x => x.Uuid)];
 
-    private static FindingSummary Summarize(Snapshot snapshot, FindingKey key, IReadOnlyList<Finding> findings, HashSet<(Guid Project, string Vulnerability)> affected)
+    private static FindingSummary Summarize(Snapshot snapshot, FindingKey key, IReadOnlyList<Finding> findings, Dictionary<(Guid Project, string Vulnerability), bool> affected)
     {
         var projects = GetProjects(snapshot, findings);
         var newest = projects.DistinctBy(x => x.ProductKey).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability, affected).IsAffected).ToList();
@@ -208,12 +208,14 @@ internal static class FindingViews
 
     // By vulnerability and not by component, because the newest build can have it in another version of the component.
     // Also what somebody decided about, because it is still there
-    private static HashSet<(Guid Project, string Vulnerability)> GetAffectedVulnerabilities(Snapshot snapshot) =>
-        (snapshot.AllFindings ?? []).Select(x => (x.Project, x.Vulnerability.Id)).ToHashSet();
+    /// <returns>False for those that are only false alarms.</returns>
+    private static Dictionary<(Guid Project, string Vulnerability), bool> GetAffectedVulnerabilities(Snapshot snapshot) =>
+        (snapshot.AllFindings ?? []).GroupBy(x => (x.Project, x.Vulnerability.Id)).ToDictionary(x => x.Key, x => x.Any(f => snapshot.GetGroup(f) != FindingGroup.FalseAlarm));
 
-    private static NewestBuild GetNewestBuild(Snapshot snapshot, HubProject project, string vulnerability, HashSet<(Guid Project, string Vulnerability)> affected)
+    private static NewestBuild GetNewestBuild(Snapshot snapshot, HubProject project, string vulnerability, Dictionary<(Guid Project, string Vulnerability), bool> affected)
     {
         var newest = snapshot.GetNewest(project);
+        bool? found = (newest is { IsActive: true }) && affected.TryGetValue((newest.Uuid, vulnerability), out var isReal) ? isReal : null;
 
         return new NewestBuild
         {
@@ -221,9 +223,10 @@ internal static class FindingViews
             Kind = Snapshot.GetKind(project),
             Build = newest == null ? null : snapshot.CreateLink(newest),
             IsAffected = newest is not { IsActive: true } ? null
-                : affected.Contains((newest.Uuid, vulnerability)) ? true
+                : found == true ? true
                 : snapshot.KnowsFindings(newest) ? false
                 : null,
+            IsFalseAlarm = found == false,
         };
     }
 }

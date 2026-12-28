@@ -15,6 +15,8 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         plugins.Require(request.PluginId, PluginKind.CveFindings);
 
         var projects = await ReadAsync("VIEW_PORTFOLIO", () => hub.GetProjectsAsync(context.CancellationToken)).ConfigureAwait(false);
+        // Before the findings: when the list is loaded in between, their "no" is still the one without it
+        var knowsExploited = await ExploitedList.IsLoadedAsync(client, logger, context.CancellationToken).ConfigureAwait(false);
         var findings = await ReadAsync("VIEW_VULNERABILITY", () => FindingReader.ReadFindingsAsync(client, context.CancellationToken)).ConfigureAwait(false);
         var (uncheckedComponents, problem) = await TryReadUncheckedAsync(context.CancellationToken).ConfigureAwait(false);
 
@@ -48,7 +50,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
             var id = $"{finding.Vulnerability.Source}/{finding.Vulnerability.Name}";
             if (sent.Add(id))
             {
-                await WriteAsync(new FindingsPart { Vulnerability = Create(id, finding.Vulnerability) }).ConfigureAwait(false);
+                await WriteAsync(new FindingsPart { Vulnerability = Create(id, finding.Vulnerability, knowsExploited) }).ConfigureAwait(false);
             }
 
             await WriteAsync(new FindingsPart { Finding = Create(id, finding, onlyPreviews) }).ConfigureAwait(false);
@@ -143,7 +145,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         return result;
     }
 
-    private static Plugins.V1.Vulnerability Create(string id, Collector.DependencyTrack.Vulnerability vulnerability)
+    private static Plugins.V1.Vulnerability Create(string id, Collector.DependencyTrack.Vulnerability vulnerability, bool knowsExploited)
     {
         var result = new Plugins.V1.Vulnerability
         {
@@ -168,7 +170,8 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
             result.Score = score;
         }
 
-        if (vulnerability.IsExploited is { } isExploited)
+        // Without the list, a "no" says nothing
+        if ((vulnerability.IsExploited is { } isExploited) && (isExploited || knowsExploited))
         {
             result.IsExploited = isExploited;
         }

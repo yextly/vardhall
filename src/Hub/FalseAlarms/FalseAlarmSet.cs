@@ -1,5 +1,4 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
-using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.FalseAlarms;
@@ -23,7 +22,7 @@ internal sealed class FalseAlarmSet
 
         var result = new FalseAlarmSet();
         // Other sources can report the same problem in the same build. One that is not proven wrong keeps it open
-        foreach (var records in findings.GroupBy(x => (x.Project, Key: FindingKey.Create(x))))
+        foreach (var records in findings.GroupBy(x => (x.Project, x.Vulnerability.Id, Origin: FalseAlarmRules.GetOrigin(x))))
         {
             List<(Finding Finding, Evidence? Evidence)> all = [.. records.Select(x => (x, FalseAlarmRules.Find(x, fixes)))];
             if (all.Exists(x => (x.Evidence == null) || (settings.Modes[x.Evidence.Check] == CheckMode.Off)))

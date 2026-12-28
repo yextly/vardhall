@@ -182,10 +182,11 @@ public sealed class PageTests : BunitContext
     }
 
     [Theory]
-    [InlineData(false, true, "False alarm", "comes back by itself")]
-    [InlineData(true, false, "Probably a false alarm", "attackers use")]
-    [InlineData(false, false, "Probably a false alarm", "until a person confirms")]
-    public void TheProofIsOnThePageOfTheVulnerability(bool isExploited, bool isFalseAlarm, string title, string note)
+    [InlineData(false, true, false, "False alarm", "comes back by itself")]
+    [InlineData(true, false, false, "Probably a false alarm", "attackers use")]
+    [InlineData(true, false, true, "Probably a false alarm", "the decision counts")]
+    [InlineData(false, false, false, "Probably a false alarm", "until a person confirms")]
+    public void TheProofIsOnThePageOfTheVulnerability(bool isExploited, bool isFalseAlarm, bool isDecided, string title, string note)
     {
         var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Container, Name = "shop", Version = "1", IsActive = true };
         Services.GetRequiredService<NavigationManager>().NavigateTo("vulnerability?vulnerability=CVE-2026-1&component=quill");
@@ -199,7 +200,7 @@ public sealed class PageTests : BunitContext
             Usage = [],
             Sources = [],
             NewestBuilds = [],
-            Builds = [new FindingBuild(build, false, isFalseAlarm)],
+            Builds = [new FindingBuild(build, isDecided, isFalseAlarm)],
             Evidence = [new(FalseAlarmCheck.UbuntuFixed, "Canonical fixed it in version 1.", "https://example.com/fix", "Makers")],
         });
 
@@ -211,6 +212,16 @@ public sealed class PageTests : BunitContext
         Assert.Contains(note, card.TextContent, StringComparison.Ordinal);
         Assert.Contains("version 1. What the maker says", string.Join(' ', card.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal);
         Assert.Equal("https://example.com/fix", card.QuerySelector("a")!.GetAttribute("href"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheNewestBuildSaysThatItIsAFalseAlarmThere(bool isFalseAlarm)
+    {
+        var table = Render<NewestTable>(x => x.Add(p => p.IsVulnerability, true).Add(p => p.Items, [new NewestBuild { Name = "shop", Kind = BuildKind.Container, IsAffected = false, IsFalseAlarm = isFalseAlarm }]));
+
+        Assert.Equal(isFalseAlarm, table.Find("tbody").TextContent.Contains("False alarm", StringComparison.Ordinal));
     }
 
     [Fact]

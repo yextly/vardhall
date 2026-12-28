@@ -19,6 +19,16 @@ internal static partial class FalseAlarmRules
         return (finding.Vulnerability.Source == Source) && Vulnerability.IsCve(finding.Vulnerability.Name) ? FindUbuntu(finding, fixes) ?? FindDotNet(finding, fixes) : null;
     }
 
+    /// <summary>What was built together. An SBOM can list it under several names, and each source reports another one of them.</summary>
+    public static string GetOrigin(Finding finding)
+    {
+        ArgumentNullException.ThrowIfNull(finding);
+
+        return finding.SourcePackage is { } package ? $"{package.Release}/{package.Name}"
+            : Runtime().Match(finding.Component.Purl ?? "") is { Success: true } runtime ? $"{runtime.Groups["framework"].Value}@{finding.Component.Version}"
+            : finding.Component.Key;
+    }
+
     private static Evidence? FindUbuntu(Finding finding, FixCatalog fixes)
     {
         if ((finding.SourcePackage is not { } package) || !package.Release.StartsWith("ubuntu-", StringComparison.Ordinal))
@@ -34,6 +44,12 @@ internal static partial class FalseAlarmRules
         }
 
         var last = known.Aggregate((x, y) => DebianVersion.Compare(x.Version, y.Version) >= 0 ? x : y);
+        // A package of another repository has the same name and often a newer version, but not the patch of Canonical
+        if (DebianVersion.GetUpstream(package.Version) != DebianVersion.GetUpstream(last.Version))
+        {
+            return null;
+        }
+
         return new Evidence(
             FalseAlarmCheck.UbuntuFixed,
             $"Canonical fixed it in version {last.Version} of {package.Name} for Ubuntu {package.Release["ubuntu-".Length..]}. Installed is {package.Version}.",
