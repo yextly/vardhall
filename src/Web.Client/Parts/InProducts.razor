@@ -1,0 +1,19 @@
+In @for (var i = 0; i < Shown; i++)
+{
+    var item = Items[i];
+    @(i > 0 ? ", " : "")<a href="build/@item.Build" title="@($"{item.Name} {item.Version}".TrimEnd())">@item.Name</a>
+}
+@if (Items.Count > Shown)
+{
+    @($" and {Items.Count - Shown} more")
+}
+
+@code {
+    private const int Most = 3;
+
+    /// <summary>The names of products. Each opens its affected build in the most environments.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ProductLink> Items { get; set; } = [];
+
+    private int Shown => Math.Min(Items.Count, Most);
+}

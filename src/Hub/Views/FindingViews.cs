@@ -147,12 +147,17 @@ internal static class FindingViews
         projects.Any(isInUse ?? snapshot.IsInUse) ? FindingUse.InUse : projects.Any(x => x.IsLatest) ? FindingUse.Newest : FindingUse.Other;
 
     /// <summary>The applications and clusters in use, or the containers when there is no application. Those that are not in use only when nothing is.</summary>
-    public static IReadOnlyList<string> GetProducts(Snapshot snapshot, IReadOnlyCollection<HubProject> projects, Func<HubProject, bool>? isInUse = null)
+    public static IReadOnlyList<ProductLink> GetProducts(Snapshot snapshot, IReadOnlyCollection<HubProject> projects, Func<HubProject, bool>? isInUse = null)
     {
         var used = projects.Where(isInUse ?? snapshot.IsInUse).ToList();
         var shown = used.Count > 0 ? used : [.. projects];
         var products = shown.Exists(x => x.IsApplication) ? shown.Where(x => !x.IsContainer) : shown;
-        return [.. products.Select(x => snapshot.CreateLink(x).ShortName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+        // A product has no page of its own, so its name opens the build in the most environments
+        return [.. products
+            .GroupBy(x => snapshot.CreateLink(x).ShortName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(x => (Name: x.Key, Build: x.OrderByDescending(p => snapshot.GetEnvironments(p).Count).ThenByDescending(p => p.IsLatest).ThenByDescending(p => p.Version, StringComparer.OrdinalIgnoreCase).First()))
+            .Select(x => new ProductLink(x.Name, x.Build.Uuid, x.Build.Version ?? ""))];
     }
 
     public static NewestState Summarize(IReadOnlyCollection<bool?> newest) =>

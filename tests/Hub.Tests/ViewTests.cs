@@ -205,7 +205,7 @@ public sealed class ViewTests : IAsyncLifetime
         var finding = (await _host.GetAsync<FindingDetail>(Address("CVE-2026-1", Kubernetes))).Content;
         Assert.Equal("cluster-a", Assert.Single(finding.Clusters).Name);
         Assert.Empty(finding.Applications);
-        Assert.Equal(["cluster-a"], finding.Summary.Products);
+        Assert.Equal(["cluster-a"], finding.Summary.Products.Select(x => x.Name));
         Assert.All(finding.Usage, x => Assert.Equal(BuildKind.Cluster, Assert.Single(x.Applications).Kind));
         Assert.Equal(BuildKind.Cluster, Assert.Single(finding.NewestBuilds).Kind);
 
@@ -231,6 +231,22 @@ public sealed class ViewTests : IAsyncLifetime
             [("Affected", CheckResult.Found), ("Nameless", CheckResult.NotIdentified), ("Generic", CheckResult.NotChecked), ("Reported", CheckResult.NotChecked), ("Clean", CheckResult.Clean), ("License", CheckResult.Clean)],
             build.Components.Select(x => (x.Name, x.Result)));
         Assert.Equal(1, (await _host.GetAsync<Overview>("overview")).Content.NotCheckedComponents);
+    }
+
+    [Fact]
+    public async Task TheNameOfAProductOpensTheBuildInTheMostEnvironments()
+    {
+        var old = Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: ["env:cluster-1", "env:cluster-2"]);
+        var newer = Hub.AddBuild("APPLICATION", "Orders", "2.0", tags: "env:cluster-3");
+        var newest = Hub.AddBuild("APPLICATION", "Orders", "3.0", latest: true);
+        foreach (var build in new[] { newer, old, newest })
+        {
+            Hub.AddFinding(build, Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0"), "CVE-2026-1");
+        }
+
+        var finding = Assert.Single((await _host.GetAsync<FindingList>("vulnerabilities?use=InUse")).Content.Items);
+
+        Assert.Equal(new ProductLink("Orders", FakeHub.GetId(old), "1.0"), Assert.Single(finding.Products));
     }
 
     [Fact]
