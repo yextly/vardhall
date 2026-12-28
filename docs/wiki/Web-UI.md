@@ -94,7 +94,9 @@ Some products have to stay although their support has ended, because of a contra
   one customer would let the old product into the next delivery. "Everywhere" includes both, and has to be chosen on purpose
 - It needs a review at least once a year. A review keeps it, with a sentence about what it found. Without one in time, or after the last day, everything is open again
 - Nothing is changed or deleted later, so the page keeps the history. The [audit log](Sign-in.md#what-is-recorded) says who made, reviewed and ended it
-- "No longer needed" means that nothing it counts for runs the product any more. It is not said while something there has no SBOM, or while the data are incomplete
+- On the page of a build, a release line is "Tolerated" when every environment that runs the build has an exception. Otherwise it stays under "To fix first", with the environments where it is open. This is also true for the newest build. A note there says that it is still open for the next delivery, unless the exception is for everywhere, and the list "End of life" keeps it under "To fix"
+- With "Paid extended support covers it", the last day of that support is filled in when a source knows it, and a later day gets a warning
+- "No longer needed" means that nothing it counts for runs the product any more. An exception for everywhere is needed too while the newest build of a product has the release line. It is not said while something there has no SBOM, or while the data are incomplete
 - It can be ended on the page of the release line, and in the list "Exceptions" also when no build has the line any more. Until then it still counts, and would tolerate the product when it comes back
 - **When the support has ended, it covers the vulnerabilities of the product too, later ones included,** in the same environments. The covered ones leave the open ones and all the numbers, and the filter "Covered by an exception" shows them. While the support only ends soon, none is covered, because the maker still fixes them.
   Other components of the same build are not covered
@@ -154,7 +156,7 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 
 - The **lowest** release that you run comes from the [SBOMs of the clusters](../../README.md#complete-the-sbom-of-a-kubernetes-cluster). The newest one of each cluster counts, so it is right after every update of a cluster
 - `--kubernetes-version 1.33` of the hub names it for clusters without an SBOM. When both are known, the lower one counts. A change needs a restart
-- When neither is known, nothing is called gone. The same is true when the version of one cluster cannot be read, or the upload of its newest SBOM failed, because that cluster can run the lowest release. With `--kubernetes-version`, the lowest release that can be read still counts. A cluster whose very first upload failed is not noticed, so name the release for it
+- When neither is known, nothing is called gone. The same is true when the version of one cluster cannot be read, or the upload of its newest SBOM failed, because that cluster can run the lowest release. With `--kubernetes-version`, the lowest release that can be read still counts, also the one of the SBOM before a failed upload. A cluster whose very first upload failed is not noticed, so name the release for it
 - The list comes from a [plugin](Plugins.md#the-plugin-for-kubernetes)
 - It needs an SBOM of each chart, from `vardhall apis`, in the inventory
 - It has only the APIs of Kubernetes itself. Those of other programs, such as cert-manager, are counted as "not in the list"

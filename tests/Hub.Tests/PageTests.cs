@@ -996,6 +996,55 @@ public sealed class PageTests : BunitContext
         Assert.Equal(["west"], sent.Environments);
     }
 
+    [Theory]
+    [InlineData("2027-05-31", false, null, "2027-05-31", "")]
+    [InlineData("2027-05-31", false, "2027-06-01", "2027-06-01", "ends on 2027-05-31")]
+    [InlineData("2020-05-31", false, null, null, "ended on 2020-05-31")]
+    [InlineData(null, false, null, null, "No source says when")]
+    [InlineData(null, true, null, null, "has ended, and the day is not known")]
+    public async Task TheLastDayOfPaidSupportIsFilledInAndALaterOneGetsAWarning(string? extended, bool hasEnded, string? chosen, string? expected, string warning)
+    {
+        const string Address = "support-line?product=quill&line=1%2B";
+        await SignInAsync(Role.Editor);
+        Answer(Address, CreateLine() with { Usage = [CreateUsage("east")], Extended = (extended == null) && !hasEnded ? null : new SupportPeriod(extended == null ? null : DateOnly.Parse(extended, CultureInfo.InvariantCulture), hasEnded) });
+        Go(Address);
+        var page = Render<SupportLinePage>(x => x.Add(p => p.TabId, "exceptions"));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("form")));
+        if (chosen != null)
+        {
+            await page.FindAll("form input[type=date]")[0].ChangeAsync(new ChangeEventArgs { Value = chosen });
+        }
+
+        await page.Find("form select").ChangeAsync(new ChangeEventArgs { Value = nameof(ExceptionCause.ExtendedSupport) });
+
+        Assert.Equal(expected ?? "", page.FindAll("form input[type=date]")[0].GetAttribute("value") ?? "");
+        Assert.Equal(warning.Length > 0, page.FindAll("form .notice, form .note").Count == 1);
+        Assert.Contains(warning, page.Find("form").TextContent, StringComparison.Ordinal);
+
+        // Another cause has nothing to do with that day, but a day that somebody chose stays
+        await page.Find("form select").ChangeAsync(new ChangeEventArgs { Value = nameof(ExceptionCause.NoReplacement) });
+        Assert.Equal(chosen ?? "", page.FindAll("form input[type=date]")[0].GetAttribute("value") ?? "");
+    }
+
+    [Fact]
+    public void ABuildDoesNotCountWhatIsTolerated()
+    {
+        var row = new BuildSupportRow { Product = "quill", Line = "1", Name = "Quill 1", Version = "1.0", State = SupportState.Ended };
+        var rows = new[] { row with { Tolerated = new ExceptionMark(ExceptionCause.Obligation, new DateOnly(2026, 6, 30)), IsOpenForNext = true }, row with { Name = "Ink 3", OpenIn = ["west"] } };
+        var build = new BuildDetail { Build = _orders, IsLatest = false, Lines = [], IsClosed = false, Environments = ["east", "west"], Contents = [], Bundles = [], Related = [], Components = [], OpenFindings = 0, Support = new BuildSupport { Rows = rows, NotCovered = 0 } };
+        Answer($"builds/{_orders.Id}", build);
+
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
+
+        page.WaitForAssertion(() => Assert.Equal("1", page.FindAll(".tiles dd")[1].TextContent));
+        Assert.Contains("No exception in west", Assert.Single(page.FindAll(".wide-column li")).TextContent, StringComparison.Ordinal);
+        Assert.Contains("Not counted: 1 tolerated entry", page.Markup, StringComparison.Ordinal);
+
+        page.Render(x => x.Add(p => p.TabId, "end-of-life"));
+        Assert.Contains("Tolerated until 2026-06-30", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains("Still open for the next delivery", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AnExceptionThatNobodyNeedsIsStillListed()
     {

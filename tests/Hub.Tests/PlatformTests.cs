@@ -130,10 +130,27 @@ public sealed class PlatformTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AFailedUploadOfAClusterDoesNotRaiseTheLowestRelease()
+    public async Task AFailedUploadCountsAlsoNextToAClusterWithAlmostTheSameName()
     {
         await StartAsync(null);
+        AddCluster("East", "1.36.0");
+        AddCluster("east", "1.30.0")["isLatest"] = false;
+
+        Assert.Null((await GetKubernetesAsync()).LowestRelease);
+    }
+
+    /// <summary>What ran before the failed upload can still run. Only the last one of it, because the cluster left the others.</summary>
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("1.34", "1.32")]
+    [InlineData("1.31", "1.31")]
+    public async Task AFailedUploadOfAClusterDoesNotRaiseTheLowestRelease(string? configured, string? expected)
+    {
+        await StartAsync(configured);
         AddChart("1.0", true, new KubernetesApi("example.k8s.io", "v1beta1", "Later"));
+        var older = AddCluster("east", "1.30.0");
+        older["isLatest"] = false;
+        older["lastBomImport"] = older["lastBomImport"]!.GetValue<long>() - 1000;
         var old = AddCluster("east", "1.32.0");
         AddCluster("west", "1.36.0");
         // Dependency-Track makes the new entry the newest one before it reads the file
@@ -144,7 +161,7 @@ public sealed class PlatformTests : IAsyncLifetime
 
         var list = await GetKubernetesAsync();
 
-        Assert.Equal((null, RetirementState.Leaving), (list.LowestRelease, list.Items[0].Entry.State));
+        Assert.Equal((expected, RetirementState.Leaving), (list.LowestRelease, list.Items[0].Entry.State));
     }
 
     [Fact]

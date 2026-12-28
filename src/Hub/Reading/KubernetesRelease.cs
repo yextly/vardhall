@@ -18,12 +18,14 @@ internal static partial class KubernetesRelease
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        // After a failed upload, the newest entry is not known to be a cluster. Then none of the others is the newest one
+        // After a failed upload, the newest entry is not known to be a cluster. Then the last one that was read counts too, and what runs now is not known
         var releases = snapshot.Projects
             .Where(x => x.IsCluster)
-            .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
-            // Two with one name can both be the newest one, when only the case of their names differs
-            .SelectMany(x => x.Any(c => c.IsLatest) ? x.Where(c => c.IsLatest && c.IsActive).Select(c => ParseVersion(c.Version)) : x.Any(c => c.IsActive) ? [null] : [])
+            // Dependency-Track keeps two names apart when only their case differs, so these are two clusters
+            .GroupBy(x => x.Name, StringComparer.Ordinal)
+            .SelectMany(x => x.Any(c => c.IsLatest) ? x.Where(c => c.IsLatest && c.IsActive).Select(c => ParseVersion(c.Version))
+                : x.Where(c => c.IsActive).MaxBy(c => c.LastImport) is { } last ? [ParseVersion(last.Version), null]
+                : [])
             .ToList();
         // A cluster that nobody can read could run the lowest one, and then too much would be called gone. Only the user can say that it does not
         return releases.Contains(null) && (configured == null) ? null : releases.Append(configured).Min();

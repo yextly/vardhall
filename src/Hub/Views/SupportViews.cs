@@ -117,14 +117,20 @@ internal static class SupportViews
                 .ThenBy(x => x.Path, StringComparer.Ordinal)];
     }
 
-    public static BuildSupport CreateForBuild(BuildMatches matches, DateOnly today)
+    /// <param name="snapshot">The reading.</param>
+    /// <param name="project">The build.</param>
+    /// <param name="matches">Its components with support dates.</param>
+    /// <param name="exceptions">The ones that count now.</param>
+    /// <param name="today">In UTC.</param>
+    public static BuildSupport CreateForBuild(Snapshot snapshot, HubProject project, BuildMatches matches, IReadOnlyList<SupportException> exceptions, DateOnly today)
     {
         ArgumentNullException.ThrowIfNull(matches);
 
         return new BuildSupport
         {
             Rows = [.. matches.Matches
-                .Select(x => new BuildSupportRow
+                .DistinctBy(x => SupportKey.Create(x.Component, x.Match) with { Version = x.Component.Version })
+                .Select(x => AddExceptions(snapshot, project, exceptions, new BuildSupportRow
                 {
                     Product = x.Match.Product.Id,
                     Line = x.Match.Release?.Version,
@@ -134,14 +140,35 @@ internal static class SupportViews
                     LastDay = x.Match.Release?.Security.LastDay,
                     PolicyLink = x.Match.Product.PolicyLink,
                     SourceLink = x.Match.Product.SourceLink,
-                })
-                .Distinct()
+                }))
                 .OrderBy(x => x.State)
                 .ThenBy(x => x.LastDay ?? DateOnly.MaxValue)
                 .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(x => x.Version, StringComparer.Ordinal)],
             NotCovered = matches.NotCovered.Distinct(StringComparer.Ordinal).Count(),
         };
+    }
+
+    // The page is about where the build runs. So the newest one can be tolerated here, while the list keeps it open for the next delivery
+    private static BuildSupportRow AddExceptions(Snapshot snapshot, HubProject project, IReadOnlyList<SupportException> exceptions, BuildSupportRow row)
+    {
+        var environments = snapshot.GetEnvironments(project);
+        var active = row.State is SupportState.Ended or SupportState.EndsSoon
+            ? exceptions.Where(x => (x.Product == row.Product) && (x.Line == row.Line) && (x.IsEverywhere || environments.Any(e => ExceptionRules.Includes(x, e)))).ToList()
+            : [];
+        if (active.Count == 0)
+        {
+            return row;
+        }
+
+        List<string> open = [.. environments.Where(x => !active.Exists(e => ExceptionRules.Includes(e, x)))];
+        if (open.Count > 0)
+        {
+            return row with { OpenIn = open };
+        }
+
+        var first = active.MinBy(ExceptionRules.GetLastDay)!;
+        return row with { Tolerated = new ExceptionMark(first.Cause, ExceptionRules.GetLastDay(first)), IsOpenForNext = project.IsLatest && !active.Exists(x => x.IsEverywhere) };
     }
 
     /// <summary>The different components in each kind of build. One is counted where it is most needed, as an entry is.</summary>
@@ -174,6 +201,14 @@ internal static class SupportViews
         ArgumentNullException.ThrowIfNull(report);
 
         return GetEntries(snapshot, report).Where(x => x.Key.Line != null).Select(x => (x.Key.Product, x.Key.Line!)).ToHashSet();
+    }
+
+    /// <summary>The release lines in the newest build of a product. The next delivery brings them.</summary>
+    public static IReadOnlySet<(string Product, string Line)> GetLinesOfNewest(Snapshot snapshot, SupportReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        return GetEntries(snapshot, report).Where(x => (x.Key.Line != null) && x.Entry.Project.IsLatest).Select(x => (x.Key.Product, x.Key.Line!)).ToHashSet();
     }
 
     /// <summary>In which environments a release line runs. Without the lines that nothing runs.</summary>

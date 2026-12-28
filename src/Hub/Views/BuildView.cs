@@ -2,6 +2,7 @@ using Yextly.Vardhall.Collector.Clusters;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Views;
@@ -9,7 +10,7 @@ namespace Yextly.Vardhall.Hub.Views;
 internal static class BuildView
 {
     /// <returns>Null when the hub has no such build. With what is missing in the support dates.</returns>
-    public static async Task<(BuildDetail? Build, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, SupportReader support, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
+    public static async Task<(BuildDetail? Build, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, SupportReader support, IReadOnlyList<SupportException> exceptions, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
     {
         if (snapshot.Find(id) is not { } project)
         {
@@ -40,7 +41,7 @@ internal static class BuildView
                 : snapshot.CreateLinks(snapshot.GetContainers(project)),
             Components = CreateRows(snapshot, project, components),
             OpenFindings = project.IsBundle ? null : snapshot.CountFindings(project),
-            Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(matches!, support.Today) : null,
+            Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(snapshot, project, matches!, exceptions, support.Today) : null,
             Platforms = matches == null ? [] : PlatformViews.CreateForBuild(matches, calendar!.Platforms, x => support.FindLowestRelease(x, snapshot), support.Today),
             Comparison = other == null ? null : Compare(snapshot, other, await reader.GetComponentsAsync(snapshot, other, cancellationToken).ConfigureAwait(false), project, components),
         }, problems);

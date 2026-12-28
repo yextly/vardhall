@@ -139,6 +139,15 @@ public static partial class Text
         return mark.EndsOn is { } day ? $"{Decision(mark.Kind)} until {Day(day)}" : Decision(mark.Kind);
     }
 
+    /// <returns>Null when no exception is about it, or the exceptions count everywhere where the build runs and it is not open for the next delivery.</returns>
+    public static string? OpenIn(BuildSupportRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.OpenIn.Count > 0 ? $"No exception in {string.Join(", ", row.OpenIn)}"
+            : row.IsOpenForNext ? "Still open for the next delivery, because this is the newest build"
+            : null;
+    }
+
     public static string Cause(ExceptionCause cause) => cause switch
     {
         ExceptionCause.Obligation => "Required by a contract or a law",
