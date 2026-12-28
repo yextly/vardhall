@@ -72,6 +72,26 @@ public sealed class DependencyTrackHubTests : IDisposable
     }
 
     [Fact]
+    public async Task AListThatAlwaysRepeatsItsFirstPageEnds()
+    {
+        var items = string.Join(",", Enumerable.Range(0, 100).Select(x => $$"""{ "uuid": "{{x}}" }"""));
+        using var handler = new FakeDependencyTrack();
+        handler.Override = _ =>
+        {
+            Assert.InRange(handler.Requests.Count, 1, 20);
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"[{items}]") };
+            response.Headers.Add("X-Total-Count", "250");
+            return response;
+        };
+        using var http = new HttpClient(handler);
+        var client = new DependencyTrackClient(http, new Uri("https://hub.example.com"), "invented-key");
+
+        var problem = await Assert.ThrowsAsync<HubException>(() => client.GetListAsync("/v1/project", TestContext.Current.CancellationToken));
+
+        Assert.True(problem.IsIncomplete);
+    }
+
+    [Fact]
     public async Task TheReasonOfARefusalIsOnOneLine()
     {
         _server.Override = _ => new HttpResponseMessage(HttpStatusCode.BadRequest)
