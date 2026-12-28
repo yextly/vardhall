@@ -54,6 +54,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
             Scope = request.Scope,
             Product = project?.Name,
             IsContainer = project?.IsContainer == true,
+            IsCluster = project?.IsCluster == true,
             Version = request.Scope == DecisionScope.Build ? project!.Version ?? "" : null,
             Reason = reason,
             EndsOn = request.EndsOn,
@@ -61,16 +62,24 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
             MadeAt = now,
         };
 
-        var others = await database.Decisions.AsNoTracking().Where(x => (x.Component == decision.Component) && (x.Scope == decision.Scope) && (x.UndoneAt == null)).ToListAsync(cancellationToken).ConfigureAwait(false);
-        if (others.Exists(x => (DecisionRules.GetState(x, today) == DecisionState.Active) && DecisionRules.Covers(x, project ?? snapshot.Find(findings[0].Project)!, findings[0])))
+        var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using (transaction.ConfigureAwait(false))
         {
-            return (StatusCodes.Status409Conflict, "There is already a decision for this. Undo it first.");
-        }
+            await database.LockDecisionsAsync(cancellationToken).ConfigureAwait(false);
+            var others = await database.Decisions.AsNoTracking().Where(x => (x.Component == decision.Component) && (x.Scope == decision.Scope) && (x.UndoneAt == null)).ToListAsync(cancellationToken).ConfigureAwait(false);
+            // Another source can know the problem by a number that the old decision does not include. Then it is still open
+            var included = findings.Where(x => (project == null) || (request.Scope == DecisionScope.Product ? snapshot.Find(x.Project)!.ProductKey == project.ProductKey : x.Project == project.Uuid));
+            if (included.All(f => others.Exists(x => (DecisionRules.GetState(x, today) == DecisionState.Active) && DecisionRules.Covers(x, snapshot.Find(f.Project)!, f))))
+            {
+                return (StatusCodes.Status409Conflict, "There is already a decision for this. Undo it first.");
+            }
 
-        database.Decisions.Add(decision);
-        audit.Add(actor, Describe(decision), Name(findings[0], decision));
-        await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return null;
+            database.Decisions.Add(decision);
+            audit.Add(actor, Describe(decision), Name(findings[0], decision));
+            await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return null;
+        }
     }
 
     /// <returns>False when there is no such decision that still counts.</returns>

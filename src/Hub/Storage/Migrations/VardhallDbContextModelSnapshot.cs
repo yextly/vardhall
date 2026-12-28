@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227172550_RunningContainers";
+    public override string LastMigrationId => "20261228150000_ClusterDecisions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -271,6 +271,9 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateOnly?>("EndsOn")
                     .HasColumnType("date");
+
+                b.Property<bool>("IsCluster")
+                    .HasColumnType("boolean");
 
                 b.Property<bool>("IsContainer")
                     .HasColumnType("boolean");
