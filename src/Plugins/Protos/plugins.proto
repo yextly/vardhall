@@ -215,7 +215,7 @@ message UploadStateResult {
 }
 
 enum UploadState {
-  // Also for an upload that the plugin does not know. Never counts as a success.
+  // The plugin does not know the upload, or no longer. Never counts as a success.
   UPLOAD_STATE_UNSPECIFIED = 0;
   UPLOAD_STATE_RUNNING = 1;
   UPLOAD_STATE_IMPORTED = 2;

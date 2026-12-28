@@ -14,7 +14,7 @@ internal static class UploadCommand
     public const int MaximumChecks = 300;
 
     private static readonly TimeSpan _checkInterval = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan _maximumCheck = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _maximumCheck = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan _maximumWait = TimeSpan.FromMinutes(10);
 
     public static Command Create()

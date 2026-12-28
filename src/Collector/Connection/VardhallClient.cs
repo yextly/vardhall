@@ -14,6 +14,9 @@ internal sealed class VardhallClient
 {
     private const int MaximumReasonLength = 1000;
 
+    // In seconds. The hub answers earlier when the import ends
+    private const int ImportWait = 10;
+
     private static readonly TimeSpan _maximumUpload = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan _maximumSearch = TimeSpan.FromMinutes(5);
 
@@ -49,21 +52,21 @@ internal sealed class VardhallClient
         content.Headers.ContentEncoding.Add("gzip");
 
         var line = upload.Line == null ? "" : $"&line={Uri.EscapeDataString(upload.Line)}";
-        var path = $"/uploads?name={Uri.EscapeDataString(upload.Name)}&version={Uri.EscapeDataString(upload.Version)}&latest={(upload.IsLatest ? "true" : "false")}{line}";
+        var path = $"/v1/uploads?name={Uri.EscapeDataString(upload.Name)}&version={Uri.EscapeDataString(upload.Version)}&latest={(upload.IsLatest ? "true" : "false")}{line}";
         return (await SendAsync(HttpMethod.Post, path, content, VardhallJsonContext.Default.UploadReceipt, _maximumUpload, cancellationToken).ConfigureAwait(false)).Id;
     }
 
     public async Task<ImportState> GetImportStateAsync(Guid id, CancellationToken cancellationToken) =>
-        (await SendAsync(HttpMethod.Get, $"/uploads/{id}", null, VardhallJsonContext.Default.UploadProgress, _maximumSearch, cancellationToken).ConfigureAwait(false)).State;
+        (await SendAsync(HttpMethod.Get, $"/v1/uploads/{id}?wait={ImportWait}", null, VardhallJsonContext.Default.UploadProgress, _maximumSearch, cancellationToken).ConfigureAwait(false)).State;
 
     public async Task<MarkResult> MarkAsync(MarkRequest request, CancellationToken cancellationToken)
     {
         using var content = JsonContent.Create(request, VardhallJsonContext.Default.MarkRequest);
-        return await SendAsync(HttpMethod.Post, "/marks", content, VardhallJsonContext.Default.MarkResult, _maximumMark, cancellationToken).ConfigureAwait(false);
+        return await SendAsync(HttpMethod.Post, "/v1/marks", content, VardhallJsonContext.Default.MarkResult, _maximumMark, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<AffectedResult> FindAffectedAsync(string number, CancellationToken cancellationToken) =>
-        SendAsync(HttpMethod.Get, $"/affected?number={Uri.EscapeDataString(number)}", null, VardhallJsonContext.Default.AffectedResult, _maximumSearch, cancellationToken);
+        SendAsync(HttpMethod.Get, $"/v1/affected?number={Uri.EscapeDataString(number)}", null, VardhallJsonContext.Default.AffectedResult, _maximumSearch, cancellationToken);
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, HttpContent? content, JsonTypeInfo<T> type, TimeSpan maximum, CancellationToken cancellationToken)
         where T : class

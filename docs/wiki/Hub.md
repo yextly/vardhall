@@ -62,6 +62,45 @@ A name that is not the one a vulnerability source uses is not reported by any po
 - **What looks safe but was not checked is refused**, such as an SBOM without components. The command checks it before it sends the file, and the hub checks it again
 - **A repeated upload replaces only the content.** The tags that say where the build is in use stay
 
+### Without the command
+
+A pipeline that cannot run `vardhall` sends the same requests itself, with a key for "Uploading SBOMs". It needs `curl` and `jq`:
+
+```bash
+hub=https://vardhall.example.com/api/v1/uploads
+send() {
+  curl --silent --show-error --fail-with-body --retry 5 --retry-connrefused -H "Authorization: Bearer $VARDHALL_HUB_KEY" -o answer.json "$@" \
+    || { cat answer.json; exit 1; }
+}
+
+gzip -c app.cdx.json > app.cdx.json.gz
+send -H "Content-Type: application/json" -H "Content-Encoding: gzip" --data-binary @app.cdx.json.gz "$hub?name=shop-service&version=1.4.0&latest=true"
+id=$(jq -r .id answer.json)
+
+# About ten minutes at most
+for _ in $(seq 20); do
+  send "$hub/$id?wait=30"
+  state=$(jq -r .state answer.json)
+  [ "$state" = Running ] || break
+done
+echo "$state"
+[ "$state" = Completed ]
+```
+
+| Answer to the second request | Meaning |
+| --- | --- |
+| `{"state":"Running"}` | Not imported yet |
+| `{"state":"Completed"}` | Imported |
+| `{"state":"Failed"}` | Not imported. The log of Dependency-Track has the reason. Upload a valid SBOM under the same version, because an empty entry can be left, which looks safe |
+| `403` | The key is for something else, or the id is not a complete one |
+| `404` | There is no such upload, or its import ended too long ago. Dependency-Track forgets it after a day, unless it is set up otherwise |
+| `424` | A plugin failed, and trying again does not help |
+| `503` | A failure that can pass. Try again |
+
+- `wait` is optional. The answer then comes at the end of the import, or after that many seconds, 30 at most
+- Encode the name and the version for a URL, such as `%2F` for `/` and `%2B` for `+`
+- Most errors have their cause in `reason`
+
 ## Search
 
 `vardhall affected` answers "which environments are affected?" for one vulnerability. Dependency-Track has a record for each source, and its list of affected

@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Tests;
 using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.Plugins.V1;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -12,9 +13,11 @@ namespace Yextly.Vardhall.Hub.Tests;
 /// <summary>What the hub does with requests that the commands would never send, and with each kind of key.</summary>
 public sealed class CommandApiTests
 {
-    private const string UploadAddress = "api/uploads?name=shop-service&version=2.0";
+    private const string UploadAddress = "api/v1/uploads?name=shop-service&version=2.0";
     private const string Sbom = """{ "bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": { "component": { "type": "application", "name": "a" } }, "components": [{ "type": "library", "name": "b" }] }""";
     private const string Marks = """{ "environments": [{ "name": "test", "timestamp": "2026-01-01T00:00:00Z", "isComplete": true, "containers": [{ "name": "registry.example.com/shop", "version": "1" }] }], "removed": [], "maximumAgeDays": 2, "deactivateApplications": false, "isDryRun": false }""";
+
+    private static readonly string ImportAddress = $"api/v1/uploads/{FakeDependencyTrack.Token}";
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -27,9 +30,9 @@ public sealed class CommandApiTests
         var addresses = new (string Method, string Address, string? Content, KeyPurpose? Purpose)[]
         {
             ("POST", UploadAddress, Sbom, KeyPurpose.Upload),
-            ("GET", $"api/uploads/{Guid.NewGuid()}", null, KeyPurpose.Upload),
-            ("POST", "api/marks", Marks, KeyPurpose.Mark),
-            ("GET", "api/affected?number=CVE-2026-1", null, KeyPurpose.Read),
+            ("GET", ImportAddress, null, KeyPurpose.Upload),
+            ("POST", "api/v1/marks", Marks, KeyPurpose.Mark),
+            ("GET", "api/v1/affected?number=CVE-2026-1", null, KeyPurpose.Read),
             ("GET", "api/overview", null, KeyPurpose.Read),
             ("GET", "api/search?q=shop", null, KeyPurpose.Read),
             ("GET", "api/keys", null, null),
@@ -43,8 +46,6 @@ public sealed class CommandApiTests
             var key = (await CreateKeyAsync(administrator, purpose)).Key;
             foreach (var (method, address, content, needed) in addresses)
             {
-                // The known upload is in the fake, so any other one never ends. Only who gets in counts here
-                host.Hub.Override = x => x.RequestUri!.AbsolutePath.Contains("/bom/token/", StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") } : null;
                 var (status, body) = await SendAsync(host.Client, method, address, key, content);
                 Assert.True((status == HttpStatusCode.Forbidden) == (purpose != needed), $"{purpose} {method} {address}: {status} {body}");
                 Assert.True((purpose != needed) || ((int)status < 300), $"{purpose} {method} {address}: {status} {body}");
@@ -53,8 +54,8 @@ public sealed class CommandApiTests
 
         // A person has another way to do it, or none
         Assert.Equal(HttpStatusCode.Forbidden, (await administrator.SendAsync("POST", UploadAddress, new { })).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await administrator.SendAsync("POST", "api/marks", new { })).Status);
-        Assert.Equal(HttpStatusCode.OK, (await administrator.SendAsync("GET", "api/affected?number=CVE-2026-1")).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await administrator.SendAsync("POST", "api/v1/marks", new { })).Status);
+        Assert.Equal(HttpStatusCode.OK, (await administrator.SendAsync("GET", "api/v1/affected?number=CVE-2026-1")).Status);
         Assert.Single(host.Hub.Server.Uploads);
     }
 
@@ -69,12 +70,12 @@ public sealed class CommandApiTests
         var before = (await ReadAuditAsync(administrator)).Count;
 
         await SendAsync(host.Client, "POST", UploadAddress, upload, "{}");
-        await SendAsync(host.Client, "POST", "api/marks", mark, Marks.Replace("\"isDryRun\": false", "\"isDryRun\": true", StringComparison.Ordinal));
+        await SendAsync(host.Client, "POST", "api/v1/marks", mark, Marks.Replace("\"isDryRun\": false", "\"isDryRun\": true", StringComparison.Ordinal));
         Assert.Equal(before, (await ReadAuditAsync(administrator)).Count);
 
         // The second one has nothing left to change
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/marks", mark, Marks)).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/marks", mark, Marks)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/v1/marks", mark, Marks)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/v1/marks", mark, Marks)).Status);
         Assert.Equal(HttpStatusCode.Accepted, (await SendAsync(host.Client, "POST", UploadAddress, upload, Sbom)).Status);
         host.Hub.Override = _ => FakeHub.Refuse(HttpStatusCode.BadRequest, "The schema is wrong");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(host.Client, "POST", UploadAddress, upload, Sbom)).Status);
@@ -139,7 +140,7 @@ public sealed class CommandApiTests
         var mark = (await CreateKeyAsync(administrator, KeyPurpose.Mark)).Key;
         var name = $"a\\u0000\\ud83d\\ude00{new string('b', 400)}";
 
-        var (status, body) = await SendAsync(host.Client, "POST", "api/marks", mark, Marks.Replace("\"name\": \"test\"", $"\"name\": \"{name}\"", StringComparison.Ordinal));
+        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/marks", mark, Marks.Replace("\"name\": \"test\"", $"\"name\": \"{name}\"", StringComparison.Ordinal));
 
         Assert.True(status == HttpStatusCode.OK, $"{status} {body}");
         var entry = (await ReadAuditAsync(administrator))[^1];
@@ -168,8 +169,8 @@ public sealed class CommandApiTests
         await using var host = await SignInHost.StartAsync();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(host.Client, "POST", UploadAddress, key, Sbom)).Status);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(host.Client, "POST", "api/marks", key, Marks)).Status);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(host.Client, "GET", "api/affected?number=CVE-2026-1", key)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(host.Client, "POST", "api/v1/marks", key, Marks)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(host.Client, "GET", "api/v1/affected?number=CVE-2026-1", key)).Status);
         Assert.Empty(host.Hub.Paths);
     }
 
@@ -179,7 +180,7 @@ public sealed class CommandApiTests
         await using var host = await TestHost.StartAsync();
 
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(host.Client, "POST", UploadAddress, "x", Sbom)).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(host.Client, "POST", "api/marks", "x", Marks)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(host.Client, "POST", "api/v1/marks", "x", Marks)).Status);
         Assert.Empty(host.Hub.Paths);
     }
 
@@ -216,11 +217,11 @@ public sealed class CommandApiTests
     }
 
     [Theory]
-    [InlineData("api/uploads")]
-    [InlineData("api/uploads?name=shop")]
-    [InlineData("api/uploads?name=shop&version=2.0&line=a,b")]
-    [InlineData("api/uploads?name=shop%01&version=2.0&line=9")]
-    [InlineData("api/uploads?name=shop&version=2.0%7F")]
+    [InlineData("api/v1/uploads")]
+    [InlineData("api/v1/uploads?name=shop")]
+    [InlineData("api/v1/uploads?name=shop&version=2.0&line=a,b")]
+    [InlineData("api/v1/uploads?name=shop%01&version=2.0&line=9")]
+    [InlineData("api/v1/uploads?name=shop&version=2.0%7F")]
     public async Task AnUploadNeedsANameAndAVersion(string address)
     {
         await using var host = await CommandHost.StartAsync();
@@ -299,6 +300,75 @@ public sealed class CommandApiTests
         Assert.All(await Task.WhenAll(slow), x => Assert.Equal(HttpStatusCode.Accepted, x));
     }
 
+    [Fact]
+    public async Task AnUnknownUploadIsNotFound()
+    {
+        await using var host = await CommandHost.StartAsync();
+        SetStates(host, (string?)null);
+
+        var (status, body) = await SendAsync(host.Client, "GET", $"{ImportAddress}?wait=30", "x").WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Assert.Equal(HttpStatusCode.NotFound, status);
+        Assert.NotEmpty(GetReason(body));
+    }
+
+    [Theory]
+    [InlineData("", "Running")]
+    [InlineData("?wait=0", "Running")]
+    [InlineData("?wait=30", "Completed")]
+    public async Task TheAnswerWaitsForTheEndOfTheImportOnlyWhenAsked(string query, string expected)
+    {
+        await using var host = await CommandHost.StartAsync();
+        SetStates(host, "RUNNING", "COMPLETED");
+
+        var (status, body) = await SendAsync(host.Client, "GET", ImportAddress + query, "x").WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(expected, JsonNode.Parse(body)!["state"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AWaitEndsAlthoughTheImportGoesOn()
+    {
+        await using var host = await CommandHost.StartAsync();
+        SetStates(host, "RUNNING");
+
+        var (status, body) = await SendAsync(host.Client, "GET", $"{ImportAddress}?wait=1", "x").WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Running", JsonNode.Parse(body)!["state"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AWaitDoesNotKeepTheHubFromStopping()
+    {
+        await using var host = await CommandHost.StartAsync();
+        SetStates(host, "RUNNING");
+        var waiting = SendAsync(host.Client, "GET", $"{ImportAddress}?wait=30", "x");
+        while (host.Hub.Paths.IsEmpty)
+        {
+            await Task.Delay(20, Token);
+        }
+
+        await host.StopAsync().WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        var (status, body) = await waiting;
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Running", JsonNode.Parse(body)!["state"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("31")]
+    [InlineData("long")]
+    public async Task AWaitThatIsTooLongOrNoNumberIsRefused(string wait)
+    {
+        await using var host = await CommandHost.StartAsync();
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(host.Client, "GET", $"{ImportAddress}?wait={wait}", "x")).Status);
+        Assert.Empty(host.Hub.Paths);
+    }
+
     /// <summary>The rest would otherwise stay as it was, and nobody would know.</summary>
     [Fact]
     public async Task AMarkGoesOnWhenItsSenderIsGone()
@@ -317,12 +387,12 @@ public sealed class CommandApiTests
             return null;
         };
         using var gone = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        using var request = CreateRequest("POST", "api/marks", "x");
+        using var request = CreateRequest("POST", "api/v1/marks", "x");
         request.Content = new StringContent(Marks, Encoding.UTF8, "application/json");
         var sending = host.Client.SendAsync(request, gone.Token);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
 
-        var (status, body) = await SendAsync(host.Client, "POST", "api/marks", "x", Marks);
+        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/marks", "x", Marks);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
         Assert.Contains("still changing", GetReason(body), StringComparison.Ordinal);
 
@@ -376,7 +446,7 @@ public sealed class CommandApiTests
     {
         await using var host = await CommandHost.StartAsync();
 
-        var (status, body) = await SendAsync(host.Client, "POST", "api/marks", "x", content);
+        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/marks", "x", content);
 
         Assert.True(status == HttpStatusCode.BadRequest, $"{status} {body}");
         Assert.NotEmpty(GetReason(body));
@@ -397,21 +467,21 @@ public sealed class CommandApiTests
         await using var host = await CommandHost.StartAsync();
         Assert.Contains(part, Marks, StringComparison.Ordinal);
 
-        var (status, body) = await SendAsync(host.Client, "POST", "api/marks", "x", Marks.Replace(part, replacement, StringComparison.Ordinal));
+        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/marks", "x", Marks.Replace(part, replacement, StringComparison.Ordinal));
 
         Assert.True(status == HttpStatusCode.BadRequest, $"{status} {body}");
         Assert.Empty(host.Hub.Paths);
     }
 
     [Theory]
-    [InlineData("api/affected")]
-    [InlineData("api/affected?number=%20")]
+    [InlineData("api/v1/affected")]
+    [InlineData("api/v1/affected?number=%20")]
     public async Task ASearchNeedsANumber(string address)
     {
         await using var host = await CommandHost.StartAsync();
 
         Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(host.Client, "GET", address, "x")).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(host.Client, "GET", $"api/affected?number={new string('1', 201)}", "x")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(host.Client, "GET", $"api/v1/affected?number={new string('1', 201)}", "x")).Status);
         Assert.Empty(host.Hub.Paths);
     }
 
@@ -423,7 +493,7 @@ public sealed class CommandApiTests
         await using var host = await CommandHost.StartAsync();
         host.Hub.Override = _ => FakeHub.Refuse(answer, $"{SourcePlugin.SourceKey} was sent to {SourcePlugin.SourceAddress}");
 
-        foreach (var (method, address, content) in new[] { ("POST", UploadAddress, Sbom), ("GET", $"api/uploads/{Guid.NewGuid()}", null), ("POST", "api/marks", Marks), ("GET", "api/affected?number=CVE-2026-1", null) })
+        foreach (var (method, address, content) in new[] { ("POST", UploadAddress, Sbom), ("GET", $"api/v1/uploads/{Guid.NewGuid()}", null), ("POST", "api/v1/marks", Marks), ("GET", "api/v1/affected?number=CVE-2026-1", null) })
         {
             var (status, body) = await SendAsync(host.Client, method, address, "x", content);
 
@@ -451,7 +521,7 @@ public sealed class CommandApiTests
         await using var host = await CommandHost.StartAsync();
         await host.Plugin.StopAsync();
 
-        foreach (var (method, address, content) in new[] { ("POST", UploadAddress, Sbom), ("GET", $"api/uploads/{Guid.NewGuid()}", null), ("POST", "api/marks", Marks), ("GET", "api/affected?number=CVE-2026-1", null) })
+        foreach (var (method, address, content) in new[] { ("POST", UploadAddress, Sbom), ("GET", $"api/v1/uploads/{Guid.NewGuid()}", null), ("POST", "api/v1/marks", Marks), ("GET", "api/v1/affected?number=CVE-2026-1", null) })
         {
             var (status, body) = await SendAsync(host.Client, method, address, "x", content);
 
@@ -468,13 +538,13 @@ public sealed class CommandApiTests
         await using var host = await CommandHost.StartAsync(other.Address);
         host.Hub.Vulnerabilities["NVD/CVE-2026-1"] = ([], [host.Hub.AddBuild("APPLICATION", "shop", "1")]);
 
-        var (status, body) = await SendAsync(host.Client, "GET", "api/affected?number=CVE-2026-1", "x");
+        var (status, body) = await SendAsync(host.Client, "GET", "api/v1/affected?number=CVE-2026-1", "x");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
         Assert.Contains("The scanner has a pause", GetReason(body), StringComparison.Ordinal);
 
         other.FailsAfter = null;
         other.Affected = new AffectedBuilds { IsKnown = true, Numbers = { "CVE-2026-1", "GHSA-aaaa-bbbb-cccc" }, BuildIds = { FakeHub.GetId(host.Hub.AddBuild("APPLICATION", "desk", "1")).ToString() } };
-        (status, body) = await SendAsync(host.Client, "GET", "api/affected?number=CVE-2026-1", "x");
+        (status, body) = await SendAsync(host.Client, "GET", "api/v1/affected?number=CVE-2026-1", "x");
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(["desk:1", "shop:1"], JsonNode.Parse(body)!["builds"]!.AsArray().Select(x => x!["build"]!.GetValue<string>()));
         Assert.Equal(["CVE-2026-1", "GHSA-aaaa-bbbb-cccc"], JsonNode.Parse(body)!["names"]!.AsArray().Select(x => x!.GetValue<string>()));
@@ -489,8 +559,8 @@ public sealed class CommandApiTests
         var shop = host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1");
         host.Hub.Vulnerabilities["NVD/CVE-2026-1"] = ([], [shop]);
 
-        var (_, marked) = await SendAsync(host.Client, "POST", "api/marks", "x", Marks);
-        var (_, affected) = await SendAsync(host.Client, "GET", "api/affected?number=CVE-2026-1", "x");
+        var (_, marked) = await SendAsync(host.Client, "POST", "api/v1/marks", "x", Marks);
+        var (_, affected) = await SendAsync(host.Client, "GET", "api/v1/affected?number=CVE-2026-1", "x");
 
         Assert.Single(JsonNode.Parse(marked)!["changes"]!.AsArray());
         Assert.Equal("test", Assert.Single(Assert.Single(JsonNode.Parse(affected)!["builds"]!.AsArray())!["environments"]!.AsArray())!.GetValue<string>());
@@ -504,16 +574,25 @@ public sealed class CommandApiTests
         await other.StartAsync();
         await using var host = await CommandHost.StartAsync(other.Address);
 
-        var (status, body) = await SendAsync(host.Client, "GET", "api/affected?number=CVE-2026-1", "x");
+        var (status, body) = await SendAsync(host.Client, "GET", "api/v1/affected?number=CVE-2026-1", "x");
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(other.Description.Name, Assert.Single(JsonNode.Parse(body)!["notAsked"]!.AsArray())!.GetValue<string>());
 
         other.Description.SendsNamesOutside = false;
         other.Description.Id = "dependency-track";
-        (status, body) = await SendAsync(host.Client, "GET", "api/affected?number=CVE-2026-1", "x");
+        (status, body) = await SendAsync(host.Client, "GET", "api/v1/affected?number=CVE-2026-1", "x");
         Assert.Equal(HttpStatusCode.FailedDependency, status);
         Assert.Contains("same id", GetReason(body), StringComparison.Ordinal);
+    }
+
+    private static void SetStates(CommandHost host, params string?[] states)
+    {
+        host.Hub.Server.ImportStates.Clear();
+        foreach (var state in states)
+        {
+            host.Hub.Server.ImportStates.Enqueue(state);
+        }
     }
 
     private static void AssertHasNoSecret(CommandHost host, string body)

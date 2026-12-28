@@ -183,6 +183,7 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
                 {
                     ImportState.Completed => UploadState.Imported,
                     ImportState.Failed => UploadState.Failed,
+                    ImportState.Unknown => UploadState.Unspecified,
                     _ => UploadState.Running,
                 },
             };

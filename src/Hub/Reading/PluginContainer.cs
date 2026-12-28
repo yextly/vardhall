@@ -238,7 +238,7 @@ internal sealed partial class PluginContainer : IDisposable
         {
             V1.UploadState.Imported => ImportState.Completed,
             V1.UploadState.Failed => ImportState.Failed,
-            // Also when the plugin does not know it. That is never a success
+            V1.UploadState.Unspecified => ImportState.Unknown,
             _ => ImportState.Running,
         };
     }, cancellationToken);

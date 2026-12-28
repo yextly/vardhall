@@ -53,7 +53,7 @@ public sealed class UploadCommandTests : IDisposable
         Assert.Equal(UploadCommand.Done, await RunAsync(isLatest: true, line: " 2.0 "));
 
         Assert.Equal(Encoding.UTF8.GetBytes(Sbom()), Assert.Single(_server.Uploads));
-        Assert.Equal("/api/uploads?name=registry.example.com%2Fweb%2Fshop&version=2.0&latest=true&line=2.0", _server.Requests[0].RequestUri!.PathAndQuery);
+        Assert.Equal("/api/v1/uploads?name=registry.example.com%2Fweb%2Fshop&version=2.0&latest=true&line=2.0", _server.Requests[0].RequestUri!.PathAndQuery);
         Assert.All(_server.Requests, x => Assert.Equal("Bearer invented-key", x.Headers.Authorization!.ToString()));
         Assert.Contains("registry.example.com/web/shop:2.0, container, 1 components", _output.ToString(), StringComparison.Ordinal);
         Assert.Empty(_waits);
