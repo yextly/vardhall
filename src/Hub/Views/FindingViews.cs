@@ -166,6 +166,7 @@ internal static class FindingViews
         var worst = findings.MaxBy(x => (x.Vulnerability.GetRating().Severity, x.Vulnerability.GetRating().Score ?? 0))!;
         var rating = worst.Vulnerability.GetRating();
         var isExploited = findings.Any(x => x.Vulnerability.IsExploited == true);
+        var groups = findings.Select(snapshot.GetGroup).ToHashSet();
         var likelihood = findings.Max(x => x.Vulnerability.Likelihood);
 
         return new FindingSummary
@@ -179,6 +180,7 @@ internal static class FindingViews
             Likelihood = likelihood,
             IsUrgent = isExploited || (likelihood >= Likely) || ((rating.Severity >= Severity.High) && (likelihood >= LikelyWhenSevere)),
             IsProbablyFalse = findings.Any(x => snapshot.GetEvidence(x) != null),
+            IsFalseAlarm = groups.Contains(FindingGroup.FalseAlarm) && !groups.Contains(FindingGroup.Open),
             Title = findings.Select(x => x.Vulnerability.Title).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
             Environments = projects.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             Products = GetProducts(snapshot, projects),

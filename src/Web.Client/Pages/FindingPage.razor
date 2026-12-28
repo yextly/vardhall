@@ -5,7 +5,7 @@
     <Lead Context="x"><b>@x.Summary.ComponentName @x.Summary.ComponentVersion</b>@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")@(x.OtherNames.Count > 0 ? $". Also {string.Join(", ", x.OtherNames)}" : "")</Lead>
     <Aside Context="x">
         <RatingBadge Value="x.Summary.Rating" />
-        <RiskText Finding="x.Summary" IsFalseAlarm="IsClosed(x)" />
+        <RiskText Finding="x.Summary" />
         @if (VulnerabilityLinks.Find(x.Summary.Vulnerability) is { } entry)
         {
             <ExternalLink Address="@entry.Address" IsButton="true">Open on @entry.Site</ExternalLink>
@@ -33,7 +33,7 @@
                 }
                 @if (x.Evidence.Count > 0)
                 {
-                    <Card Title="@(IsClosed(x) ? "False alarm" : "Probably a false alarm")" Note="@GetNote(x)">
+                    <Card Title="@(x.Summary.IsFalseAlarm ? "False alarm" : "Probably a false alarm")" Note="@GetNote(x)">
                         <ul class="plain">
                             @foreach (var evidence in x.Evidence)
                             {
@@ -123,10 +123,8 @@
         new(Decisions, "Decisions", GetAddress(Decisions), finding.Decisions.Count),
     ];
 
-    private static bool IsClosed(FindingDetail finding) => finding.Builds.Any(x => x.IsFalseAlarm) && !finding.Builds.Any(x => !x.IsFalseAlarm && !x.IsDecided);
-
     private static string GetNote(FindingDetail finding) =>
-        IsClosed(finding) ? "It is not in the list of the open ones. It comes back by itself when the data change."
+        finding.Summary.IsFalseAlarm ? "It is not in the list of the open ones. It comes back by itself when the data change."
         : finding.Summary.IsExploited ? "It stays open, because attackers use this vulnerability. A person has to confirm it with a decision."
         : finding.Builds.Any(x => x.IsFalseAlarm) ? "This is proven for some of the builds. In the others it is open."
         : finding.Builds.All(x => x.IsDecided) ? "Somebody decided about it, so the decision counts."

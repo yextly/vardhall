@@ -67,8 +67,11 @@ public sealed record FindingSummary
     /// <summary>To look at before the others, because of the two above.</summary>
     public bool IsUrgent { get; init; }
 
-    /// <summary>A maker proves that it is a false alarm in one of these builds. In the list of the open ones, a person has to confirm it.</summary>
+    /// <summary>A maker proves that it is a false alarm in one of these builds. When it is still open, a person has to confirm it.</summary>
     public bool IsProbablyFalse { get; init; }
+
+    /// <summary>It is not open in any of these builds, because of such a proof.</summary>
+    public bool IsFalseAlarm { get; init; }
 
     public string? Title { get; init; }
 

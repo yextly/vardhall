@@ -66,6 +66,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Equal("Canonical fixed it in version 2.0-1ubuntu3.1 of quill for Ubuntu 24.04. Installed is 2.0-1ubuntu3.8.", evidence.Text);
         Assert.Equal(("https://example.com/fix", "Invented fixes"), (evidence.Link, evidence.Plugin));
         Assert.True(Assert.Single(finding.Builds).IsFalseAlarm);
+        Assert.True(finding.Summary.IsFalseAlarm);
         Assert.Equal([new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 1, 0), new(FalseAlarmCheck.DotNetPreviews, CheckMode.On, 0, 0)], (await Host.GetAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks")).Content);
         // The search is about what is there, whatever somebody says about it
         Assert.Equal(2, (await Host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(build)}")).Content.Components.Sum(x => x.Findings.Count + x.FalseAlarms.Count));
@@ -79,7 +80,8 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         AddUbuntu(isExploited: true);
 
         Assert.Equal((1, 0), await CountAsync());
-        Assert.True(Assert.Single((await GetListAsync()).Content.Items).IsProbablyFalse);
+        var open = Assert.Single((await GetListAsync()).Content.Items);
+        Assert.Equal((true, false), (open.IsProbablyFalse, open.IsFalseAlarm));
         Assert.Equal((0, 1), (await Host.GetAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks")).Content.Where(x => x.Check == FalseAlarmCheck.UbuntuFixed).Select(x => (x.Closed!.Value, x.Open!.Value)).Single());
     }
 
