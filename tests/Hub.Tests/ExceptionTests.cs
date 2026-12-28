@@ -1,0 +1,226 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Yextly.Vardhall.Web.Client.Contracts;
+
+namespace Yextly.Vardhall.Hub.Tests;
+
+/// <summary>What an exception for a product without support moves out of the list, for whom and until when. Today is 2026-01-01.</summary>
+public sealed class ExceptionTests : IAsyncLifetime
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("vardhall-").FullName;
+    private SignInHost _host = null!;
+    private Visitor _administrator = null!;
+
+    private DateOnly Today => DateOnly.FromDateTime(_host.Time.Now.UtcDateTime);
+
+    private ExceptionRequest Good => new("quill", "1", ["east"], false, ExceptionCause.Obligation, " C-17 ", " Ada ", " Not reachable from outside ", Today.AddYears(3), Today.AddMonths(6));
+
+    public async ValueTask InitializeAsync()
+    {
+        var file = Path.Combine(_folder, "own.json");
+        await File.WriteAllTextAsync(file, """
+            { "result": [{ "name": "quill", "label": "Quill", "identifiers": [{ "type": "purl", "id": "pkg:nuget/Quill" }], "releases": [
+              { "name": "1", "isEol": true, "eolFrom": "2025-06-30" },
+              { "name": "2", "isEol": false, "eolFrom": "2030-06-30" }] }] }
+            """, TestContext.Current.CancellationToken);
+        _host = await SignInHost.StartAsync("--support-dates", file);
+        (_administrator, _) = await _host.SignInFirstAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        // Null when there is no database, and the test was skipped
+        await (_host?.DisposeAsync() ?? ValueTask.CompletedTask);
+        Directory.Delete(_folder, recursive: true);
+    }
+
+    [Fact]
+    public async Task AnotherEnvironmentWithTheSameBuildStaysOpen()
+    {
+        AddBuild("Orders", "1", tags: ["env:east", "env:west"]);
+
+        await MakeAsync(Good);
+
+        var open = Assert.Single((await GetListAsync("&use=InUse&toFix=true")).Items);
+        Assert.Equal((null, 1), (open.Tolerated, open.Environments));
+        var list = await GetListAsync("&use=InUse&tolerated=true");
+        var tolerated = Assert.Single(list.Items);
+        Assert.Equal((new ExceptionMark(ExceptionCause.Obligation, Today.AddMonths(6)), 1, SupportState.Ended), (tolerated.Tolerated, tolerated.Environments, tolerated.State));
+        // Together they are all the entries
+        Assert.Equal((1, 1), (list.Counts![SupportState.Ended], list.Tolerated));
+        Assert.Equal(2, (await GetListAsync("")).Items.Count);
+
+        var detail = await GetDetailAsync();
+        Assert.Equal(["east"], detail.ToleratedIn);
+        Assert.Equal(2, detail.Summary.Environments);
+        var exception = Assert.Single(detail.Exceptions);
+        Assert.Equal(("C-17", "Ada", "Not reachable from outside", "admin", true), (exception.Reference, exception.Responsible, exception.Measures, exception.MadeBy, exception.IsNeeded));
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task TheNewestBuildStaysOpenUnlessTheExceptionIsForEverywhere(bool isEverywhere, int expected)
+    {
+        AddBuild("Orders", "1", isLatest: true, tags: "env:east");
+
+        await MakeAsync(isEverywhere ? Good with { Environments = [], IsEverywhere = true } : Good);
+
+        Assert.Empty((await GetListAsync("&use=InUse&toFix=true")).Items);
+        Assert.Equal(expected, (await GetListAsync("&use=Newest&toFix=true")).Items.Count);
+        Assert.Single((await GetListAsync("&use=InUse&tolerated=true")).Items);
+    }
+
+    [Theory]
+    [InlineData(10, 200)]
+    [InlineData(200, 10)]
+    public async Task EverythingIsOpenAgainAfterTheReviewOrTheEnd(int required, int review)
+    {
+        AddBuild("Orders", "1", tags: "env:east");
+        await MakeAsync(Good with { RequiredUntil = Today.AddDays(required), ReviewOn = Today.AddDays(review) });
+        var visitor = _host.CreateVisitor();
+        // Sessions end after eight hours, so somebody else looks
+        visitor.Key = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("reader", KeyPurpose.Read, Today.AddDays(30)))).Key;
+        var last = Today.AddDays(10);
+
+        _host.Time.Now = new DateTimeOffset(last, new TimeOnly(23, 59), TimeSpan.Zero);
+        Assert.Equal(1, (await GetListAsync("", visitor)).Tolerated);
+
+        _host.Time.Now += TimeSpan.FromMinutes(2);
+        var list = await GetListAsync("", visitor);
+        Assert.Equal((0, 1), (list.Tolerated, list.Counts![SupportState.Ended]));
+        Assert.Equal(ExceptionState.Ended, Assert.Single((await visitor.GetAsync<Answer<IReadOnlyList<ExceptionInfo>>>("GET", "api/exceptions")).Content).State);
+    }
+
+    [Fact]
+    public async Task AReviewKeepsItAndItsHistory()
+    {
+        AddBuild("Orders", "1", tags: "env:east");
+        await MakeAsync(Good);
+        var id = Assert.Single(await GetAllAsync()).Id;
+        var address = $"api/exceptions/{id}/review";
+
+        Assert.Equal(HttpStatusCode.BadRequest, await SendAsync(address, new ExceptionReview(" ", Today.AddDays(1))));
+        Assert.Equal(HttpStatusCode.BadRequest, await SendAsync(address, new ExceptionReview("Still true", Today.AddYears(1).AddDays(1))));
+        Assert.Equal(HttpStatusCode.NoContent, await SendAsync(address, new ExceptionReview(" Still true ", Today.AddYears(1))));
+        Assert.Equal(HttpStatusCode.NotFound, await SendAsync(address, new ExceptionReview("Again", Today.AddYears(1))));
+
+        var all = await GetAllAsync();
+        Assert.Equal([ExceptionState.Active, ExceptionState.Reviewed], all.Select(x => x.State));
+        Assert.Equal(("Still true", Today.AddYears(1), "Ada", Today.AddYears(3)), (all[0].Note, all[0].ReviewOn, all[0].Responsible, all[0].RequiredUntil));
+        Assert.Equal(1, (await GetListAsync("")).Tolerated);
+    }
+
+    [Fact]
+    public async Task AnEndedOneStaysReadable()
+    {
+        AddBuild("Orders", "1", tags: "env:east");
+        await MakeAsync(Good);
+        Assert.Equal(HttpStatusCode.Conflict, await SendAsync("api/exceptions", Good with { Environments = ["EAST"] }));
+        Assert.Equal(HttpStatusCode.Conflict, await SendAsync("api/exceptions", Good with { Environments = ["east"], Cause = ExceptionCause.NoReplacement }));
+        var id = Assert.Single(await GetAllAsync()).Id;
+
+        Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("DELETE", $"api/exceptions/{id}")).Status);
+        Assert.Equal(HttpStatusCode.NotFound, (await _administrator.SendAsync("DELETE", $"api/exceptions/{id}")).Status);
+
+        var ended = Assert.Single(await GetAllAsync());
+        Assert.Equal((ExceptionState.Withdrawn, "admin"), (ended.State, ended.EndedBy));
+        Assert.Equal(0, (await GetListAsync("")).Tolerated);
+        Assert.Equal(
+            ["Ended an exception: Quill 1, east", "Made an exception, until 2026-07-01: Quill 1, east"],
+            (await _administrator.GetAsync<AuditPage>("GET", "api/audit")).Lines.Where(x => x.Action.Contains("exception", StringComparison.Ordinal)).Select(x => $"{x.Action}: {x.Subject}"));
+    }
+
+    [Fact]
+    public async Task ItIsNoLongerNeededWhenTheEnvironmentHasMovedOn()
+    {
+        var old = AddBuild("Orders", "1", tags: "env:east");
+        AddBuild("Billing", "1", tags: "env:west");
+        await MakeAsync(Good);
+
+        old["tags"] = new JsonArray();
+        _host.Time.Now += Reading.HubReader.Lifetime + TimeSpan.FromSeconds(1);
+
+        Assert.False(Assert.Single(await GetAllAsync()).IsNeeded);
+        Assert.Empty((await GetDetailAsync()).ToleratedIn);
+    }
+
+    [Fact]
+    public async Task OnlyEditorsAndAdministratorsMakeThem()
+    {
+        AddBuild("Orders", "1", tags: "env:east");
+        var (viewer, _, _) = await _host.AddAsync(_administrator, "vera", Role.Viewer);
+        var (editor, _, _) = await _host.AddAsync(_administrator, "eddie", Role.Editor);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.SendAsync("POST", "api/exceptions", Good)).Status);
+        foreach (var purpose in Enum.GetValues<KeyPurpose>())
+        {
+            var program = _host.CreateVisitor();
+            program.Key = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest($"{purpose}", purpose, Today.AddDays(30)))).Key;
+            Assert.Equal(HttpStatusCode.Forbidden, (await program.SendAsync("POST", "api/exceptions", Good)).Status);
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, (await editor.SendAsync("POST", "api/exceptions", Good)).Status);
+        var id = Assert.Single(await GetAllAsync()).Id;
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.SendAsync("POST", $"api/exceptions/{id}/review", new ExceptionReview("x", Today))).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.SendAsync("DELETE", $"api/exceptions/{id}")).Status);
+        // A reader sees the reason
+        Assert.Single((await viewer.GetAsync<Answer<IReadOnlyList<ExceptionInfo>>>("GET", "api/exceptions")).Content);
+    }
+
+    [Fact]
+    public async Task AnExceptionThatIsNotClearIsRefused()
+    {
+        var build = AddBuild("Orders", "1", tags: "env:east");
+        _host.Hub.AddComponent(build, "Quill", "2.0", "pkg:nuget/Quill@2.0");
+        ExceptionRequest[] wrong =
+        [
+            Good with { Environments = [] },
+            Good with { Environments = null },
+            Good with { IsEverywhere = true },
+            Good with { Environments = ["east", "north"] },
+            Good with { Cause = (ExceptionCause)9 },
+            Good with { Responsible = " " },
+            Good with { Measures = null },
+            Good with { Measures = "a\0b" },
+            Good with { Reference = new string('x', 201) },
+            Good with { RequiredUntil = null },
+            Good with { RequiredUntil = Today.AddDays(-1) },
+            Good with { ReviewOn = null },
+            Good with { ReviewOn = Today.AddDays(-1) },
+            Good with { ReviewOn = Today.AddYears(1).AddDays(1) },
+            // It is supported
+            Good with { Line = "2" },
+        ];
+
+        foreach (var request in wrong)
+        {
+            Assert.True(await SendAsync("api/exceptions", request) == HttpStatusCode.BadRequest, request.ToString());
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, await SendAsync("api/exceptions", Good with { Product = "ink" }));
+        Assert.Equal(HttpStatusCode.NotFound, await SendAsync("api/exceptions", Good with { Line = null }));
+        Assert.Empty(await GetAllAsync());
+    }
+
+    private JsonObject AddBuild(string name, string version, bool isLatest = false, params string[] tags)
+    {
+        var build = _host.Hub.AddBuild("APPLICATION", name, version, latest: isLatest, tags: tags);
+        _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0");
+        return build;
+    }
+
+    private async Task MakeAsync(ExceptionRequest request)
+    {
+        var (status, body) = await _administrator.SendAsync("POST", "api/exceptions", request);
+        Assert.True(status == HttpStatusCode.NoContent, $"{status} {body}");
+    }
+
+    private async Task<HttpStatusCode> SendAsync(string address, object request) => (await _administrator.SendAsync("POST", address, request)).Status;
+
+    private async Task<SupportList> GetListAsync(string filter, Visitor? visitor = null) => (await (visitor ?? _administrator).GetAsync<Answer<SupportList>>("GET", $"api/support?take=100{filter}")).Content;
+
+    private async Task<SupportDetail> GetDetailAsync() => (await _administrator.GetAsync<Answer<SupportDetail>>("GET", "api/support-line?product=quill&line=1")).Content;
+
+    private async Task<IReadOnlyList<ExceptionInfo>> GetAllAsync() => (await _administrator.GetAsync<Answer<IReadOnlyList<ExceptionInfo>>>("GET", "api/exceptions")).Content;
+}

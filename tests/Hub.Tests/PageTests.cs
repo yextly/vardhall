@@ -647,7 +647,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Kubernetes", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Kubernetes", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -756,6 +756,53 @@ public sealed class PageTests : BunitContext
 
         Go("support?state=notknown");
         page.WaitForAssertion(() => Assert.Equal(["In use", "Not known"], page.FindAll("[aria-pressed=true]").Select(x => x.TextContent)));
+    }
+
+    [Theory]
+    [InlineData(Role.Viewer, false)]
+    [InlineData(Role.Editor, true)]
+    public async Task AnExceptionIsMadeForTheEnvironmentsWithoutOne(Role role, bool isShown)
+    {
+        const string Address = "support-line?product=quill&line=1%2B";
+        await SignInAsync(role);
+        var line = CreateLine() with { Usage = [CreateUsage("east"), CreateUsage("west")], ToleratedIn = ["east"], Exceptions = [CreateException()] };
+        Answer(Address, line);
+        Go(Address);
+        var page = Render<SupportLinePage>(x => x.Add(p => p.TabId, "exceptions"));
+
+        page.WaitForAssertion(() => Assert.Contains("1 of 2 environments has an exception. It is open in the others.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("Tolerated in 1 of 2 environments", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("Until 2026-06-30", page.Markup, StringComparison.Ordinal);
+        Assert.Equal(isShown, page.FindAll("form").Count == 1);
+        Assert.Equal(isShown ? ["Review", "End it", "Save"] : [], page.FindAll(".card button:not(.help)").Select(x => x.TextContent));
+        if (!isShown)
+        {
+            return;
+        }
+
+        Assert.Equal(["west", "Everywhere, also in the newest builds and in later environments"], page.FindAll("fieldset label").Select(x => x.TextContent.Trim()));
+        _host.Answers["exceptions"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        await page.Find("fieldset input").ChangeAsync(new ChangeEventArgs { Value = true });
+        await page.FindAll("form > label > input")[1].ChangeAsync(new ChangeEventArgs { Value = "Ada" });
+        await page.Find("form textarea").ChangeAsync(new ChangeEventArgs { Value = "none" });
+        await page.Find("form").SubmitAsync();
+
+        page.WaitForAssertion(() => Assert.Contains("The exception counts now.", page.Markup, StringComparison.Ordinal));
+        var sent = JsonSerializer.Deserialize(_host.Bodies.Single(), ApiJsonContext.Default.ExceptionRequest)!;
+        Assert.Equal(("quill", "1+", false, "Ada", "none"), (sent.Product, sent.Line, sent.IsEverywhere, sent.Responsible, sent.Measures));
+        Assert.Equal(["west"], sent.Environments);
+    }
+
+    [Fact]
+    public void AnExceptionThatNobodyNeedsIsStillListed()
+    {
+        Answer<IReadOnlyList<ExceptionInfo>>("exceptions", [CreateException() with { IsNeeded = true }, CreateException() with { Name = "Ink 3", IsNeeded = false }]);
+
+        var page = Render<ExceptionsPage>();
+
+        // Its release line has no page any more
+        page.WaitForAssertion(() => Assert.Equal(["Quill 1"], page.FindAll("tbody th a").Select(x => x.TextContent)));
+        Assert.Contains("No longer needed", page.FindAll("tbody tr")[1].TextContent, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1121,6 +1168,28 @@ public sealed class PageTests : BunitContext
         Products = ["Orders"],
         Use = FindingUse.InUse,
         Newest = NewestState.Free,
+    };
+
+    private static SupportDetail CreateLine() => new() { Summary = CreateSupport(), IsOwn = false, Components = [], Containers = [], Applications = [], Bundles = [], Usage = [], NewestBuilds = [] };
+
+    private static UsageRow CreateUsage(string environment) => new() { Environment = environment, Applications = [], Containers = [] };
+
+    private static ExceptionInfo CreateException() => new()
+    {
+        Id = Guid.NewGuid(),
+        Product = "quill",
+        Line = "1+",
+        Name = "Quill 1",
+        Environments = ["east"],
+        IsEverywhere = false,
+        Cause = ExceptionCause.Obligation,
+        Responsible = "Ada",
+        Measures = "Not reachable from outside",
+        RequiredUntil = new DateOnly(2028, 1, 31),
+        ReviewOn = new DateOnly(2026, 6, 30),
+        State = ExceptionState.Active,
+        MadeBy = "grace",
+        MadeAt = _readAt,
     };
 
     private static FindingDetail CreateDetail() => new() { Summary = CreateFinding(), OtherNames = [], Containers = [], Applications = [], Bundles = [], Usage = [], Sources = [], NewestBuilds = [] };

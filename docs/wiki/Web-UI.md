@@ -12,7 +12,8 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Overview | The first vulnerabilities to look at, the builds without an SBOM, and how much could not be checked |
 | Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision |
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
-| End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, and the state. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
+| End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
+| Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
 | Kubernetes | The APIs that charts use and that Kubernetes removes |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Applications, Containers | Each one with its newest build and what is in use |
@@ -43,6 +44,7 @@ Vardhall.
 | Not in any public source | A project of your own, the name of an operating system, or the lowest .NET runtime that an application accepts. Nobody outside can know it, so it does not count as missing |
 | Ended, ends soon | The last day with security fixes has passed, or is in the next 90 days |
 | To fix | Ended, or ends soon |
+| Tolerated | It has ended or ends soon, and an exception says why it has to stay. It is never shown as supported |
 | Discontinued | It has ended, and its source publishes no last day. That can be only the opinion of the source, so the page names it |
 | Extended support | Fixes that somebody has to buy or turn on. Its date is shown, but it does not change the state |
 | Not known | It could not be read, or nobody looked at the build yet. **It is never shown as zero** |
@@ -78,6 +80,20 @@ Vardhall.
 The theme is light or dark, as the system says or as chosen in the settings at the top right. The browser keeps both choices.
 
 A turning circle says that a page waits for data, and after 3 seconds a sentence says why. With another filter, the old list stays, faded, until the new one is there.
+
+## Exceptions for products without support
+
+Some products have to stay although their support has ended, because of a contract or because there is no replacement. An editor or an administrator records this on the page of the release line, on the tab
+"Exceptions".
+
+- It is about a **release line**, so an update inside the line does not end it. It says why the product has to stay, who answers for it, what reduces the risk, and until when it is required
+- It counts for the chosen environments, and there the entry moves from "To fix" to "Tolerated". **Other environments with the same build stay open, and so does the newest build.** Otherwise the exception for
+  one customer would let the old product into the next delivery. "Everywhere" includes both, and has to be chosen on purpose
+- It needs a review at least once a year. A review keeps it, with a sentence about what it found. Without one in time, or after the last day, everything is open again
+- Nothing is changed or deleted later, so the page keeps the history. The [audit log](Sign-in.md#what-is-recorded) says who made, reviewed and ended it
+- "No longer needed" means that nothing it counts for runs the product any more
+- The vulnerabilities of the product are not covered. They stay open, and need [decisions of their own](#decisions-about-vulnerabilities)
+- **An exception documents a risk, and does not make it smaller or legal.** After the end of support, the maker often publishes no more vulnerabilities, so "nothing found" means little
 
 ## Decisions about vulnerabilities
 
@@ -148,7 +164,7 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 | "Fixed in" | The hub does not send it with the vulnerabilities |
 | How much was checked without a vulnerability | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
-| Rules and exceptions | [Decided, not built yet](Hub.md#decided-not-built-yet) |
+| Rules, and exceptions for vulnerabilities | [Decided, not built yet](Hub.md#decided-not-built-yet) |
 | Decisions about bundles and environments | Not built yet |
 
 ## How it works

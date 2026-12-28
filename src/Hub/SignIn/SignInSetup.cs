@@ -36,6 +36,7 @@ internal static class SignInSetup
         services.AddScoped<SetUpService>();
         services.AddScoped<KeyService>();
         services.AddScoped<DecisionService>();
+        services.AddScoped<ExceptionService>();
         services.AddHostedService<InstallationCheck>();
         services.AddSingleton<Maintenance>();
         services.AddHostedService(x => x.GetRequiredService<Maintenance>());

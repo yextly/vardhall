@@ -1,0 +1,38 @@
+<div class="badges">
+    <b>@Text.Cause(Value.Cause)</b>
+    <span class="badge low">@DescribeState(Value)</span>
+    @if (Value is { State: ExceptionState.Active, IsNeeded: false })
+    {
+        <span class="badge low">No longer needed</span>
+    }
+</div>
+<small>Counts for: @(Value.IsEverywhere ? "everywhere, the newest builds included" : string.Join(", ", Value.Environments))</small>
+<p class="reason">Measures: @Value.Measures</p>
+@if (Value.Note != null)
+{
+    <p class="reason">Last review: @Value.Note</p>
+}
+<small>Responsible: @Value.Responsible@(Value.Reference == null ? "" : $". Reference: {Value.Reference}")</small>
+<small>Required until @Text.Day(Value.RequiredUntil). Next review: @Text.Day(Value.ReviewOn)</small>
+<small>By @Value.MadeBy, <Moment Value="Value.MadeAt" /></small>
+@if (Value is { EndedBy: { } person, EndedAt: { } time })
+{
+    <small>@(Value.State == ExceptionState.Reviewed ? "Reviewed" : "Ended") by @person, <Moment Value="time" /></small>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public ExceptionInfo Value { get; set; } = null!;
+
+    private static string DescribeState(ExceptionInfo value)
+    {
+        var last = Text.Day(value.RequiredUntil < value.ReviewOn ? value.RequiredUntil : value.ReviewOn);
+        return value.State switch
+        {
+            ExceptionState.Active => $"Until {last}",
+            ExceptionState.Ended => $"Ended {last}",
+            ExceptionState.Reviewed => "Replaced by a review",
+            _ => "Ended early",
+        };
+    }
+}

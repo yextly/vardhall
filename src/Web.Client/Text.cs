@@ -123,6 +123,14 @@ public static partial class Text
         return mark.EndsOn is { } day ? $"{Decision(mark.Kind)} until {Day(day)}" : Decision(mark.Kind);
     }
 
+    public static string Cause(ExceptionCause cause) => cause switch
+    {
+        ExceptionCause.Obligation => "Required by a contract or a law",
+        ExceptionCause.NoReplacement => "There is no replacement",
+        ExceptionCause.UpdateNotAgreed => "The customer has not agreed to the update yet",
+        _ => "Paid extended support covers it",
+    };
+
     public static string Result(CheckResult result) => result switch
     {
         CheckResult.Clean => "No known vulnerabilities",
