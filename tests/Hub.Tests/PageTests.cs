@@ -1201,6 +1201,13 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.StartsWith("Billing", page.Find("h1").TextContent, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(null, null, "")]
+    [InlineData(null, "https://endoflife.example/quill", "endoflife.example")]
+    [InlineData("https://quill.example/support", "https://endoflife.example/quill", "Support policy")]
+    public void AnUnknownMakerIsEmpty(string? policy, string? source, string expected) =>
+        Assert.Equal(expected, string.Join("", Render<MakerLink>(x => x.Add(p => p.Policy, policy).Add(p => p.Source, source)).FindAll("a").Select(x => x.FirstChild!.TextContent.Trim())));
+
     private void Answer<T>(string address, T content, params string[] problems) =>
         _host.Answers[address] = (HttpStatusCode.OK, JsonSerializer.Serialize(new Answer<T> { ReadAt = _readAt, Problems = problems, Content = content }, ApiJsonContext.Default.GetTypeInfo(typeof(Answer<T>))!));
 

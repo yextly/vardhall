@@ -1,4 +1,4 @@
-@* Not every maker publishes a policy. Then the page of the source is the best there is *@
+@* Not every maker publishes a policy. Then the page of the source is the best there is, and without one there is nothing to show *@
 @if (Policy != null)
 {
     <ExternalLink Address="@Policy">Support policy</ExternalLink>
@@ -6,10 +6,6 @@
 else if (Source != null)
 {
     <ExternalLink Address="@Source">@Text.Site(Source)</ExternalLink>
-}
-else
-{
-    <text>None is known</text>
 }
 
 @code {

@@ -67,10 +67,7 @@
                                             <div>@(item.Versions[0].Length == 0 && item.Versions.Count == 1 ? "The SBOM has no version" : $"Version {Text.List(item.Versions.Where(v => v.Length > 0))}")@(item.ExtendedLastDay is { } day ? $". Extended support, when you have it: {Text.Day(day)}" : "")</div>
                                             <small>In @Text.List(item.Products)</small>
                                             <div class="narrow">Environments: @Text.Number(item.Environments). <NewestText Value="item.Newest" IsLabelled="true" />
-                                                @if ((item.PolicyLink ?? item.SourceLink) != null)
-                                                {
-                                                    <MakerLink Policy="@item.PolicyLink" Source="@item.SourceLink" />
-                                                }
+                                                <MakerLink Policy="@item.PolicyLink" Source="@item.SourceLink" />
                                             </div>
                                         </th>
                                         <td>
