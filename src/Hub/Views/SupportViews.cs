@@ -262,7 +262,7 @@ internal static class SupportViews
 
     private static SupportPeriod? CreatePeriod(SupportEnd? end) => end is { } value ? new SupportPeriod(value.LastDay, value.HasEnded) : null;
 
-    private static SupportState GetState(SupportMatch match, DateOnly today) => match.Release?.GetState(today) ?? SupportState.NotKnown;
+    public static SupportState GetState(SupportMatch match, DateOnly today) => match.Release?.GetState(today) ?? SupportState.NotKnown;
 
     // The name of a line often repeats the one of the product
     private static string GetName(SupportMatch match) =>

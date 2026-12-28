@@ -153,6 +153,7 @@ public static partial class Text
         CheckResult.Found => "With open vulnerabilities",
         CheckResult.Decided => "Only decided vulnerabilities",
         CheckResult.FalseAlarm => "Only false alarms or decided",
+        CheckResult.Covered => "Only covered, false alarms or decided",
         CheckResult.NotChecked => "Not checked",
         CheckResult.NotIdentified => "Not identified",
         CheckResult.NoPublicSource => "Not in any public source",

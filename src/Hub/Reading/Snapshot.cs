@@ -21,6 +21,7 @@ internal sealed class Snapshot
     private readonly ILookup<string, Decision>? _decisions;
     private readonly IReadOnlyList<FindingsAnswer> _answers;
     private readonly FalseAlarmSet _falseAlarmSet = FalseAlarmSet.Empty;
+    private readonly CoverSet _coverSet = CoverSet.Empty;
 
     /// <param name="readAt">When the builds were read.</param>
     /// <param name="inventory">The builds.</param>
@@ -54,7 +55,7 @@ internal sealed class Snapshot
             .ToLookup(x => x.Key, x => x.Bundle);
         AllFindings = answers.Count == 0 ? null : [.. answers.SelectMany(x => x.Findings).Where(x => _byId.ContainsKey(x.Project))];
         _allFindings = AllFindings?.ToLookup(x => x.Project);
-        (Findings, _findings, Decided, FalseAlarms) = (AllFindings, _allFindings, [], []);
+        (Findings, _findings, Decided, FalseAlarms, Covered) = (AllFindings, _allFindings, [], [], []);
 
         // An application gets the tags of its containers only at the next "vardhall mark"
         _environments = projects.ToDictionary(
@@ -75,7 +76,7 @@ internal sealed class Snapshot
             .ToList();
     }
 
-    private Snapshot(Snapshot reading, ILookup<string, Decision>? decisions, FalseAlarmSet falseAlarms, IReadOnlyList<Problem> problems)
+    private Snapshot(Snapshot reading, ILookup<string, Decision>? decisions, FalseAlarmSet falseAlarms, CoverSet covers, IReadOnlyList<Problem> problems)
     {
         (ReadAt, Inventory, IsComplete, Problems, Support, Fixes, Links, Environments, UncheckedContainers, WithoutDecisions) =
             (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
@@ -83,11 +84,13 @@ internal sealed class Snapshot
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
         (AllFindings, _allFindings) = (reading.AllFindings, reading._allFindings);
 
-        (_decisions, _falseAlarmSet) = (decisions, falseAlarms);
+        (_decisions, _falseAlarmSet, _coverSet) = (decisions, falseAlarms, covers);
         var sorted = AllFindings?.ToLookup(GetGroup);
         Findings = sorted == null ? null : [.. sorted[FindingGroup.Open]];
         Decided = sorted == null ? [] : [.. sorted[FindingGroup.Decided]];
         FalseAlarms = sorted == null ? [] : [.. sorted[FindingGroup.FalseAlarm]];
+        // Also those that are still open somewhere else
+        Covered = sorted == null ? [] : [.. sorted[FindingGroup.Covered], .. sorted[FindingGroup.Open].Where(x => GetExceptions(x).Count > 0)];
         _findings = Findings?.ToLookup(x => x.Project);
     }
 
@@ -110,6 +113,9 @@ internal sealed class Snapshot
 
     /// <summary>The ones that a maker proves wrong, and that nobody decided about.</summary>
     public IReadOnlyList<Finding> FalseAlarms { get; }
+
+    /// <summary>The ones that an exception counts for in at least one environment. Where it does not count, the same one is open too.</summary>
+    public IReadOnlyList<Finding> Covered { get; }
 
     /// <summary>Everything that was found, whatever somebody decided about it.</summary>
     public IReadOnlyList<Finding>? AllFindings { get; }
@@ -140,21 +146,27 @@ internal sealed class Snapshot
 
     /// <summary>The same reading, where the findings with a decision are not open any more.</summary>
     /// <param name="decisions">Only those that count today.</param>
-    public Snapshot With(IReadOnlyList<Decision> decisions) => new(WithoutDecisions, decisions.ToLookup(x => x.Component, StringComparer.Ordinal), _falseAlarmSet, Problems);
+    public Snapshot With(IReadOnlyList<Decision> decisions) => new(WithoutDecisions, decisions.ToLookup(x => x.Component, StringComparer.Ordinal), _falseAlarmSet, _coverSet, Problems);
 
     /// <summary>The same reading, where the false alarms are not open any more.</summary>
     /// <param name="falseAlarms">What the makers prove.</param>
     /// <param name="problems">What is missing or old in it, in words for the reader of a page.</param>
-    public Snapshot With(FalseAlarmSet falseAlarms, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, falseAlarms, [.. Problems, .. problems]);
+    public Snapshot With(FalseAlarmSet falseAlarms, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, falseAlarms, _coverSet, [.. Problems, .. problems]);
+
+    /// <summary>The same reading, where the vulnerabilities of products with an exception are not open any more.</summary>
+    /// <param name="covers">What the exceptions count for.</param>
+    /// <param name="problems">What is missing in it, in words for the reader of a page.</param>
+    public Snapshot With(CoverSet covers, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, _falseAlarmSet, covers, [.. Problems, .. problems]);
 
     /// <summary>A decision comes first, because a person looked at it.</summary>
     public FindingGroup GetGroup(Finding finding) =>
-        GetDecisions(finding).Any() ? FindingGroup.Decided : _falseAlarmSet.IsClosed(finding) ? FindingGroup.FalseAlarm : FindingGroup.Open;
+        GetDecisions(finding).Any() ? FindingGroup.Decided : _falseAlarmSet.IsClosed(finding) ? FindingGroup.FalseAlarm : IsCoveredCompletely(finding) ? FindingGroup.Covered : FindingGroup.Open;
 
     public IReadOnlyList<Finding> GetFindings(FindingGroup group) => group switch
     {
         FindingGroup.Decided => Decided,
         FindingGroup.FalseAlarm => FalseAlarms,
+        FindingGroup.Covered => Covered,
         _ => Findings ?? [],
     };
 
@@ -164,6 +176,24 @@ internal sealed class Snapshot
     /// <summary>The decisions that count for a finding.</summary>
     public IEnumerable<Decision> GetDecisions(Finding finding) =>
         _decisions?[finding.Component.Key].Where(x => DecisionRules.Covers(x, _byId[finding.Project], finding)) ?? [];
+
+    /// <summary>The exceptions that count for a finding in at least one environment.</summary>
+    public IReadOnlyList<SupportException> GetExceptions(Finding finding) => _coverSet.Find(finding);
+
+    /// <summary>The environments where a finding is in this group. An exception can count for only some of those that use the build.</summary>
+    /// <param name="finding">One that is in the group.</param>
+    /// <param name="group">Null for every environment that uses the build.</param>
+    public IEnumerable<string> GetEnvironments(Finding finding, FindingGroup? group)
+    {
+        var environments = _environments[finding.Project];
+        var exceptions = GetExceptions(finding);
+        return group switch
+        {
+            FindingGroup.Open when exceptions.Count > 0 => environments.Where(x => !exceptions.Any(e => ExceptionRules.Includes(e, x))),
+            FindingGroup.Covered => environments.Where(x => exceptions.Any(e => ExceptionRules.Includes(e, x))),
+            _ => environments,
+        };
+    }
 
     public HubProject? Find(Guid id) => _byId.GetValueOrDefault(id);
 
@@ -193,6 +223,10 @@ internal sealed class Snapshot
 
     /// <summary>The open ones. Null when they are not known. Never empty because a plugin did not answer or did not look.</summary>
     public IReadOnlyList<Finding>? GetFindings(HubProject project) => GetFindings(_findings, project);
+
+    /// <summary>The ones that are open in this environment, by the same rules.</summary>
+    public IReadOnlyList<Finding>? GetFindings(HubProject project, string environment) =>
+        GetFindings(project) is { } findings ? [.. findings.Where(x => GetEnvironments(x, FindingGroup.Open).Contains(environment, StringComparer.OrdinalIgnoreCase))] : null;
 
     /// <summary>The same with those that somebody decided about.</summary>
     public IReadOnlyList<Finding>? GetAllFindings(HubProject project) => GetFindings(_allFindings, project);
@@ -252,6 +286,14 @@ internal sealed class Snapshot
 
     public static IReadOnlyList<BuildLink> Sort(IEnumerable<BuildLink> builds) =>
         [.. builds.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Version, StringComparer.OrdinalIgnoreCase)];
+
+    // The newest build stays open, because the next delivery would bring it to the others
+    private bool IsCoveredCompletely(Finding finding)
+    {
+        var exceptions = GetExceptions(finding);
+        return (exceptions.Count > 0)
+            && (exceptions.Any(x => x.IsEverywhere) || (!_byId[finding.Project].IsLatest && _environments[finding.Project].All(x => exceptions.Any(e => ExceptionRules.Includes(e, x)))));
+    }
 
     private List<Finding>? GetFindings(ILookup<Guid, Finding>? all, HubProject project)
     {

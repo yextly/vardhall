@@ -10,7 +10,7 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Page | Shows |
 | --- | --- |
 | Overview | The first vulnerabilities to look at, the builds without an SBOM, and how much could not be checked |
-| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision, [false alarms](False-alarms.md) |
+| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision, [false alarms](False-alarms.md), covered by an [exception](#exceptions-for-products-without-support) |
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
@@ -31,7 +31,8 @@ Vardhall.
 
 | Word | Meaning |
 | --- | --- |
-| Open | Found, no decision counts for it, and it is no false alarm. All the numbers of vulnerabilities are open ones |
+| Open | Found, no decision or exception counts for it, and it is no false alarm. All the numbers of vulnerabilities are open ones |
+| Covered by an exception | It is in a product without support that has to stay. It is never shown as safe |
 | False alarm | The maker of the component proves that this version does not have it. See [False alarms](False-alarms.md) |
 | Probably a false alarm | The same proof, but it stays open until a person decides, because attackers use it or the check only counts |
 | Used by attackers | A source knows of attacks with it, such as the list of known exploited vulnerabilities of CISA |
@@ -94,7 +95,10 @@ Some products have to stay although their support has ended, because of a contra
 - It needs a review at least once a year. A review keeps it, with a sentence about what it found. Without one in time, or after the last day, everything is open again
 - Nothing is changed or deleted later, so the page keeps the history. The [audit log](Sign-in.md#what-is-recorded) says who made, reviewed and ended it
 - "No longer needed" means that nothing it counts for runs the product any more
-- The vulnerabilities of the product are not covered. They stay open, and need [decisions of their own](#decisions-about-vulnerabilities)
+- **It covers the vulnerabilities of the product too, later ones included,** in the same environments. They leave the open ones and all the numbers, and the filter "Covered by an exception" shows them.
+  Other components of the same build are not covered
+- **What attackers use, or what has a likelihood of 10 % or more, always stays open.** So does what no source says this of. A vulnerability that is covered comes back by itself when one of these becomes true
+- A covered vulnerability can be critical. A [decision](#decisions-about-vulnerabilities) about it still counts, and comes first
 - **An exception documents a risk, and does not make it smaller or legal.** After the end of support, the maker often publishes no more vulnerabilities, so "nothing found" means little
 
 ## Decisions about vulnerabilities
@@ -166,7 +170,7 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 | "Fixed in" | The hub does not send it with the vulnerabilities |
 | How much was checked without a vulnerability | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
-| Rules, and exceptions for vulnerabilities | [Decided, not built yet](Hub.md#decided-not-built-yet) |
+| Rules | [Decided, not built yet](Hub.md#decided-not-built-yet) |
 | Decisions about bundles and environments | Not built yet |
 
 ## How it works

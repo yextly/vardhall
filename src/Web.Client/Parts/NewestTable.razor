@@ -22,6 +22,10 @@
             {
                 <small>False alarm</small>
             }
+            @if ((newest.IsAffected == true) && newest.Build?.Id is { } covered && Covered.Contains(covered))
+            {
+                <small>Covered by an exception</small>
+            }
         </td>
     </Row>
 </LongTable>
@@ -41,4 +45,8 @@
     /// <summary>The builds where it is a false alarm.</summary>
     [Parameter]
     public IReadOnlyCollection<Guid> FalseAlarms { get; set; } = [];
+
+    /// <summary>The builds where an exception covers it.</summary>
+    [Parameter]
+    public IReadOnlyCollection<Guid> Covered { get; set; } = [];
 }

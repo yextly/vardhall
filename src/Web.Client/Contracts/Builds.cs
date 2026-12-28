@@ -11,6 +11,9 @@ public enum CheckResult
 
     /// <summary>Found, and all of it is a false alarm, or decided.</summary>
     FalseAlarm,
+
+    /// <summary>Found, and an exception covers at least one. The others are decided or false alarms.</summary>
+    Covered,
     NotChecked,
     NotIdentified,
 
@@ -89,6 +92,9 @@ public sealed record ComponentRow
     public IReadOnlyList<ComponentFinding> Decided { get; init; } = [];
 
     public IReadOnlyList<ComponentFinding> FalseAlarms { get; init; } = [];
+
+    /// <summary>What an exception covers everywhere the build is used.</summary>
+    public IReadOnlyList<ComponentFinding> Covered { get; init; } = [];
 }
 
 /// <param name="Vulnerability">Its number.</param>
