@@ -3,7 +3,7 @@
 @page "/kubernetes-apis"
 @inject NavigationManager Navigation
 
-<Loaded T="ApiList" Address="@($"kubernetes-apis{(CurrentUse == null ? "" : $"?use={CurrentUse}")}")" Title="Kubernetes" Intro="APIs that charts use and that Kubernetes removes." Help="Only charts with an SBOM from &quot;vardhall apis&quot; are here. A chart counts as in use only when its build is marked. APIs of other programs, such as cert-manager, are not in the list.">
+<Loaded T="ApiList" KeepsContent="true" Address="@($"kubernetes-apis{(CurrentUse == null ? "" : $"?use={CurrentUse}")}")" Title="Kubernetes" Intro="APIs that charts use and that Kubernetes removes." Help="Only charts with an SBOM from &quot;vardhall apis&quot; are here. A chart counts as in use only when its build is marked. APIs of other programs, such as cert-manager, are not in the list.">
     <BeforeContent>
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -35,7 +35,7 @@
                         <span class="count">Your lowest release: <b>@x.LowestRelease</b></span>
                     }
                 </div>
-                <LongTable Items="@([.. x.Items.Where(i => (GetState(x) == null) || (i.Entry.State == GetState(x)))])" Label="Kubernetes APIs" Empty="@(x.Items.Count == 0 ? "No build here uses an API that Kubernetes removes." : "No API here has this state.")">
+                <LongTable @key="CurrentUse" Items="@([.. x.Items.Where(i => (GetState(x) == null) || (i.Entry.State == GetState(x)))])" Label="Kubernetes APIs" Empty="@(x.Items.Count == 0 ? "No build here uses an API that Kubernetes removes." : "No API here has this state.")">
                     <Header><th scope="col" class="w30">API</th><th scope="col">Goes away</th><th scope="col">Use instead</th><th scope="col" class="number">Environments</th><th scope="col"><NewestHead /></th><th scope="col">More</th></Header>
                     <Row Context="item">
                         <th scope="row"><a href="components?q=@Uri.EscapeDataString(item.Entry.Kind)">@item.Entry.Name</a><small>In @Text.List(item.Products)</small></th>

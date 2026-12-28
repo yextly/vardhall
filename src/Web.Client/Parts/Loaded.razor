@@ -57,7 +57,7 @@
         }
     </nav>
 }
-@BeforeContent?.Invoke(_answer == null ? default : _answer.Content)
+@BeforeContent?.Invoke((_answer == null) || _isWaiting ? default : _answer.Content)
 @if (_failure != null)
 {
     <section class="notice" role="alert">
@@ -72,28 +72,52 @@ else if (_answer == null)
 {
     @if (Address != null)
     {
-        <Waiting Text="Reading the data. The first time this can take some seconds." />
+        <Waiting Text="@Reading" />
     }
 }
 else
 {
-    @if (_answer.Problems.Count > 0)
+    @if (KeepsContent)
     {
-        <section class="notice" role="alert">
-            <h2>Something is missing or old here</h2>
-            @foreach (var problem in _answer.Problems)
+        <div class="kept">
+            @* Not around the sentence below, because a screen reader says nothing inside of what is busy *@
+            <div class="kept-content" aria-busy="@(_isWaiting ? "true" : "false")">
+                <Frozen IsFrozen="_isWaiting">@ShowContent(_answer)</Frozen>
+            </div>
+            @if (_isWaiting)
             {
-                <p><ZonedText Value="@problem" /></p>
+                <Waiting Text="@Reading" />
             }
-            <Cause Details="@_answer.Details" />
-        </section>
+        </div>
     }
-    @ChildContent(_answer.Content)
+    else
+    {
+        @ShowContent(_answer)
+    }
 }
 
 @code {
+    private const string Reading = "Reading the data. The first time this can take some seconds.";
+
+    private RenderFragment ShowContent(Answer<T> answer) =>
+        @<text>
+            @if (answer.Problems.Count > 0)
+            {
+                <section class="notice" role="alert">
+                    <h2>Something is missing or old here</h2>
+                    @foreach (var problem in answer.Problems)
+                    {
+                        <p><ZonedText Value="@problem" /></p>
+                    }
+                    <Cause Details="@answer.Details" />
+                </section>
+            }
+            @ChildContent(answer.Content)
+        </text>;
+
     private Answer<T>? _answer;
     private Failure? _failure;
+    private bool _isWaiting;
     private IReadOnlyList<Tab> _tabs = [];
     private string? _loaded;
     private CancellationTokenSource? _stop;
@@ -142,6 +166,10 @@ else
     [Parameter]
     public RenderFragment<T?>? BeforeContent { get; set; }
 
+    /// <summary>Another address only asks for another part of the same list, so the old content stays until the answer is there. Never for a page about one thing.</summary>
+    [Parameter]
+    public bool KeepsContent { get; set; }
+
     [Parameter, EditorRequired]
     public RenderFragment<T> ChildContent { get; set; } = _ => _ => { };
 
@@ -162,7 +190,8 @@ else
 
     private Task LoadAsync()
     {
-        (_answer, _failure, _loaded) = (null, null, Address);
+        (_answer, _failure, _loaded) = (KeepsContent && (Address != null) ? _answer : null, null, Address);
+        _isWaiting = _answer != null;
         ListTabs();
         if (Menu != null)
         {
@@ -186,6 +215,7 @@ else
         try
         {
             (_answer, _failure) = await Api.GetAsync<T>(Address, token).ConfigureAwait(true);
+            _isWaiting = false;
             ListTabs();
             if ((Menu != null) && (_answer != null))
             {

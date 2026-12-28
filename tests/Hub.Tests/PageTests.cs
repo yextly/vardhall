@@ -483,8 +483,8 @@ public sealed class PageTests : BunitContext
         var gate = _host.Gate = new TaskCompletionSource();
         page.FindAll(".severities button")[2].Click();
 
-        // The filters stay while the list is read, so the keyboard keeps its place
-        Assert.Empty(page.FindAll("table"));
+        // The filters stay while the list is read, so the keyboard keeps its place. The old list is marked as such
+        Assert.NotNull(page.Find(".kept-content[aria-busy=true] table"));
         Assert.Equal("High", Normalize(page.Find(".severities [aria-pressed=true]").TextContent));
         gate.SetResult();
 
@@ -988,6 +988,107 @@ public sealed class PageTests : BunitContext
         Assert.NotNull(page.Find(".spinner[aria-hidden=true]"));
         _host.Gate.SetResult();
         page.WaitForAssertion(() => Assert.Empty(page.FindAll(".waiting")));
+    }
+
+    [Fact]
+    public void AnotherFilterKeepsTheOldListUntilTheNewOneIsThere()
+    {
+        var none = new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 0), Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 };
+        Answer("support?use=InUse&state=Supported&take=50", none);
+        Answer("support?use=InUse&toFix=true&take=50", none with { Items = [CreateSupport()], Total = 1 });
+        Go("support?state=Supported");
+        var page = Render<SupportPage>();
+        page.WaitForAssertion(() => Assert.StartsWith("Nothing with published support dates", page.Find(".empty").TextContent, StringComparison.Ordinal));
+        Assert.Equal("false", page.Find(".kept-content").GetAttribute("aria-busy"));
+
+        _host.Gate = new TaskCompletionSource();
+        Go("support?state=ToFix");
+
+        page.WaitForAssertion(() => Assert.Equal("true", page.Find(".kept-content").GetAttribute("aria-busy")));
+        Assert.Equal(["In use", "To fix"], page.FindAll("[aria-pressed=true]").Select(x => x.TextContent));
+        // The empty list is the one of the old filter, so it must not say that nothing has ended
+        Assert.StartsWith("Nothing with published support dates", page.Find(".empty").TextContent, StringComparison.Ordinal);
+        Assert.NotNull(page.Find(".kept .spinner"));
+        Assert.Empty(page.FindAll("[aria-busy] [role=status].waiting"));
+
+        _host.Gate.SetResult();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
+        Assert.Empty(page.FindAll(".waiting"));
+    }
+
+    [Fact]
+    public void TheLastOfSeveralFiltersCounts()
+    {
+        var list = new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 1), Items = [CreateSupport() with { Name = "First" }], Total = 1, NotCovered = 0, FromDistribution = 0 };
+        Answer("support?use=InUse&toFix=true&take=50", list);
+        Answer("support?use=InUse&state=Ended&take=50", list with { Items = [CreateSupport() with { Name = "Second" }] });
+        Answer("support?use=InUse&state=Supported&take=50", list with { Items = [CreateSupport() with { Name = "Third" }] });
+        var page = Render<SupportPage>();
+        page.WaitForAssertion(() => Assert.Equal("First", page.Find("tbody .name a").TextContent));
+
+        _host.Gate = new TaskCompletionSource();
+        Go("support?state=Ended");
+        Go("support?state=Supported");
+        page.WaitForAssertion(() => Assert.Equal(3, _host.Paths.Count));
+        Assert.Equal("First", page.Find("tbody .name a").TextContent);
+        _host.Gate.SetResult();
+
+        page.WaitForAssertion(() => Assert.Equal("Third", page.Find("tbody .name a").TextContent));
+        Assert.Equal("false", page.Find(".kept-content").GetAttribute("aria-busy"));
+        Assert.Empty(page.FindAll(".waiting"));
+    }
+
+    [Fact]
+    public void ASecondClickOnShowMoreAsksForNothingMore()
+    {
+        var list = new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 1), Items = [.. Enumerable.Repeat(CreateSupport(), 50)], Total = 400, NotCovered = 0, FromDistribution = 0 };
+        Answer("support?use=InUse&toFix=true&take=50", list);
+        Answer("support?use=InUse&toFix=true&take=100", list with { Items = [.. Enumerable.Repeat(CreateSupport(), 100)] });
+        var page = Render<SupportPage>();
+        page.WaitForAssertion(() => Assert.Equal(50, page.FindAll("tbody tr").Count));
+
+        _host.Gate = new TaskCompletionSource();
+        page.Find(".more button").Click();
+        page.Find(".more button").Click();
+        _host.Gate.SetResult();
+
+        page.WaitForAssertion(() => Assert.Equal(100, page.FindAll("tbody tr").Count));
+        Assert.Equal(["support?use=InUse&toFix=true&take=50", "support?use=InUse&toFix=true&take=100"], _host.Paths);
+    }
+
+    [Fact]
+    public void AFailureReplacesTheOldList()
+    {
+        Answer("support?use=InUse&toFix=true&take=50", new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 1), Items = [CreateSupport()], Total = 1, NotCovered = 0, FromDistribution = 0 });
+        var page = Render<SupportPage>();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
+
+        Go("support?state=Ended");
+
+        page.WaitForAssertion(() => Assert.Equal("This page has no data", page.Find("[role=alert] h2").TextContent));
+        Assert.Empty(page.FindAll("tbody tr"));
+        Assert.Empty(page.FindAll(".waiting"));
+    }
+
+    [Fact]
+    public void AnotherBuildNeverShowsTheOneBefore()
+    {
+        var other = _orders with { Id = Guid.NewGuid(), Name = "Billing" };
+        foreach (var build in new[] { _orders, other })
+        {
+            Answer($"builds/{build.Id}", new BuildDetail { Build = build, IsLatest = false, Lines = [], IsClosed = false, Environments = [], Contents = [], Bundles = [], Related = [], Components = [] });
+        }
+
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
+        page.WaitForAssertion(() => Assert.StartsWith("Orders", page.Find("h1").TextContent, StringComparison.Ordinal));
+
+        _host.Gate = new TaskCompletionSource();
+        page.Render(x => x.Add(p => p.Id, other.Id!.Value));
+
+        Assert.NotNull(page.Find(".waiting"));
+        Assert.DoesNotContain("Orders", page.Markup, StringComparison.Ordinal);
+        _host.Gate.SetResult();
+        page.WaitForAssertion(() => Assert.StartsWith("Billing", page.Find("h1").TextContent, StringComparison.Ordinal));
     }
 
     private void Answer<T>(string address, T content, params string[] problems) =>

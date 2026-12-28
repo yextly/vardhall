@@ -130,6 +130,14 @@ main > .waiting { min-height: 50vh; }
 /* The start fills it with what is loaded. A percentage counts from 44, the width of the drawing, and the circle is 125.7 around */
 .spinner.filling { border-radius: 50%; box-shadow: inset 0 0 0 4px var(--line); }
 .spinner.filling circle { stroke-dasharray: max(8px, calc(2.856 * var(--blazor-load-percentage, 0%))) 200px; animation: none; }
+/* The old content stays below the circle, which is in the middle of the window also in a long list */
+.kept { display: grid; }
+.kept > * { grid-area: 1 / 1; min-width: 0; }
+.kept-content { display: flex; flex-direction: column; gap: 24px; }
+.kept-content[aria-busy="true"] { opacity: 0.5; transition: opacity 0.2s 0.3s; }
+.kept > .waiting { position: sticky; top: calc(50vh - 28px); z-index: 1; align-self: start; justify-self: center; padding: 24px 0; pointer-events: none; }
+.kept .spinner { width: 56px; height: 56px; padding: 8px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 12px rgb(0 0 0 / 0.3); }
+.kept .waiting p { padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 @keyframes appear { from { opacity: 0; } }
 @keyframes turn { to { transform: rotate(360deg); } }
 @keyframes sweep {
@@ -228,7 +236,7 @@ th.number, td.number { padding-right: 24px; }
 td .button + .button { margin-left: 8px; }
 .button.primary, .button.primary:hover { background: var(--fill); border-color: var(--fill); color: #FFFFFF; }
 .button.primary:hover { background: var(--fill-hover); }
-main > .button { align-self: flex-start; }
+main > .button, .kept-content > .button { align-self: flex-start; }
 a.button { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
 /* One group is one choice, so its buttons are in one frame */
 .segments { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--control); overflow: hidden; }

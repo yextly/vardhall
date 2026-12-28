@@ -1,7 +1,7 @@
 @page "/vulnerabilities"
 @inject NavigationManager Navigation
 
-<Loaded T="FindingList" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
+<Loaded T="FindingList" KeepsContent="true" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
     <BeforeContent Context="known">
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -88,7 +88,9 @@
                         <div class="more">
                             @if (x.Items.Count < Most)
                             {
-                                <button type="button" class="button" @onclick="ShowMore">Show more</button>
+                                // Known when the list is shown, so a second click while more is read asks for nothing else
+                                var next = Math.Min(_take * 2, Most);
+                                <button type="button" class="button" @onclick="() => _take = next">Show more</button>
                             }
                             <span>Showing @Text.Number(x.Items.Count) of @Text.Number(x.Total)@(x.Items.Count < Most ? "" : ". Use the filters to see the others")</span>
                         </div>
@@ -158,8 +160,6 @@
             (_filters, _take) = (filters, Step);
         }
     }
-
-    private void ShowMore() => _take = Math.Min(_take * 2, Most);
 
     private void Go(FindingUse use, IReadOnlyList<Severity> severities, bool isDecided, bool isUrgent, string? environment) => Navigation.NavigateTo(GetAddress(use, severities, isDecided, isUrgent, environment));
 
