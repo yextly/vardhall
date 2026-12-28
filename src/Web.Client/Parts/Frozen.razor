@@ -1,0 +1,12 @@
+@ChildContent
+
+@code {
+    /// <summary>What is shown stays as it is. New filters would otherwise describe the content of the old ones.</summary>
+    [Parameter, EditorRequired]
+    public bool IsFrozen { get; set; }
+
+    [Parameter, EditorRequired]
+    public RenderFragment? ChildContent { get; set; }
+
+    protected override bool ShouldRender() => !IsFrozen;
+}

@@ -77,6 +77,8 @@ Vardhall.
 
 The theme is light or dark, as the system says or as chosen in the settings at the top right. The browser keeps both choices.
 
+A turning circle says that a page waits for data, and after 3 seconds a sentence says why. With another filter, the old list stays, faded, until the new one is there.
+
 ## Decisions about vulnerabilities
 
 An editor or an administrator decides on the page of a vulnerability. Vardhall keeps the decision in its own database, so it counts for the vulnerabilities of every plugin.
