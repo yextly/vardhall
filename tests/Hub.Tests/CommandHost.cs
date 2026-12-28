@@ -39,6 +39,8 @@ internal sealed class CommandHost : IAsyncDisposable
     /// <summary>What the commands use to talk to the hub.</summary>
     public VardhallClient CreateClient() => new(Client, Client.BaseAddress!, "invented-key");
 
+    public Task StopAsync() => _host.StopAsync();
+
     public ValueTask DisposeAsync() => _host.DisposeAsync();
 
     private sealed class AnyKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)

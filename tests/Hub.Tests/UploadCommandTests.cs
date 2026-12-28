@@ -97,7 +97,8 @@ public sealed class UploadCommandTests : IAsyncLifetime
     {
         SetStates("PENDING", "RUNNING", "COMPLETED");
         Assert.Equal(UploadCommand.Done, await RunAsync());
-        Assert.Equal(2, _waits);
+        // The hub waited instead
+        Assert.Equal(0, _waits);
 
         SetStates("RUNNING", "FAILED");
         Assert.Equal(UploadCommand.Failed, await RunAsync());

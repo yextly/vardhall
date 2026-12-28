@@ -66,6 +66,9 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
         return (response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken).ConfigureAwait(false));
     }
 
+    /// <summary>Stops as a restart does: the requests that have begun get their answer.</summary>
+    public Task StopAsync() => _app!.StopAsync(TestContext.Current.CancellationToken);
+
     public ILogger CreateLogger(string categoryName) => this;
 
     public IDisposable? BeginScope<TState>(TState state)

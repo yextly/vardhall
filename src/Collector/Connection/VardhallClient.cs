@@ -14,6 +14,9 @@ internal sealed class VardhallClient
 {
     private const int MaximumReasonLength = 1000;
 
+    // In seconds. The hub answers earlier when the import ends
+    private const int ImportWait = 10;
+
     private static readonly TimeSpan _maximumUpload = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan _maximumSearch = TimeSpan.FromMinutes(5);
 
@@ -54,7 +57,7 @@ internal sealed class VardhallClient
     }
 
     public async Task<ImportState> GetImportStateAsync(Guid id, CancellationToken cancellationToken) =>
-        (await SendAsync(HttpMethod.Get, $"/v1/uploads/{id}", null, VardhallJsonContext.Default.UploadProgress, _maximumSearch, cancellationToken).ConfigureAwait(false)).State;
+        (await SendAsync(HttpMethod.Get, $"/v1/uploads/{id}?wait={ImportWait}", null, VardhallJsonContext.Default.UploadProgress, _maximumSearch, cancellationToken).ConfigureAwait(false)).State;
 
     public async Task<MarkResult> MarkAsync(MarkRequest request, CancellationToken cancellationToken)
     {

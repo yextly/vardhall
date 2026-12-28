@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
@@ -12,6 +13,11 @@ namespace Yextly.Vardhall.Hub.Commands;
 internal static class CommandApi
 {
     private const int MaximumNumber = 200;
+
+    // In seconds. Many proxies give up after 60
+    private const int MaximumWait = 30;
+
+    private static readonly TimeSpan _checkInterval = TimeSpan.FromSeconds(2);
 
     public static void Map(RouteGroupBuilder api)
     {
@@ -35,13 +41,38 @@ internal static class CommandApi
         return Results.Json(new UploadReceipt { Id = accepted }, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted);
     }
 
-    private static async Task<IResult> GetUploadAsync(HubReader reader, Guid id, CancellationToken token)
+    /// <param name="reader">Knows the plugin with the builds.</param>
+    /// <param name="lifetime">Ends the wait when the hub stops.</param>
+    /// <param name="id">The id that the upload got.</param>
+    /// <param name="wait">For how many seconds the answer can wait for the end of the import. Null for not at all.</param>
+    /// <param name="token">Stops the request.</param>
+    private static async Task<IResult> GetUploadAsync(HubReader reader, IHostApplicationLifetime lifetime, Guid id, int? wait, CancellationToken token)
     {
+        if (wait is < 0 or > MaximumWait)
+        {
+            return SignInApi.Fail(StatusCodes.Status400BadRequest, $"The wait has to be 0 to {MaximumWait} seconds.");
+        }
+
+        var maximum = TimeSpan.FromSeconds(wait ?? 0);
+        var watch = Stopwatch.StartNew();
         var source = await reader.GetInventoryAsync(token).ConfigureAwait(false);
-        var state = await source.Container.GetUploadStateAsync(source.Plugin, id, token).ConfigureAwait(false);
-        return state == ImportState.Unknown
-            ? SignInApi.Fail(StatusCodes.Status404NotFound, "There is no upload with this id, or it ended too long ago.")
-            : Results.Json(new UploadProgress { State = state }, VardhallJsonContext.Default.UploadProgress);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.ApplicationStopping);
+        while (true)
+        {
+            var state = await source.Container.GetUploadStateAsync(source.Plugin, id, token).ConfigureAwait(false);
+            if (state == ImportState.Unknown)
+            {
+                return SignInApi.Fail(StatusCodes.Status404NotFound, "There is no upload with this id, or it ended too long ago.");
+            }
+
+            var left = maximum - watch.Elapsed;
+            if ((state != ImportState.Running) || (left <= TimeSpan.Zero) || stop.IsCancellationRequested)
+            {
+                return Results.Json(new UploadProgress { State = state }, VardhallJsonContext.Default.UploadProgress);
+            }
+
+            await Task.Delay(left < _checkInterval ? left : _checkInterval, stop.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 
     private static async Task<IResult> MarkAsync(BuildMarker marker, HttpRequest request, CancellationToken token)

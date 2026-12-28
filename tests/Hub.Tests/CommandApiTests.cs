@@ -306,10 +306,67 @@ public sealed class CommandApiTests
         await using var host = await CommandHost.StartAsync();
         SetStates(host, (string?)null);
 
-        var (status, body) = await SendAsync(host.Client, "GET", ImportAddress, "x").WaitAsync(TimeSpan.FromSeconds(10), Token);
+        var (status, body) = await SendAsync(host.Client, "GET", $"{ImportAddress}?wait=30", "x").WaitAsync(TimeSpan.FromSeconds(10), Token);
 
         Assert.Equal(HttpStatusCode.NotFound, status);
         Assert.NotEmpty(GetReason(body));
+    }
+
+    [Theory]
+    [InlineData("", "Running")]
+    [InlineData("?wait=0", "Running")]
+    [InlineData("?wait=30", "Completed")]
+    public async Task TheAnswerWaitsForTheEndOfTheImportOnlyWhenAsked(string query, string expected)
+    {
+        await using var host = await CommandHost.StartAsync();
+        SetStates(host, "RUNNING", "COMPLETED");
+
+        var (status, body) = await SendAsync(host.Client, "GET", ImportAddress + query, "x").WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(expected, JsonNode.Parse(body)!["state"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AWaitEndsAlthoughTheImportGoesOn()
+    {
+        await using var host = await CommandHost.StartAsync();
+        SetStates(host, "RUNNING");
+
+        var (status, body) = await SendAsync(host.Client, "GET", $"{ImportAddress}?wait=1", "x").WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Running", JsonNode.Parse(body)!["state"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AWaitDoesNotKeepTheHubFromStopping()
+    {
+        await using var host = await CommandHost.StartAsync();
+        SetStates(host, "RUNNING");
+        var waiting = SendAsync(host.Client, "GET", $"{ImportAddress}?wait=30", "x");
+        while (host.Hub.Paths.IsEmpty)
+        {
+            await Task.Delay(20, Token);
+        }
+
+        await host.StopAsync().WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        var (status, body) = await waiting;
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("Running", JsonNode.Parse(body)!["state"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("31")]
+    [InlineData("long")]
+    public async Task AWaitThatIsTooLongOrNoNumberIsRefused(string wait)
+    {
+        await using var host = await CommandHost.StartAsync();
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendAsync(host.Client, "GET", $"{ImportAddress}?wait={wait}", "x")).Status);
+        Assert.Empty(host.Hub.Paths);
     }
 
     /// <summary>The rest would otherwise stay as it was, and nobody would know.</summary>
