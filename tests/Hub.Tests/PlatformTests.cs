@@ -104,6 +104,32 @@ public sealed class PlatformTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ALowerClusterCountsAlsoWhenOnlyTheCaseOfTheNamesDiffers()
+    {
+        await StartAsync(null);
+        AddCluster("east", "1.36.0");
+        AddCluster("East", "1.30.2");
+
+        Assert.Equal("1.30", (await GetKubernetesAsync()).LowestRelease);
+    }
+
+    [Theory]
+    [InlineData("pkg:generic/kubernetes-api/extra/", "Kubernetes")]
+    [InlineData("pkg:generic/Invented-Cloud/", "Invented Cloud")]
+    public async Task APlatformCannotTakeThePartsOfAnother(string prefix, string owner)
+    {
+        await using var plugin = new PlatformPlugin("another-cloud", "Another Cloud", prefix);
+        await plugin.StartAsync();
+        // First, where the order would let it win
+        string[] plugins = owner == "Kubernetes" ? [plugin.Address, _kubernetes.Address] : [_cloud.Address, plugin.Address];
+        _host = await TestHost.StartWithAsync(plugins, []);
+
+        Assert.Null((await _host.GetAsync<RetirementList>("platforms/another-cloud")).Content.Counts);
+        Assert.NotNull((await _host.GetAsync<RetirementList>(owner == "Kubernetes" ? "platforms/kubernetes" : "platforms/invented-cloud")).Content.Counts);
+        Assert.Contains(owner, (await _host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Another Cloud").Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AFailedUploadOfAClusterDoesNotRaiseTheLowestRelease()
     {
         await StartAsync(null);
@@ -295,6 +321,9 @@ public sealed class PlatformTests : IAsyncLifetime
         _host = await TestHost.StartWithAsync([_cloud.Address, plugin.Address], []);
 
         Assert.Equal([new PlatformLink("invented-cloud", "Invented Cloud")], (await _host.GetAsync<IReadOnlyList<PlatformLink>>("platforms")).Content);
+        var status = (await _host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Another Cloud");
+        Assert.Equal(PluginState.NotUsed, status.State);
+        Assert.Contains("The id of a platform", status.Reason, StringComparison.Ordinal);
     }
 
     [Fact]

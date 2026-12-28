@@ -31,8 +31,7 @@ internal sealed class CoverSet
         var result = new CoverSet();
         var byLine = exceptions.ToLookup(x => (x.Product, x.Line));
         var findings = snapshot.AllFindings ?? [];
-        // One source can know that attackers use it while another does not say so, and has it under another number
-        var dangerous = findings.Where(x => IsDangerous(x.Vulnerability)).SelectMany(x => GetNumbers(x.Vulnerability)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var dangerous = FindDangerous([.. findings.Select(x => x.Vulnerability).Distinct(ReferenceEqualityComparer.Instance).Cast<Vulnerability>()]);
         // One source with a likelihood is enough. Without any, nobody knows whether it is likely
         var rated = findings.Where(x => x.Vulnerability.Likelihood != null).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
 
@@ -63,6 +62,23 @@ internal sealed class CoverSet
 
     /// <summary>The exceptions that count for a finding in at least one environment.</summary>
     public IReadOnlyList<SupportException> Find(Finding finding) => _exceptions.GetValueOrDefault(finding) ?? [];
+
+    // One source can know that attackers use it while another does not say so, and has it under another number. A third one can be the only link between the two
+    private static HashSet<string> FindDangerous(List<Vulnerability> vulnerabilities)
+    {
+        var numbers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (vulnerabilities.RemoveAll(x => (IsDangerous(x) || GetNumbers(x).Any(numbers.Contains)) && Add(x)) > 0)
+        {
+        }
+
+        return numbers;
+
+        bool Add(Vulnerability vulnerability)
+        {
+            numbers.UnionWith(GetNumbers(vulnerability));
+            return true;
+        }
+    }
 
     private static IEnumerable<string> GetNumbers(Vulnerability vulnerability) => vulnerability.Names.Append(vulnerability.Id);
 
