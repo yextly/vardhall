@@ -20,6 +20,8 @@ internal sealed class PlatformPlugin(string id, string name, string prefix) : IA
 
     public bool IsFailing { get; set; }
 
+    public Validity Validity { get; } = new() { ValidFor = TimeSpan.FromDays(1).ToDuration() };
+
     public string Address { get; private set; } = "";
 
     public async Task StartAsync()
@@ -44,7 +46,7 @@ internal sealed class PlatformPlugin(string id, string name, string prefix) : IA
                 throw new PluginException("The source has a pause.", canPassByItself: true);
             }
 
-            await responseStream.WriteAsync(new RetirementsPart { Validity = new Validity { ValidFor = TimeSpan.FromDays(1).ToDuration() } }).ConfigureAwait(false);
+            await responseStream.WriteAsync(new RetirementsPart { Validity = plugin.Validity }).ConfigureAwait(false);
             if (plugin.Prefix is { } start)
             {
                 await responseStream.WriteAsync(new RetirementsPart { Platform = new Platform { PurlPrefix = start } }).ConfigureAwait(false);

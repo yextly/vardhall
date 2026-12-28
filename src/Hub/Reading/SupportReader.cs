@@ -83,9 +83,12 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         {
             if (calendar.IsOfPlatform(component.Name))
             {
-                var count = retirements.Count;
-                retirements.AddRange(calendar.FindRetirements(component.Name));
-                if (retirements.Count == count)
+                List<Retirement> removed = [.. calendar.FindRetirements(component.Name)];
+                // The prefix of a platform can include products, and their dates still count
+                var products = SupportKeys.IsFromDistribution(component) ? calendar.FindOwn(component) : calendar.Find(component);
+                retirements.AddRange(removed);
+                matches.AddRange(products.Select(x => (component.Name, x)));
+                if ((removed.Count == 0) && (products.Count == 0))
                 {
                     otherParts.Add(component.Name.Key);
                 }
@@ -290,6 +293,13 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         if ((problems.Count == 0) && (reading.ConfirmedAt is { } time) && (clock.GetUtcNow() - time > OldAge))
         {
             problems.Add(new($"The support dates are from {time.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing."));
+        }
+
+        if (reading.Problems.Count == 0)
+        {
+            problems.AddRange(reading.Platforms
+                .Where(x => clock.GetUtcNow() - x.ConfirmedAt > OldAge)
+                .Select(x => new Problem($"The entries of {x.Name} are from {x.ConfirmedAt!.Value.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing.")));
         }
 
         if (work.Comparison.Result?.Calendar.Unused is { Count: > 0 } unused)

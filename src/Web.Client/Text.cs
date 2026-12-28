@@ -95,7 +95,7 @@ public static partial class Text
         ArgumentNullException.ThrowIfNull(entry);
         return entry.Retired is not { } end ? entry.IsOnlyPossible ? "May be affected" : "Deprecated"
             : entry.State == RetirementState.Gone ? end.IsDay ? $"Gone after {end.Value}" : $"Gone since {end.Value}"
-            : entry.IsOnlyPossible ? end.IsDay ? $"May be affected after {end.Value}" : $"May be affected since {end.Value}"
+            : entry.IsOnlyPossible ? end.IsDay ? $"May be affected after {end.Value}" : $"May be affected from {end.Value}"
             : end.IsDay ? $"Until {end.Value}" : $"Removed in {end.Value}";
     }
 

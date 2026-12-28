@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Google.Protobuf.WellKnownTypes;
 using Yextly.Vardhall.Collector.Kubernetes;
 using Yextly.Vardhall.Plugins.V1;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -76,18 +77,83 @@ public sealed class PlatformTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("1.24")]
-    public async Task AClusterThatNobodyCanReadSaysNothing(string? configured)
+    [InlineData(null, "2026-01-01")]
+    [InlineData("1.24", "2026-01-01")]
+    // It is no release, although it looks like one
+    [InlineData(null, "2026.12.28")]
+    public async Task AClusterThatNobodyCanReadSaysNothing(string? configured, string version)
     {
         await StartAsync(configured);
         AddChart("1.0", true, new KubernetesApi("policy", "v1beta1", "PodDisruptionBudget"));
         AddCluster("east", "1.36.0");
-        AddCluster("west", "2026-01-01");
+        AddCluster("west", version);
 
         var list = await GetKubernetesAsync();
 
         Assert.Equal((configured, RetirementState.Leaving), (list.LowestRelease, list.Items[0].Entry.State));
+    }
+
+    [Fact]
+    public async Task AFailedUploadOfAClusterDoesNotRaiseTheLowestRelease()
+    {
+        await StartAsync(null);
+        AddChart("1.0", true, new KubernetesApi("example.k8s.io", "v1beta1", "Later"));
+        var old = AddCluster("east", "1.32.0");
+        AddCluster("west", "1.36.0");
+        // Dependency-Track makes the new entry the newest one before it reads the file
+        old["isLatest"] = false;
+        var failed = _host!.Hub.AddBuild("PLATFORM", "east", "1.33.0", latest: true);
+        failed["classifier"] = null;
+        failed["lastBomImport"] = null;
+
+        var list = await GetKubernetesAsync();
+
+        Assert.Equal((null, RetirementState.Leaving), (list.LowestRelease, list.Items[0].Entry.State));
+    }
+
+    [Fact]
+    public async Task AClusterThatIsGoneDoesNotCount()
+    {
+        await StartAsync(null);
+        AddCluster("east", "1.32.0")["active"] = false;
+        AddCluster("west", "1.36.0");
+
+        Assert.Equal("1.36", (await GetKubernetesAsync()).LowestRelease);
+    }
+
+    [Fact]
+    public async Task AProductWithThePrefixOfAPlatformKeepsItsDates()
+    {
+        _dates.Add("Quill", "pkg:generic/invented-cloud/quill", ("1", "2025-01-01"));
+        await StartAsync(null);
+        _host!.Hub.AddComponent(_host.Hub.AddBuild("APPLICATION", "shop", "1.0", latest: true), "quill", "1", "pkg:generic/invented-cloud/quill@1");
+
+        Assert.Equal(1, (await _host.GetAsync<SupportList>("support?use=Newest")).Content.Counts![SupportState.Ended]);
+        Assert.Equal(0, (await _host.GetAsync<RetirementList>("platforms/invented-cloud")).Content.NotListed);
+    }
+
+    [Fact]
+    public async Task EntriesThatNobodyConfirmedForAMonthGetAWarning()
+    {
+        _cloud.Validity.ConfirmedAt = new DateTimeOffset(2025, 11, 20, 0, 0, 0, TimeSpan.Zero).ToTimestamp();
+        await StartAsync("1.33");
+
+        Assert.Equal("The entries of Invented Cloud are from 2025-11-20, so newer ones are missing.", Assert.Single((await _host!.GetAsync<RetirementList>("platforms/invented-cloud")).Problems));
+    }
+
+    [Fact]
+    public async Task APluginThatNeverAnsweredIsAProblemOfTheMenu()
+    {
+        // Nothing listens on the port of a plugin that has stopped
+        var gone = new PlatformPlugin("other", "Other", "pkg:generic/other/");
+        await gone.StartAsync();
+        await gone.DisposeAsync();
+        _host = await TestHost.StartWithAsync([_kubernetes.Address, gone.Address], []);
+
+        var answer = await _host.GetAsync<IReadOnlyList<PlatformLink>>("platforms");
+
+        Assert.Equal("kubernetes", Assert.Single(answer.Content).Id);
+        Assert.Equal("A plugin has not answered yet, so a platform can be missing.", Assert.Single(answer.Problems));
     }
 
     [Fact]

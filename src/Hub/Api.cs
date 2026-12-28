@@ -52,13 +52,17 @@ internal static class Api
             return Results.Ok(CreateAnswer(snapshot, AddNeed(snapshot, report, all), report.Problems));
         });
         group.MapGet("/platforms", async (HubReader reader, TimeProvider clock, CancellationToken token) =>
-            Results.Ok(new Answer<IReadOnlyList<PlatformLink>> { ReadAt = clock.GetUtcNow(), Problems = [], Content = await reader.GetPlatformsAsync(token).ConfigureAwait(false) }));
+        {
+            var (platforms, problems) = await reader.GetPlatformsAsync(token).ConfigureAwait(false);
+            return Results.Ok(new Answer<IReadOnlyList<PlatformLink>> { ReadAt = clock.GetUtcNow(), Problems = [.. problems.Select(x => x.Text)], Content = platforms });
+        });
         group.MapGet("/platforms/{id}", async (HubReader reader, SupportReader support, string id, FindingUse? use, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
-            if ((await reader.GetPlatformsAsync(token).ConfigureAwait(false)).FirstOrDefault(x => x.Id == id) is not { } platform)
+            var (platforms, problems) = await reader.GetPlatformsAsync(token).ConfigureAwait(false);
+            if (platforms.FirstOrDefault(x => x.Id == id) is not { } platform)
             {
-                return SignInApi.Fail(StatusCodes.Status404NotFound, "No plugin for this platform is connected.");
+                return FailNotFound(problems, "No plugin for this platform is connected.");
             }
 
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
@@ -136,10 +140,10 @@ internal static class Api
     }
 
     // Something that could not be read must not look like something that is not there
-    private static IResult FailNotFound(IEnumerable<Problem> problems)
+    private static IResult FailNotFound(IEnumerable<Problem> problems, string text = "The hub had no such entry when it was read.")
     {
         List<Problem> all = [.. problems];
-        var reason = string.Join(' ', all.Select(x => x.Text).Distinct().Prepend("The hub had no such entry when it was read."));
+        var reason = string.Join(' ', all.Select(x => x.Text).Distinct().Prepend(text));
         return SignInApi.Fail(StatusCodes.Status404NotFound, reason, GetDetails(all));
     }
 

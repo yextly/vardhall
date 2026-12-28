@@ -10,7 +10,11 @@ namespace Yextly.Vardhall.Hub.Reading;
 /// <param name="Retirements">What goes away.</param>
 /// <param name="Problems">What is missing or old in it, in words for the reader of a page.</param>
 /// <param name="Stamp">The same for the same content.</param>
-internal sealed record Platform(string Id, string Name, string Prefix, IReadOnlyList<Retirement> Retirements, IReadOnlyList<string> Problems, string Stamp);
+internal sealed record Platform(string Id, string Name, string Prefix, IReadOnlyList<Retirement> Retirements, IReadOnlyList<string> Problems, string Stamp)
+{
+    /// <summary>When the entries were last confirmed. Null for an answer that was not kept yet.</summary>
+    public DateTimeOffset? ConfirmedAt { get; init; }
+}
 
 /// <summary>The moment of a change: the first release with it, or the last day before it.</summary>
 internal sealed record Milestone(Version? Release, DateOnly? Day)

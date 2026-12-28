@@ -4,7 +4,7 @@
 @page "/kubernetes-apis"
 @inject NavigationManager Navigation
 
-<Loaded T="RetirementList" KeepsContent="true" Address="@($"platforms/{Uri.EscapeDataString(Platform)}{(CurrentUse == null ? "" : $"?use={CurrentUse}")}")" Title="@(IsKubernetes ? "Kubernetes" : "Platform")" Heading="x => x.Platform" Intro="What the builds use and the platform removes." Help="@(IsKubernetes ? KubernetesHelp : "Its plugin says what goes away. What a build uses comes from its SBOM.")">
+<Loaded @key="Platform" T="RetirementList" KeepsContent="true" Address="@($"platforms/{Uri.EscapeDataString(Platform)}{(CurrentUse == null ? "" : $"?use={CurrentUse}")}")" Title="@(IsKubernetes ? "Kubernetes" : "Platform")" Heading="x => x.Platform" Intro="What the builds use and the platform removes." Help="@(IsKubernetes ? KubernetesHelp : "Its plugin says what goes away. What a build uses comes from its SBOM.")">
     <BeforeContent>
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -25,7 +25,7 @@
             {
                 <div class="summary">
                     <div role="group" aria-label="Which state" class="segments">
-                        @foreach (var (state, name) in _states.Where(s => (s.State != RetirementState.Gone) || x.IsGoneKnown))
+                        @foreach (var (state, name) in _states.Where(s => (s.State != RetirementState.Gone) || HasGone(x)))
                         {
                             <button type="button" aria-pressed="@(GetState(x) == state ? "true" : "false")" @onclick="() => Go(CurrentUse, state?.ToString())">@name <span>@Text.Number(state is { } one ? x.Counts[one] : x.Items.Count)</span></button>
                         }
@@ -95,7 +95,10 @@
     private FindingUse? CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : null;
 
     // Which ones are gone is not always known, so an address that asks for them shows all then
-    private RetirementState? GetState(RetirementList list) => Enum.TryParse<RetirementState>(State, ignoreCase: true, out var state) && Enum.IsDefined(state) && ((state != RetirementState.Gone) || list.IsGoneKnown) ? state : null;
+    private RetirementState? GetState(RetirementList list) => Enum.TryParse<RetirementState>(State, ignoreCase: true, out var state) && Enum.IsDefined(state) && ((state != RetirementState.Gone) || HasGone(list)) ? state : null;
+
+    // A day can have passed also when the release is not known
+    private static bool HasGone(RetirementList list) => list.IsGoneKnown || (list.Counts?.GetValueOrDefault(RetirementState.Gone) > 0);
 
     private void Go(FindingUse? use, string? state) => Navigation.NavigateTo($"platform/{Uri.EscapeDataString(Platform)}?use={use}&state={state}");
 }

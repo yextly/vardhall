@@ -76,10 +76,13 @@ internal sealed class HubReader : IDisposable
     }
 
     /// <summary>The platforms with a plugin, also when it does not answer.</summary>
-    public async Task<IReadOnlyList<PlatformLink>> GetPlatformsAsync(CancellationToken cancellationToken)
+    /// <returns>With a problem when a plugin never said what it is, because it could be one of them.</returns>
+    public async Task<(IReadOnlyList<PlatformLink> Platforms, IReadOnlyList<Problem> Problems)> GetPlatformsAsync(CancellationToken cancellationToken)
     {
         await TryGetAsync(cancellationToken).ConfigureAwait(false);
-        return [.. _sources.Where(x => x.HasPlatform).Select(x => new PlatformLink(x.Plugin!.Id, x.Plugin.Name))];
+        var sources = _sources;
+        return ([.. sources.Where(x => x.HasPlatform).Select(x => new PlatformLink(x.Plugin!.Id, x.Plugin.Name))],
+            (sources.Count == 0) || sources.Any(x => x.Plugin == null) ? [new("A plugin has not answered yet, so a platform can be missing.")] : []);
     }
 
     private async Task TryGetAsync(CancellationToken cancellationToken)
@@ -312,7 +315,7 @@ internal sealed class HubReader : IDisposable
 
         return new SupportReading(
             [.. sources.Where(x => x.Support != null).Select(x => x.Support!.Content.From(x.Plugin!.Name))],
-            [.. sources.Select(x => x.Platform?.Content).OfType<Platform>()],
+            [.. sources.Select(x => x.Platform is { } platform ? platform.Content with { ConfirmedAt = platform.ReadAt } : null).OfType<Platform>()],
             sources.Min(x => x.Support?.ReadAt),
             [.. sources.SelectMany(x => x.CreateSupportProblems(sources.Count(s => s.HasSupport) == 1))]);
     }

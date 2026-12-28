@@ -758,6 +758,34 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void AMenuWithAMissingPluginAsksAgainOnTheNextPage()
+    {
+        PlatformLink cloud = new("invented-cloud", "Invented Cloud");
+        Answer<IReadOnlyList<PlatformLink>>("platforms", [cloud], "A plugin has not answered yet.");
+        var layout = Render<MainLayout>();
+        layout.WaitForAssertion(() => Assert.Contains("Invented Cloud", layout.Find("#menu").TextContent, StringComparison.Ordinal));
+
+        Answer<IReadOnlyList<PlatformLink>>("platforms", [cloud, new("kubernetes", "Kubernetes")]);
+        Go("vulnerabilities");
+
+        layout.WaitForAssertion(() => Assert.Contains("Kubernetes", layout.Find("#menu").TextContent, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    public void WhatEndedOnADayIsShownWithoutAKnownRelease(int gone, bool isShown)
+    {
+        var counts = Enum.GetValues<RetirementState>().ToDictionary(x => x, x => x == RetirementState.Gone ? gone : 0);
+        Answer("platforms/mixed", new RetirementList { Platform = "Mixed", Counts = counts, Items = [], NotListed = 0, LowestRelease = null, IsGoneKnown = false });
+
+        var page = Render<PlatformPage>(x => x.Add(p => p.Id, "mixed"));
+
+        page.WaitForAssertion(() => Assert.Contains("No end announced", page.Markup, StringComparison.Ordinal));
+        Assert.Equal(isShown, page.FindAll(".summary button").Any(x => x.TextContent.StartsWith("Gone", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void WithoutAPlatformTheMenuHasNoPartForThem()
     {
         Answer<IReadOnlyList<PlatformLink>>("platforms", []);
@@ -818,7 +846,7 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Equal("Nothing here has this state.", page.Find(".empty").TextContent));
 
         // Without a release, an address that asks for what is gone must not say that nothing is
-        Answer("platforms/kubernetes?use=Other", list with { LowestRelease = null, IsGoneKnown = false });
+        Answer("platforms/kubernetes?use=Other", list with { Counts = new Dictionary<RetirementState, int> { [RetirementState.Gone] = 0, [RetirementState.Leaving] = 0, [RetirementState.Deprecated] = 0 }, LowestRelease = null, IsGoneKnown = false });
         Go("kubernetes?use=Other&state=Gone");
         page.WaitForAssertion(() => Assert.Equal(["All 1", "Goes away 0", "No end announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
         Assert.Single(page.FindAll("tbody tr"));

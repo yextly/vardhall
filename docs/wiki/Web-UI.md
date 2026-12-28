@@ -153,7 +153,7 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 
 - The **lowest** release that you run comes from the [SBOMs of the clusters](../../README.md#complete-the-sbom-of-a-kubernetes-cluster). The newest one of each cluster counts, so it is right after every update of a cluster
 - `--kubernetes-version 1.33` of the hub names it for clusters without an SBOM. When both are known, the lower one counts. A change needs a restart
-- When neither is known, nothing is called gone. When the version of one cluster cannot be read, the other SBOMs do not count either, because that cluster can run the lowest release
+- When neither is known, nothing is called gone. When the version of one cluster cannot be read, or the upload of its newest SBOM failed, the other SBOMs do not count either, because that cluster can run the lowest release
 - The list comes from a [plugin](Plugins.md#the-plugin-for-kubernetes)
 - It needs an SBOM of each chart, from `vardhall apis`, in the inventory
 - It has only the APIs of Kubernetes itself. Those of other programs, such as cert-manager, are counted as "not in the list"

@@ -169,9 +169,8 @@
     {
         _isOpen = false;
         StateHasChanged();
-        if (Platforms.Platforms.Count == 0)
+        if (!Platforms.IsKnown)
         {
-            // Asks again only when the last answer was a failure
             _ = InvokeAsync(async () =>
             {
                 await Platforms.LoadAsync().ConfigureAwait(true);
