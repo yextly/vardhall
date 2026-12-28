@@ -420,10 +420,42 @@ public sealed class SignInTests
         await using var host = await SignInHost.StartAsync();
         var (_, app) = await host.SignInFirstAsync();
 
-        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => host.CreateVisitor().SignInAsync("admin", OtherPassword, null)));
+        var answers = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => host.CreateVisitor().SignInAsync("admin", OtherPassword, null)));
 
+        // One that the host could not check is not counted, and says nothing about the password
+        Assert.All(answers, x => Assert.True(x.Status == HttpStatusCode.Unauthorized, $"{x.Status} {x.Body} {string.Join('\n', host.Lines.Where(l => l.Contains("Exception", StringComparison.Ordinal)))}"));
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
         Assert.Equal(5L, await host.Database.ReadAsync<long>("SELECT count(*) FROM audit_entries WHERE \"Action\" = 'Sign-in refused, wrong password'"));
+    }
+
+    /// <summary>Whoever sent it does not learn whether the password was right, so nothing is lost when it is not counted.</summary>
+    [Theory]
+    [InlineData(OtherPassword)]
+    [InlineData(SignInHost.Password)]
+    public async Task AnAttemptThatTheDatabaseLosesSaysNothingAboutThePassword(string password)
+    {
+        await using var host = await SignInHost.StartAsync();
+        var (_, app) = await host.SignInFirstAsync();
+        Task<(HttpStatusCode Status, string Body)> lost;
+        await using (await host.Database.LockAsync("audit_entries"))
+        {
+            // The password was checked, and only the entry is missing
+            lost = host.CreateVisitor().SignInAsync("admin", password, app.GetCode());
+            await host.Database.WaitForLocksAsync(1);
+            await host.Database.ReadAsync<bool>("SELECT bool_and(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+        }
+
+        var (status, body) = await lost;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
+        Assert.Contains("The accounts cannot be read at the moment", body, StringComparison.Ordinal);
+
+        for (var i = 0; i < 4; i++)
+        {
+            await host.CreateVisitor().SignInAsync("admin", OtherPassword, null);
+        }
+
+        // Only four were counted
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
     }
 
     [Fact]
