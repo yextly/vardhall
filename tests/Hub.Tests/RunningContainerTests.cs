@@ -35,6 +35,43 @@ public sealed class RunningContainerTests
     }
 
     [Fact]
+    public async Task TheListDoesNotSayZeroWhereNothingWasChecked()
+    {
+        await using var host = await CommandHost.StartAsync();
+        host.Hub.AddBuild("CONTAINER", EnvironmentFile.Ingress, "1.0", tags: "env:other");
+        await MarkAsync(host.Client, [Environment(Test, null, (EnvironmentFile.Shop, "2.0")), Environment("other", null, (EnvironmentFile.Ingress, "1.0"))]);
+
+        Assert.Null((await GetAsync<FindingList>(host.Client, $"vulnerabilities?environment={Uri.EscapeDataString(Test)}")).Counts);
+        Assert.Null((await GetAsync<FindingList>(host.Client, "vulnerabilities")).Counts);
+        Assert.NotNull((await GetAsync<FindingList>(host.Client, "vulnerabilities?environment=other")).Counts);
+    }
+
+    [Fact]
+    public async Task WhatNobodyUsesDoesNotMakeItZeroEither()
+    {
+        await using var host = await CommandHost.StartAsync();
+        var newest = host.Hub.AddBuild("APPLICATION", "Orders", "2.0", latest: true);
+        host.Hub.AddFinding(newest, host.Hub.AddComponent(newest, "Quill", "1.0", "pkg:nuget/Quill@1.0"), "CVE-2026-1");
+        await MarkAsync(host.Client, [Environment(Test, null, (EnvironmentFile.Shop, "2.0"))]);
+
+        Assert.Null((await GetAsync<FindingList>(host.Client, "vulnerabilities?use=InUse")).Counts);
+        Assert.Single((await GetAsync<FindingList>(host.Client, "vulnerabilities?use=Newest")).Items);
+    }
+
+    [Fact]
+    public async Task ABuildInUseWhoseUploadFailedIsNotZero()
+    {
+        await using var host = await CommandHost.StartAsync();
+        var build = host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0", tags: $"env:{Test}");
+        build["classifier"] = null;
+        build["lastBomImport"] = null;
+        host.Hub.AddBuild("CONTAINER", EnvironmentFile.Ingress, "1.0", tags: "env:other");
+
+        Assert.Null((await GetAsync<FindingList>(host.Client, $"vulnerabilities?environment={Uri.EscapeDataString(Test)}")).Counts);
+        Assert.Null((await GetAsync<Overview>(host.Client, "overview")).FindingsInUse);
+    }
+
+    [Fact]
     public async Task WhatAClusterSharesIsMissingInEachOfItsEnvironments()
     {
         await using var host = await CommandHost.StartAsync();

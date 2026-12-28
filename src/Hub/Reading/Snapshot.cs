@@ -191,6 +191,13 @@ internal sealed class Snapshot
     public bool KnowsFindings(HubProject project) =>
         project.IsActive && HasSbom(project) && IsComplete && _answers.All(x => x.Builds.ContainsKey(project.Uuid)) && _answers.Any(x => x.Builds[project.Uuid].IsChecked);
 
+    /// <summary>Whether something in use was not looked at, so that no findings there are no answer.</summary>
+    /// <param name="environment">Null for all of them.</param>
+    public bool HasUnknownInUse(string? environment = null) =>
+        !IsComplete
+        || UncheckedContainers.Any(x => (environment == null) || x.Environment.Equals(environment, StringComparison.OrdinalIgnoreCase))
+        || Projects.Any(x => !x.IsBundle && (environment == null ? IsInUse(x) : IsUsedIn(x, environment)) && (!HasSbom(x) || (x.IsActive && !KnowsFindings(x))));
+
     /// <summary>The open ones. Null when they are not known. Never empty because a plugin did not answer or did not look.</summary>
     public IReadOnlyList<Finding>? GetFindings(HubProject project) => GetFindings(_findings, project);
 

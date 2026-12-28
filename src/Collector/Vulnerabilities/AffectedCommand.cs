@@ -98,7 +98,7 @@ internal static class AffectedCommand
         }
 
         output.WriteLine("Not included: vulnerabilities that somebody suppressed, what the hub could not check, and builds that the inventory does not show to Vardhall.");
-        if (result.Builds.Any(x => !x.IsContainer))
+        if (result.Builds.Any(x => !x.IsContainer && !x.IsCluster))
         {
             output.WriteLine("An application can also be installed without a bundle. The hub does not know where.");
         }
@@ -109,7 +109,7 @@ internal static class AffectedCommand
     private static string DescribeUsage(AffectedBuild build)
     {
         var usage = build.Environments.Count > 0 ? string.Join(", ", build.Environments)
-            : build.IsContainer ? "not marked as in use"
+            : build.IsContainer || build.IsCluster ? "not marked as in use"
             : build.IsInBundle ? "in no container marked as in use"
             : "in no bundle, so where it runs is not known";
 

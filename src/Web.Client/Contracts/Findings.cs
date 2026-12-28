@@ -34,6 +34,9 @@ public sealed record FindingList
     /// <summary>How many are urgent, with the other filters applied.</summary>
     public int Urgent { get; init; }
 
+    /// <summary>How many have no likelihood, with the other filters applied. They can be urgent, and nobody knows it.</summary>
+    public int WithoutLikelihood { get; init; }
+
     /// <summary>How many match all the filters. More than the items when the list is cut.</summary>
     public required int Total { get; init; }
 

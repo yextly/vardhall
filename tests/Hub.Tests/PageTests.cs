@@ -557,11 +557,23 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void WhatWasDecidedCanBeFoundAlsoWhenTheRestIsNotKnown()
+    {
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = null, Items = [], Total = 0, Decided = 5, FalseAlarms = 1 });
+        Go("vulnerabilities");
+
+        var page = Render<FindingsPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["5 with a decision", "1 false alarm"], page.FindAll(".card a").Select(x => x.TextContent)));
+        Assert.Contains("The vulnerabilities are not known.", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TheUrgentOnesCanBeShownAlone()
     {
         var list = new FindingList { Counts = CreateCounts(), Items = [CreateFinding() with { IsExploited = true, Likelihood = 0.123, IsUrgent = true }, CreateFinding() with { Likelihood = 0.0004 }], Total = 2, Urgent = 1 };
         Answer("vulnerabilities?use=InUse&take=50", list);
-        Answer("vulnerabilities?use=InUse&urgent=true&take=50", list with { Items = [list.Items[0]], Total = 1 });
+        Answer("vulnerabilities?use=InUse&urgent=true&take=50", list with { Items = [list.Items[0]], Total = 1, WithoutLikelihood = 2 });
         Go("vulnerabilities");
         var page = Render<FindingsPage>();
         page.WaitForAssertion(() => Assert.Equal(["Used by attackers"], page.FindAll("td .critical").Select(x => x.TextContent)));
@@ -572,6 +584,7 @@ public sealed class PageTests : BunitContext
 
         Assert.EndsWith("vulnerabilities?use=InUse&urgent=true", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
         page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
+        Assert.Contains("2 other vulnerabilities have no likelihood, so it is not known whether they are urgent.", page.Markup, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -859,13 +872,41 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void AnExceptionThatNobodyNeedsIsStillListed()
     {
-        Answer<IReadOnlyList<ExceptionInfo>>("exceptions", [CreateException() with { IsNeeded = true }, CreateException() with { Name = "Ink 3", IsNeeded = false }]);
+        Answer<IReadOnlyList<ExceptionInfo>>("exceptions", [CreateException() with { HasPage = true }, CreateException() with { Name = "Ink 3", IsNeeded = false }]);
 
         var page = Render<ExceptionsPage>();
 
         // Its release line has no page any more
         page.WaitForAssertion(() => Assert.Equal(["Quill 1"], page.FindAll("tbody th a").Select(x => x.TextContent)));
         Assert.Contains("No longer needed", page.FindAll("tbody tr")[1].TextContent, StringComparison.Ordinal);
+        Assert.Empty(page.FindAll("tbody button"));
+    }
+
+    [Fact]
+    public async Task AnExceptionWithoutAPageCanBeEnded()
+    {
+        await SignInAsync(Role.Editor);
+        var exception = CreateException() with { Name = "Ink 3", IsNeeded = false };
+        Answer<IReadOnlyList<ExceptionInfo>>("exceptions", [exception, CreateException() with { State = ExceptionState.Withdrawn }]);
+        _host.Answers[$"exceptions/{exception.Id}"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        var page = Render<ExceptionsPage>();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody button")));
+
+        await page.Find("tbody button").ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("The exception for Ink 3 does not count any more.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains($"exceptions/{exception.Id}", _host.Paths);
+    }
+
+    [Fact]
+    public void WhatIsToleratedIsNotSaidToBeSupported()
+    {
+        Answer("support?use=InUse&toFix=true&take=50", new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, x => x == SupportState.Ended ? 1 : 0), Items = [], Total = 0, Tolerated = 1, NotCovered = 0, FromDistribution = 0 });
+
+        var page = Render<SupportPage>();
+
+        page.WaitForAssertion(() => Assert.StartsWith("Nothing is open here. 1 release line that has ended or ends soon is tolerated.", page.Find(".empty").TextContent.Trim(), StringComparison.Ordinal));
+        Assert.DoesNotContain("Nothing here is known", page.Markup, StringComparison.Ordinal);
     }
 
     [Fact]

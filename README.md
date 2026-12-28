@@ -107,10 +107,10 @@ vardhall upload --sbom cluster.cdx.json --name cluster-1 --version 1.33.4 --late
 [SBOMs of their own](#upload-an-sbom).
 
 - Kubernetes and containerd get their name on GitHub and their CPE name, once for each version in the cluster. Nodes can be older than the rest
-- What has no published name is listed as not translated, such as etcd. It gets `vardhall:identified` set to `false`, so the hub shows it as not checked, and never as safe
+- What has no published name is listed as not translated, such as etcd, CRI-O, the images of Kubernetes and the operating system of each node. It gets `vardhall:identified` set to `false`, so the hub shows it as not checked, and never as safe
 - It fails, and writes no file, when the version of Kubernetes cannot be translated. EKS, GKE and OpenShift fix problems without changing the version, so their clusters are not supported
 - A hotfix of AKS counts as the version it is based on. So a problem that the hotfix solved can still be reported
-- `vardhall upload` refuses the SBOM of a cluster that was not completed
+- `vardhall upload` refuses the SBOM of a cluster that was not completed, or was completed by an older version that marked less. Then run `vardhall complete` again
 - **Use the name from the [files of the environments](docs/wiki/Environment-SBOMs.md) as `--name`,** and the version of Kubernetes as `--version`, always with `--latest`. The next `vardhall mark` then
   records the cluster for its own environment and for each one that runs on it
 - A cluster has one version at a time. After an update of Kubernetes, `vardhall mark` counts only the new one
@@ -128,6 +128,8 @@ names of your internal ones.
 export VARDHALL_DEPENDENCY_TRACK_KEY=...
 vardhall configure --settings config/dependency-track.json --dependency-track https://dependency-track.example.com --dry-run
 ```
+
+The recommended settings need Dependency-Track 5.1 or later, because they turn on the lists of exploited vulnerabilities of CISA and ENISA.
 
 - [config/dependency-track.json](config/dependency-track.json) has the settings Vardhall recommends. Copy it, change it and keep it in version control
 - Remove `--dry-run` to apply them. A second run changes only what is different, so it also brings back what somebody changed by hand

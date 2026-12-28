@@ -42,6 +42,7 @@ internal static class AffectedView
         {
             Build = project.ToString(),
             IsContainer = project.IsContainer,
+            IsCluster = project.IsCluster,
             Environments = snapshot.GetEnvironments(project),
             IsInBundle = bundles.Count > 0,
             Bundles = [.. bundles.Where(x => x.IsActive).Select(x => x.ToString()).Order(StringComparer.Ordinal)],
