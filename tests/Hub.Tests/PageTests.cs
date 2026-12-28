@@ -215,6 +215,34 @@ public sealed class PageTests : BunitContext
         Assert.Equal("https://example.com/fix", card.QuerySelector("a")!.GetAttribute("href"));
     }
 
+    [Theory]
+    [InlineData(true, false, "It is not in the list of the open ones while the exception counts.")]
+    [InlineData(true, true, "It is not open in any build.")]
+    [InlineData(false, false, "It stays open where the exception does not count")]
+    public void ThePageOfTheVulnerabilitySaysWhereAnExceptionCovers(bool isCovered, bool hasDecision, string note)
+    {
+        var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Container, Name = "shop", Version = "1", IsActive = true };
+        Services.GetRequiredService<NavigationManager>().NavigateTo("vulnerability?vulnerability=CVE-2026-1&component=quill");
+        Answer("vulnerability?vulnerability=CVE-2026-1&component=quill", new FindingDetail
+        {
+            Summary = CreateFinding() with { IsProbablyFalse = true, Exceptions = [new("quill", "1", "Quill 1", ExceptionCause.NoReplacement, new DateOnly(2026, 7, 1))] },
+            OtherNames = [],
+            Containers = [],
+            Applications = [],
+            Bundles = [],
+            Usage = [],
+            Sources = [],
+            NewestBuilds = [],
+            Builds = [new FindingBuild(build, false, IsCovered: isCovered), .. hasDecision ? [new FindingBuild(build, true)] : Array.Empty<FindingBuild>()],
+            Evidence = [new(FalseAlarmCheck.UbuntuFixed, "Canonical fixed it in version 1.", null, "Makers")],
+        });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(note, page.Markup, StringComparison.Ordinal));
+        Assert.Equal(!isCovered, page.Markup.Contains("It stays open until a person confirms", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void TheNewestBuildsOfAVulnerabilityHaveTheirStates()
     {
@@ -778,6 +806,34 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void AMenuWithAMissingPluginAsksAgainOnTheNextPage()
+    {
+        PlatformLink cloud = new("invented-cloud", "Invented Cloud");
+        Answer<IReadOnlyList<PlatformLink>>("platforms", [cloud], "A plugin has not answered yet.");
+        var layout = Render<MainLayout>();
+        layout.WaitForAssertion(() => Assert.Contains("Invented Cloud", layout.Find("#menu").TextContent, StringComparison.Ordinal));
+
+        Answer<IReadOnlyList<PlatformLink>>("platforms", [cloud, new("kubernetes", "Kubernetes")]);
+        Go("vulnerabilities");
+
+        layout.WaitForAssertion(() => Assert.Contains("Kubernetes", layout.Find("#menu").TextContent, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    public void WhatEndedOnADayIsShownWithoutAKnownRelease(int gone, bool isShown)
+    {
+        var counts = Enum.GetValues<RetirementState>().ToDictionary(x => x, x => x == RetirementState.Gone ? gone : 0);
+        Answer("platforms/mixed", new RetirementList { Platform = "Mixed", Counts = counts, Items = [], NotListed = 0, LowestRelease = null, IsGoneKnown = false });
+
+        var page = Render<PlatformPage>(x => x.Add(p => p.Id, "mixed"));
+
+        page.WaitForAssertion(() => Assert.Contains("No end announced", page.Markup, StringComparison.Ordinal));
+        Assert.Equal(isShown, page.FindAll(".summary button").Any(x => x.TextContent.StartsWith("Gone", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public void WithoutAPlatformTheMenuHasNoPartForThem()
     {
         Answer<IReadOnlyList<PlatformLink>>("platforms", []);
@@ -838,7 +894,7 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Equal("Nothing here has this state.", page.Find(".empty").TextContent));
 
         // Without a release, an address that asks for what is gone must not say that nothing is
-        Answer("platforms/kubernetes?use=Other", list with { LowestRelease = null, IsGoneKnown = false });
+        Answer("platforms/kubernetes?use=Other", list with { Counts = new Dictionary<RetirementState, int> { [RetirementState.Gone] = 0, [RetirementState.Leaving] = 0, [RetirementState.Deprecated] = 0 }, LowestRelease = null, IsGoneKnown = false });
         Go("kubernetes?use=Other&state=Gone");
         page.WaitForAssertion(() => Assert.Equal(["All 1", "Goes away 0", "No end announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
         Assert.Single(page.FindAll("tbody tr"));

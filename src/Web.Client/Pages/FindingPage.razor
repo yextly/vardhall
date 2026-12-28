@@ -33,7 +33,7 @@
                 }
                 @if (x.Summary.Exceptions.Count > 0)
                 {
-                    <Card Title="Covered by an exception" Note="@(x.Builds.All(b => b.IsCovered) ? "It is not in the list of the open ones while the exception counts." : "It stays open where the exception does not count, such as in other environments and in the newest build.")">
+                    <Card Title="Covered by an exception" Note="@GetCoverNote(x)">
                         <ul class="plain">
                             @foreach (var cover in x.Summary.Exceptions)
                             {
@@ -138,8 +138,16 @@
         finding.Summary.IsFalseAlarm ? "It is not in the list of the open ones. It comes back by itself when the data change."
         : finding.Builds.All(x => x.IsDecided) ? "Somebody decided about it, so the decision counts."
         : finding.Summary.IsExploited ? "It stays open, because attackers use this vulnerability. A person has to confirm it with a decision."
+        : finding.Builds.Any(x => x.IsCovered) && IsClosed(finding) ? "It is not open in any build, because of the exception. The proof alone does not close it."
         : finding.Builds.Any(x => x.IsFalseAlarm) ? "This is proven for some of the builds. In the others it is open."
         : "It stays open until a person confirms it with a decision.";
+
+    private static string GetCoverNote(FindingDetail finding) =>
+        finding.Builds.All(x => x.IsCovered) ? "It is not in the list of the open ones while the exception counts."
+        : IsClosed(finding) ? "It is not open in any build. In some of them, a decision or a proof counts too."
+        : "It stays open where the exception does not count, such as in other environments and in the newest build.";
+
+    private static bool IsClosed(FindingDetail finding) => finding.Builds.All(x => x.IsDecided || x.IsFalseAlarm || x.IsCovered);
 
     private string GetAddress(string tab) => Text.FindingAddress(Number, Id, tab);
 }

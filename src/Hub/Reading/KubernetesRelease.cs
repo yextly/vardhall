@@ -18,9 +18,16 @@ internal static partial class KubernetesRelease
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        var releases = snapshot.Projects.Where(x => x.IsCluster && x.IsLatest && x.IsActive).Select(x => ParseVersion(x.Version)).ToList();
-        // A cluster that nobody can read could run the lowest one, and then too much would be called gone
-        return releases.Contains(null) ? configured : releases.Append(configured).Min();
+        // After a failed upload, the newest entry is not known to be a cluster. Then none of the others is the newest one
+        var releases = snapshot.Projects
+            .Where(x => x.IsCluster)
+            .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(x => (Newest: x.FirstOrDefault(c => c.IsLatest), IsActive: x.Any(c => c.IsActive)))
+            .Where(x => x.Newest?.IsActive ?? x.IsActive)
+            .Select(x => ParseVersion(x.Newest?.Version))
+            .ToList();
+        // A cluster that nobody can read could run the lowest one, and then too much would be called gone. Only the user can say that it does not
+        return releases.Contains(null) && (configured == null) ? null : releases.Append(configured).Min();
     }
 
     /// <summary>Reads a release such as 1.33, v1.33 or 1.33.4. A fix never removes anything, so its number is left out.</summary>
@@ -32,7 +39,7 @@ internal static partial class KubernetesRelease
 
     private static Version? ParseVersion(string? text) => ClusterVersion().Match(text ?? "") is { Success: true } match ? Version.Parse(match.Groups[1].Value) : null;
 
-    // The version of a cluster can say more, such as 1.33.4+k3s1
-    [GeneratedRegex(@"\Av?([0-9]{1,4}\.[0-9]{1,4})(\.[0-9]+)?([-+].*)?\z", RegexOptions.CultureInvariant)]
+    // The version of a cluster can say more, such as 1.33.4+k3s1. Another first number is no release, but could be a date
+    [GeneratedRegex(@"\Av?(1\.[0-9]{1,4})(\.[0-9]+)?([-+].*)?\z", RegexOptions.CultureInvariant)]
     private static partial Regex ClusterVersion();
 }

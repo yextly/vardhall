@@ -96,9 +96,9 @@ Some products have to stay although their support has ended, because of a contra
 - Nothing is changed or deleted later, so the page keeps the history. The [audit log](Sign-in.md#what-is-recorded) says who made, reviewed and ended it
 - "No longer needed" means that nothing it counts for runs the product any more. It is not said while something there has no SBOM, or while the data are incomplete
 - It can be ended on the page of the release line, and in the list "Exceptions" also when no build has the line any more. Until then it still counts, and would tolerate the product when it comes back
-- **It covers the vulnerabilities of the product too, later ones included,** in the same environments. They leave the open ones and all the numbers, and the filter "Covered by an exception" shows them.
+- **When the support has ended, it covers the vulnerabilities of the product too, later ones included,** in the same environments. While the support only ends soon, they stay open, because the maker still fixes them. They leave the open ones and all the numbers, and the filter "Covered by an exception" shows them.
   Other components of the same build are not covered
-- **What attackers use, or what has a likelihood of 10 % or more, always stays open.** So does what no source says this of. A vulnerability that is covered comes back by itself when one of these becomes true
+- **What attackers use, or what has a likelihood of 10 % or more, always stays open.** So does everything where one of the two is not known. When no source ever gives a likelihood, for example because Dependency-Track has not loaded the EPSS scores, an exception covers no vulnerability. A vulnerability that is covered comes back by itself when one of these becomes true
 - A covered vulnerability can be critical. A [decision](#decisions-about-vulnerabilities) about it still counts, and comes first
 - **An exception documents a risk, and does not make it smaller or legal.** After the end of support, the maker often publishes no more vulnerabilities, so "nothing found" means little
 
@@ -154,7 +154,7 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 
 - The **lowest** release that you run comes from the [SBOMs of the clusters](../../README.md#complete-the-sbom-of-a-kubernetes-cluster). The newest one of each cluster counts, so it is right after every update of a cluster
 - `--kubernetes-version 1.33` of the hub names it for clusters without an SBOM. When both are known, the lower one counts. A change needs a restart
-- When neither is known, nothing is called gone. When the version of one cluster cannot be read, the other SBOMs do not count either, because that cluster can run the lowest release
+- When neither is known, nothing is called gone. The same is true when the version of one cluster cannot be read, or the upload of its newest SBOM failed, because that cluster can run the lowest release. With `--kubernetes-version`, the lowest release that can be read still counts. A cluster whose very first upload failed is not noticed, so name the release for it
 - The list comes from a [plugin](Plugins.md#the-plugin-for-kubernetes)
 - It needs an SBOM of each chart, from `vardhall apis`, in the inventory
 - It has only the APIs of Kubernetes itself. Those of other programs, such as cert-manager, are counted as "not in the list"

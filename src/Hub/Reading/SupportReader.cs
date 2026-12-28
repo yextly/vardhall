@@ -11,8 +11,9 @@ namespace Yextly.Vardhall.Hub.Reading;
 /// <param name="Answers">One for each plugin with support dates that ever answered.</param>
 /// <param name="Platforms">Those that ever answered.</param>
 /// <param name="ConfirmedAt">The oldest of them. Null when there is none.</param>
-/// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
-internal sealed record SupportReading(IReadOnlyList<SupportAnswer> Answers, IReadOnlyList<Platform> Platforms, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems);
+/// <param name="Problems">What is missing or old in the support dates, in words for the reader of a page.</param>
+/// <param name="PlatformProblems">The same for each platform, with its id.</param>
+internal sealed record SupportReading(IReadOnlyList<SupportAnswer> Answers, IReadOnlyList<Platform> Platforms, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems, IReadOnlyList<(string Platform, Problem Problem)> PlatformProblems);
 
 /// <summary>What the support dates say about one build.</summary>
 /// <param name="Matches">Each component that is a product with dates.</param>
@@ -29,8 +30,13 @@ internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, Supp
 /// <param name="NotCovered">How many different components nobody publishes dates for.</param>
 /// <param name="FromDistribution">How many different packages their operating system looks after.</param>
 /// <param name="ConfirmedAt">When the oldest published dates were confirmed.</param>
-/// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
-internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platforms, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems);
+/// <param name="Problems">What is missing or old in the support dates and in the builds, in words for the reader of a page.</param>
+/// <param name="BuildProblems">Those that every page has, also the one of a platform.</param>
+/// <param name="PlatformProblems">Those of the platforms, with their ids.</param>
+internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platforms, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems, IReadOnlyList<Problem> BuildProblems, IReadOnlyList<(string Platform, Problem Problem)> PlatformProblems)
+{
+    public IEnumerable<Problem> GetProblems(string platform) => PlatformProblems.Where(x => x.Platform == platform).Select(x => x.Problem).Concat(BuildProblems);
+}
 
 /// <summary>Compares the components of the builds with the support dates. No plugin learns what is in use.</summary>
 internal sealed class SupportReader(HubReader reader, SupportSettings settings, TimeProvider clock, IHostApplicationLifetime lifetime)
@@ -47,6 +53,8 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
     // More would slow down Dependency-Track for everybody else
     private const int MaximumReads = 4;
 
+    private const string StillReading = "The support dates are still being read. Open this page again in a moment.";
+
     private readonly Lock _lock = new();
     private Comparison? _comparison;
     private Work? _work;
@@ -59,11 +67,11 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         try
         {
             var comparison = await work.Comparison.WaitAsync(ShortWait, cancellationToken).ConfigureAwait(false);
-            return (comparison?.Calendar, CreateProblems(work));
+            return (comparison?.Calendar, CreateAllProblems(work));
         }
         catch (TimeoutException)
         {
-            return (null, CreateProblems(work));
+            return (null, CreateAllProblems(work));
         }
     }
 
@@ -83,9 +91,12 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         {
             if (calendar.IsOfPlatform(component.Name))
             {
-                var count = retirements.Count;
-                retirements.AddRange(calendar.FindRetirements(component.Name));
-                if (retirements.Count == count)
+                List<Retirement> removed = [.. calendar.FindRetirements(component.Name)];
+                // The prefix of a platform can include products, and their dates still count
+                var products = SupportKeys.IsFromDistribution(component) ? calendar.FindOwn(component) : calendar.Find(component);
+                retirements.AddRange(removed);
+                matches.AddRange(products.Select(x => (component.Name, x)));
+                if ((removed.Count == 0) && (products.Count == 0))
                 {
                     otherParts.Add(component.Name.Key);
                 }
@@ -239,7 +250,8 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
     private SupportReport CreateReport(Work work)
     {
         var comparison = work.Comparison.IsCompletedSuccessfully ? work.Comparison.Result : null;
-        var problems = CreateProblems(work);
+        // Until the comparison is there, no page has anything
+        List<Problem> problems = work.Comparison.IsCompletedSuccessfully ? [] : [new(StillReading)];
         var builds = new Dictionary<Guid, BuildMatches>();
 
         if (comparison != null)
@@ -273,17 +285,20 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         // Nothing was compared, and that is not the same as nothing was found
         var isKnown = (comparison != null) && ((builds.Count > 0) || (work.Builds.Count == 0));
         var (notCovered, fromDistribution) = work.Count(builds);
-        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, notCovered, fromDistribution, Today, GetReading(work)?.ConfirmedAt, problems);
+        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, notCovered, fromDistribution, Today, GetReading(work)?.ConfirmedAt, [.. CreateDateProblems(work), .. problems], problems, CreatePlatformProblems(work));
     }
 
     private static SupportReading? GetReading(Work work) => work.Snapshot.Support.IsCompletedSuccessfully ? work.Snapshot.Support.Result : null;
 
-    // Without those of the builds
-    private List<Problem> CreateProblems(Work work)
+    // For the page of one build, which shows the dates and the platforms
+    private List<Problem> CreateAllProblems(Work work) =>
+        work.Comparison.IsCompletedSuccessfully ? [.. CreateDateProblems(work), .. CreatePlatformProblems(work).Select(x => x.Problem)] : [new(StillReading)];
+
+    private List<Problem> CreateDateProblems(Work work)
     {
         if (GetReading(work) is not { } reading || !work.Comparison.IsCompletedSuccessfully)
         {
-            return [new("The support dates are still being read. Open this page again in a moment.")];
+            return [];
         }
 
         var problems = reading.Problems.ToList();
@@ -299,6 +314,14 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
 
         return problems;
     }
+
+    private List<(string Platform, Problem Problem)> CreatePlatformProblems(Work work) => GetReading(work) is not { } reading ? [] :
+    [
+        .. reading.PlatformProblems,
+        .. reading.Platforms
+            .Where(x => (clock.GetUtcNow() - x.ConfirmedAt > OldAge) && !reading.PlatformProblems.Any(p => p.Platform == x.Id))
+            .Select(x => (x.Id, new Problem($"The entries of {x.Name} are from {x.ConfirmedAt!.Value.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing."))),
+    ];
 
     // A new SBOM has other components
     private static (Guid Build, DateTimeOffset? Import) GetKey(HubProject project) => (project.Uuid, project.LastImport);

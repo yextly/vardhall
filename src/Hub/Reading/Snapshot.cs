@@ -38,7 +38,7 @@ internal sealed class Snapshot
         Inventory = inventory;
         IsComplete = isComplete;
         Problems = problems;
-        Support = support ?? Task.FromResult(new SupportReading([], [], null, []));
+        Support = support ?? Task.FromResult(new SupportReading([], [], null, [], []));
         Fixes = fixes ?? Task.FromResult(FixesReading.None);
         _answers = answers;
         Links = new BundleLinks(projects, bundles);
