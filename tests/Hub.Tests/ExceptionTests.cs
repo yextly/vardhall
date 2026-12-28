@@ -1,5 +1,8 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Tests;
@@ -139,10 +142,90 @@ public sealed class ExceptionTests : IAsyncLifetime
         await MakeAsync(Good);
 
         old["tags"] = new JsonArray();
-        _host.Time.Now += Reading.HubReader.Lifetime + TimeSpan.FromSeconds(1);
+        _host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
 
-        Assert.False(Assert.Single(await GetAllAsync()).IsNeeded);
+        var exception = Assert.Single(await GetAllAsync());
+        Assert.Equal((false, true), (exception.IsNeeded, exception.HasPage));
         Assert.Empty((await GetDetailAsync()).ToleratedIn);
+    }
+
+    [Theory]
+    [InlineData("east", null)]
+    [InlineData("west", false)]
+    public async Task ItCanBeNeededWhileSomethingThereHasNoSbom(string environment, bool? expected)
+    {
+        var old = AddBuild("Orders", "1", tags: "env:east");
+        AddBuild("Billing", "1", tags: "env:west");
+        await MakeAsync(Good);
+
+        old["tags"] = new JsonArray();
+        await _host.Services.GetRequiredService<IRunningContainers>()
+            .SaveAsync([new UncheckedContainer(environment, new ContainerReference { Name = "orders", Version = "2" })], [], TestContext.Current.CancellationToken);
+        _host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
+
+        Assert.Equal(expected, Assert.Single(await GetAllAsync()).IsNeeded);
+    }
+
+    [Fact]
+    public async Task WhatRunsIsNeededAlsoWhenTheReadingIsIncomplete()
+    {
+        AddBuild("Orders", "1", tags: "env:east");
+        await MakeAsync(Good);
+
+        // In use, but its upload failed
+        _host.Hub.AddBuild("CONTAINER", "billing", "1", tags: ["env:west"]).Remove("lastBomImport");
+        _host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
+
+        Assert.True(Assert.Single(await GetAllAsync()).IsNeeded);
+    }
+
+    [Fact]
+    public async Task ItCanBeEndedWithoutAPage()
+    {
+        var old = AddBuild("Orders", "1", tags: "env:east");
+        AddBuild("Billing", "1", tags: "env:west");
+        await MakeAsync(Good);
+        await MakeAsync(Good with { Environments = ["west"] });
+
+        _host.Hub.Server.Projects.Clear();
+        _host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
+
+        Assert.All(await GetAllAsync(), x => Assert.False(x.HasPage));
+        Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("DELETE", $"api/exceptions/{(await GetAllAsync())[0].Id}")).Status);
+    }
+
+    [Fact]
+    public async Task TwoPeopleCannotMakeTheSameOne()
+    {
+        AddBuild("Orders", "1", tags: "env:east");
+        // Read before, so both only wait for the database
+        await GetDetailAsync();
+
+        List<Task<HttpStatusCode>> both;
+        await using (await _host.Database.LockAsync("support_exceptions"))
+        {
+            both = [SendAsync("api/exceptions", Good), SendAsync("api/exceptions", Good)];
+            await _host.Database.WaitForLocksAsync(2);
+        }
+
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.Conflict], (await Task.WhenAll(both)).Order());
+        Assert.Single(await GetAllAsync());
+    }
+
+    [Fact]
+    public async Task OneThatRanOutCannotBeEndedAnyMore()
+    {
+        AddBuild("Orders", "1", tags: "env:east");
+        await MakeAsync(Good with { ReviewOn = Today });
+        var id = Assert.Single(await GetAllAsync()).Id;
+        // A session lasts eight hours, so this one is still open at midnight
+        _host.Time.Now += TimeSpan.FromHours(7);
+        var (visitor, _, _) = await _host.AddAsync(_administrator, "eddie", Role.Editor);
+
+        _host.Time.Now = new DateTimeOffset(Today.AddDays(1), new TimeOnly(0, 1), TimeSpan.Zero);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await visitor.SendAsync("DELETE", $"api/exceptions/{id}")).Status);
+        Assert.Equal(ExceptionState.Ended, Assert.Single((await visitor.GetAsync<Answer<IReadOnlyList<ExceptionInfo>>>("GET", "api/exceptions")).Content).State);
     }
 
     [Fact]

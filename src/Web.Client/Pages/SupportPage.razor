@@ -41,7 +41,14 @@
                 @if ((x.Items.Count == 0) && (CurrentState == ToFix))
                 {
                     <p class="empty">
-                        Nothing here is known to have ended, or to end in the next 90 days.
+                        @if (x.Tolerated > 0)
+                        {
+                            <text>Nothing is open here. @Text.Count(x.Tolerated, "release line") that @(x.Tolerated == 1 ? "has" : "have") ended or @(x.Tolerated == 1 ? "ends" : "end") soon @(x.Tolerated == 1 ? "is" : "are") <a href="@GetAddress(CurrentUse, Tolerated)">tolerated</a>.</text>
+                        }
+                        else
+                        {
+                            <text>Nothing here is known to have ended, or to end in the next 90 days.</text>
+                        }
                         @if (x.Counts[SupportState.NotKnown] is > 0 and var unknown)
                         {
                             <text>@(unknown == 1 ? "For 1 release line, that is not known." : $"For {Text.Number(unknown)} release lines, that is not known.")</text>

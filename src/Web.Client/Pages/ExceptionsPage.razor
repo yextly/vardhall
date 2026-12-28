@@ -1,13 +1,22 @@
 @page "/exceptions"
+@inject SessionState State
 
-<Loaded T="IReadOnlyList<ExceptionInfo>" Address="exceptions" Title="Exceptions" Intro="Products without support that have to stay, with the reason and the last day." Help="An exception is made on the page of a release line, in End of life. It documents a risk, and does not make it smaller or legal. After its last day, everything is open again. &quot;No longer needed&quot; means that nothing it counts for runs the product.">
+<Loaded @ref="_loaded" T="IReadOnlyList<ExceptionInfo>" Address="exceptions" Title="Exceptions" Intro="Products without support that have to stay, with the reason and the last day." Help="An exception is made and reviewed on the page of a release line, in End of life. It documents a risk, and does not make it smaller or legal. After its last day, everything is open again. &quot;No longer needed&quot; means that nothing it counts for runs the product.">
     <ChildContent Context="x">
         <section class="card">
+            @if (_failure != null)
+            {
+                <p class="notice" role="alert">@_failure</p>
+            }
+            @if (_done != null)
+            {
+                <p role="status">@_done</p>
+            }
             <LongTable Items="x" Label="Exceptions" Empty="There are no exceptions.">
                 <Header><th scope="col" class="w30">Product</th><th scope="col">Exception</th></Header>
                 <Row Context="item">
                     <th scope="row">
-                        @if (item.IsNeeded == true)
+                        @if (item.HasPage)
                         {
                             <a href="@Text.SupportAddress(item.Product, item.Line, "", "exceptions")">@item.Name</a>
                         }
@@ -16,9 +25,39 @@
                             @item.Name
                         }
                     </th>
-                    <td><ExceptionText Value="item" /></td>
+                    <td>
+                        <ExceptionText Value="item" />
+                        @* Also here, because an exception that counts can be left without the page of its release line *@
+                        @if ((item.State == ExceptionState.Active) && (State.Session?.Role is Role.Editor or Role.Administrator))
+                        {
+                            <button type="button" class="button" disabled="@_isBusy" aria-label="End the exception for @item.Name" @onclick="() => EndAsync(item)">End it</button>
+                        }
+                    </td>
                 </Row>
             </LongTable>
         </section>
     </ChildContent>
 </Loaded>
+
+@code {
+    private Loaded<IReadOnlyList<ExceptionInfo>>? _loaded;
+    private string? _failure;
+    private string? _done;
+    private bool _isBusy;
+
+    private async Task EndAsync(ExceptionInfo item)
+    {
+        (_isBusy, _failure, _done) = (true, null, null);
+        try
+        {
+            (_, _failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Delete, $"exceptions/{item.Id}", null).ConfigureAwait(true);
+            _done = _failure == null ? $"The exception for {item.Name} does not count any more." : null;
+            // Also after a failure, because somebody else can have changed it
+            await _loaded!.ReloadAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+}
