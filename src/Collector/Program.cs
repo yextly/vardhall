@@ -74,7 +74,7 @@ static int Complete(FileInfo sbom, FileInfo output)
         output.Delete();
 
         var bom = ImageBomCompleter.Read(content);
-        var impossible = ImageBomCompleter.RemoveImpossibleNames(bom);
+        var unusable = ImageBomCompleter.RemoveUnusableNames(bom);
         var added = ImageBomCompleter.AddRuntimeNames(bom);
         var cluster = ClusterBomCompleter.AddPublishedNames(bom);
         var sources = ImageBomCompleter.AddSourcePackages(bom);
@@ -91,9 +91,9 @@ static int Complete(FileInfo sbom, FileInfo output)
             Console.WriteLine($"Added: {purl}");
         }
 
-        if (impossible.Count > 0)
+        if (unusable.Count > 0)
         {
-            Console.WriteLine($"{impossible.Count} components are not identified, because their name cannot be the one of a NuGet package");
+            Console.WriteLine($"{unusable.Count} components are not identified, because their name cannot be the one of a NuGet package, or is too long for Dependency-Track");
         }
 
         if (cluster != null)

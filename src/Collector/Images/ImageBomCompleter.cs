@@ -16,10 +16,10 @@ internal static class ImageBomCompleter
     /// <returns>The source packages added.</returns>
     public static IReadOnlyList<SourcePackageName> AddSourcePackages(JsonObject bom) => Change(bom, AddSources);
 
-    /// <summary>Removes the package URL of each component whose name cannot be the one of a NuGet package. The component stays, as one that is not identified.</summary>
-    /// <remarks>Nothing is ever found for such a URL. Dependency-Track 5.2.3 makes every letter outside of ASCII longer, and refuses the whole SBOM when the URL no longer fits.</remarks>
+    /// <summary>Removes the package URL of each component whose name cannot be the one of a NuGet package, or whose URL is too long. The component stays, as one that is not identified.</summary>
+    /// <remarks>Dependency-Track 5.2.3 makes every letter outside of ASCII longer, and refuses the whole SBOM when one URL no longer fits.</remarks>
     /// <returns>The names of these components.</returns>
-    public static IReadOnlyList<string> RemoveImpossibleNames(JsonObject bom) => Change(bom, RemoveImpossible);
+    public static IReadOnlyList<string> RemoveUnusableNames(JsonObject bom) => Change(bom, RemoveUnusable);
 
     private static T Change<T>(JsonObject bom, Func<JsonObject, T> change)
     {
@@ -58,14 +58,14 @@ internal static class ImageBomCompleter
         throw new CollectionException("The file is not a CycloneDX SBOM in JSON.");
     }
 
-    private static List<string> RemoveImpossible(JsonObject bom)
+    private static List<string> RemoveUnusable(JsonObject bom)
     {
         if (bom["components"] is not JsonArray components)
         {
             throw new CollectionException("The SBOM has no components.");
         }
 
-        var changed = Flatten(components).Where(x => GetText(x, "purl") is { } purl && NuGetPackageName.IsImpossible(purl)).ToList();
+        var changed = Flatten(components).Where(x => GetText(x, "purl") is { } purl && NuGetPackageName.IsUnusable(purl)).ToList();
         changed.ForEach(x => x.Remove("purl"));
         return [.. changed.Select(x => GetText(x, "name") ?? "")];
     }
