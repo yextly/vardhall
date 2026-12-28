@@ -233,6 +233,68 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Empty((await GetListAsync()).Problems);
     }
 
+    [Theory]
+    // The plugin does not answer, or it answers although the maker does not
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatNobodyConfirmedForAWeekProvesNothing(bool isFailing)
+    {
+        await StartAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        _fixes.ConfirmedAt = Host.Time.Now;
+        AddUbuntu();
+        Assert.Equal((0, 1), await CountAsync());
+
+        _fixes.IsFailing = isFailing;
+        Host.Time.Now += TimeSpan.FromDays(7) - TimeSpan.FromMinutes(1);
+        Assert.Equal((0, 1), await CountAsync());
+
+        Host.Time.Now += TimeSpan.FromMinutes(10);
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
+        Assert.Equal((1, 0), await CountAsync());
+        var list = await GetListAsync();
+        Assert.Contains("not recognized", Assert.Single(list.Problems), StringComparison.Ordinal);
+        Assert.Contains("older than 7 days", Assert.Single(list.Details), StringComparison.Ordinal);
+        var status = (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented fixes");
+        Assert.Equal(PluginState.Failed, status.State);
+        Assert.NotNull(status.AnsweredAt);
+
+        // The next good answer counts again
+        (_fixes.IsFailing, _fixes.ConfirmedAt) = (false, null);
+        Host.Time.Now += TimeSpan.FromMinutes(10);
+        await GetListAsync();
+        Assert.Equal((0, 1), await CountAsync());
+    }
+
+    [Fact]
+    public async Task AWeekWithoutAnyPageEndsTheLastAnswerToo()
+    {
+        await StartAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        AddUbuntu();
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
+        Assert.Equal((0, 1), await CountAsync());
+
+        // The next answer is not there yet
+        var gate = new TaskCompletionSource();
+        _fixes.Gate = gate.Task;
+        Host.Time.Now += TimeSpan.FromHours(1);
+        Assert.Equal((0, 1), await CountAsync());
+
+        Host.Time.Now += TimeSpan.FromDays(8);
+        Assert.Equal((1, 0), await CountAsync());
+        Assert.Contains("not recognized yet", Assert.Single((await GetListAsync()).Problems), StringComparison.Ordinal);
+
+        // This answer is as old as its question, so only the next one counts
+        gate.SetResult();
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
+        Assert.Equal((1, 0), await CountAsync());
+        Host.Time.Now += TimeSpan.FromMinutes(10);
+        await GetListAsync();
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
+        Assert.Equal((0, 1), await CountAsync());
+    }
+
     [Fact]
     public async Task APluginThatNeverAnsweredHidesNothing()
     {

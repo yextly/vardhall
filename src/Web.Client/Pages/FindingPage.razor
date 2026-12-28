@@ -137,6 +137,7 @@
     private static string GetNote(FindingDetail finding) =>
         finding.Summary.IsFalseAlarm ? "It is not in the list of the open ones. It comes back by itself when the data change."
         : finding.Builds.All(x => x.IsDecided) ? "Somebody decided about it, so the decision counts."
+        : finding.Builds.All(x => x.IsDecided || x.IsCovered) ? "It is not in the list of the open ones while the exception counts."
         : finding.Summary.IsExploited ? "It stays open, because attackers use this vulnerability. A person has to confirm it with a decision."
         : finding.Builds.Any(x => x.IsFalseAlarm) ? "This is proven for some of the builds. In the others it is open."
         : "It stays open until a person confirms it with a decision.";

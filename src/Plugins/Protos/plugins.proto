@@ -50,6 +50,7 @@ service Lifecycle {
 // In which version a vulnerability was fixed, as the maker of a package says. For a plugin of the kind FIXES.
 service Fixes {
   // Everything the plugin knows. It is never told which packages somebody uses.
+  // Fixes that the maker did not confirm for 7 days are not used.
   rpc GetFixes(FixesRequest) returns (stream FixesPart);
 }
 
