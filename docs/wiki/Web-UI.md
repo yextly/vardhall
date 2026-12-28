@@ -54,7 +54,7 @@ Vardhall.
 
 - The records of a vulnerability in several sources, such as a CVE and a GHSA number, count as one. The highest severity counts
 - Each version of a component counts: one CVE in two versions of a library is two vulnerabilities in the numbers
-- Whether the newest build still has a vulnerability is decided by its number, not by the version of the component. "Not found" is no proof: the vulnerability can be suppressed
+- Whether the newest build still has a vulnerability is decided by its number, not by the version of the component. "Not found" is no proof: the vulnerability can be a false alarm there, it can be suppressed
   there, or the component not checked
 - For a bundle, the pages count the environments that use all its containers. The hub does not know which bundle was installed
 

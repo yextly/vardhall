@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -48,7 +49,7 @@ internal sealed partial class PreviewReader(DependencyTrackClient client, TimePr
     public static bool HasOnlyPreviews(IReadOnlyList<JsonObject> entries, string cpe)
     {
         var installed = Split(cpe);
-        if ((installed.Length < 7) || !Version.TryParse(installed[5], out var version))
+        if ((installed.Length < 7) || !TryParse(installed[5], out var version))
         {
             return false;
         }
@@ -74,7 +75,7 @@ internal sealed partial class PreviewReader(DependencyTrackClient client, TimePr
                     return false;
                 }
             }
-            else if (!Version.TryParse(affected[5], out var exact))
+            else if (!TryParse(affected[5], out var exact))
             {
                 return false;
             }
@@ -95,12 +96,19 @@ internal sealed partial class PreviewReader(DependencyTrackClient client, TimePr
     private static bool CanContain(JsonObject range, Version version)
     {
         // A limit that is no version excludes nothing
-        bool IsOutside(string name, Func<int, bool> isOutside) => Version.TryParse(GetText(range, name), out var limit) && isOutside(version.CompareTo(limit));
+        bool IsOutside(string name, Func<int, bool> isOutside) => TryParse(GetText(range, name), out var limit) && isOutside(version.CompareTo(limit));
 
         return !(IsOutside("versionStartIncluding", x => x < 0)
             || IsOutside("versionStartExcluding", x => x <= 0)
             || IsOutside("versionEndIncluding", x => x > 0)
             || IsOutside("versionEndExcluding", x => x >= 0));
+    }
+
+    // 11.0 and 11.0.0.0 are 11.0.0. For the type they are not
+    private static bool TryParse(string? text, [NotNullWhen(true)] out Version? version)
+    {
+        version = Version.TryParse(text, out var parsed) ? new Version(parsed.Major, parsed.Minor, Math.Max(parsed.Build, 0), Math.Max(parsed.Revision, 0)) : null;
+        return version != null;
     }
 
     private async Task<IReadOnlyList<JsonObject>?> TryReadEntriesAsync(string number, CancellationToken cancellationToken)

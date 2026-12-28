@@ -18,6 +18,10 @@ internal static class DebianVersion
             : ComparePart(a.Revision, b.Revision);
     }
 
+    /// <summary>The version of the software itself, without the epoch and without what the distribution added.</summary>
+    /// <returns>Null when it is no version.</returns>
+    public static string? GetUpstream(string version) => Split(version)?.Upstream;
+
     /// <summary>The number before the colon, or 0. Null when it is no such version.</summary>
     public static int? GetEpoch(string version) => Split(version)?.Epoch;
 
