@@ -46,7 +46,7 @@
                                     <div class="what">
                                         <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a> <RatingBadge Value="finding.Rating" /> <RiskText Finding="finding" /></div>
                                         <div>@finding.Vulnerability <EntryLink Number="@finding.Vulnerability" />@(string.IsNullOrWhiteSpace(finding.Title) ? "" : $". {finding.Title}")</div>
-                                        <small>In @Text.List(finding.Products)</small>
+                                        <small><InProducts Items="finding.Products" /></small>
                                     </div>
                                     <div class="next"><NewestText Value="finding.Newest" IsLabelled="true" /></div>
                                 </li>

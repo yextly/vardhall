@@ -126,7 +126,7 @@ public sealed class PlatformTests : IAsyncLifetime
 
         Assert.Equal("1.33", all.LowestRelease);
         Assert.Equal([RetirementState.Gone, RetirementState.Leaving, RetirementState.Deprecated], all.Items.Select(x => x.Entry.State));
-        Assert.Equal(["shop-chart"], all.Items[0].Products);
+        Assert.Equal(["shop-chart"], all.Items[0].Products.Select(x => x.Name));
         Assert.Equal([NewestState.Free, NewestState.Affected, NewestState.Free], all.Items.Select(x => x.Newest));
         Assert.Equal(1, all.NotListed);
         Assert.Equal("example.k8s.io/v1beta1 Later", Assert.Single((await GetKubernetesAsync("?use=Newest")).Items).Entry.Name);

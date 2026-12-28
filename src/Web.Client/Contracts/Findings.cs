@@ -84,7 +84,7 @@ public sealed record FindingSummary
     public required int Environments { get; init; }
 
     /// <summary>The names of the applications that contain it, or of the containers when there is no application.</summary>
-    public required IReadOnlyList<string> Products { get; init; }
+    public required IReadOnlyList<ProductLink> Products { get; init; }
 
     public required FindingUse Use { get; init; }
 

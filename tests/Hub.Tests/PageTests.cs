@@ -819,7 +819,7 @@ public sealed class PageTests : BunitContext
         {
             Platform = "Kubernetes",
             Counts = new Dictionary<RetirementState, int> { [RetirementState.Gone] = 1, [RetirementState.Leaving] = 0, [RetirementState.Deprecated] = 0 },
-            Items = [new RetirementSummary { Entry = entry, Environments = 0, Products = ["shop-chart"], Use = FindingUse.Newest, Newest = NewestState.Affected }],
+            Items = [new RetirementSummary { Entry = entry, Environments = 0, Products = [new ProductLink("shop-chart", Guid.NewGuid(), "1.0")], Use = FindingUse.Newest, Newest = NewestState.Affected }],
             NotListed = 2,
             LowestRelease = "1.33",
             IsGoneKnown = true,
@@ -1175,7 +1175,7 @@ public sealed class PageTests : BunitContext
         LastDay = new DateOnly(2025, 12, 31),
         ExtendedLastDay = new DateOnly(2028, 12, 31),
         Environments = 1,
-        Products = ["Orders"],
+        Products = [new ProductLink("Orders", _orders.Id!.Value, "4.2.96")],
         Use = FindingUse.InUse,
         Newest = NewestState.Free,
     };
@@ -1335,6 +1335,20 @@ public sealed class PageTests : BunitContext
     public void AnUnknownMakerIsEmpty(string? policy, string? source, string expected) =>
         Assert.Equal(expected, string.Join("", Render<MakerLink>(x => x.Add(p => p.Policy, policy).Add(p => p.Source, source)).FindAll("a").Select(x => x.FirstChild!.TextContent.Trim())));
 
+    [Theory]
+    [InlineData(1, "In p0")]
+    [InlineData(3, "In p0, p1, p2")]
+    [InlineData(5, "In p0, p1, p2 and 2 more")]
+    public void EachProductOpensItsBuild(int count, string expected)
+    {
+        List<ProductLink> items = [.. Enumerable.Range(0, count).Select(x => new ProductLink($"p{x}", Guid.NewGuid(), "1.0"))];
+
+        var text = Render<InProducts>(x => x.Add(p => p.Items, items));
+
+        Assert.Equal(expected, Normalize(string.Concat(text.Nodes.Select(x => x.TextContent))));
+        Assert.Equal(items.Take(3).Select(x => ($"build/{x.Build}", $"{x.Name} 1.0")), text.FindAll("a").Select(x => (x.GetAttribute("href")!, x.GetAttribute("title")!)));
+    }
+
     private void Answer<T>(string address, T content, params string[] problems) =>
         _host.Answers[address] = (HttpStatusCode.OK, JsonSerializer.Serialize(new Answer<T> { ReadAt = _readAt, Problems = problems, Content = content }, ApiJsonContext.Default.GetTypeInfo(typeof(Answer<T>))!));
 
@@ -1362,7 +1376,7 @@ public sealed class PageTests : BunitContext
         ComponentVersion = "12.0.1",
         Rating = new Rating(Severity.High, 7.5),
         Environments = 2,
-        Products = ["Orders"],
+        Products = [new ProductLink("Orders", _orders.Id!.Value, "4.2.96")],
         Use = FindingUse.InUse,
         Newest = NewestState.Free,
     };

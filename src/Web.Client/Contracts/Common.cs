@@ -65,6 +65,12 @@ public sealed record BuildLink
     public string ShortName => Kind == BuildKind.Container ? Name[(Name.LastIndexOf('/') + 1)..] : Name;
 }
 
+/// <summary>A product, where only its name is shown.</summary>
+/// <param name="Name">Without the registry and the folders.</param>
+/// <param name="Build">The build of it to open.</param>
+/// <param name="Version">The version of that build.</param>
+public sealed record ProductLink(string Name, Guid Build, string Version);
+
 /// <summary>The affected builds in one environment.</summary>
 public sealed record UsageRow
 {
