@@ -31,6 +31,9 @@ public sealed record FindingList
 
     public required IReadOnlyList<FindingSummary> Items { get; init; }
 
+    /// <summary>How many are urgent, with the other filters applied.</summary>
+    public int Urgent { get; init; }
+
     /// <summary>How many match all the filters. More than the items when the list is cut.</summary>
     public required int Total { get; init; }
 
@@ -51,6 +54,15 @@ public sealed record FindingSummary
     public string? ComponentVersion { get; init; }
 
     public required Rating Rating { get; init; }
+
+    /// <summary>Attackers are known to use it. False also when nobody says.</summary>
+    public bool IsExploited { get; init; }
+
+    /// <summary>How likely it is that somebody uses it in the next 30 days, from 0 to 1. Null when there is no value.</summary>
+    public double? Likelihood { get; init; }
+
+    /// <summary>To look at before the others, because of the two above.</summary>
+    public bool IsUrgent { get; init; }
 
     public string? Title { get; init; }
 

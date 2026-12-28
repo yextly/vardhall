@@ -58,7 +58,7 @@ internal sealed class FakeHub : DelegatingHandler
         return component;
     }
 
-    public JsonObject AddFinding(JsonObject project, JsonObject component, string number, string severity = "HIGH", double? score = 7.5, string source = "NVD", string? title = null, JsonObject? alias = null)
+    public JsonObject AddFinding(JsonObject project, JsonObject component, string number, string severity = "HIGH", double? score = 7.5, string source = "NVD", string? title = null, JsonObject? alias = null, bool isExploited = false, double? likelihood = null)
     {
         var place = component.DeepClone();
         place["project"] = GetId(project).ToString();
@@ -73,6 +73,8 @@ internal sealed class FakeHub : DelegatingHandler
                 ["title"] = title,
                 ["severity"] = severity,
                 ["cvssV3BaseScore"] = score,
+                ["isKev"] = isExploited,
+                ["epssScore"] = likelihood,
                 ["aliases"] = alias == null ? [] : new JsonArray(alias),
             },
             ["attribution"] = new JsonObject { ["analyzerIdentity"] = "internal", ["attributedOn"] = 1_767_225_600_000 },

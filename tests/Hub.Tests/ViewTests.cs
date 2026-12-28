@@ -59,6 +59,45 @@ public sealed class ViewTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhatAttackersUseComesFirst()
+    {
+        var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: ["env:test", "env:production"]);
+        var shop = Hub.AddBuild("APPLICATION", "Shop", "1.0", tags: "env:test");
+        void Add(JsonObject build, string number, string severity, bool isExploited, double? likelihood) =>
+            Hub.AddFinding(build, Hub.AddComponent(build, "Newtonsoft.Json", "12.0.1", Newtonsoft), number, severity, 5, isExploited: isExploited, likelihood: likelihood);
+        Add(orders, "CVE-2026-1", "CRITICAL", false, null);
+        Add(orders, "CVE-2026-2", "HIGH", false, 0.009);
+        Add(orders, "CVE-2026-3", "MEDIUM", false, 0.09);
+        Add(shop, "CVE-2026-4", "HIGH", false, 0.01);
+        Add(shop, "CVE-2026-5", "LOW", false, 0.1);
+        Add(shop, "CVE-2026-6", "LOW", true, null);
+
+        var all = (await _host.GetAsync<FindingList>("vulnerabilities")).Content;
+        Assert.Equal(["CVE-2026-6", "CVE-2026-4", "CVE-2026-5", "CVE-2026-1", "CVE-2026-2", "CVE-2026-3"], all.Items.Select(x => x.Vulnerability));
+        Assert.Equal((true, true, null), (all.Items[0].IsExploited, all.Items[0].IsUrgent, all.Items[0].Likelihood));
+        Assert.Equal(3, all.Urgent);
+
+        var urgent = (await _host.GetAsync<FindingList>("vulnerabilities?urgent=true&severity=Low")).Content;
+        Assert.Equal(["CVE-2026-6", "CVE-2026-5"], urgent.Items.Select(x => x.Vulnerability));
+        // The severities count only the urgent ones, and the number of the urgent ones only this severity
+        Assert.Equal((1, 2, 2), (urgent.Severities[Severity.High], urgent.Severities[Severity.Low], urgent.Urgent));
+    }
+
+    [Fact]
+    public async Task OneRecordOfAProblemIsEnoughToSayThatAttackersUseIt()
+    {
+        var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: "env:test");
+        var component = Hub.AddComponent(orders, "Newtonsoft.Json", "12.0.1", Newtonsoft);
+        var alias = new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" };
+        Hub.AddFinding(orders, component, "CVE-2026-1", "MEDIUM", alias: alias.DeepClone().AsObject(), isExploited: true, likelihood: 0.4);
+        Hub.AddFinding(orders, component, "GHSA-aaaa-bbbb-cccc", "HIGH", source: "GITHUB", alias: alias);
+
+        var finding = Assert.Single((await _host.GetAsync<FindingList>("vulnerabilities")).Content.Items);
+
+        Assert.Equal((true, 0.4), (finding.IsExploited, finding.Likelihood));
+    }
+
+    [Fact]
     public async Task TheFindingsAreSortedByUse()
     {
         Find(Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: "env:test"), "CVE-2026-1");

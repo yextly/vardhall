@@ -72,6 +72,8 @@ internal static class FindingReader
             Description = DependencyTrackClient.GetText(node, "description"),
             Severity = DependencyTrackClient.GetText(node, "severity"),
             Score = GetNumber(node, "cvssV4Score") ?? GetNumber(node, "cvssV3BaseScore") ?? GetNumber(node, "cvssV2BaseScore"),
+            IsExploited = (node["isKev"] as JsonValue)?.TryGetValue<bool>(out var isExploited) == true ? isExploited : null,
+            Likelihood = GetNumber(node, "epssScore"),
         };
     }
 

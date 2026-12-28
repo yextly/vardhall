@@ -154,6 +154,16 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
             result.Score = score;
         }
 
+        if (vulnerability.IsExploited is { } isExploited)
+        {
+            result.IsExploited = isExploited;
+        }
+
+        if (vulnerability.Likelihood is { } likelihood)
+        {
+            result.Likelihood = likelihood;
+        }
+
         return result;
     }
 }

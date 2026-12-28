@@ -480,6 +480,9 @@ internal sealed partial class PluginContainer : IDisposable
             Description = vulnerability.Description,
             Severity = vulnerability.Severity == V1.Severity.Unspecified ? null : vulnerability.Severity.ToString(),
             Score = vulnerability.HasScore ? vulnerability.Score : null,
+            IsExploited = vulnerability.HasIsExploited ? vulnerability.IsExploited : null,
+            // A value that makes no sense is no value
+            Likelihood = vulnerability.HasLikelihood && (vulnerability.Likelihood is >= 0 and <= 1) ? vulnerability.Likelihood : null,
         };
     }
 

@@ -32,7 +32,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         _client = new HttpClient(_source, disposeHandler: false);
         _shop = _source.AddBuild("CONTAINER", "registry.example.com/shop", "1.4.0", latest: true, tags: ["env:west/test", "ENV: east/test", "line:1.4", "other"]);
         _library = _source.AddComponent(_shop, "Example.Json", "1.0.0", $"{Purl}?arch=x64");
-        _source.AddFinding(_shop, _library, "CVE-2026-1", "CRITICAL", 9.8, alias: new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" });
+        _source.AddFinding(_shop, _library, "CVE-2026-1", "CRITICAL", 9.8, alias: new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" }, isExploited: true, likelihood: 0.25);
         _source.AddFinding(_shop, _source.AddComponent(_shop, "other", null, null), "CVE-2026-1", "CRITICAL", 9.8);
         _source.Vulnerabilities["NVD/CVE-2026-1"] = ([new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" }], [_shop]);
     }
@@ -257,6 +257,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
 
         var vulnerability = Assert.Single(parts, x => x.Vulnerability != null).Vulnerability;
         Assert.Equal((Severity.Critical, 9.8), (vulnerability.Severity, vulnerability.Score));
+        Assert.Equal((true, 0.25), (vulnerability.IsExploited, vulnerability.Likelihood));
         Assert.Equal(["CVE-2026-1", "GHSA-aaaa-bbbb-cccc"], vulnerability.Numbers);
         Assert.Equal(2, parts.Count(x => x.Finding?.VulnerabilityId == vulnerability.Id));
     }

@@ -494,6 +494,24 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void TheUrgentOnesCanBeShownAlone()
+    {
+        var list = new FindingList { Counts = CreateCounts(), Items = [CreateFinding() with { IsExploited = true, Likelihood = 0.123, IsUrgent = true }, CreateFinding() with { Likelihood = 0.0004 }], Total = 2, Urgent = 1 };
+        Answer("vulnerabilities?use=InUse&take=50", list);
+        Answer("vulnerabilities?use=InUse&urgent=true&take=50", list with { Items = [list.Items[0]], Total = 1 });
+        Go("vulnerabilities");
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Equal(["Used by attackers"], page.FindAll("td .critical").Select(x => x.TextContent)));
+        Assert.Equal(["Likelihood 12 %", "Likelihood under 0.1 %"], page.FindAll("td:nth-child(2) small").Select(x => Normalize(x.TextContent)));
+        Assert.Equal("Urgent (1)", Normalize(page.Find("label.check").TextContent));
+
+        page.Find("label.check input").Change(true);
+
+        Assert.EndsWith("vulnerabilities?use=InUse&urgent=true", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
+    }
+
+    [Fact]
     public void SeveralSeveritiesCanBeChosen()
     {
         var list = new FindingList { Counts = CreateCounts(), Severities = new Dictionary<Severity, int> { [Severity.High] = 1 }, Items = [CreateFinding()], Total = 1 };

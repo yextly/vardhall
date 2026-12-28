@@ -9,13 +9,18 @@ namespace Yextly.Vardhall.Hub.Views;
 
 internal static class FindingViews
 {
+    // An urgent one has at least this likelihood, or the lower one when it is high or critical
+    private const double Likely = 0.1;
+    private const double LikelyWhenSevere = 0.01;
+
     /// <param name="snapshot">The reading.</param>
     /// <param name="use">Which builds. Null for all.</param>
     /// <param name="severities">Only these. Empty for all.</param>
     /// <param name="isDecided">Those with a decision, instead of the open ones.</param>
+    /// <param name="isUrgent">Only the urgent ones.</param>
     /// <param name="environment">Only what this environment uses. Null for all.</param>
     /// <param name="take">The longest list to return.</param>
-    public static FindingList GetList(Snapshot snapshot, FindingUse? use, IReadOnlyCollection<Severity> severities, bool isDecided, string? environment, int take)
+    public static FindingList GetList(Snapshot snapshot, FindingUse? use, IReadOnlyCollection<Severity> severities, bool isDecided, bool isUrgent, string? environment, int take)
     {
         var all = Summarize(snapshot, environment, isDecided).ToList();
         if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete))
@@ -26,20 +31,23 @@ internal static class FindingViews
         bool HasSeverity(FindingSummary summary) => (severities.Count == 0) || severities.Contains(summary.Rating.Severity);
         bool HasUse(FindingSummary summary) => (use == null) || (summary.Use == use);
 
-        var summaries = all.Where(HasSeverity).ToList();
+        bool HasUrgency(FindingSummary summary) => !isUrgent || summary.IsUrgent;
+
+        var summaries = all.Where(x => HasSeverity(x) && HasUrgency(x)).ToList();
         var matching = summaries.Where(HasUse).ToList();
 
         return new FindingList
         {
             Counts = Enum.GetValues<FindingUse>().ToDictionary(x => x, x => summaries.Count(s => s.Use == x)),
-            Severities = all.Where(HasUse).CountBy(x => x.Rating.Severity).ToDictionary(),
+            Severities = all.Where(x => HasUse(x) && HasUrgency(x)).CountBy(x => x.Rating.Severity).ToDictionary(),
             Items = [.. matching.Take(take)],
+            Urgent = all.Count(x => x.IsUrgent && HasSeverity(x) && HasUse(x)),
             Total = matching.Count,
-            Decided = isDecided ? matching.Count : Summarize(snapshot, environment, isDecided: true).Count(x => HasSeverity(x) && HasUse(x)),
+            Decided = isDecided ? matching.Count : Summarize(snapshot, environment, isDecided: true).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x)),
         };
     }
 
-    /// <summary>The ones in the most environments first.</summary>
+    /// <summary>What attackers use first, then the other urgent ones, and in each group the ones in the most environments.</summary>
     /// <remarks>A finding can be open in one build and decided in another. Then it is in both lists, each with its own builds.</remarks>
     public static IEnumerable<FindingSummary> Summarize(Snapshot snapshot, string? environment = null, bool isDecided = false)
     {
@@ -49,7 +57,9 @@ internal static class FindingViews
         return findings
             .GroupBy(FindingKey.Create)
             .Select(x => Summarize(snapshot, x.Key, [.. x], affected))
-            .OrderByDescending(x => x.Environments)
+            .OrderByDescending(x => x.IsExploited)
+            .ThenByDescending(x => x.IsUrgent)
+            .ThenByDescending(x => x.Environments)
             .ThenByDescending(x => x.Rating.Severity)
             .ThenByDescending(x => x.Rating.Score ?? 0)
             .ThenBy(x => x.ComponentName, StringComparer.OrdinalIgnoreCase)
@@ -149,6 +159,9 @@ internal static class FindingViews
         var projects = GetProjects(snapshot, findings);
         var newest = projects.DistinctBy(x => (x.IsContainer, x.Name.ToUpperInvariant())).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability, affected).IsAffected).ToList();
         var worst = findings.MaxBy(x => (x.Vulnerability.GetRating().Severity, x.Vulnerability.GetRating().Score ?? 0))!;
+        var rating = worst.Vulnerability.GetRating();
+        var isExploited = findings.Any(x => x.Vulnerability.IsExploited == true);
+        var likelihood = findings.Max(x => x.Vulnerability.Likelihood);
 
         return new FindingSummary
         {
@@ -156,7 +169,10 @@ internal static class FindingViews
             Component = key.Component,
             ComponentName = worst.Component.Name,
             ComponentVersion = worst.Component.Version,
-            Rating = worst.Vulnerability.GetRating(),
+            Rating = rating,
+            IsExploited = isExploited,
+            Likelihood = likelihood,
+            IsUrgent = isExploited || (likelihood >= Likely) || ((rating.Severity >= Severity.High) && (likelihood >= LikelyWhenSevere)),
             Title = findings.Select(x => x.Vulnerability.Title).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
             Environments = projects.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             Products = GetProducts(snapshot, projects),

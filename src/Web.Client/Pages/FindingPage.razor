@@ -5,6 +5,7 @@
     <Lead Context="x"><b>@x.Summary.ComponentName @x.Summary.ComponentVersion</b>@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")@(x.OtherNames.Count > 0 ? $". Also {string.Join(", ", x.OtherNames)}" : "")</Lead>
     <Aside Context="x">
         <RatingBadge Value="x.Summary.Rating" />
+        <RiskText Finding="x.Summary" />
         @if (VulnerabilityLinks.Find(x.Summary.Vulnerability) is { } entry)
         {
             <ExternalLink Address="@entry.Address" IsButton="true">Open on @entry.Site</ExternalLink>

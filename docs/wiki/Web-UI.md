@@ -9,8 +9,8 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 
 | Page | Shows |
 | --- | --- |
-| Overview | The vulnerabilities in the most environments, the builds without an SBOM, and how much could not be checked |
-| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, one environment, with a decision |
+| Overview | The first vulnerabilities to look at, the builds without an SBOM, and how much could not be checked |
+| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision |
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, and the state. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Kubernetes | The APIs that charts use and that Kubernetes removes |
@@ -30,6 +30,9 @@ Vardhall.
 | Word | Meaning |
 | --- | --- |
 | Open | Found, and no decision counts for it. All the numbers of vulnerabilities are open ones |
+| Used by attackers | A source knows of attacks with it, such as the list of known exploited vulnerabilities of CISA |
+| Likelihood | How likely it is that somebody uses it in the next 30 days. This is the [EPSS](https://www.first.org/epss/) score. Without a value, nothing is shown |
+| Urgent | Attackers use it, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. The urgent ones come first |
 | In use | The build, or a container that ships it, has a tag `env:<name>` from `vardhall mark` |
 | Newest build | The build uploaded with `--latest` |
 | Not found, still there, in some | Whether the newest builds of the same products still have it |
