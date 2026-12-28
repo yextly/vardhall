@@ -76,6 +76,7 @@ public sealed class ViewTests : IAsyncLifetime
         Assert.Equal("CVE-2026-3", Assert.Single(low.Items).Vulnerability);
         Assert.Equal((0, 1), (low.Counts![FindingUse.InUse], low.Counts[FindingUse.Other]));
         Assert.Equal((1, 3), (low.Severities[Severity.Low], low.Severities.Values.Sum()));
+        Assert.Equal(3, (await _host.GetAsync<FindingList>("vulnerabilities?severity=Low&severity=High")).Content.Total);
         Assert.Single((await _host.GetAsync<FindingList>("vulnerabilities?environment=TEST")).Content.Items);
         Assert.Empty((await _host.GetAsync<FindingList>("vulnerabilities?environment=other")).Content.Items);
 

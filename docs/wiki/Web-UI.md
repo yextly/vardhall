@@ -10,7 +10,7 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Page | Shows |
 | --- | --- |
 | Overview | The vulnerabilities in the most environments, the builds without an SBOM, and how much could not be checked |
-| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, the severity, one environment, with a decision |
+| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, one environment, with a decision |
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, and the state. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Kubernetes | The APIs that charts use and that Kubernetes removes |

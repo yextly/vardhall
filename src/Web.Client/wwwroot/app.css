@@ -219,6 +219,8 @@ main > .segments { align-self: flex-start; }
 .segments button:hover { background: var(--hover); }
 .segments button[aria-pressed="true"] { background: var(--fill); color: #FFFFFF; }
 .segments button[aria-pressed="true"]:focus-visible { outline-color: #FFFFFF; }
+/* Several can be chosen, and must not look like one */
+.severities [aria-pressed="true"] + [aria-pressed="true"] { box-shadow: inset 1px 0 rgb(255 255 255 / 0.6); }
 .link { min-height: 32px; padding: 0; border: 0; background: none; color: var(--link); font-weight: 600; text-decoration: underline; cursor: pointer; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
 .check { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 14px; font-weight: 600; }
