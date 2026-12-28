@@ -1,4 +1,5 @@
 using System.Net;
+using Grpc.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Plugins;
@@ -148,6 +149,97 @@ public sealed class PluginTests : IAsyncLifetime
 
         Assert.Null((await Host.GetAsync<Overview>("overview")).Content.FindingsInUse);
         Assert.Null((await Host.GetAsync<ProductList>("products")).Content.Containers.Single().FindingsInUse);
+    }
+
+    [Fact]
+    public async Task WhatNobodyLookedAtIsNotCountedAsChecked()
+    {
+        await StartAsync(withSecond: false);
+        AddShop(isAffected: true);
+        var before = (await Host.GetAsync<Overview>("overview")).Content;
+        Assert.Equal((0, false), (before.NotCheckedComponents, before.CanBeMore));
+
+        Host.Hub.AddBuild("CONTAINER", "registry.example.com/new", "1.0", tags: "env:test").Remove("lastVulnerabilityAnalysis");
+        Host.Time.Now += HubReader.Lifetime;
+
+        var after = (await Host.GetAsync<Overview>("overview")).Content;
+        Assert.Equal((before.FindingsInUse, true, null, null), (after.FindingsInUse, after.CanBeMore, after.NotCheckedComponents, after.NotIdentifiedComponents));
+        Assert.True((await Host.GetAsync<FindingList>("vulnerabilities?severity=Low")).Content.CanBeMore);
+    }
+
+    [Fact]
+    public async Task ANewSbomThatWasNotAnalyzedYetIsNotClean()
+    {
+        await StartAsync(withSecond: false);
+        var build = Host.Hub.AddBuild("CONTAINER", "registry.example.com/new", "1.0", tags: "env:test");
+        Host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0");
+        build["lastBomImport"] = build["lastVulnerabilityAnalysis"]!.GetValue<long>() + 1;
+
+        Assert.Null((await Host.GetAsync<Overview>("overview")).Content.FindingsInUse);
+        var page = (await Host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(build)}")).Content;
+        Assert.Equal((false, CheckResult.NotChecked), (page.IsAnalyzed, page.Components.Single().Result));
+    }
+
+    [Fact]
+    public async Task AnObsoleteBuildInUseIsNoZero()
+    {
+        await StartAsync(withSecond: false);
+        Host.Hub.AddBuild("CONTAINER", "registry.example.com/old", "1.0", active: false, tags: "env:test");
+
+        Assert.Null((await Host.GetAsync<Overview>("overview")).Content.FindingsInUse);
+    }
+
+    /// <summary>The id is only for the address of the page of the platform.</summary>
+    [Fact]
+    public async Task ABadIdOfAPlatformDoesNotHideTheVulnerabilitiesOfThePlugin()
+    {
+        _second.Description.Id = "Invented_Scanner";
+        _second.Description.Kinds.Add(PluginKind.Platform);
+        await StartAsync();
+        var shop = AddShop(isAffected: false);
+        _second.AddBuild(shop);
+        _second.AddFinding(shop, "CVE-2026-9", "Ink", "1.0", "pkg:nuget/Ink@1.0");
+
+        Assert.Equal("CVE-2026-9", Assert.Single((await Host.GetAsync<FindingList>("vulnerabilities?use=InUse")).Content.Items).Vulnerability);
+        var status = (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented scanner");
+        Assert.Equal([PluginContent.Findings], status.Contents);
+        Assert.Contains("The id of a platform", status.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AContainerWithoutPluginsDoesNotDisappear()
+    {
+        _second.IsEmpty = true;
+        await StartAsync();
+        AddShop(isAffected: false);
+
+        Assert.Null((await Host.GetAsync<Overview>("overview")).Content.FindingsInUse);
+        Assert.Contains((await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content, x => (x.Name == "Plugin container 2") && (x.State == PluginState.Failed));
+    }
+
+    [Fact]
+    public async Task AMissingSecureConnectionIsSaid()
+    {
+        await _second.StartAsync();
+        _host = await TestHost.StartWithAsync([_second.Address.Replace("http:", "https:", StringComparison.Ordinal)]);
+
+        Assert.Contains((await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content, x => x.Reason?.Contains("There is no secure connection to Plugin container 2.", StringComparison.Ordinal) == true);
+    }
+
+    [Theory]
+    [InlineData(480)]
+    [InlineData(499)]
+    public async Task NoPartOfTheKeyIsLeftWhereAMessageIsCut(int start)
+    {
+        var key = Environment.GetEnvironmentVariable(PluginServer.KeyVariable)!;
+        await StartAsync();
+        AddShop(isAffected: false);
+        _second.FailsAfter = 0;
+        _second.Failure = new Status(StatusCode.Unavailable, new string('.', start) + key);
+
+        var reason = (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented scanner").Reason!;
+
+        Assert.DoesNotContain("." + key[..1], reason, StringComparison.Ordinal);
     }
 
     [Fact]

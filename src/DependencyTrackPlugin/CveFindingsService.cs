@@ -110,7 +110,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         var reason = project.IsBundle ? "A bundle only lists other builds. Those are checked."
             : project.LastImport == null ? "It has no SBOM."
             : !project.IsActive ? "It is obsolete, so it is not checked any more."
-            : project.LastAnalysis == null ? "It was not checked yet."
+            : !project.IsAnalyzed ? "Its last SBOM was not checked yet."
             : null;
 
         return new BuildResult

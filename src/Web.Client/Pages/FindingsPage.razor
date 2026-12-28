@@ -57,6 +57,10 @@
                         </span>
                     }
                 </p>
+                @if (x.CanBeMore)
+                {
+                    <p class="note">Not everything in use was looked at by every source, so there can be more.</p>
+                }
                 @if (IsUrgent && (x.WithoutLikelihood > 0))
                 {
                     <p>@Text.Count(x.WithoutLikelihood, "other vulnerability", "other vulnerabilities") @(x.WithoutLikelihood == 1 ? "has" : "have") no likelihood, so it is not known whether @(x.WithoutLikelihood == 1 ? "it is" : "they are") urgent.</p>

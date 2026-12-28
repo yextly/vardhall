@@ -31,6 +31,7 @@ internal static class BuildView
             IsClosed = VersionLines.IsMarkedForPruning(project),
             ImportedAt = project.LastImport,
             AnalyzedAt = project.LastAnalysis,
+            IsAnalyzed = IsAnalyzed(snapshot, project),
             Environments = snapshot.GetEnvironments(project),
             Contents = [.. (bundle?.Containers ?? new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>())
                 .OrderBy(x => x.Key.Name, StringComparer.OrdinalIgnoreCase)
@@ -54,9 +55,11 @@ internal static class BuildView
         return most?.Uuid == project.Uuid ? null : most;
     }
 
+    private static bool IsAnalyzed(Snapshot snapshot, HubProject project) => project.IsAnalyzed || snapshot.KnowsFindings(project);
+
     private static List<ComponentRow> CreateRows(Snapshot snapshot, HubProject project, IReadOnlyList<BuildComponent> components)
     {
-        var isAnalyzed = (project.LastAnalysis != null) || snapshot.KnowsFindings(project);
+        var isAnalyzed = IsAnalyzed(snapshot, project);
         var isComplete = snapshot.KnowsFindings(project);
         var findings = snapshot.GetFindings(project)?.ToLookup(x => x.Component.Key);
         var decided = snapshot.Decided.Where(x => x.Project == project.Uuid).ToLookup(x => x.Component.Key);

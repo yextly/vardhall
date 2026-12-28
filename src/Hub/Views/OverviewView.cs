@@ -19,10 +19,14 @@ internal static class OverviewView
         var missing = MissingBuilds.Find(snapshot);
         var (notChecked, notIdentified) = snapshot.CountUnchecked(used);
 
+        var hasUnknown = snapshot.HasUnknownInUse();
+        var isKnown = (snapshot.Findings != null) && ((findings.Count > 0) || !hasUnknown);
+
         return new Overview
         {
             // None is not zero while a build in use was not looked at
-            FindingsInUse = (snapshot.Findings == null) || ((findings.Count == 0) && snapshot.HasUnknownInUse()) ? null : findings.Count,
+            FindingsInUse = isKnown ? findings.Count : null,
+            CanBeMore = isKnown && hasUnknown,
             DecidedInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Decided).Count(x => x.Use == FindingUse.InUse),
             FalseAlarmsInUse = FindingViews.Summarize(snapshot, group: FindingGroup.FalseAlarm).Count(x => x.Use == FindingUse.InUse),
             CoveredInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Covered).Count(x => x.Use == FindingUse.InUse),

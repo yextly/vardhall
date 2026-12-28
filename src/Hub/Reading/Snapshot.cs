@@ -226,7 +226,7 @@ internal sealed class Snapshot
     public bool HasUnknownInUse(string? environment = null) =>
         !IsComplete
         || UncheckedContainers.Any(x => (environment == null) || x.Environment.Equals(environment, StringComparison.OrdinalIgnoreCase))
-        || Projects.Any(x => !x.IsBundle && (environment == null ? IsInUse(x) : IsUsedIn(x, environment)) && (!HasSbom(x) || (x.IsActive && !KnowsFindings(x))));
+        || Projects.Any(x => !x.IsBundle && (environment == null ? IsInUse(x) : IsUsedIn(x, environment)) && (!HasSbom(x) || !KnowsFindings(x)));
 
     /// <summary>The open ones. Null when they are not known. Never empty because a plugin did not answer or did not look.</summary>
     public IReadOnlyList<Finding>? GetFindings(HubProject project) => GetFindings(_findings, project);
@@ -257,11 +257,12 @@ internal sealed class Snapshot
             : [.. reports.SelectMany(x => x.Unchecked[project.Uuid].OrderBy(c => c.HasNoPublicSource).DistinctBy(c => c.Component)).OrderBy(x => x.HasNoPublicSource).GroupBy(x => x.Component).Where(x => (looking.Count == 0) || (x.Count() == looking.Count)).Select(x => x.First())];
     }
 
-    /// <summary>The different components of these builds that were not checked. Null when that is not known for one of them.</summary>
+    /// <summary>The different components of these builds in use that were not checked. Null when that is not known for one of them.</summary>
     public (int? NotChecked, int? NotIdentified) CountUnchecked(IEnumerable<HubProject> projects)
     {
-        var reports = projects.Select(x => (Items: GetUnchecked(x), IsExpected: x.IsActive && HasSbom(x))).ToList();
-        if ((_answers.Count == 0) || reports.Exists(x => x.IsExpected && (x.Items == null)))
+        // Where nobody looked, an empty report is no answer
+        var reports = projects.Select(x => (Items: GetUnchecked(x), IsKnown: !HasSbom(x) || _answers.Any(a => a.Builds.GetValueOrDefault(x.Uuid) is { IsChecked: true, KnowsUnchecked: true }))).ToList();
+        if ((_answers.Count == 0) || reports.Exists(x => !x.IsKnown))
         {
             return (null, null);
         }

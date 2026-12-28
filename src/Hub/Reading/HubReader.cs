@@ -14,6 +14,8 @@ namespace Yextly.Vardhall.Hub.Reading;
 /// <summary>Reads the plugins, and keeps the result for a short time. Requests at the same time wait for the same reading.</summary>
 internal sealed class HubReader : IDisposable
 {
+    private const string BadPlatformId = "The id of a platform can have only small letters, digits, points and hyphens, and starts with a letter or a digit.";
+
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
     /// <summary>A reading with a problem is not kept long, because many pass by themselves.</summary>
@@ -370,9 +372,9 @@ internal sealed class HubReader : IDisposable
             : [new Source(container, null) { Failure = failure }];
     }
 
-    // Decides what to use of what the plugins offer
     private static bool IsForAddress(string id) => char.IsAsciiLetterOrDigit(id[0]) && id.All(x => char.IsAsciiLetterLower(x) || char.IsAsciiDigit(x) || (x is '.' or '-'));
 
+    // Decides what to use of what the plugins offer
     private void Select(IReadOnlyList<Source> sources)
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -399,21 +401,18 @@ internal sealed class HubReader : IDisposable
                 continue;
             }
 
-            if (plugin.Kinds.Contains(V1.PluginKind.Platform) && !IsForAddress(plugin.Id))
-            {
-                source.Refusal = "The id of a platform can have only small letters, digits, points and hyphens, and starts with a letter or a digit.";
-                continue;
-            }
-
             source.HasFindings = plugin.Kinds.Contains(V1.PluginKind.CveFindings);
             source.HasBuilds = plugin.Kinds.Contains(V1.PluginKind.Inventory) && !hasInventory;
             hasInventory |= source.HasBuilds;
             source.HasSupport = plugin.Kinds.Contains(V1.PluginKind.Lifecycle);
-            source.HasPlatform = plugin.Kinds.Contains(V1.PluginKind.Platform);
+            // The rest of what it gives has no page of its own, and must not disappear
+            var isWithoutPage = plugin.Kinds.Contains(V1.PluginKind.Platform) && !IsForAddress(plugin.Id);
+            source.HasPlatform = plugin.Kinds.Contains(V1.PluginKind.Platform) && !isWithoutPage;
+            source.PlatformFailure = isWithoutPage ? BadPlatformId : null;
             source.HasFixes = plugin.Kinds.Contains(V1.PluginKind.Fixes);
             if (!source.HasFindings && !source.HasBuilds && !source.HasSupport && !source.HasPlatform && !source.HasFixes)
             {
-                source.Refusal = plugin.Kinds.Contains(V1.PluginKind.Inventory) ? "Another plugin already gives the builds." : "It has nothing that this version of Vardhall can use.";
+                source.Refusal = isWithoutPage ? BadPlatformId : plugin.Kinds.Contains(V1.PluginKind.Inventory) ? "Another plugin already gives the builds." : "It has nothing that this version of Vardhall can use.";
             }
             else if (plugin.ContractVersion != PluginServer.ContractVersion)
             {

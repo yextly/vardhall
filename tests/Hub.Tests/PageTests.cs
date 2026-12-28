@@ -503,6 +503,21 @@ public sealed class PageTests : BunitContext
         Assert.Equal("true", page.FindAll(".segments button")[2].GetAttribute("aria-pressed"));
     }
 
+    [Theory]
+    [InlineData(-1, false, true)]
+    [InlineData(-1, true, false)]
+    [InlineData(1, true, false)]
+    public void ABuildSaysWhenItsLastSbomWasNotChecked(int minutes, bool isAnalyzed, bool isSaid)
+    {
+        var build = new BuildDetail { Build = _orders, IsLatest = false, Lines = [], IsClosed = false, Environments = [], Contents = [], Bundles = [], Related = [], Components = [], OpenFindings = null, ImportedAt = _readAt, AnalyzedAt = _readAt.AddMinutes(minutes), IsAnalyzed = isAnalyzed };
+        Answer($"builds/{_orders.Id}", build);
+
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
+
+        page.WaitForAssertion(() => Assert.Contains("Last checked", page.Markup, StringComparison.Ordinal));
+        Assert.Equal(isSaid, page.Markup.Contains("The last SBOM was not checked yet.", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ABuildHasATabOnlyForWhatItHas()
     {
