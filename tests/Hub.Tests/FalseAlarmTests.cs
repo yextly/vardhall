@@ -207,7 +207,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         var snapshot = new Snapshot(DateTimeOffset.UnixEpoch, new InventoryAnswer([old, newest], []), [answer], isComplete, [], [])
             .With(FalseAlarmSet.Create(findings, Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.4")), AllOn), []);
 
-        var list = Views.FindingViews.GetList(snapshot, null, [], FindingGroup.Open, false, false, null, 10);
+        var list = Views.FindingViews.GetList(snapshot, null, [], FindingGroup.Open, isUrgent: false, needsNewLook: false, environment: null, component: null, isByComponent: false, take: 10);
 
         Assert.Equal(expected, Assert.Single(list.Items).Newest);
     }

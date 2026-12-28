@@ -1,0 +1,110 @@
+@inject TimeProvider Clock
+
+<form class="form" @onsubmit="SaveAsync">
+    <label>
+        Decision
+        <select @bind="_kind">
+            @foreach (var kind in Enum.GetValues<DecisionKind>())
+            {
+                <option value="@kind">@Text.Decision(kind)</option>
+            }
+        </select>
+        <small>@(_kind == DecisionKind.NotAffected ? "The vulnerability cannot be used here." : "It can be used, and you take the risk until a day.")</small>
+    </label>
+    @if (_kind == DecisionKind.RiskAccepted)
+    {
+        <p class="@(IsExploited ? "notice" : null)">@(IsExploited ? "Attackers use this vulnerability already. The decision counts until its last day." : "It is open again when attackers start to use it.")</p>
+    }
+    <label>
+        Counts for
+        <select @bind="_target" required>
+            <option @key="@("")" value="">Choose</option>
+            @foreach (var item in Open)
+            {
+                @* The key keeps the chosen one with its text when others come or go *@
+                <option @key="GetTarget(DecisionScope.Build, item)" value="@GetTarget(DecisionScope.Build, item)">Only @item.ShortName @item.Version</option>
+            }
+            @foreach (var item in Builds.DistinctBy(GetProduct))
+            {
+                <option @key="GetTarget(DecisionScope.Product, item)" value="@GetTarget(DecisionScope.Product, item)">All builds of @item.ShortName (@Text.Kind(item.Kind).ToLowerInvariant()), later ones too</option>
+            }
+            <option @key="DecisionScope.Everywhere" value="@DecisionScope.Everywhere">Everywhere</option>
+        </select>
+        <small>Always only for @Component. Another version is open again.</small>
+    </label>
+    <label>Reason <textarea @bind="_reason" required maxlength="1000" rows="3"></textarea></label>
+    <label>
+        Last day@(_kind == DecisionKind.NotAffected ? ", if it has one" : "")
+        <input type="date" @bind="_endsOn" required="@(_kind == DecisionKind.RiskAccepted)" min="@Write(Today)" max="@(_kind == DecisionKind.RiskAccepted ? Write(Today.AddYears(1)) : null)" aria-describedby="decision-end" />
+        <small id="decision-end" aria-hidden="true">
+            After that day the vulnerability is open again.@(_kind == DecisionKind.RiskAccepted ? " At most a year from now." : "")
+            @if ((_endsOn is { } day) && (day < DateOnly.MaxValue))
+            {
+                <text>The day is over in UTC at <Moment Value="Text.StartOf(day.AddDays(1))" />.</text>
+            }
+        </small>
+    </label>
+    <button type="submit" class="button primary" disabled="@IsBusy">@Action</button>
+</form>
+
+@code {
+    private DecisionKind _kind;
+    private string? _target;
+    private string? _reason;
+    private DateOnly? _endsOn;
+
+    /// <summary>The builds that have it.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<BuildLink> Builds { get; set; } = [];
+
+    /// <summary>Those of them where nobody decided yet.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<BuildLink> Open { get; set; } = [];
+
+    /// <summary>The name and the version of the component.</summary>
+    [Parameter, EditorRequired]
+    public string Component { get; set; } = "";
+
+    [Parameter]
+    public bool IsExploited { get; set; }
+
+    [Parameter]
+    public bool IsBusy { get; set; }
+
+    [Parameter]
+    public string Action { get; set; } = "Save";
+
+    /// <summary>Returns whether it was saved. Null as the choice means that no target was chosen.</summary>
+    [Parameter, EditorRequired]
+    public Func<Choice?, Task<bool>> Save { get; set; } = null!;
+
+    /// <summary>The same for all builds of a product.</summary>
+    public static (BuildKind Kind, string Name) GetProduct(BuildLink build) => (build.Kind, build.Kind == BuildKind.Cluster ? build.Name : build.Name.ToUpperInvariant());
+
+    protected override void OnParametersSet()
+    {
+        // Nobody would see that it still counts for something that is not offered any more
+        if (!Open.Any(x => GetTarget(DecisionScope.Build, x) == _target) && !Builds.DistinctBy(GetProduct).Any(x => GetTarget(DecisionScope.Product, x) == _target) && (_target != nameof(DecisionScope.Everywhere)))
+        {
+            _target = null;
+        }
+    }
+
+    private static string GetTarget(DecisionScope scope, BuildLink build) => $"{scope} {build.Id}";
+
+    private DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
+
+    private async Task SaveAsync()
+    {
+        var target = (_target ?? "").Split(' ');
+        var choice = Enum.TryParse<DecisionScope>(target[0], out var scope) ? new Choice(_kind, scope, target.Length > 1 ? Guid.Parse(target[1]) : null, _reason, _endsOn) : null;
+        if (await Save(choice).ConfigureAwait(true))
+        {
+            (_target, _reason, _endsOn) = (null, null, null);
+        }
+    }
+
+    private static string Write(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    public sealed record Choice(DecisionKind Kind, DecisionScope Scope, Guid? Build, string? Reason, DateOnly? EndsOn);
+}

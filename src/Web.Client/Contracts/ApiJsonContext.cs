@@ -35,6 +35,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 [JsonSerializable(typeof(KeyCreated))]
 [JsonSerializable(typeof(AuditPage))]
 [JsonSerializable(typeof(DecisionRequest))]
+[JsonSerializable(typeof(SeveralDecisionsRequest))]
 [JsonSerializable(typeof(Answer<IReadOnlyList<ExceptionInfo>>))]
 [JsonSerializable(typeof(ExceptionRequest))]
 [JsonSerializable(typeof(ExceptionReview))]

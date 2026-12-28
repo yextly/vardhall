@@ -209,6 +209,9 @@ internal sealed class Snapshot
     /// <summary>Whether a source says that attackers use it, also under a linked number.</summary>
     public bool IsExploited(Finding finding) => _exploited.Value.Include(finding.Vulnerability);
 
+    /// <summary>Whether attackers use it, or used it once.</summary>
+    public bool WasExploited(Finding finding) => IsExploited(finding) || RemembersAttacks(finding) || _quietSet.WasAttacked(finding);
+
     /// <summary>The decisions that count for a finding.</summary>
     public IEnumerable<Decision> GetDecisions(Finding finding) =>
         _decisions?.Find(this, finding) ?? [];

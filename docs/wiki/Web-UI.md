@@ -10,7 +10,7 @@ This is a first version. The pages only read, apart from accounts, keys, [except
 | Page | Shows |
 | --- | --- |
 | Overview | The first vulnerabilities to look at, the builds without an SBOM, and how much could not be checked |
-| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision, [look again](#decisions-about-vulnerabilities), [false alarms](False-alarms.md), covered by an [exception](#exceptions-for-products-without-support), set aside by a [rule](#the-rule-for-low-risk) |
+| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision, [look again](#decisions-about-vulnerabilities), [false alarms](False-alarms.md), covered by an [exception](#exceptions-for-products-without-support), set aside by a [rule](#the-rule-for-low-risk). "By component" shows one line for each version of a component instead, with the same filters. Its link shows only the vulnerabilities of that one |
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
@@ -133,6 +133,7 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 - What attackers do with one CVE number says nothing about another one, also when an advisory names both. When only the advisory itself says that attackers use it, and nothing else says it for one of its CVE numbers, it counts for each of them
 - The risk of a vulnerability that attackers already use can be accepted. The form says that they do, and the decision then counts until its last day
 - A decision from before Vardhall kept this counts as made before attackers used the vulnerability
+- **Several vulnerabilities of one version of a component can get the same decision with one reason:** open the component from the list "By component", and choose them. What attackers use, or used before, cannot be chosen, because it needs a decision of its own. When one of them cannot be decided, none is. Each one is a decision of its own afterwards, with its own line in the audit log
 - Every decision needs a reason. An undone or ended one stays on the page of the vulnerability, and the [audit log](Sign-in.md#what-is-recorded) says who made and undid it
 - A decision changes what is counted as open. It does not change what is inside a build, so the search, the difference between two builds and `vardhall affected` still show it
 - A suppression in Dependency-Track still hides a vulnerability completely. Decide in Vardhall instead, so the reason is visible

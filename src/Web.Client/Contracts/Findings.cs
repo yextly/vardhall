@@ -31,6 +31,15 @@ public sealed record FindingList
 
     public required IReadOnlyList<FindingSummary> Items { get; init; }
 
+    /// <summary>The same by component, when somebody asked for that. Then there are no items.</summary>
+    public IReadOnlyList<ComponentSummary>? Components { get; init; }
+
+    /// <summary>How many components match all the filters. More than the list when it is cut.</summary>
+    public int TotalComponents { get; init; }
+
+    /// <summary>The builds with these vulnerabilities, when somebody asked for one component.</summary>
+    public IReadOnlyList<ComponentBuild> Builds { get; init; } = [];
+
     /// <summary>How many are urgent, with the other filters applied.</summary>
     public int Urgent { get; init; }
 
@@ -62,6 +71,31 @@ public sealed record FindingList
     public bool IsRuleOnlyCounting { get; init; }
 }
 
+/// <summary>One version of a component with its vulnerabilities. One update can remove all of them.</summary>
+public sealed record ComponentSummary
+{
+    /// <summary>Identifies it.</summary>
+    public required string Component { get; init; }
+
+    public required string Name { get; init; }
+
+    public string? Version { get; init; }
+
+    /// <summary>How many of its vulnerabilities match the filters.</summary>
+    public required int Vulnerabilities { get; init; }
+
+    public required int Urgent { get; init; }
+
+    /// <summary>How many of them attackers are known to use.</summary>
+    public required int Exploited { get; init; }
+
+    public required Rating Worst { get; init; }
+
+    public required int Environments { get; init; }
+
+    public required IReadOnlyList<ProductLink> Products { get; init; }
+}
+
 /// <summary>One vulnerability in one version of a component.</summary>
 public sealed record FindingSummary
 {
@@ -78,6 +112,9 @@ public sealed record FindingSummary
 
     /// <summary>Attackers are known to use it. False also when nobody says.</summary>
     public bool IsExploited { get; init; }
+
+    /// <summary>Attackers used it once, also when nobody says it any more. It needs a decision of its own.</summary>
+    public bool WasExploited { get; init; }
 
     /// <summary>How likely it is that somebody uses it in the next 30 days, from 0 to 1. Null when there is no value.</summary>
     public double? Likelihood { get; init; }
@@ -195,3 +232,8 @@ public sealed record NewestBuild
     /// <summary>A source reports it there, and the maker proves that wrong.</summary>
     public bool IsFalseAlarm { get; init; }
 }
+
+/// <summary>A build with vulnerabilities of one component.</summary>
+/// <param name="Build">The build.</param>
+/// <param name="Without">The ones in the list that it does not have. A source did not always look at every build.</param>
+public sealed record ComponentBuild(BuildLink Build, IReadOnlyList<string> Without);

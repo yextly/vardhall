@@ -21,10 +21,14 @@ internal static class FindingViews
     /// <param name="isUrgent">Only the urgent ones.</param>
     /// <param name="needsNewLook">Only the ones that somebody should decide about again.</param>
     /// <param name="environment">Only what this environment uses. Null for all.</param>
+    /// <param name="component">Only this version of a component. Null for all.</param>
+    /// <param name="isByComponent">Whether to return components, and not each vulnerability.</param>
     /// <param name="take">The longest list to return.</param>
-    public static FindingList GetList(Snapshot snapshot, FindingUse? use, IReadOnlyCollection<Severity> severities, FindingGroup group, bool isUrgent, bool needsNewLook, string? environment, int take)
+    public static FindingList GetList(Snapshot snapshot, FindingUse? use, IReadOnlyCollection<Severity> severities, FindingGroup group, bool isUrgent, bool needsNewLook, string? environment, string? component, bool isByComponent, int take)
     {
-        var all = Summarize(snapshot, environment, group, needsNewLook).ToList();
+        IEnumerable<FindingSummary> SummarizeAll(FindingGroup other, bool isNewLook = false) => Summarize(snapshot, environment, other, isNewLook).Where(x => (component == null) || (x.Component == component));
+
+        var all = SummarizeAll(group, needsNewLook).ToList();
         bool HasSeverity(FindingSummary summary) => (severities.Count == 0) || severities.Contains(summary.Rating.Severity);
         bool HasUse(FindingSummary summary) => (use == null) || (summary.Use == use);
 
@@ -33,8 +37,8 @@ internal static class FindingViews
         var summaries = all.Where(x => HasSeverity(x) && HasUrgency(x)).ToList();
         var matching = summaries.Where(HasUse).ToList();
 
-        int Count(FindingGroup other) => (other == group) && !needsNewLook ? matching.Count : Summarize(snapshot, environment, other).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
-        var newLook = Summarize(snapshot, environment, FindingGroup.Decided, needsNewLook: true).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
+        int Count(FindingGroup other) => (other == group) && !needsNewLook ? matching.Count : SummarizeAll(other).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
+        var newLook = SummarizeAll(FindingGroup.Decided, isNewLook: true).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
 
         var isOnlyCounting = snapshot.RuleMode == CheckMode.Count;
 
@@ -45,11 +49,15 @@ internal static class FindingViews
             return new FindingList { Counts = null, Items = [], Total = 0, NeedNewLook = newLook, Decided = Count(FindingGroup.Decided), FalseAlarms = Count(FindingGroup.FalseAlarm), Covered = Count(FindingGroup.Covered), SetAside = Count(FindingGroup.SetAside), IsRuleOnlyCounting = isOnlyCounting };
         }
 
+        var components = isByComponent ? SummarizeComponents(snapshot, environment, group, needsNewLook, matching).ToList() : null;
         return new FindingList
         {
             Counts = Enum.GetValues<FindingUse>().ToDictionary(x => x, x => summaries.Count(s => s.Use == x)),
             Severities = all.Where(x => HasUse(x) && HasUrgency(x)).CountBy(x => x.Rating.Severity).ToDictionary(),
-            Items = [.. matching.Take(take)],
+            Items = isByComponent ? [] : [.. matching.Take(take)],
+            Components = components == null ? null : [.. components.Take(take)],
+            TotalComponents = components?.Count ?? 0,
+            Builds = component == null ? [] : GetBuilds(snapshot, [.. Find(snapshot, environment, group, needsNewLook).Where(x => x.Component.Key == component)], [.. matching.Take(take)]),
             Urgent = all.Count(x => x.IsUrgent && HasSeverity(x) && HasUse(x)),
             WithoutLikelihood = all.Count(x => !x.IsUrgent && (x.Likelihood == null) && HasSeverity(x) && HasUse(x)),
             Total = matching.Count,
@@ -70,7 +78,7 @@ internal static class FindingViews
     /// <remarks>A finding can be open in one build and decided or a false alarm in another, or covered in one environment and not in another. Then it is in each of the lists, each with its own builds.</remarks>
     public static IEnumerable<FindingSummary> Summarize(Snapshot snapshot, string? environment = null, FindingGroup group = FindingGroup.Open, bool needsNewLook = false)
     {
-        var findings = snapshot.GetFindings(group).Where(x => (!needsNewLook || snapshot.NeedsNewLook(x)) && ((environment == null) || snapshot.GetEnvironments(x, group).Contains(environment, StringComparer.OrdinalIgnoreCase))).ToList();
+        var findings = Find(snapshot, environment, group, needsNewLook).ToList();
         var affected = GetAffectedVulnerabilities(snapshot);
 
         return findings
@@ -83,6 +91,41 @@ internal static class FindingViews
             .ThenByDescending(x => x.Rating.Score ?? 0)
             .ThenBy(x => x.ComponentName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Vulnerability, StringComparer.Ordinal);
+    }
+
+    private static IEnumerable<Finding> Find(Snapshot snapshot, string? environment, FindingGroup group, bool needsNewLook) =>
+        snapshot.GetFindings(group).Where(x => (!needsNewLook || snapshot.NeedsNewLook(x)) && ((environment == null) || snapshot.GetEnvironments(x, group).Contains(environment, StringComparer.OrdinalIgnoreCase)));
+
+    // In the same order as the vulnerabilities, so what is urgent comes first
+    private static IEnumerable<ComponentSummary> SummarizeComponents(Snapshot snapshot, string? environment, FindingGroup group, bool needsNewLook, IReadOnlyList<FindingSummary> summaries)
+    {
+        var keys = summaries.Select(x => new FindingKey(x.Vulnerability, x.Component)).ToHashSet();
+        var findings = Find(snapshot, environment, group, needsNewLook).Where(x => keys.Contains(FindingKey.Create(x))).ToLookup(x => x.Component.Key);
+
+        return summaries
+            .GroupBy(x => x.Component)
+            .Select(x =>
+            {
+                var environments = findings[x.Key].ToLookup(f => f.Project, f => snapshot.GetEnvironments(f, group).ToList());
+                return new ComponentSummary
+                {
+                    Component = x.Key,
+                    Name = x.First().ComponentName,
+                    Version = x.First().ComponentVersion,
+                    Vulnerabilities = x.Count(),
+                    Urgent = x.Count(f => f.IsUrgent),
+                    Exploited = x.Count(f => f.IsExploited),
+                    Worst = x.Select(f => f.Rating).MaxBy(r => (r.Severity, r.Score ?? 0))!,
+                    Environments = environments.SelectMany(e => e).SelectMany(e => e).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    Products = GetProducts(snapshot, GetProjects(snapshot, findings[x.Key]), p => environments[p.Uuid].Any(e => e.Count > 0)),
+                };
+            })
+            .OrderByDescending(x => x.Exploited > 0)
+            .ThenByDescending(x => x.Urgent > 0)
+            .ThenByDescending(x => x.Environments)
+            .ThenByDescending(x => x.Vulnerabilities)
+            .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.Component, StringComparer.Ordinal);
     }
 
     /// <returns>Null when the hub has no such finding.</returns>
@@ -207,6 +250,7 @@ internal static class FindingViews
             ComponentVersion = worst.Component.Version,
             Rating = rating,
             IsExploited = isExploited,
+            WasExploited = findings.Any(snapshot.WasExploited),
             Likelihood = likelihood,
             NeedsNewLook = findings.Any(snapshot.NeedsNewLook),
             IsUrgent = isExploited || (likelihood >= Likely) || ((rating.Severity >= Severity.High) && (likelihood >= LikelyWhenSevere)),
@@ -223,6 +267,12 @@ internal static class FindingViews
                 ? [.. findings.SelectMany(snapshot.GetExceptions).Select(x => new ExceptionCover(x.Product, x.Line, x.Name, x.Cause, ExceptionRules.GetLastDay(x))).Distinct().OrderBy(x => x.LastDay)]
                 : [],
         };
+    }
+
+    private static List<ComponentBuild> GetBuilds(Snapshot snapshot, IReadOnlyList<Finding> findings, IReadOnlyList<FindingSummary> shown)
+    {
+        var found = findings.GroupBy(x => x.Project).ToDictionary(x => x.Key, x => x.Select(f => f.Vulnerability.Id).ToHashSet(StringComparer.Ordinal));
+        return [.. snapshot.CreateLinks(found.Keys.Select(x => snapshot.Find(x)!)).Select(x => new ComponentBuild(x, [.. shown.Select(s => s.Vulnerability).Where(v => !found[x.Id!.Value].Contains(v))]))];
     }
 
     private static DecisionInfo CreateDecision(Decision decision, DateOnly today, Snapshot snapshot, IReadOnlyList<Finding> findings)

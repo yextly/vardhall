@@ -1,0 +1,87 @@
+@inject SessionState State
+
+<Card Title="Decide about several" Note="@(Chosen.Count == 0 ? "Choose vulnerabilities in the list above. What attackers use, or used before, needs a decision of its own, on its page." : $"The same decision and the same reason for {Text.Count(Chosen.Count, "vulnerability", "vulnerabilities")}.")">
+    @if (_failure != null)
+    {
+        <p class="notice" role="alert">@_failure</p>
+    }
+    @* It is about the choice before this one *@
+    @if ((_done != null) && (Chosen.Count == 0))
+    {
+        <p role="status">@_done</p>
+    }
+    @if (Chosen.Count > 0)
+    {
+        <p>All builds, and everywhere, also mean builds that the filters of this page leave out.</p>
+        <DecisionForm Builds="@([.. ByProduct.Where(HasAll).SelectMany(x => x).Select(x => x.Build)])" Open="@([.. Builds.Where(x => !Chosen.Any(x.Without.Contains)).Select(x => x.Build)])" Component="@Name" IsBusy="@_isBusy" Action="@($"Decide about {Text.Count(Chosen.Count, "vulnerability", "vulnerabilities")}")" Save="DecideAsync" />
+    }
+</Card>
+
+@code {
+    private string? _failure;
+    private string? _done;
+    private bool _isBusy;
+
+    /// <summary>The numbers that were chosen.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<string> Chosen { get; set; } = [];
+
+    /// <summary>What is chosen at this moment. While a list is read, this part still shows the choice of the one before.</summary>
+    [Parameter, EditorRequired]
+    public Func<IReadOnlySet<string>> GetChosen { get; set; } = null!;
+
+    /// <summary>The version of the component that has all of them.</summary>
+    [Parameter, EditorRequired]
+    public string Component { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string Name { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ComponentBuild> Builds { get; set; } = [];
+
+    /// <summary>The list has to be read again. True when the decision was saved.</summary>
+    [Parameter, EditorRequired]
+    public EventCallback<bool> Changed { get; set; }
+
+    private IEnumerable<IGrouping<(BuildKind, string), ComponentBuild>> ByProduct => Builds.GroupBy(x => DecisionForm.GetProduct(x.Build));
+
+    // One build of the product can have some of them, and another build the others
+    private bool HasAll(IEnumerable<ComponentBuild> product) => Chosen.All(x => product.Any(b => !b.Without.Contains(x)));
+
+    private async Task<bool> DecideAsync(DecisionForm.Choice? choice)
+    {
+        (_failure, _done) = (choice == null ? "Choose for what the decision counts." : null, null);
+        if (choice == null)
+        {
+            StateHasChanged();
+            return false;
+        }
+
+        if (!GetChosen().SetEquals(Chosen))
+        {
+            _failure = "The choice changed while the list was read, so nothing was decided. Look at it again.";
+            StateHasChanged();
+            return false;
+        }
+
+        // The form called this, so nothing else renders this part
+        _isBusy = true;
+        StateHasChanged();
+        try
+        {
+            var request = new SeveralDecisionsRequest(Chosen, Component, choice.Kind, choice.Scope, choice.Build, choice.Reason, choice.EndsOn);
+            var count = Chosen.Count;
+            (_, _failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Post, "decisions/several", request).ConfigureAwait(true);
+            _done = _failure == null ? $"The decision counts now for {Text.Count(count, "vulnerability", "vulnerabilities")}." : null;
+            // Also after a failure, because somebody else can have changed it
+            await Changed.InvokeAsync(_failure == null).ConfigureAwait(true);
+            return _failure == null;
+        }
+        finally
+        {
+            _isBusy = false;
+            StateHasChanged();
+        }
+    }
+}

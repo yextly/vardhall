@@ -43,7 +43,7 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
 
         snapshot = await CoverAsync(decisions.Count == 0 ? snapshot : snapshot.With(new DecisionSet(decisions, today)), cancellationToken).ConfigureAwait(false);
         var mode = await GetModeAsync(cancellationToken).ConfigureAwait(false);
-        return mode == CheckMode.Off ? snapshot : snapshot.With(QuietSet.Create(snapshot.AllFindings ?? [], mode, attacked));
+        return (mode == CheckMode.Off) && (attacked.Count == 0) ? snapshot : snapshot.With(QuietSet.Create(snapshot.AllFindings ?? [], mode, attacked));
     }
 
     /// <summary>Remembers what attackers use now, without a page. It asks no plugin while no decision could change and no rule looks at it.</summary>
@@ -119,8 +119,11 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
         }
     }
 
-    // A decision can be from before the table
-    private static async Task<IReadOnlySet<string>> GetAttackedAsync(VardhallDbContext database, List<Decision> decisions, CancellationToken cancellationToken) =>
+    /// <summary>The numbers of all that attackers used once.</summary>
+    /// <param name="database">Where it is kept.</param>
+    /// <param name="decisions">With those that know of attackers, because one can be from before the table.</param>
+    /// <param name="cancellationToken">To stop.</param>
+    public static async Task<IReadOnlySet<string>> GetAttackedAsync(VardhallDbContext database, List<Decision> decisions, CancellationToken cancellationToken) =>
         (await database.Attacks.AsNoTracking().Select(x => x.Number).ToListAsync(cancellationToken).ConfigureAwait(false))
             .Concat(decisions.Where(x => x.WasExploited || (x.AttackedAt != null)).Select(x => x.Vulnerability))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

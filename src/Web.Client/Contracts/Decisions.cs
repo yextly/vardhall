@@ -44,6 +44,20 @@ public enum DecisionState
 /// <param name="IsExploited">Whether the page said that attackers use it. The person who decides has to know.</param>
 public sealed record DecisionRequest(string? Vulnerability, string? Component, DecisionKind Kind, DecisionScope Scope, Guid? Build, string? Reason, DateOnly? EndsOn, bool IsExploited = false);
 
+/// <summary>The same decision about several vulnerabilities of one component. What attackers use needs a decision of its own.</summary>
+/// <param name="Vulnerabilities">Their numbers.</param>
+/// <param name="Component">The version of the component that has them.</param>
+/// <param name="Kind">What is decided.</param>
+/// <param name="Scope">For what it counts.</param>
+/// <param name="Build">The build, or any build of the product. Null when it counts everywhere.</param>
+/// <param name="Reason">Why. The same for all of them.</param>
+/// <param name="EndsOn">The last day, in UTC. An accepted risk needs one.</param>
+public sealed record SeveralDecisionsRequest(IReadOnlyList<string>? Vulnerabilities, string? Component, DecisionKind Kind, DecisionScope Scope, Guid? Build, string? Reason, DateOnly? EndsOn)
+{
+    /// <summary>As many as a page shows at once.</summary>
+    public const int Maximum = 1000;
+}
+
 public sealed record DecisionInfo
 {
     public required Guid Id { get; init; }
