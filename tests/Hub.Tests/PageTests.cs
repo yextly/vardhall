@@ -494,6 +494,36 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void SeveralSeveritiesCanBeChosen()
+    {
+        var list = new FindingList { Counts = CreateCounts(), Severities = new Dictionary<Severity, int> { [Severity.High] = 1 }, Items = [CreateFinding()], Total = 1 };
+        Answer("vulnerabilities?use=InUse&severity=High&take=50", list);
+        Answer("vulnerabilities?use=InUse&severity=Critical&severity=High&take=50", list);
+        Go("vulnerabilities?severity=high");
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Equal(["High 1"], GetChosen(page)));
+
+        page.FindAll(".severities button")[1].Click();
+        Assert.EndsWith("vulnerabilities?use=InUse&severity=Critical&severity=High", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Equal(["Critical 0", "High 1"], GetChosen(page)));
+
+        page.FindAll(".severities button")[1].Click();
+        page.WaitForAssertion(() => Assert.Equal(["High 1"], GetChosen(page)));
+    }
+
+    [Fact]
+    public void AnOldAddressForTheSevereOnesStillWorks()
+    {
+        Answer("vulnerabilities?use=InUse&severity=Critical&severity=High&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
+        Go("vulnerabilities?use=InUse&severe=true");
+
+        var page = Render<FindingsPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["Critical 0", "High 0"], GetChosen(page)));
+        Assert.Single(page.FindAll("tbody tr"));
+    }
+
+    [Fact]
     public void TheProductsHavePagesOfTheirOwn()
     {
         var product = new Product { Name = "Orders", Newest = _orders, Environments = 1, VersionsInUse = 1, MostUsed = _orders, FindingsInUse = 2, FindingsInNewest = null };
@@ -872,6 +902,8 @@ public sealed class PageTests : BunitContext
         Assert.Equal(expected, Text.Distance(DateOnly.Parse(day, CultureInfo.InvariantCulture), new DateOnly(2026, 12, 27)));
 
     private static IEnumerable<string> GetTabs(IRenderedComponent<IComponent> page) => page.FindAll(".tabs a").Select(x => Normalize(x.TextContent));
+
+    private static IEnumerable<string> GetChosen(IRenderedComponent<IComponent> page) => page.FindAll(".severities [aria-pressed=true]").Select(x => Normalize(x.TextContent));
 
     private static string GetTab(IRenderedComponent<IComponent> page) => Normalize(page.Find(".tabs [aria-current]").TextContent);
 

@@ -7,14 +7,14 @@
             <div role="group" aria-label="Which builds" class="segments">
                 @foreach (var (use, name) in _uses)
                 {
-                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, CurrentSeverity, IsDecided, Environment)">@name</button>
+                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, _current, IsDecided, Environment)">@name</button>
                 }
             </div>
             <div role="group" aria-label="Severity" class="segments severities">
-                <button type="button" aria-pressed="@(CurrentSeverity == null ? "true" : "false")" @onclick="() => Go(CurrentUse, null, IsDecided, Environment)">All severities</button>
-                @foreach (var severity in _severities.Where(s => (s >= Contracts.Severity.Low) || (known?.Severities.ContainsKey(s) == true) || (s == CurrentSeverity)))
+                <button type="button" aria-pressed="@(_current.Count == 0 ? "true" : "false")" @onclick="() => Go(CurrentUse, [], IsDecided, Environment)">All severities</button>
+                @foreach (var severity in _severities.Where(s => (s != Contracts.Severity.Info) || (known?.Severities.ContainsKey(s) == true) || _current.Contains(s)))
                 {
-                    <button type="button" aria-pressed="@(CurrentSeverity == severity ? "true" : "false")" @onclick="() => Go(CurrentUse, severity, IsDecided, Environment)">
+                    <button type="button" aria-pressed="@(_current.Contains(severity) ? "true" : "false")" @onclick="() => Go(CurrentUse, Toggle(severity), IsDecided, Environment)">
                         @(severity == Contracts.Severity.Unassigned ? "Severity not known " : $"{severity} ")
                         @if (known?.Counts != null)
                         {
@@ -23,10 +23,10 @@
                     </button>
                 }
             </div>
-            <label class="check"><input type="checkbox" checked="@IsDecided" @onchange="() => Go(CurrentUse, CurrentSeverity, !IsDecided, Environment)" /> With a decision</label>
+            <label class="check"><input type="checkbox" checked="@IsDecided" @onchange="() => Go(CurrentUse, _current, !IsDecided, Environment)" /> With a decision</label>
             @if (Environment != null)
             {
-                <button type="button" class="button" @onclick="() => Go(CurrentUse, CurrentSeverity, IsDecided, null)">Show all environments</button>
+                <button type="button" class="button" @onclick="() => Go(CurrentUse, _current, IsDecided, null)">Show all environments</button>
             }
         </div>
     </BeforeContent>
@@ -45,7 +45,7 @@
                     <span class="count">In other builds: <b>@Text.Number(x.Counts[FindingUse.Other])</b></span>
                     @if (!IsDecided && (x.Decided > 0))
                     {
-                        <span class="count">Not in these numbers: <a href="@GetAddress(CurrentUse, CurrentSeverity, true, Environment)">@Text.Number(x.Decided) with a decision</a></span>
+                        <span class="count">Not in these numbers: <a href="@GetAddress(CurrentUse, _current, true, Environment)">@Text.Number(x.Decided) with a decision</a></span>
                     }
                 </p>
                 @if (x.Items.Count == 0)
@@ -106,13 +106,18 @@
     private static readonly Severity[] _severities = [.. Enum.GetValues<Severity>().OrderDescending()];
 
     private int _take = Step;
+    private IReadOnlyList<Severity> _current = [];
     private string? _filters;
 
     [SupplyParameterFromQuery]
     public string? Use { get; set; }
 
     [SupplyParameterFromQuery]
-    public string? Severity { get; set; }
+    public string[]? Severity { get; set; }
+
+    /// <summary>In addresses from before each severity could be chosen.</summary>
+    [SupplyParameterFromQuery(Name = "severe")]
+    public bool IsSevere { get; set; }
 
     [SupplyParameterFromQuery(Name = "decided")]
     public bool IsDecided { get; set; }
@@ -122,7 +127,8 @@
 
     private FindingUse CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : FindingUse.InUse;
 
-    private Severity? CurrentSeverity => Enum.TryParse<Severity>(Severity, ignoreCase: true, out var severity) && Enum.IsDefined(severity) ? severity : null;
+    // The order of the buttons, so the same choice always has the same address
+    private IReadOnlyList<Severity> Toggle(Severity severity) => [.. _severities.Where(x => _current.Contains(x) != (x == severity))];
 
     private string Introduction => Environment != null ? $"In the builds that {Environment} uses."
         : CurrentUse switch
@@ -132,11 +138,17 @@
             _ => "In active builds that no environment uses and that are not the newest.",
         };
 
-    private string Address => $"{GetAddress(CurrentUse, CurrentSeverity, IsDecided, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
+    private string Address => $"{GetAddress(CurrentUse, _current, IsDecided, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
 
     protected override void OnParametersSet()
     {
-        var filters = GetAddress(CurrentUse, CurrentSeverity, IsDecided, Environment);
+        _current = [.. _severities.Where(x => Severity?.Contains(x.ToString(), StringComparer.OrdinalIgnoreCase) == true)];
+        if ((_current.Count == 0) && IsSevere)
+        {
+            _current = [Contracts.Severity.Critical, Contracts.Severity.High];
+        }
+
+        var filters = GetAddress(CurrentUse, _current, IsDecided, Environment);
         if (filters != _filters)
         {
             (_filters, _take) = (filters, Step);
@@ -145,8 +157,8 @@
 
     private void ShowMore() => _take = Math.Min(_take * 2, Most);
 
-    private void Go(FindingUse use, Severity? severity, bool isDecided, string? environment) => Navigation.NavigateTo(GetAddress(use, severity, isDecided, environment));
+    private void Go(FindingUse use, IReadOnlyList<Severity> severities, bool isDecided, string? environment) => Navigation.NavigateTo(GetAddress(use, severities, isDecided, environment));
 
-    private static string GetAddress(FindingUse use, Severity? severity, bool isDecided, string? environment) =>
-        $"vulnerabilities?use={use}{(severity == null ? "" : $"&severity={severity}")}{(isDecided ? "&decided=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
+    private static string GetAddress(FindingUse use, IReadOnlyList<Severity> severities, bool isDecided, string? environment) =>
+        $"vulnerabilities?use={use}{string.Concat(severities.Select(x => $"&severity={x}"))}{(isDecided ? "&decided=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
 }
