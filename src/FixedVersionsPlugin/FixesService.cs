@@ -40,8 +40,9 @@ internal sealed class FixesService(ReleaseSources sources, PluginList plugins, T
             throw new PluginException(results[0].Failure!, canPassByItself: true);
         }
 
-        var validFor = answers.Select(x => x.Answer.ValidFor).Concat(answers.Count < results.Length ? [DailySource.PauseAfterFailure] : []).Min();
         var confirmedAt = answers.Min(x => x.Answer.ConfirmedAt);
+        // When the oldest release becomes too old, the hub has to ask again. Otherwise it would leave out all of them
+        var validFor = answers.Select(x => x.Answer.ValidFor).Append(confirmedAt + FixesAge.Maximum - clock.GetUtcNow()).Concat(answers.Count < results.Length ? [DailySource.PauseAfterFailure] : []).Min();
         await WriteAsync(new FixesPart { Validity = new Validity { ConfirmedAt = (confirmedAt < clock.GetUtcNow() ? confirmedAt : clock.GetUtcNow()).ToTimestamp(), ValidFor = validFor.ToDuration() } }).ConfigureAwait(false);
         foreach (var failure in results.Select(x => x.Failure).OfType<string>())
         {

@@ -46,7 +46,7 @@
         </Card>
     </div>
     <div class="side-column">
-        <Card Title="Checks" Note="@(Build.AnalyzedAt == null ? "The hub never checked this build." : null)">
+        <Card Title="Checks" Note="@(Build.IsAnalyzed ? null : Build.AnalyzedAt == null ? "The hub never checked this build." : Build.AnalyzedAt < Build.ImportedAt ? "The last SBOM was not checked yet." : null)">
             <dl class="facts">
                 @if (Build.AnalyzedAt is { } analyzed)
                 {

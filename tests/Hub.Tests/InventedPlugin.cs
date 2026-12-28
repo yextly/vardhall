@@ -24,6 +24,9 @@ internal sealed class InventedPlugin : IAsyncDisposable
 
     public Status Failure { get; set; } = new(StatusCode.Unavailable, "The scanner has a pause.");
 
+    /// <summary>The container says that it has no plugin at all.</summary>
+    public bool IsEmpty { get; set; }
+
     /// <summary>How often anything but the description was asked.</summary>
     public int Requests { get; private set; }
 
@@ -33,7 +36,7 @@ internal sealed class InventedPlugin : IAsyncDisposable
     {
         _app = PluginServer.Create(
             ["--urls", "http://127.0.0.1:0"],
-            [Description],
+            IsEmpty ? [] : [Description],
             x => x.AddSingleton(this).AddLogging(l => l.ClearProviders()),
             x => x.MapGrpcService<Service>());
         await _app.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);

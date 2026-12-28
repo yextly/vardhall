@@ -44,6 +44,18 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
+      # The last step would replace the files of a release that people already use
+      - name: Ensure the version is not released yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATUS=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME")
+          if [ "$STATUS" != "404" ]; then
+            echo "::error::$GITHUB_REF_NAME is already released, or GitHub did not say so (HTTP $STATUS)"
+            exit 1
+          fi
+
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -64,7 +76,7 @@ jobs:
         if: hashFiles('src/*/Dockerfile') != ''
         run: |
           while read -r dockerfile image; do
-            docker build --build-arg VERSION="$VERSION" -t "$image" -f "$dockerfile" . < /dev/null
+            docker build -t "$image" -f "$dockerfile" . < /dev/null
           done < "$RUNNER_TEMP/images.txt"
 
       - name: Install Syft

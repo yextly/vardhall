@@ -115,8 +115,11 @@ public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
         await using var plugin = await StartAsync();
         await ReadAsync(plugin);
         _source.Failing = "noble";
-        _clock.Now += FixesAge.Maximum;
-        Assert.Equal(2, (await ReadAsync(plugin)).Count(x => x.Package != null));
+        _clock.Now += FixesAge.Maximum - TimeSpan.FromMinutes(5);
+        var last = await ReadAsync(plugin);
+        Assert.Equal(2, last.Count(x => x.Package != null));
+        // Later the hub would leave out both releases, because it knows only one age
+        Assert.Equal(TimeSpan.FromMinutes(5), last[0].Validity.ValidFor.ToTimeSpan());
 
         _clock.Now += DailySource.PauseAfterFailure;
         var parts = await ReadAsync(plugin);

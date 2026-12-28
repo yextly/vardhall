@@ -22,6 +22,10 @@
                 <Card Title="Look at these first" Help="@($"What attackers use, or are likely to use, comes first. Then what is in the most environments. {NewestHead.Explain(isVulnerability: true)}")" IsFlush="true">
                     <Link><a href="vulnerabilities">All vulnerabilities</a></Link>
                     <ChildContent>
+                        @if (x.CanBeMore)
+                        {
+                            <p class="summary">Not everything in use was looked at by every source, so there can be more.</p>
+                        }
                         @if (x.DecidedInUse > 0)
                         {
                             <p class="summary">Not counted: <a href="vulnerabilities?use=InUse&decided=true">@Text.Count(x.DecidedInUse, "vulnerability", "vulnerabilities") in use with a decision</a></p>

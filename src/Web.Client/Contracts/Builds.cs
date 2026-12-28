@@ -40,6 +40,9 @@ public sealed record BuildDetail
     /// <summary>When the hub last looked for vulnerabilities in it. Null when it never did.</summary>
     public DateTimeOffset? AnalyzedAt { get; init; }
 
+    /// <summary>Whether any source looked at the last SBOM.</summary>
+    public bool IsAnalyzed { get; init; }
+
     public required IReadOnlyList<string> Environments { get; init; }
 
     /// <summary>For a bundle: what each container ships.</summary>

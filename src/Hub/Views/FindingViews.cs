@@ -49,6 +49,7 @@ internal static class FindingViews
             Urgent = all.Count(x => x.IsUrgent && HasSeverity(x) && HasUse(x)),
             WithoutLikelihood = all.Count(x => !x.IsUrgent && (x.Likelihood == null) && HasSeverity(x) && HasUse(x)),
             Total = matching.Count,
+            CanBeMore = (group == FindingGroup.Open) && (use is null or FindingUse.InUse) && snapshot.HasUnknownInUse(environment),
             Decided = Count(FindingGroup.Decided),
             FalseAlarms = Count(FindingGroup.FalseAlarm),
             Covered = Count(FindingGroup.Covered),

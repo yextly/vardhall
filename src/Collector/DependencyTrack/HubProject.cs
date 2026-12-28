@@ -30,6 +30,9 @@ internal sealed record HubProject
     /// <summary>When Dependency-Track last looked for vulnerabilities in it. Null when it never did.</summary>
     public DateTimeOffset? LastAnalysis { get; init; }
 
+    /// <summary>Whether Dependency-Track looked at the last SBOM, and not only at an earlier one.</summary>
+    public bool IsAnalyzed => LastAnalysis >= LastImport;
+
     public required IReadOnlyList<string> Tags { get; init; }
 
     /// <summary>Everything that is nothing of the above.</summary>

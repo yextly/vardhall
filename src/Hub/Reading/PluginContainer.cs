@@ -344,7 +344,7 @@ internal sealed partial class PluginContainer : IDisposable
     {
         StatusCode.DeadlineExceeded => $"{name} did not answer in time.",
         StatusCode.Unauthenticated => $"{name} does not accept the key of Vardhall.",
-        _ when FindConnectionError(exception) is { } error => error == HttpRequestError.SecureConnectionError ? $"The certificate of {name} is not accepted." : $"{name} cannot be reached.",
+        _ when FindConnectionError(exception) is { } error => error == HttpRequestError.SecureConnectionError ? $"There is no secure connection to {name}. Its certificate is not accepted, or it does not use HTTPS." : $"{name} cannot be reached.",
         // The words of the plugin are for people. The other codes are not from a plugin, or say nothing useful
         StatusCode.Unavailable or StatusCode.FailedPrecondition when exception.Status is { DebugException: null, Detail.Length: > 0 } => Clean(exception.Status.Detail),
         StatusCode.Unavailable => $"{name} cannot be reached.",
@@ -373,19 +373,21 @@ internal sealed partial class PluginContainer : IDisposable
     // A plugin of somebody else can break the rules of the contract
     private string Clean(string text)
     {
-        var clean = new string([.. text.Take(MaximumReason).Select(x => char.IsControl(x) ? ' ' : x)]);
-        clean = clean.Replace(_key, "(key)", StringComparison.Ordinal);
+        // Cut at the end, or a part of the key could stay
+        var clean = text.Replace(_key, "(key)", StringComparison.Ordinal);
 
         // A host without a point can be the name of the plugin too, which belongs into the message
-        return new[] { _address.Authority, _address.Host }
+        clean = new[] { _address.Authority, _address.Host }
             .Where(x => x.Contains('.', StringComparison.Ordinal) || x.Contains(':', StringComparison.Ordinal))
             .Aggregate(clean, (x, address) => x.Replace(address, "(address)", StringComparison.OrdinalIgnoreCase));
+        return new string([.. clean.Take(MaximumReason).Select(x => char.IsControl(x) ? ' ' : x)]);
     }
 
     private static List<V1.PluginDescription> ReadDescriptions(IReadOnlyList<V1.HostDescription> parts)
     {
         var plugins = parts.Single().Plugins;
-        return plugins.Any(x => (x.Id.Length is 0 or > MaximumId) || (x.Name.Length == 0)) ? throw new FormatException("A plugin has no usable id or no name.") : [.. plugins];
+        // Without any, the container would disappear from all pages without a word
+        return (plugins.Count == 0) || plugins.Any(x => (x.Id.Length is 0 or > MaximumId) || (x.Name.Length == 0)) ? throw new FormatException("A plugin has no usable id or no name.") : [.. plugins];
     }
 
     private static InventoryAnswer CreateInventory(IReadOnlyList<V1.BuildsPart> parts)
