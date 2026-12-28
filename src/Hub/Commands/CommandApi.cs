@@ -14,7 +14,7 @@ internal static class CommandApi
 
     public static void Map(RouteGroupBuilder api)
     {
-        var group = api.MapGroup("").AddEndpointFilter(HandleAsync);
+        var group = api.MapGroup("/v1").AddEndpointFilter(HandleAsync);
 
         group.MapPost("/uploads", UploadAsync).RequireAuthorization(Access.Upload);
         group.MapGet("/uploads/{id:guid}", async (HubReader reader, Guid id, CancellationToken token) =>

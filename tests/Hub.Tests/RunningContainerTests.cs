@@ -143,7 +143,7 @@ public sealed class RunningContainerTests
             ["deactivateApplications"] = false,
             ["isDryRun"] = isDryRun,
         };
-        using var request = new HttpRequestMessage(HttpMethod.Post, "api/marks") { Content = new StringContent(content.ToJsonString(), Encoding.UTF8, "application/json") };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/marks") { Content = new StringContent(content.ToJsonString(), Encoding.UTF8, "application/json") };
         return JsonNode.Parse(await SendAsync(client, request, key))!.AsObject();
     }
 
