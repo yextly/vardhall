@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.FalseAlarms;
 
 namespace Yextly.Vardhall.Hub.Reading;
 
@@ -29,6 +30,27 @@ internal sealed record FindingsAnswer
     /// <summary>A build that got a new SBOM after this answer is not known in it. What was found in the old one stays.</summary>
     public FindingsAnswer WithoutNewer(IReadOnlyDictionary<Guid, DateTimeOffset?> imports, DateTimeOffset readAt) =>
         this with { Builds = Builds.Where(x => !(imports.GetValueOrDefault(x.Key) > readAt)).ToDictionary() };
+}
+
+/// <summary>What the makers fixed, as one plugin gave it.</summary>
+/// <param name="Fixes">For which release and package, and which number.</param>
+/// <param name="Problems">What is missing or old in it, in words for the reader of a page.</param>
+internal sealed record FixesAnswer(IReadOnlyList<(string Release, string Package, string Number, KnownFix Fix)> Fixes, IReadOnlyList<string> Problems);
+
+/// <summary>What all the plugins together said about fixes, in one reading.</summary>
+/// <param name="Catalog">Empty when no plugin ever answered.</param>
+/// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
+internal sealed record FixesReading(FixCatalog Catalog, IReadOnlyList<Problem> Problems)
+{
+    public static FixesReading None { get; } = new(new FixCatalog([]), []);
+}
+
+/// <summary>Where a finding is counted.</summary>
+internal enum FindingGroup
+{
+    Open,
+    Decided,
+    FalseAlarm,
 }
 
 /// <param name="IsChecked">The plugin looked for vulnerabilities in this build.</param>

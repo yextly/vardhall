@@ -1,21 +1,48 @@
 using System.Net;
 using System.Net.Http.Headers;
-using Yextly.Vardhall.Plugins;
+using Microsoft.Extensions.Logging;
 
-namespace Yextly.Vardhall.EndOfLifePlugin;
+namespace Yextly.Vardhall.Plugins;
 
 /// <param name="Items">All that the source has.</param>
 /// <param name="ConfirmedAt">When the source last said that these are current.</param>
 /// <param name="ValidFor">How long the source is not asked again.</param>
 /// <param name="Problem">Why they are not newer, for people. Null when they are current.</param>
-internal sealed record DailyAnswer<T>(IReadOnlyList<T> Items, DateTimeOffset ConfirmedAt, TimeSpan ValidFor, string? Problem);
+public sealed record DailyAnswer<T>(IReadOnlyList<T> Items, DateTimeOffset ConfirmedAt, TimeSpan ValidFor, string? Problem);
 
-internal static class DailySource
+/// <summary>What all the daily sources have in common.</summary>
+public static class DailySource
 {
+    // The largest file has about 14 MB
+    private const int MaximumBytes = 64 * 1024 * 1024;
+
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
 
     /// <summary>Vardhall can ask again after seconds when something failed. The source must not notice that.</summary>
     public static readonly TimeSpan PauseAfterFailure = TimeSpan.FromMinutes(15);
+
+    public static HttpMessageHandler CreateHandler() => new SocketsHttpHandler
+    {
+        // It reaches only the address that somebody chose
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+    };
+
+    /// <param name="handler">Stays open, because all the sources of a container share it.</param>
+    /// <param name="timeout">For the whole file.</param>
+    public static HttpClient CreateClient(HttpMessageHandler handler, TimeSpan timeout)
+    {
+        var client = new HttpClient(handler, disposeHandler: false) { Timeout = timeout, MaxResponseContentBufferSize = MaximumBytes };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Vardhall");
+        return client;
+    }
+
+    /// <exception cref="PluginException">It is no address of a file.</exception>
+    public static Uri ReadAddress(string option, string? text, string example) =>
+        Uri.TryCreate(text ?? example, UriKind.Absolute, out var address) && (address.Scheme is "https" or "http") && (address.UserInfo.Length == 0)
+            ? address
+            : throw new PluginException($"--{option} needs the whole address, such as {example}.");
 }
 
 /// <summary>Asks the source once a day whether something changed, and keeps the last good answer when that fails.</summary>
@@ -25,7 +52,7 @@ internal static class DailySource
 /// <param name="client">For this source only.</param>
 /// <param name="clock">What the day is counted with.</param>
 /// <param name="logger">The log.</param>
-internal sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadOnlyList<T>> read, HttpClient client, TimeProvider clock, ILogger logger) : IDisposable
+public sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadOnlyList<T>> read, HttpClient client, TimeProvider clock, ILogger logger) : IDisposable
 {
     private readonly SemaphoreSlim _lock = new(1);
     private Download? _last;

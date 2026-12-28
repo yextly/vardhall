@@ -10,7 +10,7 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Page | Shows |
 | --- | --- |
 | Overview | The first vulnerabilities to look at, the builds without an SBOM, and how much could not be checked |
-| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision |
+| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision, [false alarms](False-alarms.md) |
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
@@ -31,7 +31,9 @@ Vardhall.
 
 | Word | Meaning |
 | --- | --- |
-| Open | Found, and no decision counts for it. All the numbers of vulnerabilities are open ones |
+| Open | Found, no decision counts for it, and it is no false alarm. All the numbers of vulnerabilities are open ones |
+| False alarm | The maker of the component proves that this version does not have it. See [False alarms](False-alarms.md) |
+| Probably a false alarm | The same proof, but it stays open until a person decides, because attackers use it or the check only counts |
 | Used by attackers | A source knows of attacks with it, such as the list of known exploited vulnerabilities of CISA |
 | Likelihood | How likely it is that somebody uses it in the next 30 days. This is the [EPSS](https://www.first.org/epss/) score. Without a value, nothing is shown |
 | Urgent | Attackers use it, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. The urgent ones come first |

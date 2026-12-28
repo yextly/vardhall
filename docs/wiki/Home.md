@@ -8,6 +8,7 @@ Documentation of this repository. It holds only what has been decided.
 | [Environment SBOMs](Environment-SBOMs.md) | How an organization tells Vardhall what each environment runs |
 | [Bundle SBOMs](Bundle-SBOMs.md) | How an organization tells Vardhall which applications each container ships |
 | [Web UI](Web-UI.md) | What the web pages show, what they leave out, and why |
+| [False alarms](False-alarms.md) | Which vulnerabilities leave the list because the maker proves them wrong |
 | [Sign-in](Sign-in.md) | Who gets in, how, and how to add another way to sign in |
 | [Plugins](Plugins.md) | What Vardhall asks its plugins, and how to write one |
 | [Try it](Try-it.md) | How to run everything on your own computer, with invented examples |

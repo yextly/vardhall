@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
@@ -62,6 +63,8 @@ internal static class WebHost
         builder.Services.AddSingleton(typeof(IRunningContainers), signIn.IsOn ? typeof(DatabaseRunningContainers) : typeof(MemoryRunningContainers));
         builder.Services.AddSingleton<AnswerCache>();
         builder.Services.AddSingleton<HubReader>();
+        builder.Services.AddSingleton(FalseAlarmSettings.Read(builder.Configuration));
+        builder.Services.AddSingleton<FalseAlarmReader>();
         builder.Services.AddScoped<DecisionReader>();
         builder.Services.AddScoped<ExceptionReader>();
         builder.Services.AddSingleton(SupportSettings.Read(builder.Configuration));

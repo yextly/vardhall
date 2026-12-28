@@ -47,6 +47,12 @@ service Lifecycle {
   rpc GetProducts(ProductsRequest) returns (stream LifecyclePart);
 }
 
+// In which version a vulnerability was fixed, as the maker of a package says. For a plugin of the kind FIXES.
+service Fixes {
+  // Everything the plugin knows. It is never told which packages somebody uses.
+  rpc GetFixes(FixesRequest) returns (stream FixesPart);
+}
+
 // Says how long Vardhall can use its copy of an answer, instead of asking again. There is one at most in each answer.
 // Without it, Vardhall asks at every reading, and uses its copy only when the plugin fails.
 message Validity {
@@ -79,6 +85,7 @@ enum PluginKind {
   PLUGIN_KIND_INVENTORY = 1;
   PLUGIN_KIND_CVE_FINDINGS = 2;
   PLUGIN_KIND_LIFECYCLE = 3;
+  PLUGIN_KIND_FIXES = 4;
 }
 
 message BuildsRequest {
@@ -359,6 +366,18 @@ message Finding {
   // What found it, when the plugin uses several tools.
   string found_by = 4;
   google.protobuf.Timestamp found_at = 5;
+  // Only for a package of a Linux distribution. Missing when it is not known for sure.
+  SourcePackage source_package = 6;
+  // The source lists this version only as previews, such as 11.0.0-rc.1, and the component is the final one. Missing when nobody looked.
+  optional bool has_only_previews = 7;
+}
+
+// Distributions publish vulnerabilities and fixes for the source, and not for each package that is built from it.
+message SourcePackage {
+  // The distribution with its release, such as "ubuntu-24.04".
+  string release = 1;
+  string name = 2;
+  string version = 3;
 }
 
 // The build was checked, and this component in it was not.
@@ -368,6 +387,38 @@ message UncheckedComponent {
   bool is_identified = 3;
   // Nobody outside could know it, such as a project of the user or the name of an operating system. Nothing is missing then.
   bool has_no_public_source = 4;
+}
+
+message FixesRequest {
+  string plugin_id = 1;
+}
+
+message FixesPart {
+  oneof part {
+    Validity validity = 1;
+    PackageFixes package = 2;
+    // What is missing or old in this answer, in words for the reader of a page. Without an address or a key.
+    string problem = 3;
+  }
+}
+
+// What was fixed in one package of one release.
+message PackageFixes {
+  // Such as "ubuntu-24.04" or "dotnet-11.0".
+  string release = 1;
+  // The source package of a distribution, or the shared framework of .NET, such as "Microsoft.NETCore.App".
+  string name = 2;
+  repeated Fix fixes = 3;
+}
+
+// Only what is fixed. A vulnerability that is still open in this release is left out, also when a part of it was fixed.
+message Fix {
+  // The CVE number.
+  string number = 1;
+  // The first version with the fix. When there are several for one number, all of them are needed.
+  string version = 2;
+  // Where the maker says it. Vardhall shows only links with https. Empty when there is none.
+  string link = 3;
 }
 
 message ProductsRequest {

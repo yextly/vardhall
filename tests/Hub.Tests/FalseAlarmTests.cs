@@ -1,0 +1,276 @@
+using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.FalseAlarms;
+using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.Storage;
+using Yextly.Vardhall.Web.Client.Contracts;
+
+namespace Yextly.Vardhall.Hub.Tests;
+
+/// <summary>What the makers prove wrong, and above all what they do not.</summary>
+public sealed class FalseAlarmTests : IAsyncLifetime
+{
+    private const string Number = "CVE-2026-1";
+    private const string Ubuntu = "pkg:deb/ubuntu/quill@2.0-1ubuntu3.8?arch=amd64&distro=ubuntu-24.04";
+    private const string Runtime = "pkg:nuget/runtimepack.Microsoft.NETCore.App.Runtime.linux-x64@11.0.0";
+
+    private readonly FixesPlugin _fixes = new();
+    private TestHost? _host;
+
+    private TestHost Host => _host!;
+
+    public async ValueTask InitializeAsync() => await _fixes.StartAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_host != null)
+        {
+            await _host.DisposeAsync();
+        }
+
+        await _fixes.DisposeAsync();
+    }
+
+    private async Task StartAsync(params string[] options) => _host = await TestHost.StartWithAsync([_fixes.Address], options);
+
+    private JsonObject AddUbuntu(string number = Number, string purl = Ubuntu, string source = "NVD", bool isExploited = false, JsonObject? build = null)
+    {
+        var project = build ?? Host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
+        Host.Hub.AddFinding(project, Host.Hub.AddComponent(project, "quill", "2.0-1ubuntu3.8", purl), number, source: source, isExploited: isExploited);
+        return project;
+    }
+
+    private Task<Answer<FindingList>> GetListAsync(string group = "") => Host.GetAsync<FindingList>($"vulnerabilities?use=InUse{group}");
+
+    private async Task<(int Open, int False)> CountAsync()
+    {
+        var list = (await GetListAsync()).Content;
+        Assert.Equal(list.FalseAlarms, (await GetListAsync("&falseAlarms=true")).Content.Total);
+        return (list.Total, list.FalseAlarms);
+    }
+
+    [Fact]
+    public async Task WhatIsAlreadyFixedLeavesTheListWithItsProof()
+    {
+        await StartAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        var build = AddUbuntu();
+        AddUbuntu("CVE-2026-2", build: build);
+
+        Assert.Equal((1, 1), await CountAsync());
+
+        var overview = (await Host.GetAsync<Overview>("overview")).Content;
+        Assert.Equal((1, 0, 1), (overview.FindingsInUse, overview.DecidedInUse, overview.FalseAlarmsInUse));
+        var finding = (await Host.GetAsync<FindingDetail>($"vulnerability?vulnerability={Number}&component={Uri.EscapeDataString(Ubuntu.Split('?')[0])}")).Content;
+        var evidence = Assert.Single(finding.Evidence);
+        Assert.Equal("Canonical fixed it in version 2.0-1ubuntu3.1 of quill for Ubuntu 24.04. Installed is 2.0-1ubuntu3.8.", evidence.Text);
+        Assert.Equal(("https://example.com/fix", "Invented fixes"), (evidence.Link, evidence.Plugin));
+        Assert.True(Assert.Single(finding.Builds).IsFalseAlarm);
+        Assert.True(finding.Summary.IsFalseAlarm);
+        Assert.Equal([new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 1, 0), new(FalseAlarmCheck.DotNetPreviews, CheckMode.On, 0, 0)], (await Host.GetAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks")).Content);
+        // The search is about what is there, whatever somebody says about it
+        Assert.Equal(2, (await Host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(build)}")).Content.Components.Sum(x => x.Findings.Count + x.FalseAlarms.Count));
+    }
+
+    [Fact]
+    public async Task WhatAttackersUseStaysOpenWithItsProof()
+    {
+        await StartAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        AddUbuntu(isExploited: true);
+
+        Assert.Equal((1, 0), await CountAsync());
+        var open = Assert.Single((await GetListAsync()).Content.Items);
+        Assert.Equal((true, false), (open.IsProbablyFalse, open.IsFalseAlarm));
+        Assert.Equal((0, 1), (await Host.GetAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks")).Content.Where(x => x.Check == FalseAlarmCheck.UbuntuFixed).Select(x => (x.Closed!.Value, x.Open!.Value)).Single());
+    }
+
+    [Theory]
+    [InlineData("count", true)]
+    [InlineData("off", false)]
+    public async Task ACheckCanCountOnlyOrBeOff(string mode, bool isMarked)
+    {
+        await StartAsync($"--false-alarms:ubuntu-fixed={mode}");
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        AddUbuntu();
+
+        Assert.Equal((1, 0), await CountAsync());
+        Assert.Equal(isMarked, Assert.Single((await GetListAsync()).Content.Items).IsProbablyFalse);
+    }
+
+    [Theory]
+    [InlineData("--false-alarms:ubuntu=on")]
+    [InlineData("--false-alarms:ubuntu-fixed=yes")]
+    [InlineData("--false-alarms:ubuntu-fixed=")]
+    [InlineData("--false-alarms=off")]
+    public async Task AWrongSettingStopsTheStart(string option) => await Assert.ThrowsAsync<WebHostException>(() => StartAsync(option));
+
+    [Fact]
+    public async Task AnotherSourceThatIsNotProvenWrongKeepsItOpen()
+    {
+        await StartAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        var alias = new JsonObject { ["cveId"] = Number, ["osvId"] = "UBUNTU-CVE-2026-1" };
+        var build = Host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
+        var component = Host.Hub.AddComponent(build, "quill", "2.0-1ubuntu3.8", Ubuntu);
+        Host.Hub.AddFinding(build, component, Number);
+        Host.Hub.AddFinding(build, component, "UBUNTU-CVE-2026-1", source: "OSV", alias: alias);
+
+        Assert.Equal((1, 0), await CountAsync());
+    }
+
+    [Fact]
+    public async Task WithoutTheDataEverythingIsOpenAndThePagesSaySo()
+    {
+        await StartAsync();
+        var gate = new TaskCompletionSource();
+        _fixes.Gate = gate.Task;
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        AddUbuntu();
+
+        var early = await GetListAsync().WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal((1, 0), (early.Content.Total, early.Content.FalseAlarms));
+        Assert.Contains("not recognized yet", Assert.Single(early.Problems), StringComparison.Ordinal);
+
+        gate.SetResult();
+        Assert.Contains("fixes", (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented fixes").Contents.Single().ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal((0, 1), await CountAsync());
+
+        // What was fixed stays fixed, also when the plugin fails later
+        _fixes.IsFailing = true;
+        Host.Time.Now += TimeSpan.FromHours(1);
+        Assert.Equal((0, 1), await CountAsync());
+        Assert.Empty((await GetListAsync()).Problems);
+    }
+
+    [Fact]
+    public async Task APluginThatNeverAnsweredHidesNothing()
+    {
+        await StartAsync();
+        _fixes.IsFailing = true;
+        AddUbuntu();
+
+        var list = await GetListAsync();
+
+        Assert.Equal((1, 0), (list.Content.Total, list.Content.FalseAlarms));
+        Assert.Contains("not recognized", Assert.Single(list.Problems), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("preview7", "11.0.0-rc.1.26425.128", 1)]
+    [InlineData("rc1", "11.0.0", 1)]
+    // Fixed only later
+    [InlineData("rc1", "11.0.1", 0)]
+    // NVD names the final version
+    [InlineData("*", "11.0.0-rc.1.26425.128", 0)]
+    [InlineData("-", "11.0.0-rc.1.26425.128", 0)]
+    public async Task APreviewIsNotTheFinalVersion(string update, string fixedIn, int expected)
+    {
+        await StartAsync();
+        _fixes.Add("dotnet-11.0", "Microsoft.NETCore.App", Number, fixedIn);
+        var build = Host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
+        var component = Host.Hub.AddComponent(build, "runtimepack.Microsoft.NETCore.App.Runtime.linux-x64", "11.0.0", Runtime);
+        component["cpe"] = "cpe:2.3:a:microsoft:.net:11.0.0:*:*:*:*:*:*:*";
+        Host.Hub.AddFinding(build, component, Number);
+        Host.Hub.Affected[Number] = [new JsonObject { ["identityType"] = "CPE", ["identity"] = $"cpe:2.3:a:microsoft:.net:11.0.0:{update}:*:*:*:*:*:*", ["versionType"] = "EXACT", ["version"] = "11.0.0" }];
+
+        Assert.Equal((1 - expected, expected), await CountAsync());
+    }
+
+    [Theory]
+    // The installed version is older, or exactly the fixed one
+    [InlineData("ubuntu-24.04", "quill", "2.0-1ubuntu3.10", "NVD", Number, false)]
+    [InlineData("ubuntu-24.04", "quill", "2.0-1ubuntu3.8", "NVD", Number, true)]
+    // Another release, package, source or number
+    [InlineData("ubuntu-22.04", "quill", "2.0-1ubuntu3.1", "NVD", Number, false)]
+    [InlineData("ubuntu-24.04", "inkpot", "2.0-1ubuntu3.1", "NVD", Number, false)]
+    [InlineData("ubuntu-24.04", "quill", "2.0-1ubuntu3.1", "OSV", Number, false)]
+    [InlineData("ubuntu-24.04", "quill", "2.0-1ubuntu3.1", "NVD", "CVE-2026-2", false)]
+    // The version of the binary package can have another epoch than the one of its source
+    [InlineData("ubuntu-24.04", "quill", "1:1.0-1", "NVD", Number, false)]
+    [InlineData("ubuntu-24.04", "quill", "unknown", "NVD", Number, false)]
+    public void OnlyACompleteProofCounts(string release, string package, string version, string source, string number, bool expected)
+    {
+        var finding = CreateFinding(new SourcePackage("ubuntu-24.04", "quill", "2.0-1ubuntu3.8"), source);
+
+        Assert.Equal(expected, FalseAlarmRules.Find(finding, Create((release, package, number, version))) != null);
+    }
+
+    [Fact]
+    public void EveryFixIsNeeded()
+    {
+        var finding = CreateFinding(new SourcePackage("ubuntu-24.04", "quill", "2.0-1ubuntu3.8"));
+
+        Assert.Null(FalseAlarmRules.Find(finding, Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1"), ("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.9"))));
+        Assert.Contains("ubuntu3.4", FalseAlarmRules.Find(finding, Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.4"), ("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1")))!.Text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void NobodySaidWhetherAttackersUseIt(bool? isExploited)
+    {
+        var finding = CreateFinding(new SourcePackage("ubuntu-24.04", "quill", "2.0-1ubuntu3.8"));
+        finding = finding with { Vulnerability = finding.Vulnerability with { IsExploited = isExploited } };
+        var settings = new FalseAlarmSettings(Enum.GetValues<FalseAlarmCheck>().ToDictionary(x => x, _ => CheckMode.On));
+
+        var set = FalseAlarmSet.Create([finding], Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1")), settings);
+
+        Assert.NotNull(set.Find(finding));
+        Assert.Equal(isExploited == false, set.IsClosed(finding));
+    }
+
+    [Fact]
+    public void ADecisionOfAPersonComesFirst()
+    {
+        var decided = CreateFinding(new SourcePackage("ubuntu-24.04", "quill", "2.0-1ubuntu3.8"));
+        var other = CreateFinding(new SourcePackage("ubuntu-24.04", "quill", "2.0-1ubuntu3.8")) with { Component = new ComponentName { Name = "inkpot", Version = "1" } };
+        var project = new HubProject { Uuid = decided.Project, Name = "shop", Version = "1", IsContainer = true, IsLatest = false, IsActive = true, Tags = [], LastImport = DateTimeOffset.UnixEpoch };
+        List<Finding> findings = [decided, other with { Project = project.Uuid }];
+        var answer = new FindingsAnswer { Findings = findings, Builds = new Dictionary<Guid, BuildCheck> { [project.Uuid] = new(true, true) }, Unchecked = Array.Empty<UncheckedComponent>().ToLookup(x => x.Project), Problems = [] };
+        var reading = new Snapshot(DateTimeOffset.UnixEpoch, new InventoryAnswer([project], []), [answer], isComplete: true, [], []);
+        var decision = new Decision { Id = Guid.NewGuid(), Vulnerability = Number, Component = decided.Component.Key, Kind = DecisionKind.NotAffected, Scope = DecisionScope.Everywhere, Reason = "x", MadeBy = "x", MadeAt = default };
+        var set = FalseAlarmSet.Create(findings, Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1")), new FalseAlarmSettings(Enum.GetValues<FalseAlarmCheck>().ToDictionary(x => x, _ => CheckMode.On)));
+
+        // In both orders, because neither may undo the other
+        foreach (var snapshot in new[] { reading.With(set, []).With([decision]), reading.With([decision]).With(set, []) })
+        {
+            Assert.Equal((0, "quill", "inkpot"), (snapshot.Findings!.Count, Assert.Single(snapshot.Decided).Component.Name, Assert.Single(snapshot.FalseAlarms).Component.Name));
+            Assert.Same(reading, snapshot.WithoutDecisions);
+        }
+    }
+
+    [Theory]
+    [InlineData("1.0", "1.0", 0)]
+    [InlineData("1.0~rc1-1", "1.0-1", -1)]
+    [InlineData("1.0-1ubuntu3.10", "1.0-1ubuntu3.8", 1)]
+    [InlineData("1:0.9", "2.0", 1)]
+    [InlineData("1.0", "1.0-0", 0)]
+    [InlineData("1.0a", "1.0+", -1)]
+    [InlineData("1.0", "1.0a", -1)]
+    [InlineData("1.007", "1.7", 0)]
+    [InlineData("1.0-1~", "1.0-1", -1)]
+    [InlineData("99999999999999999999999.1", "99999999999999999999998.2", 1)]
+    [InlineData("3.5.5-1ubuntu3.7", "3.5.5-1ubuntu3", 1)]
+    [InlineData("1.0+dfsg-2build1", "1.0+dfsg-2", 1)]
+    [InlineData("", "1.0", null)]
+    [InlineData("1.0", "latest", null)]
+    [InlineData("a:1.0", "1.0", null)]
+    [InlineData("1.0 beta", "1.0", null)]
+    public void VersionsAreComparedAsDpkgDoes(string first, string second, int? expected)
+    {
+        Assert.Equal(expected, DebianVersion.Compare(first, second) is { } order ? Math.Sign(order) : null);
+        Assert.Equal(-expected, DebianVersion.Compare(second, first) is { } other ? Math.Sign(other) : null);
+    }
+
+    private static Finding CreateFinding(SourcePackage package, string source = "NVD") => new()
+    {
+        Project = Guid.NewGuid(),
+        Component = new ComponentName { Name = "quill", Version = "2.0-1ubuntu3.8", Purl = Ubuntu.Split('?')[0] },
+        SourcePackage = package,
+        Vulnerability = new Vulnerability { Id = Number, Name = Number, Names = [Number], Source = source, IsExploited = false },
+    };
+
+    private static FixCatalog Create(params (string Release, string Package, string Number, string Version)[] fixes) =>
+        new(fixes.Select(x => (x.Release, x.Package, x.Number, new KnownFix(x.Version, null, "Invented fixes"))));
+}

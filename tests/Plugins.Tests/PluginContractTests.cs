@@ -45,6 +45,8 @@ public abstract class PluginContractTests
         var inventory = kinds.Contains(PluginKind.Inventory) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
         var findings = kinds.Contains(PluginKind.CveFindings) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
         var lifecycle = kinds.Contains(PluginKind.Lifecycle) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
+        var fixes = kinds.Contains(PluginKind.Fixes) ? StatusCode.Unauthenticated : StatusCode.Unimplemented;
+        await AssertFailsAsync(plugin, fixes, () => TestedPlugin.ReadAsync(plugin.Fixes.GetFixes(new FixesRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetBuilds(new BuildsRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.GetComponents(new ComponentsRequest(), headers)));
         await AssertFailsAsync(plugin, inventory, () => TestedPlugin.ReadAsync(plugin.Inventory.FindComponents(new ComponentSearchRequest(), headers)));
@@ -375,6 +377,30 @@ public abstract class PluginContractTests
         Assert.Equal("plugin_id", Assert.Single(ProductsRequest.Descriptor.Fields.InDeclarationOrder()).Name);
     }
 
+    [Fact]
+    public async Task EveryFixHasANumberAndAVersion()
+    {
+        await using var plugin = await StartAsync();
+        foreach (var id in (await DescribeAsync(plugin)).Where(x => x.Kinds.Contains(PluginKind.Fixes)).Select(x => x.Id))
+        {
+            var parts = await TestedPlugin.ReadAsync(plugin.Fixes.GetFixes(new FixesRequest { PluginId = id }, TestedPlugin.Headers()));
+
+            AssertValidity(parts.Select(x => x.Validity));
+            var packages = parts.Select(x => x.Package).OfType<PackageFixes>().ToList();
+            Assert.NotEmpty(packages);
+            Assert.All(packages, x => Assert.True((x.Release.Length > 0) && (x.Name.Length > 0)));
+            Assert.All(packages.SelectMany(x => x.Fixes), x => Assert.True((x.Number.Length > 0) && (x.Version.Length > 0)));
+        }
+    }
+
+    /// <summary>Otherwise such a plugin would learn what somebody uses.</summary>
+    [Fact]
+    public void AQuestionAboutFixesNamesOnlyThePlugin()
+    {
+        Assert.Equal(nameof(Fixes.FixesClient.GetFixes), Assert.Single(Fixes.Descriptor.Methods).Name);
+        Assert.Equal("plugin_id", Assert.Single(FixesRequest.Descriptor.Fields.InDeclarationOrder()).Name);
+    }
+
     // A plugin that somebody else wrote can leave it out. Ours never do
     private static void AssertValidity(IEnumerable<Validity?> parts)
     {
@@ -417,6 +443,11 @@ public abstract class PluginContractTests
             if (description.Kinds.Contains(PluginKind.Lifecycle))
             {
                 result.Add(x => TestedPlugin.ReadAsync(plugin.Lifecycle.GetProducts(new ProductsRequest { PluginId = id }, TestedPlugin.Headers(), x)));
+            }
+
+            if (description.Kinds.Contains(PluginKind.Fixes))
+            {
+                result.Add(x => TestedPlugin.ReadAsync(plugin.Fixes.GetFixes(new FixesRequest { PluginId = id }, TestedPlugin.Headers(), x)));
             }
         }
 

@@ -55,7 +55,7 @@
                 <Fact Name="Different components">@Text.Number(Build.Components.Count)</Fact>
                 @foreach (var result in Enum.GetValues<CheckResult>())
                 {
-                    @if (result is not (CheckResult.Unknown or CheckResult.Decided) || Build.Components.Any(c => c.Result == result))
+                    @if (result is not (CheckResult.Unknown or CheckResult.Decided or CheckResult.FalseAlarm) || Build.Components.Any(c => c.Result == result))
                     {
                         <Fact Name="@Text.Result(result)">@Text.Number(Build.Components.Count(c => c.Result == result))</Fact>
                     }

@@ -8,6 +8,7 @@ What does the checking are [plugins](Plugins.md). The hub knows only what a plug
 | The hub | Accounts and keys, products, bundles and environments, what is in use, the pages |
 | Plugins for vulnerabilities | Say which components have which vulnerabilities. [Dependency-Track](https://dependencytrack.org) is the first. It was tested on real SBOMs before the choice |
 | Plugins for end of life | Say until when a version is supported |
+| Plugins for fixed versions | Say which version of a package fixed a vulnerability, so Vardhall recognizes [false alarms](False-alarms.md) |
 
 **Vardhall is the only entry point.** People, pipelines and scripts never get the address or a key of a plugin.
 
@@ -23,13 +24,15 @@ them from the root of the repository:
 docker build -t vardhall-hub -f src/Hub/Dockerfile .
 docker build -t vardhall-dependency-track-plugin -f src/DependencyTrackPlugin/Dockerfile .
 docker build -t vardhall-end-of-life-plugin -f src/EndOfLifePlugin/Dockerfile .
+docker build -t vardhall-fixed-versions-plugin -f src/FixedVersionsPlugin/Dockerfile .
 ```
 
 - They take the same options and variables as the programs. The [README](../../README.md#run-the-web-pages) lists them
 - `vardhall-hub setup --password-file <file>` prepares the database, and brings its tables up to date for a new version. It needs a direct connection, not a
   pooler such as PgBouncer that shares connections between transactions. The file needs a folder that the account with the number 1654 can write to
 - They write nothing to their own file system, so it can be read-only, with an empty `/tmp`
-- Let only the hub reach the plugins, and only its plugin reach Dependency-Track. The plugin for support dates reaches only endoflife.date and raw.githubusercontent.com
+- Let only the hub reach the plugins, and only its plugin reach Dependency-Track. The plugin for support dates reaches only endoflife.date and raw.githubusercontent.com,
+  and the one for fixed versions only security-metadata.canonical.com and builds.dotnet.microsoft.com
 - `/alive` of the hub says whether it runs, and `/health` whether it reaches its database. [Sign-in](Sign-in.md#is-it-running) says which one is for what
 
 ## Settings of Dependency-Track

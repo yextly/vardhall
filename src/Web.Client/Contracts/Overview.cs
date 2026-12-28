@@ -8,6 +8,9 @@ public sealed record Overview
     /// <summary>The findings in use that somebody decided about. They are not in the number above.</summary>
     public int DecidedInUse { get; init; }
 
+    /// <summary>The false alarms in use. They are not in the number above either.</summary>
+    public int FalseAlarmsInUse { get; init; }
+
     /// <summary>The ones in the most environments.</summary>
     public required IReadOnlyList<FindingSummary> Top { get; init; }
 
