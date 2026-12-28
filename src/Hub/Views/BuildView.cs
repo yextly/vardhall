@@ -32,6 +32,7 @@ internal static class BuildView
             ImportedAt = project.LastImport,
             AnalyzedAt = project.LastAnalysis,
             IsAnalyzed = IsAnalyzed(snapshot, project),
+            NotCheckedBy = snapshot.GetNotLooking(project),
             Environments = snapshot.GetEnvironments(project),
             Contents = [.. (bundle?.Containers ?? new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>())
                 .OrderBy(x => x.Key.Name, StringComparer.OrdinalIgnoreCase)
@@ -126,6 +127,7 @@ internal static class BuildView
         var oldFindings = (snapshot.GetAllFindings(before) ?? []).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
         var newFindings = (snapshot.GetAllFindings(after) ?? []).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
         var isKnown = snapshot.KnowsFindings(before) && snapshot.KnowsFindings(after);
+        var (knowsAllBefore, knowsAllAfter) = (snapshot.KnowsAllFindings(before), snapshot.KnowsAllFindings(after));
 
         return new Comparison
         {
@@ -134,10 +136,15 @@ internal static class BuildView
                 .Order(StringComparer.OrdinalIgnoreCase)
                 .Select(x => new ChangedComponent { Name = x.Split('\n')[1], Before = oldVersions.GetValueOrDefault(x) ?? [], After = newVersions.GetValueOrDefault(x) ?? [] })
                 .Where(x => !x.Before.SequenceEqual(x.After))],
-            Fixed = isKnown ? [.. oldFindings.Except(newFindings).Order(StringComparer.Ordinal)] : null,
-            Introduced = isKnown ? [.. newFindings.Except(oldFindings).Order(StringComparer.Ordinal)] : null,
+            // What a source found before is not gone because it did not look again
+            Fixed = isKnown && knowsAllAfter ? GetMissing(oldFindings, newFindings, knowsAllBefore) : null,
+            Introduced = isKnown && knowsAllBefore ? GetMissing(newFindings, oldFindings, knowsAllAfter) : null,
         };
     }
+
+    // None is an answer only when every source looked at the build that they come from
+    private static List<string>? GetMissing(HashSet<string> findings, HashSet<string> others, bool isComplete) =>
+        findings.Except(others).Order(StringComparer.Ordinal).ToList() is var missing && (isComplete || (missing.Count > 0)) ? missing : null;
 
     // By type too, because two kinds of packages can have the same name
     private static Dictionary<string, List<string>> GetVersions(IReadOnlyList<BuildComponent> components) =>

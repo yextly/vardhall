@@ -79,13 +79,17 @@ internal sealed class HubReader : IDisposable
     }
 
     /// <summary>The platforms with a plugin, also when it does not answer.</summary>
-    /// <returns>With a problem when a plugin never said what it is, because it could be one of them.</returns>
+    /// <returns>With a problem when a plugin never said what it is, because it could be one of them, and when one is left out.</returns>
     public async Task<(IReadOnlyList<PlatformLink> Platforms, IReadOnlyList<Problem> Problems)> GetPlatformsAsync(CancellationToken cancellationToken)
     {
         await TryGetAsync(cancellationToken).ConfigureAwait(false);
         var sources = _sources;
         return ([.. sources.Where(x => x.HasPlatform).Select(x => new PlatformLink(x.Plugin!.Id, x.Plugin.Name))],
-            (sources.Count == 0) || sources.Any(x => x.Plugin == null) ? [new("A plugin has not answered yet, so a platform can be missing.")] : []);
+        [
+            .. (sources.Count == 0) || sources.Any(x => x.Plugin == null) ? new[] { new Problem("A plugin has not answered yet, so a platform can be missing.") } : [],
+            // The first one with the id can be no platform at all
+            .. sources.Any(x => x.IsLeftOut(V1.PluginKind.Platform)) ? new[] { new Problem("A platform can be missing, because of a mistake in the settings of the plugins.") } : [],
+        ]);
     }
 
     private async Task TryGetAsync(CancellationToken cancellationToken)
@@ -219,7 +223,7 @@ internal sealed class HubReader : IDisposable
             var sources = await DescribeAsync(cancellationToken).ConfigureAwait(false);
             var silent = sources.Find(x => x.Plugin == null);
             source = FindFirstInventory(sources)
-                ?? throw new PluginFailureException(silent?.Failure ?? sources.Find(x => x.HasBuilds)?.Failure ?? "No plugin knows which builds there are.", canPassByItself: silent != null);
+                ?? throw new PluginFailureException(silent?.Failure ?? sources.Find(x => x.HasBuilds)?.Failure ?? FindLeftOutInventory(sources) ?? "No plugin knows which builds there are.", canPassByItself: silent != null);
         }
 
         return new InventorySource { Container = source.Container, Plugin = source.Plugin! };
@@ -235,6 +239,8 @@ internal sealed class HubReader : IDisposable
     private static Source? FindFirstInventory(IReadOnlyList<Source> sources) =>
         sources.TakeWhile(x => x.Plugin != null).FirstOrDefault(x => x.IsUsed && x.HasBuilds);
 
+    private static string? FindLeftOutInventory(List<Source> sources) => sources.Find(x => x.IsLeftOut(V1.PluginKind.Inventory)) is { } source ? $"{source.Plugin!.Name} is not used. {source.Refusal}" : null;
+
     private Source FindInventory() => _sources.FirstOrDefault(x => x.IsUsed && x.HasBuilds) ?? throw new PluginFailureException("No plugin knows which builds there are.");
 
     private bool IsFresh(Task<Reading> reading) =>
@@ -245,8 +251,8 @@ internal sealed class HubReader : IDisposable
         var sources = await DescribeAsync(cancellationToken).ConfigureAwait(false);
         var inventories = Task.WhenAll(sources.Where(x => x.HasBuilds).Select(x => ReadAsync(x, x.Container.ReadBuildsAsync(x.Plugin!, x.Failure, cancellationToken))));
         var findings = Task.WhenAll(sources.Where(x => x.HasFindings).Select(x => ReadAsync(x, x.Container.ReadFindingsAsync(x.Plugin!, x.Failure, cancellationToken))));
-        var support = ReadSupportAsync([.. sources.Where(x => x.HasSupport || x.HasPlatform)], cancellationToken);
-        var fixes = ReadFixesAsync([.. sources.Where(x => x.HasFixes)], cancellationToken);
+        var support = ReadSupportAsync([.. sources.Where(x => x.HasSupport || x.HasPlatform || x.IsDuplicate)], cancellationToken);
+        var fixes = ReadFixesAsync([.. sources.Where(x => x.HasFixes || x.IsDuplicate)], cancellationToken);
         await Task.WhenAll(inventories, findings).ConfigureAwait(false);
 
         foreach (var (source, answer, failure) in await inventories.ConfigureAwait(false))
@@ -263,15 +269,15 @@ internal sealed class HubReader : IDisposable
         var inventory = sources.Find(x => x.HasBuilds);
         if (inventory?.Builds is not { } builds)
         {
-            throw new PluginFailureException(inventory?.BuildsFailure ?? sources.Find(x => x.Plugin == null)?.Failure ?? "No plugin knows which builds there are.");
+            throw new PluginFailureException(inventory?.BuildsFailure ?? sources.Find(x => x.Plugin == null)?.Failure ?? FindLeftOutInventory(sources) ?? "No plugin knows which builds there are.");
         }
 
         var imports = builds.Content.Projects.ToDictionary(x => x.Uuid, x => x.LastImport);
-        var answers = sources.Select(x => x.Findings).OfType<Dated<FindingsAnswer>>().Select(x => x.Content.WithoutNewer(imports, x.ReadAt)).ToList();
-        // A container that never answered can hold anything
-        var isComplete = sources.TrueForAll(x => (x.Plugin != null) && (!x.HasFindings || (x.Findings != null)));
+        var answers = sources.Where(x => x.Findings != null).Select(x => x.Findings!.Content.WithoutNewer(imports, x.Findings.ReadAt) with { Plugin = x.Plugin!.Name }).ToList();
+        // A container that never answered can hold anything. A second plugin with the same id would have vulnerabilities that nobody asks for
+        var isComplete = sources.TrueForAll(x => (x.Plugin != null) && (!x.HasFindings || (x.Findings != null)) && !x.IsLeftOut(V1.PluginKind.CveFindings));
         var problems = sources.SelectMany(x => x.CreateProblems(sources.Count(s => s.HasFindings) == 1)).ToList();
-        if (sources.TrueForAll(x => (x.Plugin != null) && !x.HasFindings))
+        if (sources.TrueForAll(x => (x.Plugin != null) && !x.HasFindings && !x.IsLeftOut(V1.PluginKind.CveFindings)))
         {
             problems.Add(new("The vulnerabilities are not known, because nothing looks for them.", "None of the plugins gives vulnerabilities."));
         }
@@ -347,7 +353,7 @@ internal sealed class HubReader : IDisposable
 
     private async Task<FixesReading> ReadFixesAsync(IReadOnlyList<Source> sources, CancellationToken cancellationToken)
     {
-        foreach (var (source, answer, failure) in await Task.WhenAll(sources.Select(x => ReadAsync(x, x.Container.ReadFixesAsync(x.Plugin!, x.Failure, cancellationToken)))).ConfigureAwait(false))
+        foreach (var (source, answer, failure) in await Task.WhenAll(sources.Where(x => x.HasFixes).Select(x => ReadAsync(x, x.Container.ReadFixesAsync(x.Plugin!, x.Failure, cancellationToken)))).ConfigureAwait(false))
         {
             source.AreFixesTooOld = (answer != null) && (_clock.GetUtcNow() - answer.ReadAt > FixesAge.Maximum);
             (source.Fixes, source.FixesFailure, source.AreFixesRead) = (answer, source.AreFixesTooOld ? $"{failure} Its fixes are older than {FixesAge.Maximum.Days} days, so they are not used.".TrimStart() : failure, true);
@@ -505,12 +511,20 @@ internal sealed class HubReader : IDisposable
 
         public bool IsUsed => (plugin != null) && (Refusal == null) && !IsOtherVersion;
 
+        /// <summary>Nobody decided to do without it, unlike a plugin that is not allowed to give names to a service outside.</summary>
+        public bool IsLeftOut(V1.PluginKind kind) => IsDuplicate && plugin!.Kinds.Contains(kind);
+
         /// <param name="isOnlyScanner">No other plugin gives vulnerabilities, so without this one there are none.</param>
         public IEnumerable<Problem> CreateProblems(bool isOnlyScanner)
         {
             if (plugin == null)
             {
                 return [new("One of the sources of these pages did not answer, so something can be missing here.", Failure)];
+            }
+
+            if (IsLeftOut(V1.PluginKind.CveFindings))
+            {
+                return [DescribeLeftOut("vulnerabilities")];
             }
 
             var failures = new[] { (Content: "builds", Reason: BuildsFailure, Builds?.ReadAt), (Content: isOnlyScanner ? "vulnerabilities" : "vulnerabilities of one source", Reason: FindingsFailure, Findings?.ReadAt) }.Where(x => x.Reason != null);
@@ -525,6 +539,7 @@ internal sealed class HubReader : IDisposable
         /// <param name="isOnlySource">No other plugin gives support dates. With several, a page can show the content of one below the failure of another.</param>
         public IEnumerable<Problem> CreateSupportProblems(bool isOnlySource) =>
         [
+            .. IsLeftOut(V1.PluginKind.Lifecycle) ? new[] { DescribeLeftOut("support dates") } : [],
             .. SupportFailure != null ? new[] { Describe(isOnlySource ? "support dates" : "support dates of one source", SupportFailure, Support?.ReadAt) } : [],
             .. (Support?.Content.Problems ?? []).Select(x => new Problem("A part of the support dates is missing or old.", Name(x))),
         ];
@@ -532,14 +547,19 @@ internal sealed class HubReader : IDisposable
         /// <summary>Only for the page of the platform, and for the one of a build.</summary>
         public IEnumerable<Problem> CreatePlatformProblems() =>
         [
+            .. IsLeftOut(V1.PluginKind.Platform) ? new[] { DescribeLeftOut("entries") } : [],
             .. PlatformFailure != null ? new[] { Describe($"entries of {plugin!.Name}", PlatformFailure, Platform?.ReadAt) } : [],
             .. (Platform?.Content.Problems ?? []).Select(x => new Problem($"A part of the entries of {plugin!.Name} is missing or old.", Name(x))),
         ];
 
         /// <summary>An answer of the last days is no problem for the reader, because what was fixed mostly stays fixed. The page of the plugins says it.</summary>
-        public IEnumerable<Problem> CreateFixesProblems() => (FixesFailure != null) && ((Fixes == null) || AreFixesTooOld)
+        public IEnumerable<Problem> CreateFixesProblems() => IsLeftOut(V1.PluginKind.Fixes)
+            ? [new Problem("A part of the false alarms is not recognized, so they are in the lists.", Name(Refusal!))]
+            : (FixesFailure != null) && ((Fixes == null) || AreFixesTooOld)
             ? [new Problem("A part of the false alarms is not recognized, so they are in the lists.", Name(FixesFailure))]
             : [];
+
+        private Problem DescribeLeftOut(string contents) => new($"The {contents} of one source are missing here, because of a mistake in the settings.", Name(Refusal!), IsLeftOut: true);
 
         private Problem Describe(string contents, string reason, DateTimeOffset? readAt) => new(
             readAt is { } time

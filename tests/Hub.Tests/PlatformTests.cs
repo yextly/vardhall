@@ -195,6 +195,32 @@ public sealed class PlatformTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ASecondPlatformWithTheSameIdDoesNotHideHowOldTheFirstOneIs()
+    {
+        _cloud.Validity.ConfirmedAt = new DateTimeOffset(2025, 11, 20, 0, 0, 0, TimeSpan.Zero).ToTimestamp();
+        await using var second = new PlatformPlugin("invented-cloud", "Second Cloud", "pkg:generic/second-cloud/");
+        await second.StartAsync();
+        _host = await TestHost.StartWithAsync([_cloud.Address, second.Address]);
+
+        var problems = (await _host.GetAsync<RetirementList>("platforms/invented-cloud")).Problems;
+
+        Assert.Equal(["The entries of Invented Cloud are from 2025-11-20, so newer ones are missing.", "The entries of one source are missing here, because of a mistake in the settings."], problems.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task APlatformWithTheIdOfAnotherPluginIsMissingWithAWord()
+    {
+        await using var second = new PlatformPlugin("dependency-track", "Second Cloud", "pkg:generic/second-cloud/");
+        await second.StartAsync();
+        _host = await TestHost.StartWithAsync([second.Address]);
+
+        var answer = await _host.GetAsync<IReadOnlyList<PlatformLink>>("platforms");
+
+        Assert.Empty(answer.Content);
+        Assert.Equal("A platform can be missing, because of a mistake in the settings of the plugins.", Assert.Single(answer.Problems));
+    }
+
+    [Fact]
     public async Task APluginThatNeverAnsweredIsAProblemOfTheMenu()
     {
         // Nothing listens on the port of a plugin that has stopped

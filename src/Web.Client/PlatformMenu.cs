@@ -13,6 +13,9 @@ public sealed class PlatformMenu(HttpClient client)
 
     public IReadOnlyList<PlatformLink> Platforms { get; private set; } = [];
 
+    /// <summary>Why an entry can be missing.</summary>
+    public IReadOnlyList<string> Problems { get; private set; } = [];
+
     /// <summary>Without an answer, or while a plugin is missing in it, some entries are missing, and the next call asks again.</summary>
     public Task LoadAsync() => _isKnown || (_reading is { IsCompleted: false }) ? _reading ?? Task.CompletedTask : _reading = ReadAsync();
 
@@ -20,6 +23,6 @@ public sealed class PlatformMenu(HttpClient client)
     {
         // An own reader, because the time of this answer is not the time of the page
         var (answer, _) = await new HubApi(client).GetAsync<IReadOnlyList<PlatformLink>>("platforms", CancellationToken.None).ConfigureAwait(true);
-        (_isKnown, Platforms) = (answer is { Problems.Count: 0 }, answer?.Content ?? Platforms);
+        (_isKnown, Platforms, Problems) = (answer is { Problems.Count: 0 }, answer?.Content ?? Platforms, answer?.Problems ?? Problems);
     }
 }

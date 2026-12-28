@@ -40,7 +40,7 @@ public sealed record FindingList
     /// <summary>How many match all the filters. More than the items when the list is cut.</summary>
     public required int Total { get; init; }
 
-    /// <summary>Whether something in use was not looked at by every source, so there can be more than this. False when nothing is known at all.</summary>
+    /// <summary>Whether some of these builds were not looked at by every source, so there can be more than this. False when nothing is known at all.</summary>
     public bool CanBeMore { get; init; }
 
     /// <summary>How many findings with a decision match the same filters.</summary>

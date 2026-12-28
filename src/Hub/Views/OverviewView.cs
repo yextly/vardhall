@@ -26,7 +26,7 @@ internal static class OverviewView
         {
             // None is not zero while a build in use was not looked at
             FindingsInUse = isKnown ? findings.Count : null,
-            CanBeMore = isKnown && hasUnknown,
+            CanBeMore = isKnown && snapshot.CanHaveMoreInUse(),
             DecidedInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Decided).Count(x => x.Use == FindingUse.InUse),
             FalseAlarmsInUse = FindingViews.Summarize(snapshot, group: FindingGroup.FalseAlarm).Count(x => x.Use == FindingUse.InUse),
             CoveredInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Covered).Count(x => x.Use == FindingUse.InUse),

@@ -303,7 +303,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         }
 
         var problems = reading.Problems.ToList();
-        if ((problems.Count == 0) && (reading.ConfirmedAt is { } time) && (clock.GetUtcNow() - time > OldAge))
+        if (problems.TrueForAll(x => x.IsLeftOut) && (reading.ConfirmedAt is { } time) && (clock.GetUtcNow() - time > OldAge))
         {
             problems.Add(new($"The support dates are from {time.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing."));
         }
@@ -320,7 +320,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
     [
         .. reading.PlatformProblems,
         .. reading.Platforms
-            .Where(x => (clock.GetUtcNow() - x.ConfirmedAt > OldAge) && !reading.PlatformProblems.Any(p => p.Platform == x.Id))
+            .Where(x => (clock.GetUtcNow() - x.ConfirmedAt > OldAge) && !reading.PlatformProblems.Any(p => (p.Platform == x.Id) && !p.Problem.IsLeftOut))
             .Select(x => (x.Id, new Problem($"The entries of {x.Name} are from {x.ConfirmedAt!.Value.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing."))),
     ];
 

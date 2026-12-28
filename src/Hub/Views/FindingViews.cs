@@ -49,7 +49,10 @@ internal static class FindingViews
             Urgent = all.Count(x => x.IsUrgent && HasSeverity(x) && HasUse(x)),
             WithoutLikelihood = all.Count(x => !x.IsUrgent && (x.Likelihood == null) && HasSeverity(x) && HasUse(x)),
             Total = matching.Count,
-            CanBeMore = (group == FindingGroup.Open) && (use is null or FindingUse.InUse) && snapshot.HasUnknownInUse(environment),
+            CanBeMore = (group == FindingGroup.Open)
+                && (((use is null or FindingUse.InUse) && snapshot.CanHaveMoreInUse(environment))
+                    // What an environment uses is in use
+                    || ((use is null or FindingUse.Newest) && (environment == null) && snapshot.CanHaveMoreInNewest())),
             Decided = Count(FindingGroup.Decided),
             FalseAlarms = Count(FindingGroup.FalseAlarm),
             Covered = Count(FindingGroup.Covered),
@@ -158,9 +161,9 @@ internal static class FindingViews
         var products = shown.Exists(x => x.IsApplication) ? shown.Where(x => !x.IsContainer) : shown;
         // A product has no page of its own, so its name opens the build in the most environments
         return [.. products
-            .GroupBy(x => snapshot.CreateLink(x).ShortName, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(x => (Name: x.Key, Build: x.OrderByDescending(p => snapshot.GetEnvironments(p).Count).ThenByDescending(p => p.IsLatest).ThenByDescending(p => p.Version, StringComparer.OrdinalIgnoreCase).First()))
+            .GroupBy(x => (x.IsCluster, Name: x.IsCluster ? snapshot.CreateLink(x).ShortName : snapshot.CreateLink(x).ShortName.ToUpperInvariant()))
+            .OrderBy(x => x.Key.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(x => (Name: snapshot.CreateLink(x.First()).ShortName, Build: x.OrderByDescending(p => snapshot.GetEnvironments(p).Count).ThenByDescending(p => p.IsLatest).ThenByDescending(p => p.Version, StringComparer.OrdinalIgnoreCase).First()))
             .Select(x => new ProductLink(x.Name, x.Build.Uuid, x.Build.Version ?? ""))];
     }
 
@@ -180,7 +183,7 @@ internal static class FindingViews
         var newest = projects.DistinctBy(x => x.ProductKey).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability, affected).IsAffected).ToList();
         var worst = findings.MaxBy(x => (x.Vulnerability.GetRating().Severity, x.Vulnerability.GetRating().Score ?? 0))!;
         var rating = worst.Vulnerability.GetRating();
-        var isExploited = findings.Any(x => x.Vulnerability.IsExploited == true);
+        var isExploited = findings.Any(snapshot.IsExploited);
         var groups = findings.Select(snapshot.GetGroup).ToHashSet();
         var likelihood = findings.Max(x => x.Vulnerability.Likelihood);
 
@@ -242,7 +245,7 @@ internal static class FindingViews
             Build = newest == null ? null : snapshot.CreateLink(newest),
             IsAffected = newest is not { IsActive: true } ? null
                 : found == true ? true
-                : snapshot.KnowsFindings(newest) ? false
+                : snapshot.KnowsAllFindings(newest) ? false
                 : null,
             IsFalseAlarm = found == false,
         };

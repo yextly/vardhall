@@ -37,10 +37,10 @@ Vardhall.
 | Probably a false alarm | The same proof, but it stays open until a person decides, because attackers use it or the check only counts |
 | Used by attackers | A source knows of attacks with it, such as the list of known exploited vulnerabilities of CISA |
 | Likelihood | How likely it is that somebody uses it in the next 30 days. This is the [EPSS](https://www.first.org/epss/) score. Without a value, nothing is shown |
-| Urgent | Attackers use it, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. The urgent ones come first. One without a likelihood can be urgent too, so the filter says how many there are |
+| Urgent | Attackers use it, also when a source says so only under a linked number, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. The urgent ones come first. One without a likelihood can be urgent too, so the filter says how many there are |
 | In use | The build, or a container that ships it, has a tag `env:<name>` from `vardhall mark` |
 | Newest build | The build uploaded with `--latest` |
-| Not found, still there, in some | Whether the newest builds of the same products still have it |
+| Not found, still there, in some | Whether the newest builds of the same products still have it. "Not known" when a source did not check one of them. In the comparison of two builds, what is gone is not known when a source did not check the new one, and what is new when it did not check the old one. None is never shown as 0 when a source did not check one of the two |
 | No SBOM | A bundle lists it, but the hub has no SBOM for it. It can contain anything |
 | Not checked | A policy of the recommended settings reports the component, its type has no vulnerability data, or the hub never looked at the build |
 | Not identified | Nothing says which package the component is, so no source can find it |
@@ -56,6 +56,8 @@ Vardhall.
 - Each version of a component counts: one CVE in two versions of a library is two vulnerabilities in the numbers
 - Whether the newest build still has a vulnerability is decided by its number, not by the version of the component. "Not found" is no proof: the vulnerability can be a false alarm there, it can be suppressed
   there, or the component not checked
+- When one source checked a build and another did not, its numbers are shown. The page of the build names the source that did not check it, and "Overview" and "Vulnerabilities" say that there can be more when it is in use. "Vulnerabilities" says it for the newest builds too
+- Two clusters whose names differ only in upper and lower case are two products
 - For a bundle, the pages count the environments that use all its containers. The hub does not know which bundle was installed
 
 ## Links to other sites
