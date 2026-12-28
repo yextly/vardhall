@@ -28,10 +28,10 @@ internal static class Api
         group.MapGet("/vulnerability", (DecisionReader reader, string vulnerability, string component, CancellationToken token) =>
             FindAsync(reader, x => FindingViews.GetDetailAsync(reader, x, vulnerability, component, token), token));
         group.MapGet("/products", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, ProductView.Create, token));
-        group.MapGet("/builds/{id:guid}", async (DecisionReader decisions, HubReader reader, SupportReader support, Guid id, CancellationToken token) =>
+        group.MapGet("/builds/{id:guid}", async (DecisionReader decisions, HubReader reader, SupportReader support, ExceptionReader exceptions, Guid id, CancellationToken token) =>
         {
             var snapshot = await decisions.GetAsync(token).ConfigureAwait(false);
-            var (build, problems) = await BuildView.CreateAsync(reader, support, snapshot, id, token).ConfigureAwait(false);
+            var (build, problems) = await BuildView.CreateAsync(reader, support, await exceptions.GetActiveAsync(token).ConfigureAwait(false), snapshot, id, token).ConfigureAwait(false);
             return build == null ? FailNotFound(snapshot.Problems) : Results.Ok(CreateAnswer(snapshot, build, problems));
         });
         group.MapGet("/environments", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
@@ -108,16 +108,19 @@ internal static class Api
         }
 
         var lines = SupportViews.GetLines(snapshot, report);
+        var newest = SupportViews.GetLinesOfNewest(snapshot, report);
         var environments = SupportViews.GetEnvironments(snapshot, report);
         var isComplete = report.IsKnown && snapshot.IsComplete && (snapshot.Problems.Count == 0) && (report.Problems.Count == 0);
+        // A failed upload leaves the newest build of a product without content
+        var isNewestKnown = !snapshot.Projects.Any(x => x.IsLatest && !x.IsBundle && !Snapshot.HasSbom(x));
         // What runs there without an SBOM can have the product too
         List<string> notChecked = [.. MissingBuilds.Find(snapshot).SelectMany(x => x.Environments)];
         return [.. exceptions.Select(x => x with { HasPage = lines.Contains((x.Product, x.Line)), IsNeeded = IsNeeded(x) })];
 
         // Found is a proof, also in an incomplete reading. Not found is one only in a complete one
         bool? IsNeeded(ExceptionInfo exception) =>
-            environments[(exception.Product, exception.Line)].Any(x => Includes(exception, x)) ? true
-            : isComplete && !notChecked.Exists(x => Includes(exception, x)) ? false
+            environments[(exception.Product, exception.Line)].Any(x => Includes(exception, x)) || (exception.IsEverywhere && newest.Contains((exception.Product, exception.Line))) ? true
+            : isComplete && (isNewestKnown || !exception.IsEverywhere) && !notChecked.Exists(x => Includes(exception, x)) ? false
             : null;
     }
 

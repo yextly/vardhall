@@ -97,6 +97,70 @@ public sealed class ExceptionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ThePageOfABuildSaysWhereItIsStillOpen()
+    {
+        var build = AddBuild("Orders", "1", tags: ["env:east", "env:west"]);
+        async Task<BuildSupportRow> GetRowAsync() => Assert.Single((await GetAsync<BuildDetail>($"builds/{build["uuid"]}")).Support!.Rows);
+        var none = await GetRowAsync();
+        Assert.Equal((null, 0, false), (none.Tolerated, none.OpenIn.Count, none.IsOpenForNext));
+
+        await MakeAsync(Good);
+        var partly = await GetRowAsync();
+        Assert.Null(partly.Tolerated);
+        Assert.Equal(["west"], partly.OpenIn);
+
+        await MakeAsync(Good with { Environments = ["WEST"], Cause = ExceptionCause.NoReplacement, ReviewOn = Today.AddDays(10) });
+        var row = await GetRowAsync();
+        // The first one that ends
+        Assert.Equal(new ExceptionMark(ExceptionCause.NoReplacement, Today.AddDays(10)), row.Tolerated);
+        Assert.Empty(row.OpenIn);
+        Assert.Equal(SupportState.Ended, row.State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANewestBuildIsToleratedWhereItRunsAndStillOpenForTheNextDelivery(bool isEverywhere)
+    {
+        var build = AddBuild("Orders", "1", isLatest: true, tags: "env:east");
+        await MakeAsync(isEverywhere ? Good with { Environments = [], IsEverywhere = true } : Good);
+
+        var row = Assert.Single((await GetAsync<BuildDetail>($"builds/{build["uuid"]}")).Support!.Rows);
+
+        Assert.Equal((true, !isEverywhere, 0), (row.Tolerated != null, row.IsOpenForNext, row.OpenIn.Count));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task TheNewestBuildNeedsOnlyAnExceptionForEverywhere(bool isEverywhere, bool isNeeded)
+    {
+        var old = AddBuild("Orders", "1", tags: "env:east");
+        AddBuild("Orders", "2", isLatest: true);
+        await MakeAsync(isEverywhere ? Good with { Environments = [], IsEverywhere = true } : Good);
+
+        old["tags"] = new JsonArray();
+        _host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
+
+        Assert.Equal(isNeeded, Assert.Single(await GetAllAsync()).IsNeeded);
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, false)]
+    public async Task AFailedUploadOfTheNewestBuildCanStillNeedIt(bool isEverywhere, bool? expected)
+    {
+        var old = AddBuild("Orders", "1", tags: "env:east");
+        await MakeAsync(isEverywhere ? Good with { Environments = [], IsEverywhere = true } : Good);
+
+        old["tags"] = new JsonArray();
+        _host.Hub.AddBuild("APPLICATION", "Orders", "2", latest: true).Remove("lastBomImport");
+        _host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
+
+        Assert.Equal(expected, Assert.Single(await GetAllAsync()).IsNeeded);
+    }
+
+    [Fact]
     public async Task ItCoversTheVulnerabilitiesOnlyWhereItCounts()
     {
         AddFinding(AddBuild("Orders", "1", tags: ["env:east", "env:west"]), "CVE-2026-1", "CRITICAL");

@@ -53,7 +53,17 @@
                             <Header><th scope="col" class="w45">Product</th><th scope="col">Security fixes</th><th scope="col">Maker</th></Header>
                             <Row Context="row">
                                 <th scope="row"><a href="@Text.SupportAddress(row.Product, row.Line, row.Version)">@row.Name</a><small>@(row.Version.Length > 0 ? $"Version {row.Version}" : "No version")</small></th>
-                                <td><SupportBadge Value="row.State" Day="row.LastDay" /></td>
+                                <td>
+                                    <SupportBadge Value="row.State" Day="row.LastDay" />
+                                    @if (row.Tolerated is { } tolerated)
+                                    {
+                                        <span class="badge low">Tolerated until @Text.Day(tolerated.LastDay)</span>
+                                    }
+                                    @if (Text.OpenIn(row) is { } open)
+                                    {
+                                        <small>@open</small>
+                                    }
+                                </td>
                                 <td><MakerLink Policy="@row.PolicyLink" Source="@row.SourceLink" /></td>
                             </Row>
                         </LongTable>

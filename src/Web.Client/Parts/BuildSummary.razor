@@ -35,9 +35,13 @@
                     }
                     @foreach (var row in (Build.Support?.Rows ?? []).Where(IsToFix).Take(Most))
                     {
-                        <li><div class="name"><SupportBadge Value="row.State" Day="row.LastDay" /><a href="@Text.SupportAddress(row.Product, row.Line, row.Version)">@row.Name</a></div>@(row.Version.Length > 0 ? $"Version {row.Version}" : "No version")</li>
+                        <li><div class="name"><SupportBadge Value="row.State" Day="row.LastDay" /><a href="@Text.SupportAddress(row.Product, row.Line, row.Version)">@row.Name</a></div>@(row.Version.Length > 0 ? $"Version {row.Version}" : "No version")@(Text.OpenIn(row) is { } open ? $". {open}" : "")</li>
                     }
                 </ul>
+                @if (Tolerated > 0)
+                {
+                    <p>Not counted: @Text.Count(Tolerated, "tolerated entry", "tolerated entries") that ended or @(Tolerated == 1 ? "ends" : "end") soon, see "End of life".</p>
+                }
                 @if (!Build.Components.Any(c => c.Findings.Count > 0) && !(Build.Support?.Rows ?? []).Any(IsToFix))
                 {
                     <p>@(Build.Components.Count == 0 ? "The hub does not know what is in this build. It can contain anything." : "Nothing is known to need a fix. This does not count what was not checked, or has no published support dates.")</p>
@@ -78,5 +82,7 @@
     // Without an SBOM nothing is listed, and a zero would look like an answer
     private int? NotChecked => Build.Components.Count == 0 ? null : Build.Components.Count(ComponentTable.IsMissing);
 
-    private static bool IsToFix(BuildSupportRow row) => row.State is SupportState.Ended or SupportState.EndsSoon;
+    private int Tolerated => Build.Support?.Rows.Count(x => x.Tolerated != null) ?? 0;
+
+    private static bool IsToFix(BuildSupportRow row) => (row.State is SupportState.Ended or SupportState.EndsSoon) && (row.Tolerated == null);
 }

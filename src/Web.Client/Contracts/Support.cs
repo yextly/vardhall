@@ -164,6 +164,15 @@ public sealed record BuildSupportRow
 
     public DateOnly? LastDay { get; init; }
 
+    /// <summary>Set when an exception counts in every environment that runs the build.</summary>
+    public ExceptionMark? Tolerated { get; init; }
+
+    /// <summary>The environments without an exception, when others have one.</summary>
+    public IReadOnlyList<string> OpenIn { get; init; } = [];
+
+    /// <summary>It is tolerated where the newest build runs, but the next delivery would bring it to others.</summary>
+    public bool IsOpenForNext { get; init; }
+
     public string? PolicyLink { get; init; }
 
     public string? SourceLink { get; init; }

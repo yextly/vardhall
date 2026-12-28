@@ -55,7 +55,7 @@
             </fieldset>
             <label>
                 Why it has to stay
-                <select @bind="_cause">
+                <select @bind="_cause" @bind:after="UseExtendedSupport">
                     @foreach (var cause in Enum.GetValues<ExceptionCause>())
                     {
                         <option value="@cause">@Text.Cause(cause)</option>
@@ -66,6 +66,21 @@
             <label>Responsible person <input @bind="_responsible" required maxlength="200" /></label>
             <label>What reduces the risk <textarea @bind="_measures" required maxlength="1000" rows="3"></textarea><small>Such as "not reachable from the internet". Write "none" when there is nothing.</small></label>
             <label>Required until <input type="date" @bind="_requiredUntil" required min="@Write(Today)" /></label>
+            @if (_cause == ExceptionCause.ExtendedSupport)
+            {
+                @if (Line.Extended is { LastDay: null, HasEnded: true })
+                {
+                    <p class="notice" role="alert">The extended support has ended, and the day is not known. Nobody makes fixes any more, also not for those who pay.</p>
+                }
+                else if (Line.Extended?.LastDay is not { } end)
+                {
+                    <p class="note">No source says when the extended support of this release line ends. Look it up, and use that day.</p>
+                }
+                else if ((end < Today) || (_requiredUntil > end))
+                {
+                    <p class="notice" role="alert">The extended support @(end < Today ? "ended" : "ends") on @Text.Day(end). After that day nobody makes fixes, also not for those who pay.</p>
+                }
+            }
             <label>Next review <input type="date" @bind="_reviewOn" required min="@Write(Today)" max="@Write(Today.AddYears(1))" /><small>At most a year from now. Without a review in time, everything is open again. Days end in UTC.</small></label>
             <button type="submit" class="button primary" disabled="@_isBusy">Save</button>
         </form>
@@ -80,6 +95,7 @@
     private string? _responsible;
     private string? _measures;
     private DateOnly? _requiredUntil;
+    private DateOnly? _filledIn;
     private DateOnly? _reviewOn;
     private Guid? _reviewed;
     private string? _note;
@@ -110,6 +126,19 @@
         }
     }
 
+    // A day that somebody chose is kept. The filled in one belongs only to this cause
+    private void UseExtendedSupport()
+    {
+        if ((_cause == ExceptionCause.ExtendedSupport) && (_requiredUntil == null) && (Line.Extended?.LastDay >= Today))
+        {
+            _requiredUntil = _filledIn = Line.Extended.LastDay;
+        }
+        else if ((_cause != ExceptionCause.ExtendedSupport) && (_filledIn != null))
+        {
+            (_requiredUntil, _filledIn) = (_requiredUntil == _filledIn ? null : _requiredUntil, null);
+        }
+    }
+
     private void StartReview(ExceptionInfo item) => (_reviewed, _note, _nextReview) = (item.Id, null, null);
 
     private async Task MakeAsync()
@@ -118,7 +147,7 @@
         if (await ChangeAsync(HttpMethod.Post, "exceptions", request, "The exception counts now.").ConfigureAwait(true))
         {
             _environments.Clear();
-            (_isEverywhere, _reference, _responsible, _measures, _requiredUntil, _reviewOn) = (false, null, null, null, null, null);
+            (_isEverywhere, _cause, _reference, _responsible, _measures, _requiredUntil, _filledIn, _reviewOn) = (false, default, null, null, null, null, null, null);
         }
     }
 
