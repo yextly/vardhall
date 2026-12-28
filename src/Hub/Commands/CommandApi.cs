@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Views;
@@ -17,12 +18,7 @@ internal static class CommandApi
         var group = api.MapGroup("/v1").AddEndpointFilter(HandleAsync);
 
         group.MapPost("/uploads", UploadAsync).RequireAuthorization(Access.Upload);
-        group.MapGet("/uploads/{id:guid}", async (HubReader reader, Guid id, CancellationToken token) =>
-        {
-            var source = await reader.GetInventoryAsync(token).ConfigureAwait(false);
-            var state = await source.Container.GetUploadStateAsync(source.Plugin, id, token).ConfigureAwait(false);
-            return Results.Json(new UploadProgress { State = state }, VardhallJsonContext.Default.UploadProgress);
-        }).RequireAuthorization(Access.Upload);
+        group.MapGet("/uploads/{id:guid}", GetUploadAsync).RequireAuthorization(Access.Upload);
         group.MapPost("/marks", MarkAsync).RequireAuthorization(Access.Mark);
         group.MapGet("/affected", FindAffectedAsync);
     }
@@ -37,6 +33,15 @@ internal static class CommandApi
 
         await RecordAsync(request.HttpContext, "Sent an SBOM", $"{name?.Trim()}:{version?.Trim()}").ConfigureAwait(false);
         return Results.Json(new UploadReceipt { Id = accepted }, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted);
+    }
+
+    private static async Task<IResult> GetUploadAsync(HubReader reader, Guid id, CancellationToken token)
+    {
+        var source = await reader.GetInventoryAsync(token).ConfigureAwait(false);
+        var state = await source.Container.GetUploadStateAsync(source.Plugin, id, token).ConfigureAwait(false);
+        return state == ImportState.Unknown
+            ? SignInApi.Fail(StatusCodes.Status404NotFound, "There is no upload with this id, or it ended too long ago.")
+            : Results.Json(new UploadProgress { State = state }, VardhallJsonContext.Default.UploadProgress);
     }
 
     private static async Task<IResult> MarkAsync(BuildMarker marker, HttpRequest request, CancellationToken token)

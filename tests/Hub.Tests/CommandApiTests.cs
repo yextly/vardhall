@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Tests;
 using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.Plugins.V1;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -16,6 +17,8 @@ public sealed class CommandApiTests
     private const string Sbom = """{ "bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": { "component": { "type": "application", "name": "a" } }, "components": [{ "type": "library", "name": "b" }] }""";
     private const string Marks = """{ "environments": [{ "name": "test", "timestamp": "2026-01-01T00:00:00Z", "isComplete": true, "containers": [{ "name": "registry.example.com/shop", "version": "1" }] }], "removed": [], "maximumAgeDays": 2, "deactivateApplications": false, "isDryRun": false }""";
 
+    private static readonly string ImportAddress = $"api/v1/uploads/{FakeDependencyTrack.Token}";
+
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -27,7 +30,7 @@ public sealed class CommandApiTests
         var addresses = new (string Method, string Address, string? Content, KeyPurpose? Purpose)[]
         {
             ("POST", UploadAddress, Sbom, KeyPurpose.Upload),
-            ("GET", $"api/v1/uploads/{Guid.NewGuid()}", null, KeyPurpose.Upload),
+            ("GET", ImportAddress, null, KeyPurpose.Upload),
             ("POST", "api/v1/marks", Marks, KeyPurpose.Mark),
             ("GET", "api/v1/affected?number=CVE-2026-1", null, KeyPurpose.Read),
             ("GET", "api/overview", null, KeyPurpose.Read),
@@ -43,8 +46,6 @@ public sealed class CommandApiTests
             var key = (await CreateKeyAsync(administrator, purpose)).Key;
             foreach (var (method, address, content, needed) in addresses)
             {
-                // The known upload is in the fake, so any other one never ends. Only who gets in counts here
-                host.Hub.Override = x => x.RequestUri!.AbsolutePath.Contains("/bom/token/", StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") } : null;
                 var (status, body) = await SendAsync(host.Client, method, address, key, content);
                 Assert.True((status == HttpStatusCode.Forbidden) == (purpose != needed), $"{purpose} {method} {address}: {status} {body}");
                 Assert.True((purpose != needed) || ((int)status < 300), $"{purpose} {method} {address}: {status} {body}");
@@ -299,6 +300,18 @@ public sealed class CommandApiTests
         Assert.All(await Task.WhenAll(slow), x => Assert.Equal(HttpStatusCode.Accepted, x));
     }
 
+    [Fact]
+    public async Task AnUnknownUploadIsNotFound()
+    {
+        await using var host = await CommandHost.StartAsync();
+        SetStates(host, (string?)null);
+
+        var (status, body) = await SendAsync(host.Client, "GET", ImportAddress, "x").WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Assert.Equal(HttpStatusCode.NotFound, status);
+        Assert.NotEmpty(GetReason(body));
+    }
+
     /// <summary>The rest would otherwise stay as it was, and nobody would know.</summary>
     [Fact]
     public async Task AMarkGoesOnWhenItsSenderIsGone()
@@ -514,6 +527,15 @@ public sealed class CommandApiTests
         (status, body) = await SendAsync(host.Client, "GET", "api/v1/affected?number=CVE-2026-1", "x");
         Assert.Equal(HttpStatusCode.FailedDependency, status);
         Assert.Contains("same id", GetReason(body), StringComparison.Ordinal);
+    }
+
+    private static void SetStates(CommandHost host, params string?[] states)
+    {
+        host.Hub.Server.ImportStates.Clear();
+        foreach (var state in states)
+        {
+            host.Hub.Server.ImportStates.Enqueue(state);
+        }
     }
 
     private static void AssertHasNoSecret(CommandHost host, string body)

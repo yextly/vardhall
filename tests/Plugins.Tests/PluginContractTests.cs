@@ -266,14 +266,14 @@ public abstract class PluginContractTests
     }
 
     [Fact]
-    public async Task AnUploadWithoutAHeaderIsAnErrorAndAnUnknownOneIsNoSuccess()
+    public async Task AnUploadWithoutAHeaderIsAnErrorAndAnUnknownOneIsReportedAsUnknown()
     {
         await using var plugin = await StartAsync();
 
         foreach (var id in await GetInventoriesAsync(plugin))
         {
             await AssertFailsAsync(plugin, StatusCode.InvalidArgument, () => plugin.UploadAsync(null, TestedPlugin.Sbom, TestedPlugin.Headers()));
-            Assert.NotEqual(UploadState.Imported, (await plugin.Inventory.GetUploadAsync(new UploadStateRequest { PluginId = id, UploadId = "x" }, TestedPlugin.Headers())).State);
+            Assert.Equal(UploadState.Unspecified, (await plugin.Inventory.GetUploadAsync(new UploadStateRequest { PluginId = id, UploadId = "x" }, TestedPlugin.Headers())).State);
         }
     }
 

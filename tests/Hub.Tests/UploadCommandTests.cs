@@ -95,13 +95,24 @@ public sealed class UploadCommandTests : IAsyncLifetime
     [Fact]
     public async Task ItSucceedsOnlyWhenDependencyTrackHasImportedIt()
     {
-        SetStates(null, "PENDING", "RUNNING", "COMPLETED");
+        SetStates("PENDING", "RUNNING", "COMPLETED");
         Assert.Equal(UploadCommand.Done, await RunAsync());
-        Assert.Equal(3, _waits);
+        Assert.Equal(2, _waits);
 
         SetStates("RUNNING", "FAILED");
         Assert.Equal(UploadCommand.Failed, await RunAsync());
         Assert.Contains("could not import it", _error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnImportThatDependencyTrackDoesNotKnowIsAFailureAtOnce()
+    {
+        SetStates((string?)null);
+
+        Assert.Equal(UploadCommand.Failed, await RunAsync());
+
+        Assert.Equal(0, _waits);
+        Assert.Contains("There is no upload with this id", _error.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]

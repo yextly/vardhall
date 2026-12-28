@@ -141,7 +141,8 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
     [Theory]
     [InlineData("PENDING", UploadState.Running)]
     [InlineData("FAILED", UploadState.Failed)]
-    [InlineData(null, UploadState.Running)]
+    [InlineData("NEW", UploadState.Running)]
+    [InlineData(null, UploadState.Unspecified)]
     public async Task AnImportCountsOnlyWhenDependencyTrackSaysThatItIsDone(string? answer, UploadState expected)
     {
         _source.Server.ImportStates.Clear();
