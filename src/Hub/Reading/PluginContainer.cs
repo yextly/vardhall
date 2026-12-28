@@ -35,6 +35,7 @@ internal sealed partial class PluginContainer : IDisposable
     private readonly V1.Inventory.InventoryClient _inventory;
     private readonly V1.CveFindings.CveFindingsClient _findings;
     private readonly V1.Lifecycle.LifecycleClient _lifecycle;
+    private readonly V1.Platforms.PlatformsClient _platforms;
     private readonly V1.Fixes.FixesClient _fixes;
 
     public PluginContainer(Uri address, string key, int position, AnswerCache cache, ILogger<PluginContainer> logger)
@@ -56,6 +57,7 @@ internal sealed partial class PluginContainer : IDisposable
         _inventory = new V1.Inventory.InventoryClient(_channel);
         _findings = new V1.CveFindings.CveFindingsClient(_channel);
         _lifecycle = new V1.Lifecycle.LifecycleClient(_channel);
+        _platforms = new V1.Platforms.PlatformsClient(_channel);
         _fixes = new V1.Fixes.FixesClient(_channel);
     }
 
@@ -186,6 +188,13 @@ internal sealed partial class PluginContainer : IDisposable
     public Task<CachedAnswer<SupportAnswer>> ReadSupportAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
         plugin, "products", refusal, V1.LifecyclePart.Parser, x => _lifecycle.GetProducts(new V1.ProductsRequest { PluginId = plugin.Id }, x), x => x.Validity, CreateSupport, cancellationToken);
 
+    /// <summary>Everything that a platform removes.</summary>
+    /// <param name="plugin">The plugin of the platform.</param>
+    /// <param name="refusal">Why it cannot be asked now. Null when it can.</param>
+    /// <param name="cancellationToken">Stops the waiting.</param>
+    public Task<CachedAnswer<Platform>> ReadPlatformAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
+        plugin, "retirements", refusal, V1.RetirementsPart.Parser, x => _platforms.GetRetirements(new V1.RetirementsRequest { PluginId = plugin.Id }, x), x => x.Validity, x => CreatePlatform(plugin, x), cancellationToken);
+
     /// <summary>Everything that a plugin knows about fixes.</summary>
     /// <param name="plugin">The plugin to ask.</param>
     /// <param name="refusal">Why it cannot be asked now. Null when it can.</param>
@@ -284,6 +293,11 @@ internal sealed partial class PluginContainer : IDisposable
                     if (part is V1.LifecyclePart { PartCase: V1.LifecyclePart.PartOneofCase.Problem } support)
                     {
                         support.Problem = Clean(support.Problem);
+                    }
+
+                    if (part is V1.RetirementsPart { PartCase: V1.RetirementsPart.PartOneofCase.Problem } retirements)
+                    {
+                        retirements.Problem = Clean(retirements.Problem);
                     }
 
                     if (part is V1.FixesPart { PartCase: V1.FixesPart.PartOneofCase.Problem } fixes)
@@ -448,12 +462,31 @@ internal sealed partial class PluginContainer : IDisposable
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         List<V1.LifecycleProduct> products = [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.Product).Select(x => x.Product)];
-        List<V1.DeprecatedApi> apis = [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.DeprecatedApi).Select(x => x.DeprecatedApi)];
         products.ForEach(x => hash.AppendData(x.ToByteArray()));
-        apis.ForEach(x => hash.AppendData(x.ToByteArray()));
         return products.DistinctBy(x => x.Id).Count() == products.Count
-            ? new SupportAnswer([.. products.Select(SupportProduct.Create)], [.. apis.Select(DeprecatedApi.Create)], [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.Problem).Select(x => x.Problem)], Convert.ToHexString(hash.GetHashAndReset()))
+            ? new SupportAnswer([.. products.Select(SupportProduct.Create)], [.. parts.Where(x => x.PartCase == V1.LifecyclePart.PartOneofCase.Problem).Select(x => x.Problem)], Convert.ToHexString(hash.GetHashAndReset()))
             : throw new FormatException("Two products have the same id.");
+    }
+
+    private static Platform CreatePlatform(V1.PluginDescription plugin, IReadOnlyList<V1.RetirementsPart> parts)
+    {
+        var prefix = parts.Select(x => x.Platform).OfType<V1.Platform>().Single().PurlPrefix;
+        // A shorter one would take the products of others
+        if (!prefix.StartsWith("pkg:", StringComparison.Ordinal) || !prefix.EndsWith('/'))
+        {
+            throw new FormatException("The parts of the platform cannot be told from products.");
+        }
+
+        List<V1.Retirement> retirements = [.. parts.Select(x => x.Retirement).OfType<V1.Retirement>()];
+        if (retirements.DistinctBy(x => x.Id).Count() != retirements.Count)
+        {
+            throw new FormatException("Two retirements have the same id.");
+        }
+
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(Encoding.UTF8.GetBytes(prefix));
+        retirements.ForEach(x => hash.AppendData(x.ToByteArray()));
+        return new Platform(plugin.Id, plugin.Name, prefix, [.. retirements.Select(x => Retirement.Create(plugin.Id, prefix, x))], [.. parts.Where(x => x.PartCase == V1.RetirementsPart.PartOneofCase.Problem).Select(x => x.Problem)], Convert.ToHexString(hash.GetHashAndReset()));
     }
 
     private static FixesAnswer CreateFixes(string plugin, IReadOnlyList<V1.FixesPart> parts)

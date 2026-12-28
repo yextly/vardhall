@@ -14,7 +14,7 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
-| Kubernetes | The APIs that charts use and that Kubernetes removes |
+| Kubernetes | The APIs that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page, and without its plugin there is no entry in the menu |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Applications, Containers | Each one with its newest build and what is in use |
 | Clusters | Each cluster with an SBOM, with its version of Kubernetes and the vulnerabilities of Kubernetes and the nodes |
@@ -64,7 +64,7 @@ Vardhall.
 | The number of a vulnerability | `cve.org` for a CVE number, and the GitHub Advisory Database for a GHSA number |
 | The entry of a source | The page of that number in the NVD, OSV or the GitHub Advisory Database. The other sources have no public address that is known, so a CVE number leads to `cve.org`, and anything else has no link |
 | Support policy, release notes | The pages of the maker, as the [plugin](Plugins.md#the-plugin-for-support-dates) gives them |
-| Guide | The deprecation guide of Kubernetes, at the release that removes the API |
+| Guide | What the plugin of the platform names, such as the deprecation guide of Kubernetes at the release that removes the API |
 
 - A link opens a new tab, and the other site does not learn from which page it was opened
 - Vardhall never asks these sites for anything itself
@@ -143,10 +143,14 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 | --- | --- |
 | Gone since 1.25 | The lowest release of Kubernetes that you run does not have it. The chart cannot be installed there |
 | Removed in 1.36 | That release does not have it any more. Change the chart before the update |
-| Deprecated | It should not be used, and no release is announced |
+| Deprecated | It should not be used, and no end is announced |
+| Until 2028-09-30 | For a platform with days: the last day |
+| May be affected | Only a part of those who use it is affected, and the SBOM cannot say who |
 
-- `--kubernetes-version 1.33` of the hub names the **lowest** release that you run. Without it, nothing is called gone. A change needs a restart
-- The list comes from a [plugin](Plugins.md#the-plugin-for-support-dates)
+- The **lowest** release that you run comes from the [SBOMs of the clusters](../../README.md#complete-the-sbom-of-a-kubernetes-cluster). The newest one of each cluster counts, so it is right after every update of a cluster
+- `--kubernetes-version 1.33` of the hub names it for clusters without an SBOM. When both are known, the lower one counts. A change needs a restart
+- When neither is known, nothing is called gone. When the version of one cluster cannot be read, the other SBOMs do not count either, because that cluster can run the lowest release
+- The list comes from a [plugin](Plugins.md#the-plugin-for-kubernetes)
 - It needs an SBOM of each chart, from `vardhall apis`, in the inventory
 - It has only the APIs of Kubernetes itself. Those of other programs, such as cert-manager, are counted as "not in the list"
 - `vardhall mark` finds containers and not charts. So a chart is in use only when somebody marked its build, and the page starts with all builds

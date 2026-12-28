@@ -51,11 +51,18 @@ internal static class Api
             var all = await exceptions.GetHistoryAsync(null, null, token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, AddNeed(snapshot, report, all), report.Problems));
         });
-        group.MapGet("/kubernetes-apis", async (HubReader reader, SupportReader support, FindingUse? use, CancellationToken token) =>
+        group.MapGet("/platforms", async (HubReader reader, TimeProvider clock, CancellationToken token) =>
+            Results.Ok(new Answer<IReadOnlyList<PlatformLink>> { ReadAt = clock.GetUtcNow(), Problems = [], Content = await reader.GetPlatformsAsync(token).ConfigureAwait(false) }));
+        group.MapGet("/platforms/{id}", async (HubReader reader, SupportReader support, string id, FindingUse? use, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            if ((await reader.GetPlatformsAsync(token).ConfigureAwait(false)).FirstOrDefault(x => x.Id == id) is not { } platform)
+            {
+                return SignInApi.Fail(StatusCodes.Status404NotFound, "No plugin for this platform is connected.");
+            }
+
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
-            return Results.Ok(CreateAnswer(snapshot, ApiViews.GetList(snapshot, report, use, support.LowestKubernetes), report.Problems));
+            return Results.Ok(CreateAnswer(snapshot, PlatformViews.GetList(snapshot, report, platform, use, support.FindLowestRelease(id, snapshot)), report.Problems));
         });
         group.MapGet("/support-line", async (HubReader reader, SupportReader support, ExceptionReader exceptions, string product, string? line, string? version, CancellationToken token) =>
         {

@@ -23,6 +23,7 @@ updates:
       - "/src/EndOfLifePlugin"
       - "/src/FixedVersionsPlugin"
       - "/src/Hub"
+      - "/src/KubernetesPlugin"
       - "/tests/collectors/npm"
       - "/tests/collectors/python"
       - "/tests/collectors/syft"

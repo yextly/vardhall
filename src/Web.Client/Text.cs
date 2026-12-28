@@ -90,21 +90,21 @@ public static partial class Text
         return (line.State == SupportState.Ended) && (line.LastDay == null) ? $"according to {line.Source ?? "your own list"}" : null;
     }
 
-    public static string State(ApiEntry api)
+    public static string State(RetirementEntry entry)
     {
-        ArgumentNullException.ThrowIfNull(api);
-        return api.State switch
-        {
-            ApiState.Gone => $"Gone since {api.RemovedIn}",
-            ApiState.Leaving => $"Removed in {api.RemovedIn}",
-            _ => "Deprecated",
-        };
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.Retired is not { } end ? entry.IsOnlyPossible ? "May be affected" : "Deprecated"
+            : entry.State == RetirementState.Gone ? end.IsDay ? $"Gone after {end.Value}" : $"Gone since {end.Value}"
+            : entry.IsOnlyPossible ? end.IsDay ? $"May be affected after {end.Value}" : $"May be affected since {end.Value}"
+            : end.IsDay ? $"Until {end.Value}" : $"Removed in {end.Value}";
     }
 
-    public static string Replacement(ApiEntry api)
+    public static string Replacement(RetirementEntry entry)
     {
-        ArgumentNullException.ThrowIfNull(api);
-        return api.Replacement == null ? "No replacement is known" : api.ReplacementSince == null ? api.Replacement : $"{api.Replacement}, since {api.ReplacementSince}";
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.Replacement == null ? "No replacement is known"
+            : entry.ReplacementSince is not { } start ? entry.Replacement
+            : $"{entry.Replacement}, {(start.IsDay ? "after" : "since")} {start.Value}";
     }
 
     public static string Check(FalseAlarmCheck check) => check switch
@@ -126,7 +126,7 @@ public static partial class Text
     {
         PluginContent.Findings => "Vulnerabilities",
         PluginContent.SupportDates => "Support dates",
-        PluginContent.KubernetesApis => "Kubernetes APIs",
+        PluginContent.Retirements => "What a platform removes",
         PluginContent.Fixes => "Fixed versions, for the false alarms",
         _ => content.ToString(),
     };

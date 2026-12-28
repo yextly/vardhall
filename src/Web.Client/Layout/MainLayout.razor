@@ -4,6 +4,7 @@
 @inject HubApi Api
 @inject NavigationManager Navigation
 @inject PagePlace PagePlace
+@inject PlatformMenu Platforms
 @inject SessionState State
 
 <header class="bar">
@@ -35,7 +36,7 @@
 </div>
 <div class="shell">
     <nav id="menu" class="@(_isOpen ? "menu open" : "menu")" aria-label="Main">
-        @foreach (var group in State.Session?.Role == Role.Administrator ? _groups.Append(_administration) : _groups)
+        @foreach (var group in State.Session?.Role == Role.Administrator ? Groups.Append(_administration) : Groups)
         {
             <p>@group.Title</p>
             @foreach (var item in group.Items)
@@ -97,16 +98,16 @@
 </div>
 
 @code {
+    private static readonly MenuGroup _risks = new("Risks",
+    [
+        new("", "Overview", IconName.Overview),
+        new("vulnerabilities", "Vulnerabilities", IconName.Vulnerabilities, "vulnerability"),
+        new("support", "End of life", IconName.EndOfLife, "support-line"),
+        new("exceptions", "Exceptions", IconName.Exceptions),
+    ]);
+
     private static readonly MenuGroup[] _groups =
     [
-        new("Risks",
-        [
-            new("", "Overview", IconName.Overview),
-            new("vulnerabilities", "Vulnerabilities", IconName.Vulnerabilities, "vulnerability"),
-            new("support", "End of life", IconName.EndOfLife, "support-line"),
-            new("exceptions", "Exceptions", IconName.Exceptions),
-        ]),
-        new("Platforms", [new("kubernetes", "Kubernetes", IconName.Kubernetes, "kubernetes-apis")]),
         new("Inventory",
         [
             new("components", "Components", IconName.Components),
@@ -128,10 +129,23 @@
 
     private bool _isOpen;
 
-    private string Current => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#', '/')[0];
+    private IEnumerable<MenuGroup> Groups =>
+    [
+        _risks,
+        .. Platforms.Platforms.Count == 0 ? Array.Empty<MenuGroup>() : [new("Platforms", [.. Platforms.Platforms.Select(CreateItem)])],
+        .. _groups,
+    ];
+
+    private string Current => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/') switch
+    {
+        ["platform", var id, ..] => $"platform/{id}",
+        ["kubernetes" or "kubernetes-apis"] => "platform/kubernetes",
+        [var first, ..] => first,
+        _ => "",
+    };
 
     // Null on a page that does not exist, and until a build says what it is
-    private MenuItem? Place => _groups.Append(_administration).SelectMany(x => x.Items).FirstOrDefault(x => Current == "build" ? x.Address == PagePlace.Menu : (x.Address == Current) || (x.Below == Current));
+    private MenuItem? Place => Groups.Append(_administration).SelectMany(x => x.Items).FirstOrDefault(x => Current == "build" ? x.Address == PagePlace.Menu : (x.Address == Current) || (x.Below == Current));
 
     protected override void OnInitialized()
     {
@@ -140,6 +154,8 @@
         Display.Changed += StateHasChanged;
         Navigation.LocationChanged += OnLocationChanged;
     }
+
+    protected override Task OnInitializedAsync() => Platforms.LoadAsync();
 
     public void Dispose()
     {
@@ -153,7 +169,19 @@
     {
         _isOpen = false;
         StateHasChanged();
+        if (Platforms.Platforms.Count == 0)
+        {
+            // Asks again only when the last answer was a failure
+            _ = InvokeAsync(async () =>
+            {
+                await Platforms.LoadAsync().ConfigureAwait(true);
+                StateHasChanged();
+            });
+        }
     }
+
+    private static MenuItem CreateItem(PlatformLink platform) =>
+        new($"platform/{Uri.EscapeDataString(platform.Id)}", platform.Name, platform.Id == "kubernetes" ? IconName.Kubernetes : IconName.Platform);
 
     private sealed record MenuGroup(string Title, MenuItem[] Items);
 

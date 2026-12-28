@@ -53,6 +53,13 @@ service Fixes {
   rpc GetFixes(FixesRequest) returns (stream FixesPart);
 }
 
+// What a platform removes, and when. For a plugin of the kind PLATFORM.
+// Each platform is a plugin of its own. Its id is a part of the address of the page, and its name is in the menu.
+service Platforms {
+  // Everything that the platform removes. The plugin is never told what somebody uses.
+  rpc GetRetirements(RetirementsRequest) returns (stream RetirementsPart);
+}
+
 // Says how long Vardhall can use its copy of an answer, instead of asking again. There is one at most in each answer.
 // Without it, Vardhall asks at every reading, and uses its copy only when the plugin fails.
 message Validity {
@@ -86,6 +93,7 @@ enum PluginKind {
   PLUGIN_KIND_CVE_FINDINGS = 2;
   PLUGIN_KIND_LIFECYCLE = 3;
   PLUGIN_KIND_FIXES = 4;
+  PLUGIN_KIND_PLATFORM = 5;
 }
 
 message BuildsRequest {
@@ -431,25 +439,9 @@ message LifecyclePart {
     LifecycleProduct product = 2;
     // What is missing or old in this answer, in words for the reader of a page. Without an address or a key.
     string problem = 3;
-    DeprecatedApi deprecated_api = 4;
   }
-}
-
-// One version of an API of Kubernetes that goes away, such as policy/v1beta1 PodDisruptionBudget.
-message DeprecatedApi {
-  // Empty for the oldest kinds, such as ConfigMap.
-  string group = 1;
-  // A name, and never compared as a number.
-  string version = 2;
-  string kind = 3;
-  // The release of Kubernetes, such as "1.21". Empty when it is not known.
-  string deprecated_in = 4;
-  // The first release without it. Empty when no removal is announced.
-  string removed_in = 5;
-  // With its group, such as "policy/v1". Empty when there is none.
-  string replacement = 6;
-  // The first release with the replacement. Empty when it is not known.
-  string replacement_since = 7;
+  // Was a list for Kubernetes, which is a platform now.
+  reserved 4;
 }
 
 message LifecycleProduct {
@@ -494,4 +486,55 @@ message SupportEnd {
   string last_day = 1;
   // Only counts without a day, because the day says it better: support has ended, and nobody says when.
   bool has_ended = 2;
+}
+
+message RetirementsRequest {
+  string plugin_id = 1;
+}
+
+message RetirementsPart {
+  oneof part {
+    Validity validity = 1;
+    // Comes before the first retirement, and once.
+    Platform platform = 2;
+    Retirement retirement = 3;
+    // What is missing or old in this answer, in words for the reader of a page. Without an address or a key.
+    string problem = 4;
+  }
+}
+
+message Platform {
+  // What the package URL of each of its parts starts with, such as "pkg:generic/kubernetes-api/". A part that is in no retirement is counted, and not taken for a product.
+  string purl_prefix = 1;
+}
+
+// Something that goes away.
+message Retirement {
+  // Once in each platform.
+  string id = 1;
+  // For people, such as "policy/v1beta1 PodDisruptionBudget".
+  string name = 2;
+  // With the version, when it has one. A component with exactly this package URL uses it.
+  string purl = 3;
+  // The component can use it without being affected, such as when only one size of a service goes away. Then nothing is called gone.
+  bool is_only_possible = 4;
+  // Missing when it is not known.
+  Milestone deprecated = 5;
+  // From when it does not work any more. Missing when no removal is announced.
+  Milestone retired = 6;
+  // For people. Empty when there is none.
+  string replacement = 7;
+  // Missing when it is not known.
+  Milestone replacement_since = 8;
+  // Where to read more. Vardhall shows only links with https. Empty when there is none.
+  string link = 9;
+}
+
+message Milestone {
+  oneof when {
+    // Such as "1.25": the first release that is different.
+    string release = 1;
+    // Such as "2028-09-30": the last day before it is different.
+    string day = 2;
+  }
 }

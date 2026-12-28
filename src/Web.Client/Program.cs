@@ -10,6 +10,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped(_ => new HttpClient { BaseAddress = new Uri(builder.HostEnvironment.BaseAddress) });
 builder.Services.AddScoped<DisplaySettings>();
 builder.Services.AddScoped<PagePlace>();
+builder.Services.AddScoped<PlatformMenu>();
 builder.Services.AddScoped<SessionState>();
 builder.Services.AddScoped(x => new HubApi(x.GetRequiredService<HttpClient>(), x.GetRequiredService<SessionState>().Forget));
 

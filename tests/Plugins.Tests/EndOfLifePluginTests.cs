@@ -17,7 +17,6 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
 {
     private const string Id = "endoflife-date";
     private const string Address = "http://dates.internal.example.com/full";
-    private const string ApisAddress = "http://apis.internal.example.com/versions.yaml";
 
     private readonly FakeSource _source = new();
     private readonly ManualTime _clock = new();
@@ -30,7 +29,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
     }
 
     private protected override Task<TestedPlugin> StartAsync() => TestedPlugin.StartAsync(
-        PluginWebHost.Create([.. TestedPlugin.Options, "--endoflife-date", Address, "--kubernetes-apis", ApisAddress], services =>
+        PluginWebHost.Create([.. TestedPlugin.Options, "--endoflife-date", Address], services =>
         {
             services.AddSingleton<HttpMessageHandler>(_source);
             services.AddSingleton<TimeProvider>(_clock);
@@ -235,7 +234,6 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
     [InlineData("--endoflife-date", "endoflife.date")]
     [InlineData("--endoflife-date", "file:///dates.json")]
     [InlineData("--endoflife-date", "https://user:password@example.com/full")]
-    [InlineData("--kubernetes-apis", "versions.yaml")]
     public void AWrongOptionStopsTheStart(string option, string value) => Assert.Throws<PluginException>(() => PluginWebHost.Create([.. TestedPlugin.Options, option, value]));
 
     /// <summary>Answers as endoflife.date does, with a version tag.</summary>
@@ -295,10 +293,8 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            // The other plugin of the container has tests of its own, and only takes part in those of the contract
-            var isOther = request.RequestUri?.AbsoluteUri == ApisAddress;
-            Assert.True(isOther || (request.RequestUri?.AbsoluteUri == Address));
-            Requests += isOther ? 0 : 1;
+            Assert.Equal(Address, request.RequestUri?.AbsoluteUri);
+            Requests++;
             if (_isBlocked)
             {
                 await using var registration = cancellationToken.Register(() => _isGivenUp.TrySetResult());
@@ -308,11 +304,6 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
             if (IsDown)
             {
                 throw new HttpRequestException($"No connection to {Address}");
-            }
-
-            if (isOther)
-            {
-                return new HttpResponseMessage(Status) { Content = new StringContent("deprecated-versions: [{ version: v1, kind: Example, component: k8s }]") };
             }
 
             // Something that is not JSON comes with a new version too

@@ -1,0 +1,6 @@
+<span class="badge @(Value.State switch { RetirementState.Gone => "high", RetirementState.Leaving => "medium", _ => "low" })">@Text.State(Value)</span>
+
+@code {
+    [Parameter, EditorRequired]
+    public RetirementEntry Value { get; set; } = null!;
+}

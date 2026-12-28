@@ -41,7 +41,7 @@ internal static class BuildView
             Components = CreateRows(snapshot, project, components),
             OpenFindings = project.IsBundle ? null : snapshot.CountFindings(project),
             Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(matches!, support.Today) : null,
-            Apis = matches == null ? [] : ApiViews.CreateForBuild(matches, support.LowestKubernetes),
+            Platforms = matches == null ? [] : PlatformViews.CreateForBuild(matches, calendar!.Platforms, x => support.FindLowestRelease(x, snapshot), support.Today),
             Comparison = other == null ? null : Compare(snapshot, other, await reader.GetComponentsAsync(snapshot, other, cancellationToken).ConfigureAwait(false), project, components),
         }, problems);
     }

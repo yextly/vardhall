@@ -16,7 +16,7 @@ public enum PluginContent
     Builds,
     Findings,
     SupportDates,
-    KubernetesApis,
+    Retirements,
 
     /// <summary>In which version the makers fixed a vulnerability.</summary>
     Fixes,

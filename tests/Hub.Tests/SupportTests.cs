@@ -487,7 +487,7 @@ public sealed class SupportTests : IAsyncLifetime
         var answer = await host.GetAsync<SupportList>("support");
 
         Assert.Single(answer.Content.Items);
-        Assert.Equal("The support dates or Kubernetes APIs of one source are not known, because they could not be read.", Assert.Single(answer.Problems));
+        Assert.Equal("The support dates of one source are not known, because they could not be read.", Assert.Single(answer.Problems));
     }
 
     [Fact]
