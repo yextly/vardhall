@@ -20,7 +20,7 @@ internal static class EnvironmentView
                 Name = name,
                 Applications = snapshot.CreateLinks(builds.Where(x => x.IsApplication)),
                 Containers = builds.Count(x => x.IsContainer),
-                Findings = CountFindings(snapshot, builds),
+                Findings = CountFindings(snapshot, builds, name),
                 Missing = missing.Count(x => x.Environments.Contains(name, StringComparer.OrdinalIgnoreCase)),
                 UncheckedComponents = notChecked + notIdentified,
             };
@@ -41,10 +41,10 @@ internal static class EnvironmentView
         return new EnvironmentDetail
         {
             Name = known,
-            Applications = CreateBuilds(snapshot, builds.Where(x => x.IsApplication)),
-            Containers = CreateBuilds(snapshot, builds.Where(x => x.IsContainer)),
-            Clusters = CreateBuilds(snapshot, builds.Where(x => x.IsCluster)),
-            Findings = CountFindings(snapshot, builds),
+            Applications = CreateBuilds(snapshot, builds.Where(x => x.IsApplication), known),
+            Containers = CreateBuilds(snapshot, builds.Where(x => x.IsContainer), known),
+            Clusters = CreateBuilds(snapshot, builds.Where(x => x.IsCluster), known),
+            Findings = CountFindings(snapshot, builds, known),
             Missing = [.. MissingBuilds.Find(snapshot).Where(x => x.Environments.Contains(known, StringComparer.OrdinalIgnoreCase))],
             Bundles = [.. snapshot.Bundles
                 .Where(x => x.Project.IsActive)
@@ -64,13 +64,13 @@ internal static class EnvironmentView
     private static (int? NotChecked, int? NotIdentified) CountUnchecked(Snapshot snapshot, List<HubProject> builds) => builds.Count == 0 ? (null, null) : snapshot.CountUnchecked(builds);
 
     // One build that is not known makes the whole number unknown
-    private static int? CountFindings(Snapshot snapshot, IEnumerable<HubProject> builds)
+    private static int? CountFindings(Snapshot snapshot, IEnumerable<HubProject> builds, string name)
     {
-        var findings = builds.Select(snapshot.GetFindings).ToList();
+        var findings = builds.Select(x => snapshot.GetFindings(x, name)).ToList();
         return (findings.Count == 0) || findings.Contains(null) ? null : findings.SelectMany(x => x!).DistinctBy(FindingKey.Create).Count();
     }
 
-    private static List<EnvironmentBuild> CreateBuilds(Snapshot snapshot, IEnumerable<HubProject> builds) =>
+    private static List<EnvironmentBuild> CreateBuilds(Snapshot snapshot, IEnumerable<HubProject> builds, string name) =>
         [.. builds
             .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Version, StringComparer.OrdinalIgnoreCase)
@@ -78,7 +78,7 @@ internal static class EnvironmentView
             {
                 Build = snapshot.CreateLink(x),
                 Newest = snapshot.GetNewest(x) is { } newest ? snapshot.CreateLink(newest) : null,
-                Findings = snapshot.CountFindings(x),
-                Worst = snapshot.GetFindings(x)?.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
+                Findings = snapshot.GetFindings(x, name)?.DistinctBy(FindingKey.Create).Count(),
+                Worst = snapshot.GetFindings(x, name)?.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
             })];
 }

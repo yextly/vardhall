@@ -87,6 +87,14 @@ public sealed record ExceptionInfo
     public DateTimeOffset? EndedAt { get; init; }
 }
 
+/// <summary>An exception that covers a vulnerability.</summary>
+/// <param name="Product">The id of the product.</param>
+/// <param name="Line">Its release line.</param>
+/// <param name="Name">The product with its line.</param>
+/// <param name="Cause">Why it has to stay.</param>
+/// <param name="LastDay">Later the vulnerability is open again.</param>
+public sealed record ExceptionCover(string Product, string Line, string Name, ExceptionCause Cause, DateOnly LastDay);
+
 /// <param name="Cause">Why it has to stay.</param>
 /// <param name="LastDay">The first day on which one of its exceptions ends.</param>
 public sealed record ExceptionMark(ExceptionCause Cause, DateOnly LastDay);

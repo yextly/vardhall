@@ -19,6 +19,7 @@
     <ProjectReference Include="../../src/DependencyTrackPlugin/DependencyTrackPlugin.csproj" />
     <ProjectReference Include="../../src/EndOfLifePlugin/EndOfLifePlugin.csproj" />
     <ProjectReference Include="../../src/FixedVersionsPlugin/FixedVersionsPlugin.csproj" />
+    <ProjectReference Include="../../src/KubernetesPlugin/KubernetesPlugin.csproj" />
     <Using Include="Xunit" />
     <!-- The same fakes as in the other tests -->
     <Compile Include="../Collector.Tests/FakeDependencyTrack.cs" LinkBase="Shared" />

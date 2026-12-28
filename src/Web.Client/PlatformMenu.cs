@@ -1,0 +1,22 @@
+using Yextly.Vardhall.Web.Client.Contracts;
+
+namespace Yextly.Vardhall.Web.Client;
+
+/// <summary>The platforms with a plugin, for the menu. They are asked for once, because a plugin is added or removed only with a restart of the hub.</summary>
+public sealed class PlatformMenu(HttpClient client)
+{
+    private Task? _reading;
+    private bool _isKnown;
+
+    public IReadOnlyList<PlatformLink> Platforms { get; private set; } = [];
+
+    /// <summary>Without an answer the entries are missing, and the next call asks again.</summary>
+    public Task LoadAsync() => _isKnown || (_reading is { IsCompleted: false }) ? _reading ?? Task.CompletedTask : _reading = ReadAsync();
+
+    private async Task ReadAsync()
+    {
+        // An own reader, because the time of this answer is not the time of the page
+        var (answer, _) = await new HubApi(client).GetAsync<IReadOnlyList<PlatformLink>>("platforms", CancellationToken.None).ConfigureAwait(true);
+        (_isKnown, Platforms) = (answer != null, answer?.Content ?? []);
+    }
+}

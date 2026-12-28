@@ -22,7 +22,7 @@
                 <ReachCards Containers="x.Containers" Applications="x.Applications" Clusters="x.Clusters" Bundles="x.Bundles" Usage="x.Usage" />
                 break;
             case Newest:
-                <section class="card"><NewestTable Items="x.NewestBuilds" IsVulnerability="true" Decided="@([.. x.Builds.Where(b => b.IsDecided).Select(b => b.Build.Id).OfType<Guid>()])" /></section>
+                <section class="card"><NewestTable Items="x.NewestBuilds" IsVulnerability="true" Decided="@([.. x.Builds.Where(b => b.IsDecided).Select(b => b.Build.Id).OfType<Guid>()])" Covered="@([.. x.Builds.Where(b => b.IsCovered).Select(b => b.Build.Id).OfType<Guid>()])" /></section>
                 break;
             case Decisions:
                 break;
@@ -30,6 +30,17 @@
                 @if (!string.IsNullOrWhiteSpace(x.Description))
                 {
                     <Card Title="Description"><p class="description">@x.Description</p></Card>
+                }
+                @if (x.Summary.Exceptions.Count > 0)
+                {
+                    <Card Title="Covered by an exception" Note="@(x.Builds.All(b => b.IsCovered) ? "It is not in the list of the open ones while the exception counts." : "It stays open where the exception does not count, such as in other environments and in the newest build.")">
+                        <ul class="plain">
+                            @foreach (var cover in x.Summary.Exceptions)
+                            {
+                                <li><a href="@Text.SupportAddress(cover.Product, cover.Line, "", "exceptions")">@cover.Name</a>, until @Text.Day(cover.LastDay)<small>@Text.Cause(cover.Cause)</small></li>
+                            }
+                        </ul>
+                    </Card>
                 }
                 @if (x.Evidence.Count > 0)
                 {

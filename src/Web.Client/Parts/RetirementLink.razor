@@ -1,0 +1,9 @@
+@if (Value.Link is { } link)
+{
+    <ExternalLink Address="@link">Guide</ExternalLink>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public RetirementEntry Value { get; set; } = null!;
+}

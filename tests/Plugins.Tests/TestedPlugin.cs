@@ -42,6 +42,8 @@ internal sealed class TestedPlugin : IAsyncDisposable
 
     public Fixes.FixesClient Fixes => new(_channel);
 
+    public Platforms.PlatformsClient Platforms => new(_channel);
+
     public static Metadata Headers(string key = Key) => new() { { "authorization", $"Bearer {key}" } };
 
     public static string[] Options { get; } = ["--urls", "http://127.0.0.1:0"];

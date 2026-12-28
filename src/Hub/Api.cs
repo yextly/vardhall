@@ -23,8 +23,8 @@ internal static class Api
         group.AddEndpointFilter(async (context, next) => Hide(await HandleAsync(context, next).ConfigureAwait(false), context.HttpContext.User, settings));
 
         group.MapGet("/overview", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, OverviewView.Create, token));
-        group.MapGet("/vulnerabilities", (DecisionReader reader, FindingUse? use, Severity[] severity, bool? decided, bool? falseAlarms, bool? urgent, string? environment, int? take, CancellationToken token) =>
-            AnswerAsync(reader, x => FindingViews.GetList(x, use, severity, falseAlarms == true ? FindingGroup.FalseAlarm : decided == true ? FindingGroup.Decided : FindingGroup.Open, urgent == true, environment, Math.Clamp(take ?? 50, 1, MaximumItems)), token));
+        group.MapGet("/vulnerabilities", (DecisionReader reader, FindingUse? use, Severity[] severity, bool? decided, bool? falseAlarms, bool? covered, bool? urgent, string? environment, int? take, CancellationToken token) =>
+            AnswerAsync(reader, x => FindingViews.GetList(x, use, severity, falseAlarms == true ? FindingGroup.FalseAlarm : decided == true ? FindingGroup.Decided : covered == true ? FindingGroup.Covered : FindingGroup.Open, urgent == true, environment, Math.Clamp(take ?? 50, 1, MaximumItems)), token));
         group.MapGet("/vulnerability", (DecisionReader reader, string vulnerability, string component, CancellationToken token) =>
             FindAsync(reader, x => FindingViews.GetDetailAsync(reader, x, vulnerability, component, token), token));
         group.MapGet("/products", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, ProductView.Create, token));
@@ -51,11 +51,18 @@ internal static class Api
             var all = await exceptions.GetHistoryAsync(null, null, token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, AddNeed(snapshot, report, all), report.Problems));
         });
-        group.MapGet("/kubernetes-apis", async (HubReader reader, SupportReader support, FindingUse? use, CancellationToken token) =>
+        group.MapGet("/platforms", async (HubReader reader, TimeProvider clock, CancellationToken token) =>
+            Results.Ok(new Answer<IReadOnlyList<PlatformLink>> { ReadAt = clock.GetUtcNow(), Problems = [], Content = await reader.GetPlatformsAsync(token).ConfigureAwait(false) }));
+        group.MapGet("/platforms/{id}", async (HubReader reader, SupportReader support, string id, FindingUse? use, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            if ((await reader.GetPlatformsAsync(token).ConfigureAwait(false)).FirstOrDefault(x => x.Id == id) is not { } platform)
+            {
+                return SignInApi.Fail(StatusCodes.Status404NotFound, "No plugin for this platform is connected.");
+            }
+
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
-            return Results.Ok(CreateAnswer(snapshot, ApiViews.GetList(snapshot, report, use, support.LowestKubernetes), report.Problems));
+            return Results.Ok(CreateAnswer(snapshot, PlatformViews.GetList(snapshot, report, platform, use, support.FindLowestRelease(id, snapshot)), report.Problems));
         });
         group.MapGet("/support-line", async (HubReader reader, SupportReader support, ExceptionReader exceptions, string product, string? line, string? version, CancellationToken token) =>
         {

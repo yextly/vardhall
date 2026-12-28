@@ -25,13 +25,14 @@ docker build -t vardhall-hub -f src/Hub/Dockerfile .
 docker build -t vardhall-dependency-track-plugin -f src/DependencyTrackPlugin/Dockerfile .
 docker build -t vardhall-end-of-life-plugin -f src/EndOfLifePlugin/Dockerfile .
 docker build -t vardhall-fixed-versions-plugin -f src/FixedVersionsPlugin/Dockerfile .
+docker build -t vardhall-kubernetes-plugin -f src/KubernetesPlugin/Dockerfile .
 ```
 
 - They take the same options and variables as the programs. The [README](../../README.md#run-the-web-pages) lists them
 - `vardhall-hub setup --password-file <file>` prepares the database, and brings its tables up to date for a new version. It needs a direct connection, not a
   pooler such as PgBouncer that shares connections between transactions. The file needs a folder that the account with the number 1654 can write to
 - They write nothing to their own file system, so it can be read-only, with an empty `/tmp`
-- Let only the hub reach the plugins, and only its plugin reach Dependency-Track. The plugin for support dates reaches only endoflife.date and raw.githubusercontent.com,
+- Let only the hub reach the plugins, and only its plugin reach Dependency-Track. The plugin for support dates reaches only endoflife.date, the one for Kubernetes only raw.githubusercontent.com,
   and the one for fixed versions only security-metadata.canonical.com and builds.dotnet.microsoft.com
 - `/alive` of the hub says whether it runs, and `/health` whether it reaches its database. [Sign-in](Sign-in.md#is-it-running) says which one is for what
 
@@ -125,8 +126,6 @@ C# on .NET 11, with PostgreSQL. The pages are Blazor, running in the browser wit
 | What | Decision |
 | --- | --- |
 | Rules | A rule can set vulnerabilities aside without a person looking at each one, such as those of low or medium severity with a [likelihood](Web-UI.md#what-the-words-mean) below 1 %. They are shown as set aside, never as "not affected" |
-| Exceptions for vulnerabilities | The [exception for a product without support](Web-UI.md#exceptions-for-products-without-support) covers the vulnerabilities of the product too, future ones included, except those that attackers use or are likely to use |
 | Accepted risks | "Risk accepted" opens again when attackers start to use the vulnerability. "Not affected" stays, and is listed for a new look |
-| Platforms | A general kind of plugin says what a platform removes and when. Kubernetes becomes the first one, and Azure can follow |
-| Azure | The services in use are read from Bicep, ARM and Terraform files, and optionally from Azure with a role that only reads |
+| Azure | A [platform](Plugins.md#a-platform-of-your-own) too. The services in use are read from Bicep, ARM and Terraform files, and optionally from Azure with a role that only reads |
 | Passkeys | They replace the authenticator app |
