@@ -45,7 +45,9 @@ public sealed class ClusterBomCompleterTests
         Assert.Equal([Kubernetes, "pkg:github/kubernetes/kubernetes@v1.33.6", Containerd], result.Added);
         Assert.Equal(["pkg:k8s/go.etcd.io%2Fetcd%2Fv3@3.5.21"], result.NotTranslated);
         var components = bom["components"]!.AsArray();
-        Assert.Equal(before, components.Take(before.Count).Select(x => x!.ToJsonString()));
+        // The last one is etcd, which has no published name
+        Assert.Equal(before.SkipLast(1), components.Take(before.Count - 1).Select(x => x!.ToJsonString()));
+        Assert.Equal("""[{"name":"vardhall:identified","value":"false"}]""", components[before.Count - 1]!["properties"]!.ToJsonString());
         var added = components[before.Count]!;
         Assert.Equal("cpe:2.3:a:kubernetes:kubernetes:1.34.2:*:*:*:*:*:*:*", added["cpe"]!.GetValue<string>());
         Assert.Equal("1.34.2", added["version"]!.GetValue<string>());
@@ -62,12 +64,24 @@ public sealed class ClusterBomCompleterTests
     [Fact]
     public void ASecondRunAddsNothing()
     {
-        var bom = CreateCluster("v1.34.2", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25");
+        var bom = CreateCluster("v1.34.2", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25", "pkg:k8s/kube-dns");
         ClusterBomCompleter.AddPublishedNames(bom);
         var before = bom.ToJsonString();
 
         Assert.Empty(ClusterBomCompleter.AddPublishedNames(bom)!.Added);
         Assert.Equal(before, bom.ToJsonString());
+    }
+
+    [Fact]
+    public void AClusterWhosePartsAreNotMarkedIsRefused()
+    {
+        var bom = CreateCluster("v1.34.2", "pkg:k8s/kube-dns");
+        ClusterBomCompleter.AddPublishedNames(bom);
+        ClusterBomCompleter.CheckNames(bom);
+
+        bom["components"]!.AsArray().Single(x => x!["purl"]?.GetValue<string>() == "pkg:k8s/kube-dns")!.AsObject().Remove("properties");
+
+        Assert.Throws<CollectionException>(() => ClusterBomCompleter.CheckNames(bom));
     }
 
     [Fact]

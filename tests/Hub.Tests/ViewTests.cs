@@ -151,6 +151,8 @@ public sealed class ViewTests : IAsyncLifetime
         var cluster = Hub.AddBuild("PLATFORM", "cluster-a", "1.33.4", latest: true, tags: ["env:cluster-a", "env:test"]);
         cluster["purl"] = "pkg:k8s/k8s.io%2Fkubernetes@v1.33.4";
         Hub.AddFinding(cluster, Hub.AddComponent(cluster, "kubernetes", "1.33.4", Kubernetes), "CVE-2026-1");
+        Hub.AddComponent(cluster, "kubelet", "1.33.4", "pkg:k8s/k8s.io%2Fkubelet@v1.33.4");
+        Hub.AddComponent(cluster, "kube-dns", null, "pkg:k8s/kube-dns");
         Hub.Server.AddBundle("Suite", "1.0", (Api, "1.0", []));
 
         var products = (await _host.GetAsync<ProductList>("products")).Content;
@@ -168,7 +170,9 @@ public sealed class ViewTests : IAsyncLifetime
         Assert.All(finding.Usage, x => Assert.Equal(BuildKind.Cluster, Assert.Single(x.Applications).Kind));
         Assert.Equal(BuildKind.Cluster, Assert.Single(finding.NewestBuilds).Kind);
 
-        Assert.Single((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(cluster)}")).Content.Components);
+        Assert.Equal(
+            [("kubernetes", CheckResult.Found), ("kube-dns", CheckResult.NotChecked), ("kubelet", CheckResult.Clean)],
+            (await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(cluster)}")).Content.Components.Select(x => (x.Name, x.Result)));
     }
 
     [Fact]

@@ -1,9 +1,10 @@
 using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.DotNet;
 using Yextly.Vardhall.Collector.Images;
 
 namespace Yextly.Vardhall.Collector.Clusters;
 
-/// <summary>Adds the published names of Kubernetes and containerd to the SBOM that Trivy wrote about a cluster. Nothing is changed or removed.</summary>
+/// <summary>Adds the published names of Kubernetes and containerd to the SBOM that Trivy wrote about a cluster, and marks the parts without one as not identified. Nothing is removed.</summary>
 internal static class ClusterBomCompleter
 {
     /// <summary>Whether a cluster is what the SBOM describes.</summary>
@@ -26,8 +27,10 @@ internal static class ClusterBomCompleter
     {
         ArgumentNullException.ThrowIfNull(bom);
 
-        // Another run would add something exactly when they are missing. It changes only the copy
-        if (AddPublishedNames((JsonObject)bom.DeepClone()) is { Added.Count: > 0 })
+        // Another run changes something exactly when a name or a mark is missing
+        var completed = (JsonObject)bom.DeepClone();
+        AddPublishedNames(completed);
+        if (!JsonNode.DeepEquals(completed, bom))
         {
             throw new CollectionException("This SBOM of a cluster has not the names under which vulnerabilities are published. Run \"vardhall complete\" on it first.");
         }
@@ -98,9 +101,28 @@ internal static class ClusterBomCompleter
             added.Add(part.Purl);
         }
 
+        foreach (var component in all.Where(x => x["purl"]?.GetValue<string>() is { } purl && notTranslated.Contains(purl)))
+        {
+            MarkAsNotIdentified(component);
+        }
+
         // Without it, the most important part of the cluster would look free of vulnerabilities
         return isKubernetesKnown
             ? new ClusterNames { Added = added, NotTranslated = [.. notTranslated] }
             : throw new CollectionException($"The version of Kubernetes is not one that vulnerabilities are published for: {string.Join(", ", notTranslated)}. EKS, GKE and OpenShift fix problems without changing it, so they are not supported.");
+    }
+
+    // The recommended policies report it, so it does not look checked
+    private static void MarkAsNotIdentified(JsonObject component)
+    {
+        if (component["properties"] is not JsonArray properties)
+        {
+            component["properties"] = properties = [];
+        }
+
+        if (!properties.Any(x => x?["name"]?.GetValue<string>() == DotNetCollector.IdentifiedProperty))
+        {
+            properties.Add((JsonNode)new JsonObject { ["name"] = DotNetCollector.IdentifiedProperty, ["value"] = "false" });
+        }
     }
 }
