@@ -2,7 +2,7 @@
 @inject NavigationManager Navigation
 @inject TimeProvider Clock
 
-<Loaded T="SupportList" Address="@Address" Title="End of life" Intro="@Introduction" Help="The last days are calendar days, as the maker publishes them, and count in UTC. Most libraries have no published dates, and are not known to be supported. A Linux distribution looks after its packages until its own end, so they are not listed one by one. For the newest build, &quot;Not found&quot; can also mean that the component could not be checked there.">
+<Loaded T="SupportList" KeepsContent="true" Address="@Address" Title="End of life" Intro="@Introduction" Help="The last days are calendar days, as the maker publishes them, and count in UTC. Most libraries have no published dates, and are not known to be supported. A Linux distribution looks after its packages until its own end, so they are not listed one by one. For the newest build, &quot;Not found&quot; can also mean that the component could not be checked there.">
     <BeforeContent>
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -101,7 +101,9 @@
                         <div class="more">
                             @if (x.Items.Count < Most)
                             {
-                                <button type="button" class="button" @onclick="ShowMore">Show more</button>
+                                // Known when the list is shown, so a second click while more is read asks for nothing else
+                                var next = Math.Min(_take * 2, Most);
+                                <button type="button" class="button" @onclick="() => _take = next">Show more</button>
                             }
                             <span>Showing @Text.Number(x.Items.Count) of @Text.Number(x.Total)@(x.Items.Count < Most ? "" : ". Use the filters to see the others")</span>
                         </div>
@@ -175,8 +177,6 @@
             (_filters, _take) = (filters, Step);
         }
     }
-
-    private void ShowMore() => _take = Math.Min(_take * 2, Most);
 
     private void Go(FindingUse use, string state) => Navigation.NavigateTo(GetAddress(use, state));
 

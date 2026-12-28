@@ -1,0 +1,11 @@
+@* The style sheet shows the circle and the sentence later, so a fast answer does not flicker *@
+<div class="waiting" role="status">
+    <svg class="spinner" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" /></svg>
+    <p>@Text</p>
+</div>
+
+@code {
+    /// <summary>A screen reader says it at once.</summary>
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = "";
+}

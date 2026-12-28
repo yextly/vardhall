@@ -79,6 +79,8 @@ Vardhall.
 
 The theme is light or dark, as the system says or as chosen in the settings at the top right. The browser keeps both choices.
 
+A turning circle says that a page waits for data, and after 3 seconds a sentence says why. With another filter, the old list stays, faded, until the new one is there.
+
 ## Exceptions for products without support
 
 Some products have to stay although their support has ended, because of a contract or because there is no replacement. An editor or an administrator records this on the page of the release line, on the tab
