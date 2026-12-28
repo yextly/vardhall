@@ -8,28 +8,29 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.Reading;
 
 /// <summary>What the plugins said about support, in one reading.</summary>
-/// <param name="Answers">One for each plugin that ever answered.</param>
+/// <param name="Answers">One for each plugin with support dates that ever answered.</param>
+/// <param name="Platforms">Those that ever answered.</param>
 /// <param name="ConfirmedAt">The oldest of them. Null when there is none.</param>
 /// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
-internal sealed record SupportReading(IReadOnlyList<SupportAnswer> Answers, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems);
+internal sealed record SupportReading(IReadOnlyList<SupportAnswer> Answers, IReadOnlyList<Platform> Platforms, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems);
 
 /// <summary>What the support dates say about one build.</summary>
 /// <param name="Matches">Each component that is a product with dates.</param>
 /// <param name="NotCovered">The components that nobody publishes dates for.</param>
 /// <param name="FromDistribution">The packages that their operating system looks after.</param>
-/// <param name="Apis">The APIs of Kubernetes that go away.</param>
-/// <param name="OtherApis">The APIs that nobody says this of.</param>
-internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, SupportMatch Match)> Matches, IReadOnlyList<string> NotCovered, IReadOnlyList<string> FromDistribution, IReadOnlyList<DeprecatedApi> Apis, IReadOnlyList<string> OtherApis);
+/// <param name="Retirements">What it uses of a platform and goes away.</param>
+/// <param name="OtherParts">The parts of a platform that nobody says this of.</param>
+internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, SupportMatch Match)> Matches, IReadOnlyList<string> NotCovered, IReadOnlyList<string> FromDistribution, IReadOnlyList<Retirement> Retirements, IReadOnlyList<string> OtherParts);
 
 /// <param name="IsKnown">Whether there are any support dates.</param>
-/// <param name="AreApisKnown">Whether anybody says which APIs of Kubernetes go away.</param>
+/// <param name="Platforms">Those that something is known about.</param>
 /// <param name="Builds">The builds that were compared.</param>
 /// <param name="Today">What the states are calculated for.</param>
 /// <param name="NotCovered">How many different components nobody publishes dates for.</param>
 /// <param name="FromDistribution">How many different packages their operating system looks after.</param>
 /// <param name="ConfirmedAt">When the oldest published dates were confirmed.</param>
 /// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
-internal sealed record SupportReport(bool IsKnown, bool AreApisKnown, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems);
+internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platforms, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems);
 
 /// <summary>Compares the components of the builds with the support dates. No plugin learns what is in use.</summary>
 internal sealed class SupportReader(HubReader reader, SupportSettings settings, TimeProvider clock, IHostApplicationLifetime lifetime)
@@ -66,7 +67,8 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         }
     }
 
-    public Version? LowestKubernetes => settings.LowestKubernetes;
+    /// <summary>The lowest release of a platform that somebody runs. Null when it is not known.</summary>
+    public Version? FindLowestRelease(string platform, Snapshot snapshot) => platform == KubernetesRelease.Platform ? KubernetesRelease.FindLowest(snapshot, settings.LowestKubernetes) : null;
 
     public DateOnly Today => DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
 
@@ -76,19 +78,16 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
 
         var matches = new List<(ComponentName, SupportMatch)>();
         var (notCovered, fromDistribution) = (new List<string>(), new List<string>());
-        var (apis, otherApis) = (new List<DeprecatedApi>(), new List<string>());
+        var (retirements, otherParts) = (new List<Retirement>(), new List<string>());
         foreach (var component in components.Where(x => !x.IsFile).DistinctBy(x => (x.Name, x.Cpe, x.IsOperatingSystem)))
         {
-            // It is no product, and nobody publishes dates for it
-            if (DeprecatedApi.IsApi(component.Name))
+            if (calendar.IsOfPlatform(component.Name))
             {
-                if (calendar.FindApi(component.Name) is { } api)
+                var count = retirements.Count;
+                retirements.AddRange(calendar.FindRetirements(component.Name));
+                if (retirements.Count == count)
                 {
-                    apis.Add(api);
-                }
-                else
-                {
-                    otherApis.Add(component.Name.Key);
+                    otherParts.Add(component.Name.Key);
                 }
 
                 continue;
@@ -115,10 +114,15 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
             }
         }
 
-        return new BuildMatches(matches, notCovered, fromDistribution, [.. apis.Distinct()], otherApis);
+        return new BuildMatches(matches, notCovered, fromDistribution, [.. retirements.Distinct()], otherParts);
     }
 
-    public async Task<SupportReport> GetAsync(Snapshot snapshot, CancellationToken cancellationToken)
+    public Task<SupportReport> GetAsync(Snapshot snapshot, CancellationToken cancellationToken) => GetAsync(snapshot, LongestWait, cancellationToken);
+
+    /// <param name="snapshot">The reading.</param>
+    /// <param name="longestWait">After this time, the answer is what is there.</param>
+    /// <param name="cancellationToken">Ends the request.</param>
+    public async Task<SupportReport> GetAsync(Snapshot snapshot, TimeSpan longestWait, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
@@ -137,7 +141,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
 
         try
         {
-            await reading.WaitAsync(LongestWait, cancellationToken).ConfigureAwait(false);
+            await reading.WaitAsync(longestWait, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
@@ -189,16 +193,16 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         // Otherwise it could run inside the lock
         await Task.Yield();
         var reading = await snapshot.Support.ConfigureAwait(false);
-        if ((reading.Answers.Count == 0) && (settings.Products.Count == 0))
+        if ((reading.Answers.Count == 0) && (reading.Platforms.Count == 0) && (settings.Products.Count == 0))
         {
             return null;
         }
 
         // The dates change once a day at most. What was compared with the same ones stays true
-        var stamp = string.Join(',', reading.Answers.Select(x => x.Stamp));
+        var stamp = string.Join(',', reading.Answers.Select(x => x.Stamp).Concat(reading.Platforms.Select(x => $"{x.Id}:{x.Stamp}")));
         lock (_lock)
         {
-            return _comparison?.Stamp == stamp ? _comparison : _comparison = new Comparison(stamp, new SupportCalendar(reading.Answers.SelectMany(x => x.Products), settings.Products, reading.Answers.SelectMany(x => x.Apis)));
+            return _comparison?.Stamp == stamp ? _comparison : _comparison = new Comparison(stamp, new SupportCalendar(reading.Answers.SelectMany(x => x.Products), settings.Products, reading.Platforms));
         }
     }
 
@@ -222,7 +226,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
             try
             {
                 var matches = Compare(comparison.Calendar, await reader.ReadComponentsAsync(work.Snapshot, project, token).ConfigureAwait(false));
-                comparison.Builds[GetKey(project)] = matches with { NotCovered = comparison.Share(matches.NotCovered), FromDistribution = comparison.Share(matches.FromDistribution), OtherApis = comparison.Share(matches.OtherApis) };
+                comparison.Builds[GetKey(project)] = matches with { NotCovered = comparison.Share(matches.NotCovered), FromDistribution = comparison.Share(matches.FromDistribution), OtherParts = comparison.Share(matches.OtherParts) };
             }
             catch (PluginFailureException ex)
             {
@@ -269,7 +273,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         // Nothing was compared, and that is not the same as nothing was found
         var isKnown = (comparison != null) && ((builds.Count > 0) || (work.Builds.Count == 0));
         var (notCovered, fromDistribution) = work.Count(builds);
-        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown && comparison!.Calendar.KnowsApis, builds, notCovered, fromDistribution, Today, GetReading(work)?.ConfirmedAt, problems);
+        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, notCovered, fromDistribution, Today, GetReading(work)?.ConfirmedAt, problems);
     }
 
     private static SupportReading? GetReading(Work work) => work.Snapshot.Support.IsCompletedSuccessfully ? work.Snapshot.Support.Result : null;

@@ -10,14 +10,13 @@ internal sealed record SupportMatch(SupportProduct Product, SupportRelease? Rele
 internal sealed class SupportCalendar
 {
     private readonly Dictionary<string, List<SupportProduct>> _byKey = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, DeprecatedApi> _apis = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ILookup<string, Retirement> _retirements;
 
     /// <param name="published">From the plugins. Of two that know the same product, the first one counts.</param>
     /// <param name="own">From the user.</param>
-    /// <param name="apis">From the plugins. Of two that know the same one, the first one counts.</param>
-    public SupportCalendar(IEnumerable<SupportProduct> published, IEnumerable<SupportProduct> own, IEnumerable<DeprecatedApi> apis)
+    /// <param name="platforms">From the plugins.</param>
+    public SupportCalendar(IEnumerable<SupportProduct> published, IEnumerable<SupportProduct> own, IEnumerable<Platform> platforms)
     {
-        ArgumentNullException.ThrowIfNull(apis);
         ArgumentNullException.ThrowIfNull(published);
         ArgumentNullException.ThrowIfNull(own);
 
@@ -31,10 +30,8 @@ internal sealed class SupportCalendar
 
         Unused = [.. mine.Select(x => x.Id).Where(x => Products.Any(p => p.Id.Equals(x, StringComparison.OrdinalIgnoreCase) && (p.Keys.Count == 0)))];
 
-        foreach (var api in apis)
-        {
-            _apis.TryAdd(api.Key, api);
-        }
+        Platforms = [.. platforms];
+        _retirements = Platforms.SelectMany(x => x.Retirements).ToLookup(x => x.Purl, StringComparer.OrdinalIgnoreCase);
 
         foreach (var product in Products)
         {
@@ -52,16 +49,23 @@ internal sealed class SupportCalendar
 
     public IReadOnlyList<SupportProduct> Products { get; }
 
-    /// <summary>Whether anybody says which APIs go away.</summary>
-    public bool KnowsApis => _apis.Count > 0;
+    public IReadOnlyList<Platform> Platforms { get; }
 
     /// <summary>The products of the user that nothing identifies, so no component is ever one of them.</summary>
     public IReadOnlyList<string> Unused { get; }
 
-    public DeprecatedApi? FindApi(ComponentName component)
+    /// <summary>Whether the component is a part of a platform, and no product.</summary>
+    public bool IsOfPlatform(ComponentName component)
     {
         ArgumentNullException.ThrowIfNull(component);
-        return component.Purl is { } purl ? _apis.GetValueOrDefault(purl) : null;
+        // Without the plugin of Kubernetes, its APIs are still no products
+        return KubernetesRelease.IsApi(component) || Platforms.Any(x => component.Purl?.StartsWith(x.Prefix, StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    public IEnumerable<Retirement> FindRetirements(ComponentName component)
+    {
+        ArgumentNullException.ThrowIfNull(component);
+        return component.Purl is { } purl ? _retirements[purl] : [];
     }
 
     /// <returns>Empty when no source has dates for it. More than one when an identifier belongs to several products and all of them have such a version.</returns>

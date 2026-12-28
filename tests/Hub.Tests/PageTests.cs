@@ -30,6 +30,7 @@ public sealed class PageTests : BunitContext
         Services.AddSingleton(TimeProvider.System);
         Services.AddSingleton<DisplaySettings>();
         Services.AddSingleton<PagePlace>();
+        Services.AddSingleton(new PlatformMenu(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
         Services.AddSingleton(new HubApi(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
         Services.AddSingleton(new SessionState(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
     }
@@ -559,12 +560,12 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void WhatWasDecidedCanBeFoundAlsoWhenTheRestIsNotKnown()
     {
-        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = null, Items = [], Total = 0, Decided = 5, FalseAlarms = 1 });
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = null, Items = [], Total = 0, Decided = 5, FalseAlarms = 1, Covered = 2 });
         Go("vulnerabilities");
 
         var page = Render<FindingsPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(["5 with a decision", "1 false alarm"], page.FindAll(".card a").Select(x => x.TextContent)));
+        page.WaitForAssertion(() => Assert.Equal(["5 with a decision", "1 false alarm", "2 covered by an exception"], page.FindAll(".card a").Select(x => x.TextContent)));
         Assert.Contains("The vulnerabilities are not known.", page.Markup, StringComparison.Ordinal);
     }
 
@@ -714,16 +715,39 @@ public sealed class PageTests : BunitContext
     [InlineData("environment/bundles?name=a", "Environments")]
     [InlineData("products", "Applications")]
     [InlineData("kubernetes-apis", "Kubernetes")]
+    [InlineData("platform/kubernetes?use=InUse", "Kubernetes")]
+    [InlineData("platform/invented-cloud", "Invented Cloud")]
     [InlineData("environment?name=a", "Environments")]
     [InlineData("support-line?product=a&line=1", "End of life")]
     public void TheMenuShowsWhereTheReaderIs(string address, string expected)
     {
+        Answer<IReadOnlyList<PlatformLink>>("platforms", [new("kubernetes", "Kubernetes"), new("invented-cloud", "Invented Cloud")]);
         Go(address);
 
         var layout = Render<MainLayout>();
 
-        Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Kubernetes", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        layout.WaitForAssertion(() => Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+    }
+
+    [Fact]
+    public void AMenuWithoutAnAnswerAsksAgainOnTheNextPage()
+    {
+        var layout = Render<MainLayout>();
+        layout.WaitForAssertion(() => Assert.Equal(["Risks", "Inventory", "Sources"], layout.FindAll("#menu > p").Select(x => x.TextContent)));
+
+        Answer<IReadOnlyList<PlatformLink>>("platforms", [new("kubernetes", "Kubernetes")]);
+        Go("vulnerabilities");
+
+        layout.WaitForAssertion(() => Assert.Contains("Platforms", layout.FindAll("#menu > p").Select(x => x.TextContent)));
+    }
+
+    [Fact]
+    public void WithoutAPlatformTheMenuHasNoPartForThem()
+    {
+        Answer<IReadOnlyList<PlatformLink>>("platforms", []);
+
+        Assert.Equal(["Risks", "Inventory", "Sources"], Render<MainLayout>().FindAll("#menu > p").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -755,37 +779,48 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void TheApisPageSaysWhatIsGoneOnlyWhenTheReleaseIsKnown()
     {
-        var entry = new ApiEntry { Name = "policy/v1beta1 PodDisruptionBudget", Kind = "PodDisruptionBudget", State = ApiState.Gone, RemovedIn = "1.25", Replacement = "policy/v1", ReplacementSince = "1.21" };
-        var list = new ApiList
+        var entry = new RetirementEntry { Name = "policy/v1beta1 PodDisruptionBudget", Search = "PodDisruptionBudget", State = RetirementState.Gone, Retired = new("1.25", false), Replacement = "policy/v1", ReplacementSince = new("1.21", false), Link = "https://guide.example.com/#v1-25" };
+        var list = new RetirementList
         {
-            Counts = new Dictionary<ApiState, int> { [ApiState.Gone] = 1, [ApiState.Leaving] = 0, [ApiState.Deprecated] = 0 },
-            Items = [new ApiSummary { Entry = entry, Environments = 0, Products = ["shop-chart"], Use = FindingUse.Newest, Newest = NewestState.Affected }],
+            Platform = "Kubernetes",
+            Counts = new Dictionary<RetirementState, int> { [RetirementState.Gone] = 1, [RetirementState.Leaving] = 0, [RetirementState.Deprecated] = 0 },
+            Items = [new RetirementSummary { Entry = entry, Environments = 0, Products = ["shop-chart"], Use = FindingUse.Newest, Newest = NewestState.Affected }],
             NotListed = 2,
             LowestRelease = "1.33",
+            IsGoneKnown = true,
         };
-        Answer("kubernetes-apis", list);
-        Answer("kubernetes-apis?use=InUse", list with { Counts = new Dictionary<ApiState, int> { [ApiState.Gone] = 0, [ApiState.Leaving] = 0, [ApiState.Deprecated] = 0 }, Items = [], LowestRelease = null });
+        Answer("platforms/kubernetes", list);
+        Answer("platforms/kubernetes?use=InUse", list with { Counts = new Dictionary<RetirementState, int> { [RetirementState.Gone] = 0, [RetirementState.Leaving] = 0, [RetirementState.Deprecated] = 0 }, Items = [], LowestRelease = null, IsGoneKnown = false });
 
-        var page = Render<KubernetesPage>();
+        var page = Render<PlatformPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(["All 1", "Gone 1", "Goes away 0", "No release announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
-        Assert.Equal("https://kubernetes.io/docs/reference/using-api/deprecation-guide/#v1-25", page.Find("tbody .outside").GetAttribute("href"));
+        page.WaitForAssertion(() => Assert.Equal(["All 1", "Gone 1", "Goes away 0", "No end announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
+        Assert.Equal("https://guide.example.com/#v1-25", page.Find("tbody .outside").GetAttribute("href"));
         Assert.Equal("Gone since 1.25", page.Find("tbody .badge").TextContent);
         Assert.Contains("policy/v1, since 1.21", page.Find("tbody").TextContent, StringComparison.Ordinal);
 
         Go("kubernetes?state=Leaving");
-        page.WaitForAssertion(() => Assert.Equal("No API here has this state.", page.Find(".empty").TextContent));
+        page.WaitForAssertion(() => Assert.Equal("Nothing here has this state.", page.Find(".empty").TextContent));
 
         // Without a release, an address that asks for what is gone must not say that nothing is
-        Answer("kubernetes-apis?use=Other", list with { LowestRelease = null });
+        Answer("platforms/kubernetes?use=Other", list with { LowestRelease = null, IsGoneKnown = false });
         Go("kubernetes?use=Other&state=Gone");
-        page.WaitForAssertion(() => Assert.Equal(["All 1", "Goes away 0", "No release announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
+        page.WaitForAssertion(() => Assert.Equal(["All 1", "Goes away 0", "No end announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
         Assert.Single(page.FindAll("tbody tr"));
 
         Go("kubernetes?use=InUse");
         page.WaitForAssertion(() => Assert.Contains("--kubernetes-version", page.Find(".note").TextContent, StringComparison.Ordinal));
         Assert.DoesNotContain("Gone", page.Find(".summary").TextContent, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(RetirementState.Gone, false, "2026-01-01", "Gone after 2026-01-01")]
+    [InlineData(RetirementState.Leaving, false, "2028-09-30", "Until 2028-09-30")]
+    [InlineData(RetirementState.Leaving, true, "2025-01-01", "May be affected after 2025-01-01")]
+    [InlineData(RetirementState.Deprecated, true, null, "May be affected")]
+    [InlineData(RetirementState.Deprecated, false, null, "Deprecated")]
+    public void APlatformWithDaysSaysThemAsDays(RetirementState state, bool isOnlyPossible, string? day, string expected) =>
+        Assert.Equal(expected, Text.State(new RetirementEntry { Name = "a", Search = "a", State = state, IsOnlyPossible = isOnlyPossible, Retired = day == null ? null : new(day, true) }));
 
     [Fact]
     public void TheSupportPageShowsBothDatesAndWhatHasNone()
@@ -1205,6 +1240,22 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal(100, page.FindAll("tbody tr").Count));
         Assert.Equal(["support?use=InUse&toFix=true&take=50", "support?use=InUse&toFix=true&take=100"], _host.Paths);
+    }
+
+    [Fact]
+    public void TheListLinksToWhatAnExceptionCovers()
+    {
+        var cover = new ExceptionCover("quill", "1", "Quill 1", ExceptionCause.NoReplacement, new DateOnly(2026, 7, 1));
+        var list = new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1, Decided = 1, FalseAlarms = 2, Covered = 3 };
+        Answer("vulnerabilities?use=InUse&take=50", list);
+        Answer("vulnerabilities?use=InUse&covered=true&take=50", list with { Items = [CreateFinding() with { Exceptions = [cover] }] });
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Contains("Not in these numbers: 1 with a decision, 2 false alarms and 3 covered by an exception", Normalize(page.Find(".summary").TextContent), StringComparison.Ordinal));
+
+        Go(page.FindAll(".summary a")[2].GetAttribute("href")!);
+
+        page.WaitForAssertion(() => Assert.Contains("Covered until 2026-07-01 by the exception for Quill 1. There is no replacement", Normalize(page.Find("tbody").TextContent), StringComparison.Ordinal));
+        Assert.Equal("support-line/exceptions?product=quill&line=1", page.Find("tbody small a").GetAttribute("href"));
     }
 
     [Fact]

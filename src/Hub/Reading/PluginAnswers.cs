@@ -51,6 +51,9 @@ internal enum FindingGroup
     Open,
     Decided,
     FalseAlarm,
+
+    /// <summary>An exception for the product counts for it.</summary>
+    Covered,
 }
 
 /// <param name="IsChecked">The plugin looked for vulnerabilities in this build.</param>

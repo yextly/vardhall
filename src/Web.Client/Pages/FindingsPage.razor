@@ -1,7 +1,7 @@
 @page "/vulnerabilities"
 @inject NavigationManager Navigation
 
-<Loaded T="FindingList" KeepsContent="true" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. A false alarm is one that the maker of the component proves wrong, for example because the installed version has the fix. The page of a vulnerability shows the proof. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
+<Loaded T="FindingList" KeepsContent="true" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. A false alarm is one that the maker of the component proves wrong, for example because the installed version has the fix. The page of a vulnerability shows the proof. An exception for a product without support covers its vulnerabilities where it counts, but never those that attackers use or that have a likelihood of 10 % or more. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
     <BeforeContent Context="known">
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -26,6 +26,7 @@
             <label class="check"><input type="checkbox" checked="@IsUrgent" @onchange="() => Go(CurrentUse, _current, CurrentGroup, !IsUrgent, Environment)" /> Urgent@(known?.Counts == null ? "" : $" ({Text.Number(known.Urgent)})")</label>
             <label class="check"><input type="checkbox" checked="@IsDecided" @onchange="() => Go(CurrentUse, _current, IsDecided ? Group.Open : Group.Decided, IsUrgent, Environment)" /> With a decision</label>
             <label class="check"><input type="checkbox" checked="@IsFalseAlarm" @onchange="() => Go(CurrentUse, _current, IsFalseAlarm ? Group.Open : Group.FalseAlarm, IsUrgent, Environment)" /> False alarms</label>
+            <label class="check"><input type="checkbox" checked="@IsCovered" @onchange="() => Go(CurrentUse, _current, IsCovered ? Group.Open : Group.Covered, IsUrgent, Environment)" /> Covered by an exception</label>
             @if (Environment != null)
             {
                 <button type="button" class="button" @onclick="() => Go(CurrentUse, _current, CurrentGroup, IsUrgent, null)">Show all environments</button>
@@ -37,9 +38,9 @@
             @if (x.Counts == null)
             {
                 <p class="empty">The vulnerabilities are not known. This does not mean that there are none.</p>
-                @if ((CurrentGroup == Group.Open) && ((x.Decided > 0) || (x.FalseAlarms > 0)))
+                @if ((CurrentGroup == Group.Open) && (GetOthers(x) is { Count: > 0 } known))
                 {
-                    <p>Known, and not open: @ShowOthers(x)</p>
+                    <p>Known, and not open: @ShowOthers(known)</p>
                 }
             }
             else
@@ -49,10 +50,10 @@
                     <span class="count">In use: <b>@Text.Number(x.Counts[FindingUse.InUse])</b></span>
                     <span class="count">In newest builds only: <b>@Text.Number(x.Counts[FindingUse.Newest])</b></span>
                     <span class="count">In other builds: <b>@Text.Number(x.Counts[FindingUse.Other])</b></span>
-                    @if ((CurrentGroup == Group.Open) && ((x.Decided > 0) || (x.FalseAlarms > 0)))
+                    @if ((CurrentGroup == Group.Open) && (GetOthers(x) is { Count: > 0 } others))
                     {
                         <span class="count">Not in these numbers:
-                            @ShowOthers(x)
+                            @ShowOthers(others)
                         </span>
                     }
                 </p>
@@ -82,6 +83,10 @@
                                             @if (finding.Decisions.Count > 0)
                                             {
                                                 <small>@string.Join(", ", finding.Decisions.Select(Text.Decision))</small>
+                                            }
+                                            @foreach (var cover in finding.Exceptions)
+                                            {
+                                                <small>Covered until @Text.Day(cover.LastDay) by the exception for <a href="@Text.SupportAddress(cover.Product, cover.Line, "", "exceptions")">@cover.Name</a>. @Text.Cause(cover.Cause)</small>
                                             }
                                             <div class="narrow">@finding.ComponentName @finding.ComponentVersion. In @Text.List(finding.Products). Environments: @Text.Number(finding.Environments). <NewestText Value="finding.Newest" IsLabelled="true" /></div>
                                         </th>
@@ -113,19 +118,11 @@
 </Loaded>
 
 @code {
-    private RenderFragment ShowOthers(FindingList x) =>
+    private RenderFragment ShowOthers(List<(Group Group, string Name)> others) =>
         @<text>
-            @if (x.Decided > 0)
+            @for (var i = 0; i < others.Count; i++)
             {
-                <a href="@GetAddress(CurrentUse, _current, Group.Decided, IsUrgent, Environment)">@Text.Number(x.Decided) with a decision</a>
-            }
-            @if ((x.Decided > 0) && (x.FalseAlarms > 0))
-            {
-                <text> and </text>
-            }
-            @if (x.FalseAlarms > 0)
-            {
-                <a href="@GetAddress(CurrentUse, _current, Group.FalseAlarm, IsUrgent, Environment)">@Text.Count(x.FalseAlarms, "false alarm")</a>
+                @(i == 0 ? "" : i == others.Count - 1 ? " and " : ", ")<a href="@GetAddress(CurrentUse, _current, others[i].Group, IsUrgent, Environment)">@others[i].Name</a>
             }
         </text>;
 
@@ -155,6 +152,9 @@
     [SupplyParameterFromQuery(Name = "falseAlarms")]
     public bool IsFalseAlarm { get; set; }
 
+    [SupplyParameterFromQuery(Name = "covered")]
+    public bool IsCovered { get; set; }
+
     [SupplyParameterFromQuery(Name = "urgent")]
     public bool IsUrgent { get; set; }
 
@@ -166,9 +166,21 @@
         Open,
         Decided,
         FalseAlarm,
+        Covered,
     }
 
-    private Group CurrentGroup => IsFalseAlarm ? Group.FalseAlarm : IsDecided ? Group.Decided : Group.Open;
+    private Group CurrentGroup => IsFalseAlarm ? Group.FalseAlarm : IsDecided ? Group.Decided : IsCovered ? Group.Covered : Group.Open;
+
+    private static List<(Group Group, string Name)> GetOthers(FindingList list)
+    {
+        (Group Group, int Count, string Name)[] all =
+        [
+            (Group.Decided, list.Decided, $"{Text.Number(list.Decided)} with a decision"),
+            (Group.FalseAlarm, list.FalseAlarms, Text.Count(list.FalseAlarms, "false alarm")),
+            (Group.Covered, list.Covered, $"{Text.Number(list.Covered)} covered by an exception"),
+        ];
+        return [.. all.Where(x => x.Count > 0).Select(x => (x.Group, x.Name))];
+    }
 
     private FindingUse CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : FindingUse.InUse;
 
@@ -203,5 +215,5 @@
     private void Go(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment) => Navigation.NavigateTo(GetAddress(use, severities, group, isUrgent, environment));
 
     private static string GetAddress(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment) =>
-        $"vulnerabilities?use={use}{string.Concat(severities.Select(x => $"&severity={x}"))}{group switch { Group.Decided => "&decided=true", Group.FalseAlarm => "&falseAlarms=true", _ => "" }}{(isUrgent ? "&urgent=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
+        $"vulnerabilities?use={use}{string.Concat(severities.Select(x => $"&severity={x}"))}{group switch { Group.Decided => "&decided=true", Group.FalseAlarm => "&falseAlarms=true", Group.Covered => "&covered=true", _ => "" }}{(isUrgent ? "&urgent=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
 }

@@ -1,0 +1,101 @@
+@page "/platform/{Id}"
+@* The addresses before the platforms had plugins *@
+@page "/kubernetes"
+@page "/kubernetes-apis"
+@inject NavigationManager Navigation
+
+<Loaded T="RetirementList" KeepsContent="true" Address="@($"platforms/{Uri.EscapeDataString(Platform)}{(CurrentUse == null ? "" : $"?use={CurrentUse}")}")" Title="@(IsKubernetes ? "Kubernetes" : "Platform")" Heading="x => x.Platform" Intro="What the builds use and the platform removes." Help="@(IsKubernetes ? KubernetesHelp : "Its plugin says what goes away. What a build uses comes from its SBOM.")">
+    <BeforeContent>
+        <div class="filters">
+            <div role="group" aria-label="Which builds" class="segments">
+                @foreach (var (use, name) in _uses)
+                {
+                    <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, State)">@name</button>
+                }
+            </div>
+        </div>
+    </BeforeContent>
+    <ChildContent Context="x">
+        <section class="card">
+            @if (x.Counts == null)
+            {
+                <p class="empty">What @x.Platform removes is not known. This does not mean that everything stays.</p>
+            }
+            else
+            {
+                <div class="summary">
+                    <div role="group" aria-label="Which state" class="segments">
+                        @foreach (var (state, name) in _states.Where(s => (s.State != RetirementState.Gone) || x.IsGoneKnown))
+                        {
+                            <button type="button" aria-pressed="@(GetState(x) == state ? "true" : "false")" @onclick="() => Go(CurrentUse, state?.ToString())">@name <span>@Text.Number(state is { } one ? x.Counts[one] : x.Items.Count)</span></button>
+                        }
+                    </div>
+                    <span class="unseen" role="status">@Text.Count(x.Items.Count(i => (GetState(x) == null) || (i.Entry.State == GetState(x))), "entry", "entries")</span>
+                    @if (x.LowestRelease != null)
+                    {
+                        <span class="count">Your lowest release: <b>@x.LowestRelease</b></span>
+                    }
+                </div>
+                <LongTable @key="CurrentUse" Items="@([.. x.Items.Where(i => (GetState(x) == null) || (i.Entry.State == GetState(x)))])" Label="@x.Platform" Empty="@(x.Items.Count == 0 ? $"No build here uses anything that {x.Platform} removes." : "Nothing here has this state.")">
+                    <Header><th scope="col" class="w30">@(IsKubernetes ? "API" : "What")</th><th scope="col">Goes away</th><th scope="col">Use instead</th><th scope="col" class="number">Environments</th><th scope="col"><NewestHead /></th><th scope="col">More</th></Header>
+                    <Row Context="item">
+                        <th scope="row"><a href="components?q=@Uri.EscapeDataString(item.Entry.Search)">@item.Entry.Name</a><small>In @Text.List(item.Products)</small></th>
+                        <td><RetirementBadge Value="item.Entry" />
+                            @if (item.Entry.Deprecated is { } start)
+                            {
+                                <small>Deprecated @(start.IsDay ? "after" : "in") @start.Value</small>
+                            }
+                        </td>
+                        <td>@Text.Replacement(item.Entry)</td>
+                        <td class="number"><b class="big">@Text.Number(item.Environments)</b></td>
+                        <td><NewestText Value="item.Newest" /></td>
+                        <td><RetirementLink Value="item.Entry" /></td>
+                    </Row>
+                </LongTable>
+            }
+        </section>
+        @if (x.Counts != null)
+        {
+            <p class="note">
+                @if (!x.IsGoneKnown)
+                {
+                    <text>Vardhall does not know which release you run, so it cannot say what is gone already. </text>
+                    @if (IsKubernetes)
+                    {
+                        <text>The SBOMs of your clusters say it, or <code>--kubernetes-version</code> of the hub. </text>
+                    }
+                }
+                <b>@Text.Count(x.NotListed, IsKubernetes ? "other API" : "other part") @(x.NotListed == 1 ? "is" : "are") not in the list.</b> No removal is known for @(x.NotListed == 1 ? "it" : "them").
+            </p>
+        }
+    </ChildContent>
+</Loaded>
+
+@code {
+    private const string Kubernetes = "kubernetes";
+    private const string KubernetesHelp = "Only charts with an SBOM from \"vardhall apis\" are here. A chart counts as in use only when its build is marked. APIs of other programs, such as cert-manager, are not in the list.";
+
+    private static readonly (FindingUse? Use, string Name)[] _uses = [(null, "All builds"), (FindingUse.InUse, "In use"), (FindingUse.Newest, "Newest builds only"), (FindingUse.Other, "Other builds")];
+    private static readonly (RetirementState? State, string Name)[] _states = [(null, "All"), (RetirementState.Gone, "Gone"), (RetirementState.Leaving, "Goes away"), (RetirementState.Deprecated, "No end announced")];
+
+    [Parameter]
+    public string? Id { get; set; }
+
+    [SupplyParameterFromQuery]
+    public string? Use { get; set; }
+
+    [SupplyParameterFromQuery]
+    public string? State { get; set; }
+
+    private string Platform => Id ?? Kubernetes;
+
+    private bool IsKubernetes => Platform == Kubernetes;
+
+    // All of them first, because nothing marks a chart as in use by itself
+    private FindingUse? CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : null;
+
+    // Which ones are gone is not always known, so an address that asks for them shows all then
+    private RetirementState? GetState(RetirementList list) => Enum.TryParse<RetirementState>(State, ignoreCase: true, out var state) && Enum.IsDefined(state) && ((state != RetirementState.Gone) || list.IsGoneKnown) ? state : null;
+
+    private void Go(FindingUse? use, string? state) => Navigation.NavigateTo($"platform/{Uri.EscapeDataString(Platform)}?use={use}&state={state}");
+}

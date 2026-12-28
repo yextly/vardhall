@@ -45,6 +45,9 @@ public sealed record FindingList
 
     /// <summary>How many false alarms match the same filters.</summary>
     public int FalseAlarms { get; init; }
+
+    /// <summary>How many that an exception covers match the same filters.</summary>
+    public int Covered { get; init; }
 }
 
 /// <summary>One vulnerability in one version of a component.</summary>
@@ -90,6 +93,9 @@ public sealed record FindingSummary
 
     /// <summary>What was decided for these builds. Empty for an open finding.</summary>
     public IReadOnlyList<DecisionMark> Decisions { get; init; } = [];
+
+    /// <summary>The exceptions that cover it. Empty in the list of the open ones.</summary>
+    public IReadOnlyList<ExceptionCover> Exceptions { get; init; } = [];
 }
 
 public sealed record FindingDetail

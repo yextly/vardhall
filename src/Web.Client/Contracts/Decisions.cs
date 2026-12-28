@@ -73,4 +73,5 @@ public sealed record DecisionMark(DecisionKind Kind, DateOnly? EndsOn);
 /// <param name="Build">A build that has the finding.</param>
 /// <param name="IsDecided">Whether a decision counts for it.</param>
 /// <param name="IsFalseAlarm">It is not open there, because a maker proves that it is wrong.</param>
-public sealed record FindingBuild(BuildLink Build, bool IsDecided, bool IsFalseAlarm = false);
+/// <param name="IsCovered">It is not open there, because an exception covers it everywhere the build is used.</param>
+public sealed record FindingBuild(BuildLink Build, bool IsDecided, bool IsFalseAlarm = false, bool IsCovered = false);

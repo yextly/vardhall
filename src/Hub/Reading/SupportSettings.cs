@@ -3,7 +3,7 @@ using Yextly.Vardhall.Plugins;
 namespace Yextly.Vardhall.Hub.Reading;
 
 /// <param name="Products">The support dates that the user gave, for what no public source has or has differently.</param>
-/// <param name="LowestKubernetes">The lowest release of Kubernetes that somebody runs. Null when the user did not say it.</param>
+/// <param name="LowestKubernetes">The lowest release of Kubernetes that somebody runs, for clusters without an SBOM. Null when the user did not say it.</param>
 internal sealed record SupportSettings(IReadOnlyList<SupportProduct> Products, Version? LowestKubernetes)
 {
     public const string FileOption = "support-dates";
@@ -20,7 +20,7 @@ internal sealed record SupportSettings(IReadOnlyList<SupportProduct> Products, V
 
     private static Version? ReadRelease(string? text) =>
         string.IsNullOrWhiteSpace(text) ? null
-        : DeprecatedApi.ParseRelease(text.Trim()) ?? throw new WebHostException($"--{KubernetesOption} needs a release of Kubernetes, such as 1.33.");
+        : KubernetesRelease.Parse(text.Trim()) ?? throw new WebHostException($"--{KubernetesOption} needs a release of Kubernetes, such as 1.33.");
 
     private static IReadOnlyList<SupportProduct> ReadProducts(string? fileName)
     {
