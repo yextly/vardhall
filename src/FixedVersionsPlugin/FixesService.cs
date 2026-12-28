@@ -33,7 +33,7 @@ internal sealed class FixesService(ReleaseSources sources, PluginList plugins, T
 
         Task WriteAsync(FixesPart part) => responseStream.WriteAsync(part, context.CancellationToken);
 
-        var results = await Task.WhenAll(sources.Get(request.PluginId).Select(x => TryReadAsync(x, context.CancellationToken))).ConfigureAwait(false);
+        var results = await Task.WhenAll(sources.Get(request.PluginId).Select(x => TryReadAsync(x, clock, context.CancellationToken))).ConfigureAwait(false);
         var answers = results.Where(x => x.Answer != null).Select(x => (x.Release, Answer: x.Answer!)).ToList();
         if (answers.Count == 0)
         {
@@ -55,12 +55,18 @@ internal sealed class FixesService(ReleaseSources sources, PluginList plugins, T
     }
 
     // One release that cannot be read must not hide the fixes of the others
-    private static async Task<(string Release, DailyAnswer<PackageFixes>? Answer, string? Failure)> TryReadAsync(ReleaseSource source, CancellationToken cancellationToken)
+    private static async Task<(string Release, DailyAnswer<PackageFixes>? Answer, string? Failure)> TryReadAsync(ReleaseSource source, TimeProvider clock, CancellationToken cancellationToken)
     {
         try
         {
             var answer = await source.Fixes.GetAsync(cancellationToken).ConfigureAwait(false);
             var day = answer.ConfirmedAt.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            // Only this release is left out. Its age would otherwise count for all of them
+            if (clock.GetUtcNow() - answer.ConfirmedAt > FixesAge.Maximum)
+            {
+                return (source.Release, null, $"{answer.Problem} Its fixes are from {day}, which is too old to use them.".TrimStart());
+            }
+
             return (source.Release, answer, answer.Problem == null ? null : $"{answer.Problem} Its fixes are from {day}.");
         }
         catch (PluginException ex)

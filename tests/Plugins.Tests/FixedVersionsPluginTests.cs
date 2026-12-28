@@ -110,6 +110,28 @@ public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
     }
 
     [Fact]
+    public async Task FixesThatNobodyConfirmedForAWeekAreLeftOut()
+    {
+        await using var plugin = await StartAsync();
+        await ReadAsync(plugin);
+        _source.Failing = "noble";
+        _clock.Now += FixesAge.Maximum;
+        Assert.Equal(2, (await ReadAsync(plugin)).Count(x => x.Package != null));
+
+        _clock.Now += DailySource.PauseAfterFailure;
+        var parts = await ReadAsync(plugin);
+
+        // The other release is current, so it still counts
+        Assert.Equal("ubuntu-26.04", Assert.Single(parts, x => x.Package != null).Package.Release);
+        Assert.True(_clock.Now - parts[0].Validity.ConfirmedAt.ToDateTimeOffset() < DailySource.Lifetime);
+        Assert.Contains("too old", parts[1].Problem, StringComparison.Ordinal);
+
+        _source.Failing = "oval";
+        _clock.Now += FixesAge.Maximum + DailySource.Lifetime;
+        Assert.Equal(StatusCode.Unavailable, (await Assert.ThrowsAsync<RpcException>(() => ReadAsync(plugin))).StatusCode);
+    }
+
+    [Fact]
     public async Task OneMakerThatFailsDoesNotStopTheOther()
     {
         _source.Failing = "oval";
