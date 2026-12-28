@@ -117,9 +117,30 @@ h1 { font-size: 24px; line-height: 1.2; font-weight: 600; text-wrap: balance; ov
 .wide-column { flex: 999 1 600px; min-width: min(600px, 100%); max-width: 100%; display: flex; flex-direction: column; gap: 24px; }
 .side-column { flex: 1 1 300px; min-width: min(300px, 100%); display: flex; flex-direction: column; gap: 24px; }
 .note { font-size: 14px; color: var(--quiet); max-width: 80ch; }
-.starting { padding: 28px 20px; }
 #blazor-error-ui { display: none; position: fixed; inset: auto 0 0; padding: 16px 20px; background: var(--alarm); color: #FFFFFF; }
 #blazor-error-ui a { color: #FFFFFF; }
+
+/* Waiting for data. The circle comes only when it takes longer than a moment, and the sentence when it takes really long */
+.waiting { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; text-align: center; color: var(--quiet); }
+main > .waiting { min-height: 50vh; }
+#app > .waiting { min-height: 100vh; padding: 0 20px; }
+.waiting p { animation: appear 0.3s 3s both; }
+.spinner { flex: none; width: 48px; height: 48px; animation: appear 0.2s 0.3s both, turn 1.4s linear infinite; }
+.spinner circle { fill: none; stroke: var(--link); stroke-width: 4; stroke-linecap: round; stroke-dasharray: 1px 200px; animation: sweep 1.4s ease-in-out infinite; }
+/* The start fills it with what is loaded. A percentage counts from 44, the width of the drawing, and the circle is 125.7 around */
+.spinner.filling { border-radius: 50%; box-shadow: inset 0 0 0 4px var(--line); }
+.spinner.filling circle { stroke-dasharray: max(8px, calc(2.856 * var(--blazor-load-percentage, 0%))) 200px; animation: none; }
+@keyframes appear { from { opacity: 0; } }
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes sweep {
+  50% { stroke-dasharray: 90px 200px; stroke-dashoffset: -15px; }
+  100% { stroke-dasharray: 90px 200px; stroke-dashoffset: -124px; }
+}
+@keyframes fade { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation: appear 0.2s 0.3s both; }
+  .spinner:not(.filling) circle { stroke-dasharray: none; animation: fade 2.4s ease-in-out infinite; }
+}
 
 /* Cards */
 .card { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }

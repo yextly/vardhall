@@ -976,6 +976,20 @@ public sealed class PageTests : BunitContext
 
     private void Go(string address) => Services.GetRequiredService<NavigationManager>().NavigateTo(address);
 
+    [Fact]
+    public void ThePageSaysThatItWaits()
+    {
+        Answer("overview", CreateOverview());
+        _host.Gate = new TaskCompletionSource();
+
+        var page = Render<OverviewPage>();
+
+        Assert.StartsWith("Reading the data.", page.Find("[role=status]").TextContent.Trim(), StringComparison.Ordinal);
+        Assert.NotNull(page.Find(".spinner[aria-hidden=true]"));
+        _host.Gate.SetResult();
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll(".waiting")));
+    }
+
     private void Answer<T>(string address, T content, params string[] problems) =>
         _host.Answers[address] = (HttpStatusCode.OK, JsonSerializer.Serialize(new Answer<T> { ReadAt = _readAt, Problems = problems, Content = content }, ApiJsonContext.Default.GetTypeInfo(typeof(Answer<T>))!));
 
