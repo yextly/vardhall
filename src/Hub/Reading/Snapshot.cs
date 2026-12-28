@@ -10,7 +10,7 @@ namespace Yextly.Vardhall.Hub.Reading;
 internal sealed class Snapshot
 {
     private readonly Dictionary<Guid, HubProject> _byId;
-    private readonly ILookup<(bool IsContainer, string Name), HubProject> _byName;
+    private readonly ILookup<(bool IsContainer, bool IsCluster, string Name), HubProject> _byName;
     private readonly ILookup<(string Name, string? Version), HubProject> _containers;
     private readonly ILookup<Guid, HubProject> _containersOf;
     private readonly ILookup<(string Name, string? Version), Bundle> _bundlesOfContainer;
@@ -39,7 +39,7 @@ internal sealed class Snapshot
         Links = new BundleLinks(projects, bundles);
 
         _byId = projects.ToDictionary(x => x.Uuid);
-        _byName = projects.Where(x => !x.IsBundle && HasSbom(x)).ToLookup(x => (x.IsContainer, x.Name.ToUpperInvariant()));
+        _byName = projects.Where(x => !x.IsBundle && HasSbom(x)).ToLookup(x => x.ProductKey);
         _containers = projects.Where(x => x.IsContainer && HasSbom(x)).ToLookup(x => BundleLinks.GetKey(x.Name, x.Version));
         _containersOf = projects
             .Where(x => x.IsContainer)
@@ -150,10 +150,10 @@ internal sealed class Snapshot
     public IEnumerable<HubProject> GetContainers(ContainerReference container) => _containers[BundleLinks.GetKey(container.Name, container.Version)];
 
     public IEnumerable<HubProject> GetBundles(HubProject project) =>
-        project.IsContainer ? _bundlesOfContainer[BundleLinks.GetKey(project.Name, project.Version)].Select(x => x.Project) : Links.GetBundles(project);
+        project.IsContainer ? _bundlesOfContainer[BundleLinks.GetKey(project.Name, project.Version)].Select(x => x.Project) : project.IsApplication ? Links.GetBundles(project) : [];
 
     /// <summary>All the versions of the same application or container, itself included.</summary>
-    public IEnumerable<HubProject> GetVersions(HubProject project) => _byName[(project.IsContainer, project.Name.ToUpperInvariant())];
+    public IEnumerable<HubProject> GetVersions(HubProject project) => _byName[project.ProductKey];
 
     public HubProject? GetNewest(HubProject project) => GetVersions(project).FirstOrDefault(x => x.IsLatest);
 
@@ -200,10 +200,13 @@ internal sealed class Snapshot
         return (components.Count(x => x.IsIdentified), components.Count(x => !x.IsIdentified));
     }
 
+    public static BuildKind GetKind(HubProject project) =>
+        project.IsBundle ? BuildKind.Bundle : project.IsContainer ? BuildKind.Container : project.IsCluster ? BuildKind.Cluster : BuildKind.Application;
+
     public BuildLink CreateLink(HubProject project) => new()
     {
         Id = project.Uuid,
-        Kind = project.IsBundle ? BuildKind.Bundle : project.IsContainer ? BuildKind.Container : BuildKind.Application,
+        Kind = GetKind(project),
         Name = project.Name,
         Version = project.Version ?? "",
         IsActive = project.IsActive,

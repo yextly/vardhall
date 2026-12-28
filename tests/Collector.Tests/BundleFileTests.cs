@@ -31,6 +31,29 @@ public sealed class BundleFileTests
     }
 
     [Fact]
+    public void AClusterIsNoBundleAndNeedsThePublishedNames()
+    {
+        const string Kubernetes = "pkg:k8s/k8s.io%2Fkubernetes@v1.33.4";
+        var bom = new JsonObject
+        {
+            ["bomFormat"] = "CycloneDX",
+            ["specVersion"] = "1.6",
+            ["metadata"] = new JsonObject { ["component"] = new JsonObject { ["type"] = "platform", ["bom-ref"] = Kubernetes, ["name"] = "k8s.io/kubernetes", ["version"] = "v1.33.4", ["purl"] = Kubernetes } },
+            ["components"] = new JsonArray(new JsonObject { ["type"] = "platform", ["bom-ref"] = "node-1", ["name"] = "node-1" }),
+        };
+
+        Assert.Contains("vardhall complete", Assert.Throws<CollectionException>(() => CreateCluster(bom)).Message, StringComparison.Ordinal);
+
+        Clusters.ClusterBomCompleter.AddPublishedNames(bom);
+        var upload = CreateCluster(bom);
+
+        Assert.Equal(("cluster-a", "1.33.4", "cluster", 2), (upload.Name, upload.Version, upload.Type, upload.ComponentCount));
+        Assert.Empty(upload.ContainersWithoutApplications);
+
+        static SbomUpload CreateCluster(JsonObject bom) => SbomUpload.Create(System.Text.Encoding.UTF8.GetBytes(bom.ToJsonString()), "cluster-a", "1.33.4", isLatest: true, line: null);
+    }
+
+    [Fact]
     public void WhatTheHubWouldLoseIsRejected()
     {
         AssertRejected("components of its own", x => x["components"]![0]!["components"] = new JsonArray(new JsonObject { ["type"] = "application", ["name"] = "cart", ["version"] = "1.0" }));

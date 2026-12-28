@@ -123,6 +123,8 @@ enum BuildKind {
   BUILD_KIND_CONTAINER = 2;
   // Lists what is delivered together.
   BUILD_KIND_BUNDLE = 3;
+  // A cluster of Kubernetes, with its nodes and the parts of Kubernetes itself. Its containers are builds of their own.
+  BUILD_KIND_CLUSTER = 4;
 }
 
 // Named, and not linked, because there can be no SBOM for it.

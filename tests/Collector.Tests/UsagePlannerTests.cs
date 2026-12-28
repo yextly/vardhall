@@ -330,6 +330,39 @@ public sealed class UsagePlannerTests
         Assert.Equal(["1.0"], Inactive(Plan([Build("1.0"), Build("2.0", tags: Tag(Test)), empty with { LastImport = EnvironmentFile.Now }], [Environment(Test, "2.0")])));
     }
 
+    [Fact]
+    public void TheLatestSbomOfAClusterIsInUseInItsEnvironments()
+    {
+        var old = CreateCluster("1.32.0", latest: false, tags: Tag(Test));
+        var current = CreateCluster("1.33.4", latest: true);
+        var shared = Cluster("cluster-a", "3.0");
+        var other = CreateCluster("1.31.0", latest: true) with { Name = "cluster-b" };
+        HubProject[] projects = [old, current, other, Build("1.0"), Build("3.0", name: EnvironmentFile.Ingress)];
+        EnvironmentSbom[] environments = [shared, EnvironmentOnly(Test, "1.0"), Environment(Production, "1.0")];
+
+        var plan = Plan(projects, environments);
+
+        Assert.Empty(plan.Problems);
+        var changes = plan.Changes.Where(x => x.Project.IsCluster).ToList();
+        Assert.Equal([current.Uuid, old.Uuid], changes.Select(x => x.Project.Uuid));
+        Assert.Equal([Tag("cluster-a"), Tag(Test)], changes[0].Tags.Order());
+        Assert.Empty(changes[1].Tags);
+        Assert.False(changes[1].IsActive);
+        Assert.Empty(Plan(Apply(projects, plan), environments).Changes);
+    }
+
+    [Fact]
+    public void AClusterStaysInUseWhereAnEnvironmentSentNoFile()
+    {
+        var cluster = CreateCluster("1.33.4", latest: true, tags: Tag(Production));
+
+        Assert.Empty(Plan([cluster, Build("1.0", tags: Tag(Production))], []).Changes);
+        Assert.Empty(Assert.Single(Plan([cluster], [], removed: [Production]).Changes).Tags);
+    }
+
+    private static HubProject CreateCluster(string version, bool latest, params string[] tags) =>
+        Build(version, latest: latest, name: "cluster-a", tags: tags) with { IsContainer = false, IsCluster = true, LastImport = EnvironmentFile.Now };
+
     private static IEnumerable<string?> Inactive(UsagePlan plan) => plan.Changes.Where(x => !x.IsActive).Select(x => x.Project.Version);
 
     // Without a cluster file every environment would have a problem, so most tests use one without a cluster

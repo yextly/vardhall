@@ -83,6 +83,7 @@ internal static class FindingViews
             Description = records.Select(x => x.Vulnerability.Description).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
             Containers = snapshot.CreateLinks(projects.Where(x => x.IsContainer).Concat(projects.Where(x => x.IsApplication).SelectMany(snapshot.GetContainers))),
             Applications = snapshot.CreateLinks(projects.Where(x => x.IsApplication)),
+            Clusters = snapshot.CreateLinks(projects.Where(x => x.IsCluster)),
             Bundles = snapshot.CreateLinks(projects.SelectMany(snapshot.GetBundles).Where(x => x.IsActive)),
             Usage = GetUsage(snapshot, projects),
             Sources = [.. records.Select(x => new FindingSource
@@ -96,7 +97,7 @@ internal static class FindingViews
                 FoundAt = findings.Where(f => GetSource(f) == GetSource(x)).Min(f => f.FoundAt),
             })],
             NewestBuilds = [.. projects
-                .DistinctBy(x => (x.IsContainer, x.Name.ToUpperInvariant()))
+                .DistinctBy(x => x.ProductKey)
                 .OrderBy(x => x.IsContainer)
                 .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(x => GetNewestBuild(snapshot, x, vulnerability, affected))],
@@ -117,7 +118,7 @@ internal static class FindingViews
                 return new UsageRow
                 {
                     Environment = name,
-                    Applications = snapshot.CreateLinks(applications),
+                    Applications = snapshot.CreateLinks(applications.Concat(here.Where(x => x.IsCluster))),
                     Containers = snapshot.CreateLinks(here.Where(x => x.IsContainer).Concat(applications.SelectMany(snapshot.GetContainers).Where(x => snapshot.IsUsedIn(x, name)))),
                 };
             })];
@@ -127,12 +128,12 @@ internal static class FindingViews
     public static FindingUse GetUse(Snapshot snapshot, IReadOnlyCollection<HubProject> projects) =>
         projects.Any(snapshot.IsInUse) ? FindingUse.InUse : projects.Any(x => x.IsLatest) ? FindingUse.Newest : FindingUse.Other;
 
-    /// <summary>The applications in use, or the containers when there is none. Those that are not in use only when nothing is.</summary>
+    /// <summary>The applications and clusters in use, or the containers when there is no application. Those that are not in use only when nothing is.</summary>
     public static IReadOnlyList<string> GetProducts(Snapshot snapshot, IReadOnlyCollection<HubProject> projects)
     {
         var used = projects.Where(snapshot.IsInUse).ToList();
         var shown = used.Count > 0 ? used : [.. projects];
-        var products = shown.Exists(x => x.IsApplication) ? shown.Where(x => x.IsApplication) : shown;
+        var products = shown.Exists(x => x.IsApplication) ? shown.Where(x => !x.IsContainer) : shown;
         return [.. products.Select(x => snapshot.CreateLink(x).ShortName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
     }
 
@@ -147,7 +148,7 @@ internal static class FindingViews
     private static FindingSummary Summarize(Snapshot snapshot, FindingKey key, IReadOnlyList<Finding> findings, HashSet<(Guid Project, string Vulnerability)> affected)
     {
         var projects = GetProjects(snapshot, findings);
-        var newest = projects.DistinctBy(x => (x.IsContainer, x.Name.ToUpperInvariant())).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability, affected).IsAffected).ToList();
+        var newest = projects.DistinctBy(x => x.ProductKey).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability, affected).IsAffected).ToList();
         var worst = findings.MaxBy(x => (x.Vulnerability.GetRating().Severity, x.Vulnerability.GetRating().Score ?? 0))!;
 
         return new FindingSummary
@@ -194,7 +195,7 @@ internal static class FindingViews
         return new NewestBuild
         {
             Name = project.Name,
-            Kind = project.IsContainer ? BuildKind.Container : BuildKind.Application,
+            Kind = Snapshot.GetKind(project),
             Build = newest == null ? null : snapshot.CreateLink(newest),
             IsAffected = newest is not { IsActive: true } ? null
                 : affected.Contains((newest.Uuid, vulnerability)) ? true

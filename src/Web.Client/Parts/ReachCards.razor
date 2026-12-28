@@ -2,6 +2,10 @@
     <div class="steps">
         <div class="step"><b>@Text.Number(Containers.Count)</b><span>@(Containers.Count == 1 ? "container" : "containers")</span><BuildRefs Builds="Containers" Empty="No container is known" /></div>
         <div class="step"><b>@Text.Number(Applications.Count)</b><span>@(Applications.Count == 1 ? "application" : "applications")</span><BuildRefs Builds="Applications" Empty="In no SBOM of an application" /></div>
+        @if (Clusters.Count > 0)
+        {
+            <div class="step"><b>@Text.Number(Clusters.Count)</b><span>@(Clusters.Count == 1 ? "cluster" : "clusters")</span><BuildRefs Builds="Clusters" Empty="" /></div>
+        }
         <div class="step"><b>@Text.Number(Bundles.Count)</b><span>@(Bundles.Count == 1 ? "bundle" : "bundles")</span><BuildRefs Builds="Bundles" Empty="No active bundle lists them" /></div>
         <div class="step"><b>@Text.Number(Usage.Count)</b><span>@(Usage.Count == 1 ? "environment" : "environments")</span></div>
     </div>
@@ -14,6 +18,9 @@
 
     [Parameter, EditorRequired]
     public IReadOnlyList<BuildLink> Applications { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<BuildLink> Clusters { get; set; } = [];
 
     [Parameter, EditorRequired]
     public IReadOnlyList<BuildLink> Bundles { get; set; } = [];

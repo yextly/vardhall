@@ -6,6 +6,8 @@ public sealed record ProductList
 
     public required IReadOnlyList<Product> Containers { get; init; }
 
+    public IReadOnlyList<Product> Clusters { get; init; } = [];
+
     public required IReadOnlyList<BundleSummary> Bundles { get; init; }
 }
 

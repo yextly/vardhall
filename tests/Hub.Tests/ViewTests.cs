@@ -145,6 +145,33 @@ public sealed class ViewTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AClusterIsNeitherABundleNorAnApplication()
+    {
+        const string Kubernetes = "pkg:github/kubernetes/kubernetes@v1.33.4";
+        var cluster = Hub.AddBuild("PLATFORM", "cluster-a", "1.33.4", latest: true, tags: ["env:cluster-a", "env:test"]);
+        cluster["purl"] = "pkg:k8s/k8s.io%2Fkubernetes@v1.33.4";
+        Hub.AddFinding(cluster, Hub.AddComponent(cluster, "kubernetes", "1.33.4", Kubernetes), "CVE-2026-1");
+        Hub.Server.AddBundle("Suite", "1.0", (Api, "1.0", []));
+
+        var products = (await _host.GetAsync<ProductList>("products")).Content;
+        Assert.Equal(("cluster-a", 2, 1), Assert.Single(products.Clusters.Select(x => (x.Name, x.Environments, x.FindingsInUse))));
+        Assert.Empty(products.Applications);
+        Assert.Equal("Suite", Assert.Single(products.Bundles).Build.Name);
+
+        var environment = (await _host.GetAsync<EnvironmentDetail>("environment?name=test")).Content;
+        Assert.Equal((1, BuildKind.Cluster), (environment.Findings, Assert.Single(environment.Clusters).Build.Kind));
+
+        var finding = (await _host.GetAsync<FindingDetail>(Address("CVE-2026-1", Kubernetes))).Content;
+        Assert.Equal("cluster-a", Assert.Single(finding.Clusters).Name);
+        Assert.Empty(finding.Applications);
+        Assert.Equal(["cluster-a"], finding.Summary.Products);
+        Assert.All(finding.Usage, x => Assert.Equal(BuildKind.Cluster, Assert.Single(x.Applications).Kind));
+        Assert.Equal(BuildKind.Cluster, Assert.Single(finding.NewestBuilds).Kind);
+
+        Assert.Single((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(cluster)}")).Content.Components);
+    }
+
+    [Fact]
     public async Task EveryComponentHasAResult()
     {
         var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0", tags: "env:test");

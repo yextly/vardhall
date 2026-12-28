@@ -35,7 +35,7 @@ internal sealed class BundleLinks
 
         // An entry without an SBOM comes from a failed upload, and says nothing about the application
         _projects = projects
-            .Where(x => !x.IsContainer && !x.IsBundle && (x.LastImport != null) && _bundles.Contains(GetKey(x.Name, x.Version)))
+            .Where(x => x.IsApplication && (x.LastImport != null) && _bundles.Contains(GetKey(x.Name, x.Version)))
             .ToLookup(x => GetKey(x.Name, x.Version));
         Applications = [.. _projects.SelectMany(x => x)];
     }

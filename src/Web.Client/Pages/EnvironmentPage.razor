@@ -9,6 +9,9 @@
             case Containers:
                 <section class="card"><EnvironmentBuilds Items="x.Containers" Label="Containers" Empty="No container is marked as in use here." /></section>
                 break;
+            case Clusters:
+                <section class="card"><EnvironmentBuilds Items="x.Clusters" Label="Cluster" Empty="No SBOM of its cluster is known, so nothing about Kubernetes and the nodes was checked." /></section>
+                break;
             case Bundles:
                 <section class="card">
                     <LongTable Items="x.Bundles" Label="Bundles" Empty="No active bundle lists these containers.">
@@ -36,6 +39,7 @@
 
 @code {
     private const string Containers = "containers";
+    private const string Clusters = "cluster";
     private const string Bundles = "bundles";
     private const string NotChecked = "not-checked";
 
@@ -49,6 +53,7 @@
     [
         new("", "Applications", GetAddress(""), environment.Applications.Count),
         new(Containers, "Containers", GetAddress(Containers), environment.Containers.Count),
+        new(Clusters, "Cluster", GetAddress(Clusters), environment.Clusters.Count),
         new(Bundles, "Bundles", GetAddress(Bundles), environment.Bundles.Count),
         new(NotChecked, "Not checked", GetAddress(NotChecked), environment.Missing.Count + CountUnchecked(environment)),
     ];

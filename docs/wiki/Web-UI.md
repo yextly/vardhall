@@ -16,6 +16,7 @@ This is a first version. The pages only read, apart from accounts, keys and [dec
 | Kubernetes | The APIs that charts use and that Kubernetes removes |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Applications, Containers | Each one with its newest build and what is in use |
+| Clusters | Each cluster with an SBOM, with its version of Kubernetes and the vulnerabilities of Kubernetes and the nodes |
 | Bundles | What each one contains |
 | Build | A summary, the result for each component, what stops getting fixes, the difference to the version most environments use, and where it is used. For a bundle, what is inside |
 | Accounts, Keys, Audit log | Only for administrators. See [Sign-in](Sign-in.md) |
@@ -108,7 +109,7 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 - An operating system, and the shared .NET runtime, are found by their name
 - The page of a product names the files that contain it, such as a program with an old library inside. A new build with the same program still has it. The files are not looked up when it is in more than 100 builds or has
   more than 5 versions
-- What a server or a cluster runs on is shown when its SBOM is in the inventory
+- What a cluster runs on is shown when [its SBOM](../../README.md#complete-the-sbom-of-a-kubernetes-cluster) is in the inventory
 - The first time, and when the dates change, the content of every build has to be read. The page shows what is there after 10 seconds, and says how many builds are missing
 
 ## Kubernetes

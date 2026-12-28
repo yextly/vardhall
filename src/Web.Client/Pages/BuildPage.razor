@@ -111,10 +111,13 @@
                             </LongTable>
                         </section>
                     </div>
-                    <div class="side-column">
-                        <Card Title="@(x.Build.Kind == BuildKind.Container ? "Applications inside" : "Containers that ship it")"><BuildRefs Builds="x.Related" Empty="None is known" /></Card>
-                        <Card Title="Bundles that deliver it" Help="@(x.Build.Kind == BuildKind.Application ? "An application can also be installed without a bundle. The hub does not know where." : null)"><BuildRefs Builds="x.Bundles" Empty="No bundle lists it" /></Card>
-                    </div>
+                    @if (x.Build.Kind != BuildKind.Cluster)
+                    {
+                        <div class="side-column">
+                            <Card Title="@(x.Build.Kind == BuildKind.Container ? "Applications inside" : "Containers that ship it")"><BuildRefs Builds="x.Related" Empty="None is known" /></Card>
+                            <Card Title="Bundles that deliver it" Help="@(x.Build.Kind == BuildKind.Application ? "An application can also be installed without a bundle. The hub does not know where." : null)"><BuildRefs Builds="x.Bundles" Empty="No bundle lists it" /></Card>
+                        </div>
+                    }
                 </div>
                 break;
             default:
@@ -145,6 +148,7 @@
     {
         BuildKind.Application => "applications",
         BuildKind.Container => "containers",
+        BuildKind.Cluster => "clusters",
         _ => "bundles",
     };
 

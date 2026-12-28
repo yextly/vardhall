@@ -549,7 +549,7 @@ public sealed class PageTests : BunitContext
 
         var page = Render<EnvironmentPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(["Applications 0", "Containers 0", "Bundles 1", "Not checked"], GetTabs(page)));
+        page.WaitForAssertion(() => Assert.Equal(["Applications 0", "Containers 0", "Cluster 0", "Bundles 1", "Not checked"], GetTabs(page)));
         Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known.", page.Find(".head p").TextContent.Trim());
 
         page.Render(x => x.Add(p => p.TabId, "bundles"));
@@ -557,6 +557,23 @@ public sealed class PageTests : BunitContext
 
         page.Render(x => x.Add(p => p.TabId, "not-checked"));
         Assert.Equal(["1", "4", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+    }
+
+    [Fact]
+    public void AClusterHasAPageOfItsOwn()
+    {
+        var cluster = _orders with { Kind = BuildKind.Cluster, Name = "cluster-a", Version = "1.33.4" };
+        var product = new Product { Name = "cluster-a", Newest = cluster, Environments = 2, VersionsInUse = 1, MostUsed = cluster, FindingsInUse = 6, FindingsInNewest = 6 };
+        Answer("products", new ProductList { Applications = [], Containers = [], Clusters = [product], Bundles = [] });
+        Answer($"builds/{cluster.Id}", new BuildDetail { Build = cluster, IsLatest = true, Lines = [], IsClosed = false, Environments = ["test"], Contents = [], Bundles = [], Related = [], Components = [] });
+
+        var clusters = Render<ClustersPage>();
+        clusters.WaitForAssertion(() => Assert.Equal("cluster-a", Assert.Single(clusters.FindAll("tbody th")).TextContent.Trim()));
+
+        // Containers and bundles say nothing about a cluster
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, cluster.Id!.Value).Add(p => p.TabId, "usage"));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
+        Assert.Empty(page.FindAll(".side-column"));
     }
 
     [Fact]
@@ -612,7 +629,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent);
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Kubernetes", "Components", "Applications", "Containers", "Bundles", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Kubernetes", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Fact]

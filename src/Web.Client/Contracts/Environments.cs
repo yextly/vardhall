@@ -25,6 +25,9 @@ public sealed record EnvironmentDetail
 
     public required IReadOnlyList<EnvironmentBuild> Containers { get; init; }
 
+    /// <summary>What it runs on. Empty when no SBOM of the cluster is known.</summary>
+    public IReadOnlyList<EnvironmentBuild> Clusters { get; init; } = [];
+
     public required int? Findings { get; init; }
 
     public required IReadOnlyList<MissingBuild> Missing { get; init; }

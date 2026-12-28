@@ -6,6 +6,7 @@ public enum IconName
     Vulnerabilities,
     EndOfLife,
     Kubernetes,
+    Clusters,
     Components,
     Applications,
     Containers,

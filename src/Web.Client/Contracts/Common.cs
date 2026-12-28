@@ -29,6 +29,7 @@ public enum BuildKind
     Application,
     Container,
     Bundle,
+    Cluster,
 }
 
 public enum Severity
@@ -69,6 +70,7 @@ public sealed record UsageRow
 {
     public required string Environment { get; init; }
 
+    /// <summary>The cluster too, when it is affected itself.</summary>
     public required IReadOnlyList<BuildLink> Applications { get; init; }
 
     public required IReadOnlyList<BuildLink> Containers { get; init; }

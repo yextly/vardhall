@@ -6,6 +6,33 @@ namespace Yextly.Vardhall.Collector.Clusters;
 /// <summary>Adds the published names of Kubernetes and containerd to the SBOM that Trivy wrote about a cluster. Nothing is changed or removed.</summary>
 internal static class ClusterBomCompleter
 {
+    /// <summary>Whether a cluster is what the SBOM describes.</summary>
+    public static bool IsCluster(JsonObject bom)
+    {
+        ArgumentNullException.ThrowIfNull(bom);
+
+        try
+        {
+            return bom["metadata"]?["component"]?["purl"]?.GetValue<string>().StartsWith(PublishedClusterPart.ClusterType, StringComparison.OrdinalIgnoreCase) == true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>Fails when the names are missing, because then an old Kubernetes would look free of vulnerabilities.</summary>
+    public static void CheckNames(JsonObject bom)
+    {
+        ArgumentNullException.ThrowIfNull(bom);
+
+        // Another run would add something exactly when they are missing. It changes only the copy
+        if (AddPublishedNames((JsonObject)bom.DeepClone()) is { Added.Count: > 0 })
+        {
+            throw new CollectionException("This SBOM of a cluster has not the names under which vulnerabilities are published. Run \"vardhall complete\" on it first.");
+        }
+    }
+
     /// <returns>Null when the SBOM does not describe a cluster.</returns>
     public static ClusterNames? AddPublishedNames(JsonObject bom)
     {
