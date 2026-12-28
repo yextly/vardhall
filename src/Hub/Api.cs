@@ -66,7 +66,7 @@ internal static class Api
             }
 
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
-            return Results.Ok(CreateAnswer(snapshot, PlatformViews.GetList(snapshot, report, platform, use, support.FindLowestRelease(id, snapshot)), report.Problems));
+            return Results.Ok(CreateAnswer(snapshot, PlatformViews.GetList(snapshot, report, platform, use, support.FindLowestRelease(id, snapshot)), report.GetProblems(id)));
         });
         group.MapGet("/support-line", async (HubReader reader, SupportReader support, ExceptionReader exceptions, string product, string? line, string? version, CancellationToken token) =>
         {

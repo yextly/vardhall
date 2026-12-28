@@ -239,8 +239,12 @@ public sealed class PlatformTests : IAsyncLifetime
         Assert.Equal(("Kubernetes", null), (answer.Content.Platform, answer.Content.Counts));
         Assert.Contains("The entries of Kubernetes are not known, because they could not be read.", answer.Problems);
         // The others work without it, and its APIs are still no products
-        Assert.NotNull((await _host.GetAsync<RetirementList>("platforms/invented-cloud")).Content.Counts);
-        Assert.Equal(0, (await _host.GetAsync<SupportList>("support?use=Newest")).Content.NotCovered);
+        var cloud = await _host.GetAsync<RetirementList>("platforms/invented-cloud");
+        Assert.NotNull(cloud.Content.Counts);
+        Assert.Empty(cloud.Problems);
+        var support = await _host.GetAsync<SupportList>("support?use=Newest");
+        Assert.Equal(0, support.Content.NotCovered);
+        Assert.Empty(support.Problems);
         var status = (await _host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Kubernetes");
         Assert.Equal(PluginState.Failed, status.State);
         Assert.Equal([PluginContent.Retirements], status.Contents);
@@ -254,6 +258,8 @@ public sealed class PlatformTests : IAsyncLifetime
     [InlineData("a part of another platform")]
     [InlineData("no platform")]
     [InlineData("a prefix for all products")]
+    [InlineData("a prefix for all products of a type")]
+    [InlineData("a prefix inside another platform")]
     public async Task AnAnswerWithAMistakeIsNotUsed(string mistake)
     {
         AddCloud("ended", "2025-12-31");
@@ -267,6 +273,8 @@ public sealed class PlatformTests : IAsyncLifetime
             case "an empty milestone": other.Retired = new Milestone(); break;
             case "a part of another platform": other.Purl = "pkg:nuget/Quill"; break;
             case "no platform": _cloud.Prefix = null; break;
+            case "a prefix for all products of a type": _cloud.Prefix = "pkg:generic/"; break;
+            case "a prefix inside another platform": (_cloud.Prefix, _) = (KubernetesApi.PurlPrefix + "cloud/", _cloud.Retirements.RemoveAll(_ => true)); break;
             default: _cloud.Prefix = "pkg:"; break;
         }
 
@@ -274,6 +282,34 @@ public sealed class PlatformTests : IAsyncLifetime
 
         Assert.Null((await _host!.GetAsync<RetirementList>("platforms/invented-cloud")).Content.Counts);
         Assert.NotNull((await GetKubernetesAsync()).Counts);
+    }
+
+    [Theory]
+    [InlineData("invented/cloud")]
+    [InlineData("..")]
+    [InlineData("Cloud")]
+    public async Task AnIdThatFitsIntoNoAddressIsRefused(string id)
+    {
+        await using var plugin = new PlatformPlugin(id, "Another Cloud", "pkg:generic/another-cloud/");
+        await plugin.StartAsync();
+        _host = await TestHost.StartWithAsync([_cloud.Address, plugin.Address], []);
+
+        Assert.Equal([new PlatformLink("invented-cloud", "Invented Cloud")], (await _host.GetAsync<IReadOnlyList<PlatformLink>>("platforms")).Content);
+    }
+
+    [Fact]
+    public async Task ThePartsOfAnOlderPluginAreLeftOut()
+    {
+        // It sent the APIs of Kubernetes with the dates, in a field that is reserved now
+        _dates.Others.Add(LifecyclePart.Parser.ParseFrom([0x22, 0x00]));
+        _dates.Add("Quill", "pkg:nuget/Quill", ("1", "2027-01-01"));
+        await StartAsync(null);
+        _host!.Hub.AddComponent(_host.Hub.AddBuild("APPLICATION", "shop", "1.0", latest: true), "Quill", "1", "pkg:nuget/Quill@1");
+
+        var answer = await _host.GetAsync<SupportList>("support?use=Newest");
+
+        Assert.Empty(answer.Problems);
+        Assert.NotNull(answer.Content.Counts);
     }
 
     [Fact]

@@ -310,6 +310,13 @@ internal sealed class HubReader : IDisposable
 
         foreach (var (source, answer, failure) in await platforms.ConfigureAwait(false))
         {
+            // The parts of one would be counted for the other
+            if (answer != null && sources.FirstOrDefault(x => x.Platform is { } other && (other.Content.Prefix.StartsWith(answer.Content.Prefix, StringComparison.Ordinal) || answer.Content.Prefix.StartsWith(other.Content.Prefix, StringComparison.Ordinal))) is { } taken)
+            {
+                (source.Platform, source.PlatformFailure, source.IsPlatformRead) = (null, $"Its parts cannot be told from those of {taken.Plugin!.Name}.", true);
+                continue;
+            }
+
             (source.Platform, source.PlatformFailure, source.IsPlatformRead) = (answer, failure, true);
         }
 
@@ -317,7 +324,8 @@ internal sealed class HubReader : IDisposable
             [.. sources.Where(x => x.Support != null).Select(x => x.Support!.Content.From(x.Plugin!.Name))],
             [.. sources.Select(x => x.Platform is { } platform ? platform.Content with { ConfirmedAt = platform.ReadAt } : null).OfType<Platform>()],
             sources.Min(x => x.Support?.ReadAt),
-            [.. sources.SelectMany(x => x.CreateSupportProblems(sources.Count(s => s.HasSupport) == 1))]);
+            [.. sources.SelectMany(x => x.CreateSupportProblems(sources.Count(s => s.HasSupport) == 1))],
+            [.. sources.SelectMany(x => x.CreatePlatformProblems().Select(p => (x.Plugin!.Id, p)))]);
     }
 
     private static async Task<FixesReading> ReadFixesAsync(IReadOnlyList<Source> sources, CancellationToken cancellationToken)
@@ -487,12 +495,17 @@ internal sealed class HubReader : IDisposable
                 .Concat((Findings?.Content.Problems ?? []).Select(x => new Problem("A part of the vulnerabilities, or of what could not be checked, is missing or old.", Name(x))));
         }
 
-        /// <summary>Only for the pages that show support dates or platforms.</summary>
+        /// <summary>Only for the pages that show support dates.</summary>
         /// <param name="isOnlySource">No other plugin gives support dates. With several, a page can show the content of one below the failure of another.</param>
         public IEnumerable<Problem> CreateSupportProblems(bool isOnlySource) =>
         [
             .. SupportFailure != null ? new[] { Describe(isOnlySource ? "support dates" : "support dates of one source", SupportFailure, Support?.ReadAt) } : [],
             .. (Support?.Content.Problems ?? []).Select(x => new Problem("A part of the support dates is missing or old.", Name(x))),
+        ];
+
+        /// <summary>Only for the page of the platform, and for the one of a build.</summary>
+        public IEnumerable<Problem> CreatePlatformProblems() =>
+        [
             .. PlatformFailure != null ? new[] { Describe($"entries of {plugin!.Name}", PlatformFailure, Platform?.ReadAt) } : [],
             .. (Platform?.Content.Problems ?? []).Select(x => new Problem($"A part of the entries of {plugin!.Name} is missing or old.", Name(x))),
         ];

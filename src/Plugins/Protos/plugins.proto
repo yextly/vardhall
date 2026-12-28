@@ -77,6 +77,7 @@ message HostDescription {
 
 message PluginDescription {
   // Never changes, because Vardhall stores it with each finding.
+  // For the kind PLATFORM, only a-z, 0-9, "." and "-", and the first one is a letter or a digit, because it is in the address of the page.
   string id = 1;
   // For people.
   string name = 2;
@@ -505,6 +506,7 @@ message RetirementsPart {
 
 message Platform {
   // What the package URL of each of its parts starts with, such as "pkg:generic/kubernetes-api/". A part that is in no retirement is counted, and not taken for a product.
+  // It has a type and a namespace at least, ends with "/", and does not begin with the one of another platform.
   string purl_prefix = 1;
 }
 

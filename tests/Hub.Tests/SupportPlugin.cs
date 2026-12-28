@@ -15,6 +15,9 @@ internal sealed class SupportPlugin : IAsyncDisposable
 
     public string Id { get; init; } = "dates";
 
+    /// <summary>Sent before the products.</summary>
+    public List<LifecyclePart> Others { get; } = [];
+
     public List<LifecycleProduct> Products { get; } = [];
 
     public Validity Validity { get; } = new() { ValidFor = TimeSpan.FromDays(1).ToDuration() };
@@ -74,6 +77,11 @@ internal sealed class SupportPlugin : IAsyncDisposable
             }
 
             await responseStream.WriteAsync(new LifecyclePart { Validity = plugin.Validity }).ConfigureAwait(false);
+            foreach (var part in plugin.Others)
+            {
+                await responseStream.WriteAsync(part).ConfigureAwait(false);
+            }
+
             foreach (var product in plugin.Products)
             {
                 await responseStream.WriteAsync(new LifecyclePart { Product = product }).ConfigureAwait(false);
