@@ -67,8 +67,10 @@ public sealed class ImageBomCompleterTests
 
     [Theory]
     [InlineData("pkg:nuget/Contoso%20Tools%20for%20.NET@1.0", true)]
-    [InlineData("pkg:nuget/%D0%9F%D1%80%D0%B8%D0%BC%D0%B5%D1%80@1.0", true)]
-    [InlineData("pkg:nuget/Contoso.Unterst%C3%BCtzung@1.0", true)]
+    [InlineData("pkg:nuget/%D0%9F%D1%80%D0%B8%D0%BC%D0%B5%D1%80%20one@1.0", true)]
+    [InlineData("pkg:nuget/%D0%9F%D1%80%D0%B8%D0%BC%D0%B5%D1%80@1.0", false)]
+    [InlineData("pkg:nuget/Contoso.Unterst%C3%BCtzung@1.0", false)]
+    [InlineData("pkg:nuget/Contoso.Unterstützung@1.0", false)]
     [InlineData("pkg:nuget/Contoso%40Tools@1.0", true)]
     [InlineData("pkg:nuget/Contoso..Tools@1.0", true)]
     [InlineData("PKG:NuGet/Contoso%20Tools", true)]
@@ -77,27 +79,43 @@ public sealed class ImageBomCompleterTests
     [InlineData(UbuntuRuntime, false)]
     [InlineData("pkg:generic/Contoso%20Tools@1.0", false)]
     [InlineData("pkg:npm/%40contoso/tools@1.0", false)]
-    public void OnlyANameThatNuGetRefusesIsImpossible(string purl, bool expected)
+    public void OnlyANameThatNuGetRefusesIsUnusable(string purl, bool expected)
     {
-        Assert.Equal(expected, NuGetPackageName.IsImpossible(purl));
+        Assert.Equal(expected, NuGetPackageName.IsUnusable(purl));
+    }
+
+    /// <summary>Each of these letters has two bytes, and Dependency-Track stores each byte with nine characters.</summary>
+    [Theory]
+    [InlineData(56, "1", false)]
+    [InlineData(57, "1", true)]
+    [InlineData(55, "1%2F2%2F3", false)]
+    [InlineData(56, "%2F", true)]
+    [InlineData(56, "/", true)]
+    [InlineData(56, "@", true)]
+    public void ANameWithOtherLettersIsUnusableOnlyWhenItsUrlIsTooLong(int letters, string version, bool expected)
+    {
+        // 18 for each letter and 16 for the rest, so 56 of them need exactly the 1024 that fit
+        var purl = $"pkg:nuget/{string.Concat(Enumerable.Repeat("%D0%9F", letters))}.abc@{version}";
+
+        Assert.Equal(expected, NuGetPackageName.IsUnusable(purl));
     }
 
     [Fact]
-    public void AComponentWithAnImpossibleNameStaysWithoutItsPackageUrl()
+    public void AComponentWithAnUnusableNameStaysWithoutItsPackageUrl()
     {
         const string Real = "pkg:nuget/Contoso.Tools@1.0";
-        const string Translated = "pkg:nuget/%D0%9F%D1%80%D0%B8%D0%BC%D0%B5%D1%80@1.0";
+        const string Translated = "pkg:nuget/%D0%9F%D1%80%D0%B8%D0%BC%D0%B5%D1%80%20one@1.0";
         var bom = CreateBom(Real, Translated);
         bom["components"]![0]!["components"] = CreateBom(Translated)["components"]!.DeepClone();
         bom["components"]![0]!["components"]![0]!["bom-ref"] = "inside";
 
-        Assert.Equal(["component", "component"], ImageBomCompleter.RemoveImpossibleNames(bom));
+        Assert.Equal(["component", "component"], ImageBomCompleter.RemoveUnusableNames(bom));
 
         var components = ImageBomCompleter.Flatten(bom["components"]!.AsArray()).ToList();
         Assert.Equal(["component-0", "inside", "component-1"], components.Select(x => x["bom-ref"]!.GetValue<string>()));
         Assert.Equal([Real, null, null], components.Select(x => x["purl"]?.GetValue<string>()));
         Assert.True(CycloneDX.Json.Validator.Validate(bom.ToJsonString(), CycloneDX.SpecificationVersion.v1_6).Valid);
-        Assert.Empty(ImageBomCompleter.RemoveImpossibleNames(bom));
+        Assert.Empty(ImageBomCompleter.RemoveUnusableNames(bom));
     }
 
     [Theory]
