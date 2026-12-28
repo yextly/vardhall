@@ -82,6 +82,7 @@ internal static class SupportViews
             Components = [.. entries.Select(x => x.Component).Distinct().OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Version, StringComparer.Ordinal).Select(x => new SupportComponent(x.Name, x.Version, x.Purl))],
             Containers = snapshot.CreateLinks(projects.Where(x => x.IsContainer).Concat(projects.Where(x => x.IsApplication).SelectMany(snapshot.GetContainers))),
             Applications = snapshot.CreateLinks(projects.Where(x => x.IsApplication)),
+            Clusters = snapshot.CreateLinks(projects.Where(x => x.IsCluster)),
             Bundles = snapshot.CreateLinks(projects.SelectMany(snapshot.GetBundles).Where(x => x.IsActive)),
             Usage = FindingViews.GetUsage(snapshot, projects),
             NewestBuilds = [.. GetNewest(snapshot, report, key, projects)],
@@ -186,7 +187,7 @@ internal static class SupportViews
     }
 
     private static IEnumerable<NewestBuild> GetNewest(Snapshot snapshot, SupportReport report, SupportKey key, IEnumerable<HubProject> projects) => projects
-        .DistinctBy(x => (x.IsContainer, x.Name.ToUpperInvariant()))
+        .DistinctBy(x => x.ProductKey)
         .OrderBy(x => x.IsContainer)
         .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
         .Select(x =>
@@ -195,7 +196,7 @@ internal static class SupportViews
             return new NewestBuild
             {
                 Name = x.Name,
-                Kind = x.IsContainer ? BuildKind.Container : BuildKind.Application,
+                Kind = Snapshot.GetKind(x),
                 Build = newest == null ? null : snapshot.CreateLink(newest),
                 IsAffected = (newest != null) && report.Builds.TryGetValue(newest.Uuid, out var matches) ? matches.Matches.Any(m => SupportKey.Create(m.Component, m.Match) == key) : null,
             };

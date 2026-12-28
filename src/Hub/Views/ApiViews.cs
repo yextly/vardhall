@@ -53,7 +53,7 @@ internal static class ApiViews
         Products = FindingViews.GetProducts(snapshot, projects),
         Use = FindingViews.GetUse(snapshot, projects),
         Newest = FindingViews.Summarize([.. projects
-            .DistinctBy(x => (x.IsContainer, x.Name.ToUpperInvariant()))
+            .DistinctBy(x => x.ProductKey)
             .Select(x => snapshot.GetNewest(x) is { } newest && report.Builds.TryGetValue(newest.Uuid, out var matches) ? matches.Apis.Contains(api) : (bool?)null)]),
     };
 

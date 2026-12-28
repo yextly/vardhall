@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Clusters;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
 
@@ -146,13 +147,18 @@ internal sealed class DependencyTrackHub : IHub
     {
         try
         {
+            // Both have the same type, and Dependency-Track keeps the package URL of what an SBOM describes
+            var isPlatform = node!["classifier"]?.GetValue<string>() == "PLATFORM";
+            var isCluster = isPlatform && (node["purl"]?.GetValue<string>().StartsWith(PublishedClusterPart.ClusterType, StringComparison.OrdinalIgnoreCase) == true);
+
             return new HubProject
             {
-                Uuid = Guid.Parse(node!["uuid"]!.GetValue<string>()),
+                Uuid = Guid.Parse(node["uuid"]!.GetValue<string>()),
                 Name = node["name"]!.GetValue<string>(),
                 Version = node["version"]?.GetValue<string>(),
                 IsContainer = node["classifier"]?.GetValue<string>() == "CONTAINER",
-                IsBundle = node["classifier"]?.GetValue<string>() == "PLATFORM",
+                IsBundle = isPlatform && !isCluster,
+                IsCluster = isCluster,
                 IsEmpty = (node["classifier"] == null) && (node["lastBomImport"] == null),
                 // Not optional: a wrong guess would stop the checks of a build
                 IsLatest = node["isLatest"]!.GetValue<bool>(),

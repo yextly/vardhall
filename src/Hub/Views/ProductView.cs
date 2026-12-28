@@ -11,6 +11,7 @@ internal static class ProductView
     {
         Applications = CreateProducts(snapshot, snapshot.Projects.Where(x => x.IsApplication)),
         Containers = CreateProducts(snapshot, snapshot.Projects.Where(x => x.IsContainer)),
+        Clusters = CreateProducts(snapshot, snapshot.Projects.Where(x => x.IsCluster)),
         Bundles = [.. snapshot.Bundles
             .OrderByDescending(x => x.Project.IsActive)
             .ThenBy(x => x.Project.Name, StringComparer.OrdinalIgnoreCase)

@@ -14,6 +14,9 @@ internal sealed record HubProject
     /// <summary>Lists what is delivered together, instead of the content of one build.</summary>
     public bool IsBundle { get; init; }
 
+    /// <summary>A Kubernetes cluster, with its nodes and the parts of Kubernetes itself.</summary>
+    public bool IsCluster { get; init; }
+
     /// <summary>The hub does not know what it is, because no SBOM was ever imported. A failed upload leaves such an entry.</summary>
     public bool IsEmpty { get; init; }
 
@@ -29,8 +32,11 @@ internal sealed record HubProject
 
     public required IReadOnlyList<string> Tags { get; init; }
 
-    /// <summary>Everything that is neither a container nor a bundle.</summary>
-    public bool IsApplication => !IsContainer && !IsBundle;
+    /// <summary>Everything that is nothing of the above.</summary>
+    public bool IsApplication => !IsContainer && !IsBundle && !IsCluster;
+
+    /// <summary>The same for all the versions of a product. Two kinds can have the same name.</summary>
+    public (bool IsContainer, bool IsCluster, string Name) ProductKey => (IsContainer, IsCluster, Name.ToUpperInvariant());
 
     public override string ToString() => $"{Name}:{Version}";
 }

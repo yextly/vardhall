@@ -81,6 +81,9 @@ public sealed record FindingDetail
 
     public required IReadOnlyList<BuildLink> Applications { get; init; }
 
+    /// <summary>The clusters that have it in Kubernetes itself or on their nodes.</summary>
+    public IReadOnlyList<BuildLink> Clusters { get; init; } = [];
+
     public required IReadOnlyList<BuildLink> Bundles { get; init; }
 
     public required IReadOnlyList<UsageRow> Usage { get; init; }

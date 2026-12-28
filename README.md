@@ -98,15 +98,23 @@ vardhall apis --manifests rendered.yaml --name shop --version 1.4.0 --out shop-c
 `pkg:k8s/k8s.io%2Fkubelet`, so nothing is found for them. **An old Kubernetes would look free of vulnerabilities.** Add the published names:
 
 ```bash
-trivy k8s --format cyclonedx --output cluster.cdx.json
+trivy k8s cluster-1 --format cyclonedx --skip-images --disable-node-collector --output cluster.cdx.json
 vardhall complete --sbom cluster.cdx.json --out cluster.cdx.json
+vardhall upload --sbom cluster.cdx.json --name cluster-1 --version 1.33.4 --latest --hub https://vardhall.example.com
 ```
 
+`cluster-1` after `trivy k8s` is a context of your kubeconfig. The two options make Trivy only read: it loads no images, and starts nothing on the nodes. The images need
+[SBOMs of their own](#upload-an-sbom).
+
 - Kubernetes and containerd get their name on GitHub and their CPE name, once for each version in the cluster. Nodes can be older than the rest
-- What has no published name is listed as not translated, such as etcd. Nothing is found for it, which does not mean that it is safe
+- What has no published name is listed as not translated, such as etcd. It gets `vardhall:identified` set to `false`, so the hub shows it as not checked, and never as safe
 - It fails, and writes no file, when the version of Kubernetes cannot be translated. EKS, GKE and OpenShift fix problems without changing the version, so their clusters are not supported
 - A hotfix of AKS counts as the version it is based on. So a problem that the hotfix solved can still be reported
-- `vardhall upload` does not accept the SBOM of a cluster yet
+- `vardhall upload` refuses the SBOM of a cluster that was not completed
+- **Use the name from the [files of the environments](docs/wiki/Environment-SBOMs.md) as `--name`,** and the version of Kubernetes as `--version`, always with `--latest`. The next `vardhall mark` then
+  records the cluster for its own environment and for each one that runs on it
+- A cluster has one version at a time. After an update of Kubernetes, `vardhall mark` counts only the new one
+- Upload it again when nodes change, such as every night. The same version replaces what was there
 
 ## Configure Dependency-Track
 

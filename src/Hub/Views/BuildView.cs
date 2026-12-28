@@ -1,3 +1,4 @@
+using Yextly.Vardhall.Collector.Clusters;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Reading;
@@ -65,7 +66,7 @@ internal static class BuildView
             : isDecided ? CheckResult.Decided
             : reported?.TryGetValue(component.Name, out var result) == true && (result != CheckResult.NotChecked) ? result
             : !component.IsIdentified ? CheckResult.NotIdentified
-            : !isAnalyzed || (reported?.ContainsKey(component.Name) == true) || (component.Name.Type == "generic") ? CheckResult.NotChecked
+            : !isAnalyzed || (reported?.ContainsKey(component.Name) == true) || HasNoData(component.Name) ? CheckResult.NotChecked
             : !isComplete || (reported == null) ? CheckResult.Unknown
             : CheckResult.Clean;
 
@@ -93,6 +94,9 @@ internal static class BuildView
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Version, StringComparer.Ordinal)];
     }
+
+    // The parts of a cluster with a published name are checked under that name
+    private static bool HasNoData(ComponentName name) => (name.Type == "generic") || ((name.Type == "k8s") && (PublishedClusterPart.Find(name.Purl!) == null));
 
     private static CheckResult GetReported(IEnumerable<UncheckedComponent> reports)
     {

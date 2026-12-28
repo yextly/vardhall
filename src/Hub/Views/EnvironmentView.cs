@@ -43,6 +43,7 @@ internal static class EnvironmentView
             Name = known,
             Applications = CreateBuilds(snapshot, builds.Where(x => x.IsApplication)),
             Containers = CreateBuilds(snapshot, builds.Where(x => x.IsContainer)),
+            Clusters = CreateBuilds(snapshot, builds.Where(x => x.IsCluster)),
             Findings = CountFindings(snapshot, builds),
             Missing = [.. MissingBuilds.Find(snapshot).Where(x => x.Environments.Contains(known, StringComparer.OrdinalIgnoreCase))],
             Bundles = [.. snapshot.Bundles

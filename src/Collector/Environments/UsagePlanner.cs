@@ -147,7 +147,7 @@ internal static class UsagePlanner
             .ToList();
 
         // Probably the same application. The one in the hub would look unused
-        var byText = projects.Where(x => !x.IsContainer && !x.IsBundle && (x.LastImport != null)).ToLookup(x => x.ToString(), StringComparer.OrdinalIgnoreCase);
+        var byText = projects.Where(x => x.IsApplication && (x.LastImport != null)).ToLookup(x => x.ToString(), StringComparer.OrdinalIgnoreCase);
         foreach (var application in unknownApplications.Select(x => x.Application).Distinct())
         {
             if (byText[application.ToString()].FirstOrDefault() is { } similar)
@@ -167,7 +167,11 @@ internal static class UsagePlanner
 
         return new UsagePlan
         {
-            Changes = FindChanges(containers, links, bundles, listed, wanted.ToLookup(x => x.Project, x => x.Tag), canDeactivate: problems.Count == 0, canDeactivateApplications: deactivateApplications && (problems.Count == 0) && (unlinked.Count == 0) && (empty.Count == 0)),
+            Changes =
+            [
+                .. FindChanges(containers, links, bundles, listed, wanted.ToLookup(x => x.Project, x => x.Tag), canDeactivate: problems.Count == 0, canDeactivateApplications: deactivateApplications && (problems.Count == 0) && (unlinked.Count == 0) && (empty.Count == 0)),
+                .. FindClusterChanges(projects, supplied, gone, canDeactivate: problems.Count == 0),
+            ],
             Problems = problems,
             AlreadyRemoved = [.. gone.Where(x => !tagged.Contains(x)).Select(GetName)],
             Unknown = unknown,
@@ -222,6 +226,24 @@ internal static class UsagePlanner
             .ThenByDescending(x => !x.Tags.IsSubsetOf(x.Project.Tags.Select(Normalize)))
             .ThenBy(x => x.Project.ToString(), StringComparer.Ordinal)];
     }
+
+    /// <summary>A cluster is in use in its own environment, and in each one whose file names it. Only its latest SBOM counts, because it has one version at a time.</summary>
+    private static IEnumerable<ProjectChange> FindClusterChanges(IReadOnlyList<HubProject> projects, Dictionary<string, EnvironmentSbom> supplied, HashSet<string> gone, bool canDeactivate) =>
+        projects
+            .Where(x => x.IsCluster)
+            .GroupBy(x => GetTag(x.Name), StringComparer.Ordinal)
+            .Where(x => x.Any(p => p.IsLatest && (p.LastImport != null)))
+            .SelectMany(versions =>
+            {
+                var tags = supplied
+                    .Where(x => (x.Key == versions.Key) || ((x.Value.Cluster != null) && (GetTag(x.Value.Cluster) == versions.Key)))
+                    .Select(x => x.Key)
+                    // Without a file, an environment stays as it is
+                    .Concat(versions.SelectMany(x => x.Tags).Where(IsEnvironmentTag).Select(Normalize).Where(x => !supplied.ContainsKey(x) && !gone.Contains(x)))
+                    .ToHashSet(StringComparer.Ordinal);
+                return versions.OrderByDescending(x => x.IsLatest).Select(x => FindChange(x, x.IsLatest ? tags : [], isNeeded: x.IsLatest, canDeactivate));
+            })
+            .OfType<ProjectChange>();
 
     private static HashSet<Guid> FindNewest(IReadOnlyList<HubProject> projects) =>
         [.. VersionLines.FindNewest(projects), .. projects.Where(x => x.IsLatest && !VersionLines.IsMarkedForPruning(x)).Select(x => x.Uuid)];

@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Yextly.Vardhall.Collector.Clusters;
 using Yextly.Vardhall.Collector.Images;
 
 namespace Yextly.Vardhall.Collector.Uploads;
@@ -21,7 +22,7 @@ internal sealed partial record SbomUpload
 
     public required string Version { get; init; }
 
-    /// <summary>What the SBOM describes, such as "container" or "application".</summary>
+    /// <summary>What the SBOM describes, such as "container", "application" or "cluster".</summary>
     public required string Type { get; init; }
 
     public required int ComponentCount { get; init; }
@@ -86,6 +87,12 @@ internal sealed partial record SbomUpload
         }
 
         IReadOnlyList<string> withoutApplications = [];
+        if ((type == "platform") && ClusterBomCompleter.IsCluster(bom))
+        {
+            ClusterBomCompleter.CheckNames(bom);
+            type = "cluster";
+        }
+
         if (type == "platform")
         {
             withoutApplications = BundleFile.IsBundle(bom)
