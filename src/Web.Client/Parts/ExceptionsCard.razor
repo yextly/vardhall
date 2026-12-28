@@ -47,7 +47,7 @@
         <form class="form" @onsubmit="MakeAsync">
             <fieldset>
                 <legend>Counts for</legend>
-                @foreach (var name in Line.Usage.Select(x => x.Environment).Where(x => !Line.ToleratedIn.Contains(x)))
+                @foreach (var name in Offered)
                 {
                     <label class="check"><input type="checkbox" checked="@_environments.Contains(name)" disabled="@_isEverywhere" @onchange="() => Toggle(name)" /> @name</label>
                 }
@@ -95,6 +95,9 @@
     [Parameter, EditorRequired]
     public EventCallback Changed { get; set; }
 
+    // Somebody else can have made one for an environment that is still chosen here
+    private IEnumerable<string> Offered => Line.Usage.Select(x => x.Environment).Where(x => !Line.ToleratedIn.Contains(x));
+
     private bool CanDecide => State.Session?.Role is Role.Editor or Role.Administrator;
 
     private DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
@@ -111,7 +114,7 @@
 
     private async Task MakeAsync()
     {
-        var request = new ExceptionRequest(Line.Summary.Product, Line.Summary.Line, _isEverywhere ? [] : [.. _environments], _isEverywhere, _cause, _reference, _responsible, _measures, _requiredUntil, _reviewOn);
+        var request = new ExceptionRequest(Line.Summary.Product, Line.Summary.Line, _isEverywhere ? [] : [.. Offered.Where(_environments.Contains)], _isEverywhere, _cause, _reference, _responsible, _measures, _requiredUntil, _reviewOn);
         if (await ChangeAsync(HttpMethod.Post, "exceptions", request, "The exception counts now.").ConfigureAwait(true))
         {
             _environments.Clear();

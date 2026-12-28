@@ -83,7 +83,8 @@ internal static class Api
             {
                 Files = await FindFilesAsync(reader, snapshot, detail, token).ConfigureAwait(false),
                 Exceptions = all,
-                ToleratedIn = [.. detail.Usage.Select(x => x.Environment).Where(x => active.Exists(e => e.IsEverywhere || e.Environments.Contains(x, StringComparer.OrdinalIgnoreCase)))],
+                // As in the list: what is supported needs no exception, also when it had one before the maker changed the date
+                ToleratedIn = detail.Summary.State is SupportState.Ended or SupportState.EndsSoon ? [.. detail.Usage.Select(x => x.Environment).Where(x => active.Exists(e => Includes(e, x)))] : [],
             };
             return Results.Ok(CreateAnswer(snapshot, detail, report.Problems));
         });
@@ -99,17 +100,28 @@ internal static class Api
         group.Map("/{**rest}", () => SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such address."));
     }
 
-    // An incomplete reading must not say that something is not needed any more
     private static IReadOnlyList<ExceptionInfo> AddNeed(Snapshot snapshot, SupportReport report, IReadOnlyList<ExceptionInfo> exceptions)
     {
-        if ((exceptions.Count == 0) || !report.IsKnown || !snapshot.IsComplete || (snapshot.Problems.Count > 0) || (report.Problems.Count > 0))
+        if (exceptions.Count == 0)
         {
             return exceptions;
         }
 
+        var lines = SupportViews.GetLines(snapshot, report);
         var environments = SupportViews.GetEnvironments(snapshot, report);
-        return [.. exceptions.Select(x => x with { IsNeeded = environments[(x.Product, x.Line)].Any(e => x.IsEverywhere || x.Environments.Contains(e, StringComparer.OrdinalIgnoreCase)) })];
+        var isComplete = report.IsKnown && snapshot.IsComplete && (snapshot.Problems.Count == 0) && (report.Problems.Count == 0);
+        // What runs there without an SBOM can have the product too
+        List<string> notChecked = [.. MissingBuilds.Find(snapshot).SelectMany(x => x.Environments)];
+        return [.. exceptions.Select(x => x with { HasPage = lines.Contains((x.Product, x.Line)), IsNeeded = IsNeeded(x) })];
+
+        // Found is a proof, also in an incomplete reading. Not found is one only in a complete one
+        bool? IsNeeded(ExceptionInfo exception) =>
+            environments[(exception.Product, exception.Line)].Any(x => Includes(exception, x)) ? true
+            : isComplete && !notChecked.Exists(x => Includes(exception, x)) ? false
+            : null;
     }
+
+    private static bool Includes(ExceptionInfo exception, string environment) => exception.IsEverywhere || exception.Environments.Contains(environment, StringComparer.OrdinalIgnoreCase);
 
     private static async Task<IResult> SearchAsync(HubReader reader, string? q, CancellationToken token)
     {

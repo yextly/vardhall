@@ -57,7 +57,7 @@ public sealed record RetirementSummary
     public required int Environments { get; init; }
 
     /// <summary>The names of the builds that use it.</summary>
-    public required IReadOnlyList<string> Products { get; init; }
+    public required IReadOnlyList<ProductLink> Products { get; init; }
 
     public required FindingUse Use { get; init; }
 

@@ -360,6 +360,48 @@ public sealed class UsagePlannerTests
         Assert.Empty(Assert.Single(Plan([cluster], [], removed: [Production]).Changes).Tags);
     }
 
+    [Fact]
+    public void AClusterStaysInUseWhereTheFileIsIncomplete()
+    {
+        var cluster = CreateCluster("1.33.4", latest: true, tags: Tag(Test));
+        var file = Environment(Test, "1.0") with { IsComplete = false };
+
+        Assert.DoesNotContain(Plan([cluster, Build("1.0", tags: Tag(Test))], [file]).Changes, x => x.Project.IsCluster);
+        Assert.Empty(Assert.Single(Plan([cluster, Build("1.0", tags: Tag(Test))], [file with { IsComplete = true }]).Changes, x => x.Project.IsCluster).Tags);
+    }
+
+    [Fact]
+    public void AnEnvironmentThatOnlyAClusterHasIsKnownWhenItIsRemoved()
+    {
+        Assert.Equal(["other"], Plan([CreateCluster("1.33.4", latest: true, tags: Tag(Test))], [], removed: [Test, "other"]).AlreadyRemoved);
+    }
+
+    [Fact]
+    public void ABuildWhoseSbomCameLaterIsInUseWhereAnEarlierRunFoundIt()
+    {
+        var build = Build("1.0");
+        UncheckedContainer[] remembered = [new(Test, new ContainerReference { Name = EnvironmentFile.Shop, Version = "1.0" })];
+        UsagePlan PlanWith(params EnvironmentSbom[] environments) => UsagePlanner.Create([build, Build("2.0", tags: Tag(Test))], [], environments, [], EnvironmentFile.Now, MaximumAge, deactivateApplications: false, remembered);
+        ProjectChange? FindChange(UsagePlan plan) => plan.Changes.SingleOrDefault(x => x.Project.Uuid == build.Uuid);
+
+        foreach (var plan in new[] { PlanWith(), PlanWith(Environment(Test, "2.0") with { IsComplete = false }) })
+        {
+            Assert.Equal((true, Tag(Test)), (FindChange(plan)!.IsActive, Assert.Single(FindChange(plan)!.Tags)));
+        }
+
+        // A complete file says that it is gone
+        Assert.False(FindChange(PlanWith(Environment(Test, "2.0")))!.IsActive);
+    }
+
+    [Fact]
+    public void AnEnvironmentWithoutAFileIsAProblemAlsoWhenNoBuildHasItsTag()
+    {
+        var plan = UsagePlanner.Create([Build("1.0")], [], [], [], EnvironmentFile.Now, MaximumAge, deactivateApplications: false, [new(Test, new ContainerReference { Name = EnvironmentFile.Shop, Version = "9.9" })]);
+
+        Assert.Contains("no file", Assert.Single(plan.Problems), StringComparison.Ordinal);
+        Assert.Empty(plan.Changes);
+    }
+
     private static HubProject CreateCluster(string version, bool latest, params string[] tags) =>
         Build(version, latest: latest, name: "cluster-a", tags: tags) with { IsContainer = false, IsCluster = true, LastImport = EnvironmentFile.Now };
 

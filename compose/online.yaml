@@ -5,6 +5,7 @@ services:
     environment:
       # Once a day, in UTC. The first two numbers are the minute and the hour
       DT_TASK_OSV_VULN_DATA_SOURCE_MIRROR_CRON: ${LOAD_AT:-0 3 * * *}
+      DT_TASK_KEV_MIRROR_CRON: ${LOAD_AT:-0 3 * * *}
       DT_TASK_NVD_VULN_DATA_SOURCE_MIRROR_CRON: ${LOAD_AT:-0 3 * * *}
     depends_on:
       prepared: { condition: service_completed_successfully }

@@ -5,7 +5,7 @@ does not have it, the finding leaves the open list. The rules are fixed, so the 
 
 | Check | Setting | A finding is a false alarm when all of this is true |
 | --- | --- | --- |
-| Ubuntu packages that Canonical already fixed | `ubuntu-fixed` | The SBOM says which source package and which release of Ubuntu it is. Canonical fixed the CVE in this version of the package, or in an earlier one |
+| Ubuntu packages that Canonical already fixed | `ubuntu-fixed` | The SBOM says which source package and which release of Ubuntu it is. Canonical fixed the CVE in this version of the package, or in an earlier one. The software has the same version as in the fixed package, because a package of another repository does not have the patch |
 | Final versions of .NET where only the previews have it | `dotnet-previews` | It is a runtime in the first final version, such as 11.0.0. NVD lists only previews of it, and no range that contains it. Microsoft fixed the CVE in this version or in a preview |
 
 The data come from the [plugin for fixed versions](Plugins.md#the-plugin-for-fixed-versions). Without it, nothing is a false alarm.
@@ -32,7 +32,14 @@ A name or a mode that does not exist stops the start. The page "Plugins" shows e
 ## What is never a false alarm
 
 - **What attackers use.** It stays open and is marked "Probably a false alarm". A person confirms it with a [decision](Web-UI.md#decisions-about-vulnerabilities)
-- What another source reports in the same build without being proven wrong. Only findings of NVD can be wrong in these two ways
+- Everything, until Dependency-Track has loaded the list of what attackers use. Without it, nobody knows. The page "Plugins" says how many stay open for this reason
+- What another source reports in the same build without being proven wrong, also under the name of the source package. Only findings of NVD can be wrong in these two ways
 - What Canonical lists as still affected, also in a part only, or fixes only with Ubuntu Pro
 - What is missing something: the release, the source package, a CVE number, or the data of the maker
 - What two makers say differently. For example, Microsoft can name a version as fixed that is in a range of NVD
+
+## Limits
+
+- The SBOM does not say which repository a package comes from. A package that somebody else rebuilt, with the same version of the software and a higher number of the package, looks like a newer
+  one of Canonical
+- Vardhall sees that Dependency-Track has loaded the list of what attackers use, but not how old it is. When its download fails for a long time, a new entry is missing

@@ -16,6 +16,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     private const long TablesLock = 7_305_812;
     private const int NamesLock = 7_305_813;
     private const long RunningContainersLock = 7_305_814;
+    private const long DecisionsLock = 7_305_815;
 
     private static readonly TimeSpan _longestUpdate = TimeSpan.FromMinutes(10);
 
@@ -76,6 +77,10 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     /// <summary>Lets one transaction at a time change what runs without an SBOM. Two of them could otherwise add the same twice.</summary>
     public Task LockRunningContainersAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({RunningContainersLock})", cancellationToken);
+
+    /// <summary>Lets one transaction at a time add a decision or an exception. Two of them could otherwise add the same twice.</summary>
+    public Task LockDecisionsAsync(CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({DecisionsLock})", cancellationToken);
 
     /// <summary>Lets one transaction at a time try a password. Many at once could otherwise all count as the first wrong one.</summary>
     /// <remarks>The name is locked too, because attempts would answer faster for a name that has no account.</remarks>

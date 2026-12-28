@@ -24,11 +24,6 @@ internal static class FindingViews
     public static FindingList GetList(Snapshot snapshot, FindingUse? use, IReadOnlyCollection<Severity> severities, FindingGroup group, bool isUrgent, string? environment, int take)
     {
         var all = Summarize(snapshot, environment, group).ToList();
-        if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete))
-        {
-            return new FindingList { Counts = null, Items = [], Total = 0 };
-        }
-
         bool HasSeverity(FindingSummary summary) => (severities.Count == 0) || severities.Contains(summary.Rating.Severity);
         bool HasUse(FindingSummary summary) => (use == null) || (summary.Use == use);
 
@@ -39,12 +34,20 @@ internal static class FindingViews
 
         int Count(FindingGroup other) => other == group ? matching.Count : Summarize(snapshot, environment, other).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
 
+        // None in use is not zero while something in use was not looked at, also when a build that nobody uses has some
+        var isNoneInUse = use == FindingUse.InUse ? !all.Exists(HasUse) : all.Count == 0;
+        if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete) || ((group == FindingGroup.Open) && isNoneInUse && snapshot.HasUnknownInUse(environment)))
+        {
+            return new FindingList { Counts = null, Items = [], Total = 0, Decided = Count(FindingGroup.Decided), FalseAlarms = Count(FindingGroup.FalseAlarm), Covered = Count(FindingGroup.Covered) };
+        }
+
         return new FindingList
         {
             Counts = Enum.GetValues<FindingUse>().ToDictionary(x => x, x => summaries.Count(s => s.Use == x)),
             Severities = all.Where(x => HasUse(x) && HasUrgency(x)).CountBy(x => x.Rating.Severity).ToDictionary(),
             Items = [.. matching.Take(take)],
             Urgent = all.Count(x => x.IsUrgent && HasSeverity(x) && HasUse(x)),
+            WithoutLikelihood = all.Count(x => !x.IsUrgent && (x.Likelihood == null) && HasSeverity(x) && HasUse(x)),
             Total = matching.Count,
             Decided = Count(FindingGroup.Decided),
             FalseAlarms = Count(FindingGroup.FalseAlarm),
@@ -147,12 +150,17 @@ internal static class FindingViews
         projects.Any(isInUse ?? snapshot.IsInUse) ? FindingUse.InUse : projects.Any(x => x.IsLatest) ? FindingUse.Newest : FindingUse.Other;
 
     /// <summary>The applications and clusters in use, or the containers when there is no application. Those that are not in use only when nothing is.</summary>
-    public static IReadOnlyList<string> GetProducts(Snapshot snapshot, IReadOnlyCollection<HubProject> projects, Func<HubProject, bool>? isInUse = null)
+    public static IReadOnlyList<ProductLink> GetProducts(Snapshot snapshot, IReadOnlyCollection<HubProject> projects, Func<HubProject, bool>? isInUse = null)
     {
         var used = projects.Where(isInUse ?? snapshot.IsInUse).ToList();
         var shown = used.Count > 0 ? used : [.. projects];
         var products = shown.Exists(x => x.IsApplication) ? shown.Where(x => !x.IsContainer) : shown;
-        return [.. products.Select(x => snapshot.CreateLink(x).ShortName).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+        // A product has no page of its own, so its name opens the build in the most environments
+        return [.. products
+            .GroupBy(x => snapshot.CreateLink(x).ShortName, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(x => (Name: x.Key, Build: x.OrderByDescending(p => snapshot.GetEnvironments(p).Count).ThenByDescending(p => p.IsLatest).ThenByDescending(p => p.Version, StringComparer.OrdinalIgnoreCase).First()))
+            .Select(x => new ProductLink(x.Name, x.Build.Uuid, x.Build.Version ?? ""))];
     }
 
     public static NewestState Summarize(IReadOnlyCollection<bool?> newest) =>
@@ -163,7 +171,7 @@ internal static class FindingViews
 
     private static List<HubProject> GetProjects(Snapshot snapshot, IEnumerable<Finding> findings) => [.. findings.Select(x => snapshot.Find(x.Project)!).DistinctBy(x => x.Uuid)];
 
-    private static FindingSummary Summarize(Snapshot snapshot, FindingKey key, IReadOnlyList<Finding> findings, HashSet<(Guid Project, string Vulnerability)> affected, FindingGroup? group)
+    private static FindingSummary Summarize(Snapshot snapshot, FindingKey key, IReadOnlyList<Finding> findings, Dictionary<(Guid Project, string Vulnerability), bool> affected, FindingGroup? group)
     {
         var projects = GetProjects(snapshot, findings);
         var environments = findings.ToLookup(x => x.Project, x => snapshot.GetEnvironments(x, group).ToList());
@@ -217,12 +225,14 @@ internal static class FindingViews
 
     // By vulnerability and not by component, because the newest build can have it in another version of the component.
     // Also what somebody decided about, because it is still there
-    private static HashSet<(Guid Project, string Vulnerability)> GetAffectedVulnerabilities(Snapshot snapshot) =>
-        (snapshot.AllFindings ?? []).Select(x => (x.Project, x.Vulnerability.Id)).ToHashSet();
+    /// <returns>False for those that are only false alarms.</returns>
+    private static Dictionary<(Guid Project, string Vulnerability), bool> GetAffectedVulnerabilities(Snapshot snapshot) =>
+        (snapshot.AllFindings ?? []).GroupBy(x => (x.Project, x.Vulnerability.Id)).ToDictionary(x => x.Key, x => x.Any(f => snapshot.GetGroup(f) != FindingGroup.FalseAlarm));
 
-    private static NewestBuild GetNewestBuild(Snapshot snapshot, HubProject project, string vulnerability, HashSet<(Guid Project, string Vulnerability)> affected)
+    private static NewestBuild GetNewestBuild(Snapshot snapshot, HubProject project, string vulnerability, Dictionary<(Guid Project, string Vulnerability), bool> affected)
     {
         var newest = snapshot.GetNewest(project);
+        bool? found = (newest is { IsActive: true }) && affected.TryGetValue((newest.Uuid, vulnerability), out var isReal) ? isReal : null;
 
         return new NewestBuild
         {
@@ -230,9 +240,10 @@ internal static class FindingViews
             Kind = Snapshot.GetKind(project),
             Build = newest == null ? null : snapshot.CreateLink(newest),
             IsAffected = newest is not { IsActive: true } ? null
-                : affected.Contains((newest.Uuid, vulnerability)) ? true
+                : found == true ? true
                 : snapshot.KnowsFindings(newest) ? false
                 : null,
+            IsFalseAlarm = found == false,
         };
     }
 }

@@ -39,7 +39,7 @@
                 <LongTable @key="CurrentUse" Items="@([.. x.Items.Where(i => (GetState(x) == null) || (i.Entry.State == GetState(x)))])" Label="@x.Platform" Empty="@(x.Items.Count == 0 ? $"No build here uses anything that {x.Platform} removes." : "Nothing here has this state.")">
                     <Header><th scope="col" class="w30">@(IsKubernetes ? "API" : "What")</th><th scope="col">Goes away</th><th scope="col">Use instead</th><th scope="col" class="number">Environments</th><th scope="col"><NewestHead /></th><th scope="col">More</th></Header>
                     <Row Context="item">
-                        <th scope="row"><a href="components?q=@Uri.EscapeDataString(item.Entry.Search)">@item.Entry.Name</a><small>In @Text.List(item.Products)</small></th>
+                        <th scope="row"><a href="components?q=@Uri.EscapeDataString(item.Entry.Search)">@item.Entry.Name</a><small><InProducts Items="item.Products" /></small></th>
                         <td><RetirementBadge Value="item.Entry" />
                             @if (item.Entry.Deprecated is { } start)
                             {

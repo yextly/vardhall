@@ -3,7 +3,7 @@
 The pages show which environments and bundles are affected, what is in use, and what could **not** be checked. They are the only pages people use. Dependency-Track stays behind
 them, as a [plugin](Hub.md). Its settings are still made there, by administrators.
 
-This is a first version. The pages only read, apart from accounts, keys and [decisions](#decisions-about-vulnerabilities). The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
+This is a first version. The pages only read, apart from accounts, keys, [exceptions](#exceptions-for-products-without-support) and [decisions](#decisions-about-vulnerabilities). The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
 
 ## The pages
 
@@ -37,7 +37,7 @@ Vardhall.
 | Probably a false alarm | The same proof, but it stays open until a person decides, because attackers use it or the check only counts |
 | Used by attackers | A source knows of attacks with it, such as the list of known exploited vulnerabilities of CISA |
 | Likelihood | How likely it is that somebody uses it in the next 30 days. This is the [EPSS](https://www.first.org/epss/) score. Without a value, nothing is shown |
-| Urgent | Attackers use it, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. The urgent ones come first |
+| Urgent | Attackers use it, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. The urgent ones come first. One without a likelihood can be urgent too, so the filter says how many there are |
 | In use | The build, or a container that ships it, has a tag `env:<name>` from `vardhall mark` |
 | Newest build | The build uploaded with `--latest` |
 | Not found, still there, in some | Whether the newest builds of the same products still have it |
@@ -54,7 +54,7 @@ Vardhall.
 
 - The records of a vulnerability in several sources, such as a CVE and a GHSA number, count as one. The highest severity counts
 - Each version of a component counts: one CVE in two versions of a library is two vulnerabilities in the numbers
-- Whether the newest build still has a vulnerability is decided by its number, not by the version of the component. "Not found" is no proof: the vulnerability can be suppressed
+- Whether the newest build still has a vulnerability is decided by its number, not by the version of the component. "Not found" is no proof: the vulnerability can be a false alarm there, it can be suppressed
   there, or the component not checked
 - For a bundle, the pages count the environments that use all its containers. The hub does not know which bundle was installed
 
@@ -94,7 +94,8 @@ Some products have to stay although their support has ended, because of a contra
   one customer would let the old product into the next delivery. "Everywhere" includes both, and has to be chosen on purpose
 - It needs a review at least once a year. A review keeps it, with a sentence about what it found. Without one in time, or after the last day, everything is open again
 - Nothing is changed or deleted later, so the page keeps the history. The [audit log](Sign-in.md#what-is-recorded) says who made, reviewed and ended it
-- "No longer needed" means that nothing it counts for runs the product any more
+- "No longer needed" means that nothing it counts for runs the product any more. It is not said while something there has no SBOM, or while the data are incomplete
+- It can be ended on the page of the release line, and in the list "Exceptions" also when no build has the line any more. Until then it still counts, and would tolerate the product when it comes back
 - **When the support has ended, it covers the vulnerabilities of the product too, later ones included,** in the same environments. While the support only ends soon, they stay open, because the maker still fixes them. They leave the open ones and all the numbers, and the filter "Covered by an exception" shows them.
   Other components of the same build are not covered
 - **What attackers use, or what has a likelihood of 10 % or more, always stays open.** So does everything where one of the two is not known. When no source ever gives a likelihood, for example because Dependency-Track has not loaded the EPSS scores, an exception covers no vulnerability. A vulnerability that is covered comes back by itself when one of these becomes true

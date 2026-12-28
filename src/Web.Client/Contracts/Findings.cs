@@ -34,6 +34,9 @@ public sealed record FindingList
     /// <summary>How many are urgent, with the other filters applied.</summary>
     public int Urgent { get; init; }
 
+    /// <summary>How many have no likelihood, with the other filters applied. They can be urgent, and nobody knows it.</summary>
+    public int WithoutLikelihood { get; init; }
+
     /// <summary>How many match all the filters. More than the items when the list is cut.</summary>
     public required int Total { get; init; }
 
@@ -81,7 +84,7 @@ public sealed record FindingSummary
     public required int Environments { get; init; }
 
     /// <summary>The names of the applications that contain it, or of the containers when there is no application.</summary>
-    public required IReadOnlyList<string> Products { get; init; }
+    public required IReadOnlyList<ProductLink> Products { get; init; }
 
     public required FindingUse Use { get; init; }
 
@@ -158,4 +161,7 @@ public sealed record NewestBuild
 
     /// <summary>Null when that is not known.</summary>
     public bool? IsAffected { get; init; }
+
+    /// <summary>A source reports it there, and the maker proves that wrong.</summary>
+    public bool IsFalseAlarm { get; init; }
 }

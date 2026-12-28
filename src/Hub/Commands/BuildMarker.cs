@@ -40,8 +40,9 @@ internal sealed partial class BuildMarker(HubReader reader, IRunningContainers r
     {
         var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
         var (projects, bundles) = await source.Container.ReadCurrentBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
-        var plan = UsagePlanner.Create(projects, bundles, request.Environments, request.Removed, clock.GetUtcNow(), TimeSpan.FromDays(request.MaximumAgeDays), request.DeactivateApplications);
-        var known = (await running.GetAsync(cancellationToken).ConfigureAwait(false)).Select(x => x.Environment).ToHashSet(StringComparer.Ordinal);
+        var remembered = await running.GetAsync(cancellationToken).ConfigureAwait(false);
+        var plan = UsagePlanner.Create(projects, bundles, request.Environments, request.Removed, clock.GetUtcNow(), TimeSpan.FromDays(request.MaximumAgeDays), request.DeactivateApplications, remembered);
+        var known = remembered.Select(x => x.Environment).ToHashSet(StringComparer.Ordinal);
         if (!request.IsDryRun)
         {
             // First, because nothing is marked yet when this fails

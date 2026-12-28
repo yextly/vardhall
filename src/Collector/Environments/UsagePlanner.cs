@@ -21,7 +21,8 @@ internal static class UsagePlanner
     /// <param name="now">The current time.</param>
     /// <param name="maximumAge">An older file is not trusted.</param>
     /// <param name="deactivateApplications">Whether unused applications and bundles become inactive. An application can also run where no bundle delivers it, and nothing here shows that.</param>
-    public static UsagePlan Create(IReadOnlyList<HubProject> projects, IReadOnlyList<Bundle> bundles, IReadOnlyList<EnvironmentSbom> environments, IReadOnlyList<string> removed, DateTimeOffset now, TimeSpan maximumAge, bool deactivateApplications)
+    /// <param name="remembered">What earlier runs found without an SBOM. One can have come since then.</param>
+    public static UsagePlan Create(IReadOnlyList<HubProject> projects, IReadOnlyList<Bundle> bundles, IReadOnlyList<EnvironmentSbom> environments, IReadOnlyList<string> removed, DateTimeOffset now, TimeSpan maximumAge, bool deactivateApplications, IReadOnlyList<UncheckedContainer>? remembered = null)
     {
         ArgumentNullException.ThrowIfNull(projects);
         ArgumentNullException.ThrowIfNull(environments);
@@ -45,13 +46,14 @@ internal static class UsagePlanner
         var usage = new Dictionary<string, HashSet<Guid>>(StringComparer.Ordinal);
         var trusted = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var tag in tagged.Select(x => x.Key).Where(x => !supplied.ContainsKey(x) && !gone.Contains(x)))
+        var byReference = containers.ToLookup(x => BundleLinks.GetKey(x.Name, x.Version), x => x.Uuid);
+        var rememberedBuilds = (remembered ?? []).ToLookup(x => GetTag(x.Environment), x => byReference[BundleLinks.GetKey(x.Container.Name, x.Container.Version)], StringComparer.Ordinal);
+        foreach (var tag in tagged.Select(x => x.Key).Union(rememberedBuilds.Select(x => x.Key), StringComparer.Ordinal).Where(x => !supplied.ContainsKey(x) && !gone.Contains(x)))
         {
             problems.Add($"{GetName(tag)}: no file. It stays as it is until it is removed on purpose.");
-            usage[tag] = [.. tagged[tag]];
+            usage[tag] = [.. tagged[tag], .. rememberedBuilds[tag].SelectMany(x => x)];
         }
 
-        var byReference = containers.ToLookup(x => BundleLinks.GetKey(x.Name, x.Version), x => x.Uuid);
         var byId = containers.ToDictionary(x => x.Uuid);
         foreach (var (tag, environment) in supplied)
         {
@@ -75,6 +77,13 @@ internal static class UsagePlanner
             }
 
             usage[tag] = used;
+        }
+
+        // What an earlier run found can still run there, until a file that is trusted no longer lists it
+        var known = trusted.Where(x => supplied[x].Cluster is not { } cluster || trusted.Contains(GetTag(cluster))).ToHashSet(StringComparer.Ordinal);
+        foreach (var tag in supplied.Keys.Where(x => !known.Contains(x)))
+        {
+            usage[tag].UnionWith(rememberedBuilds[tag].SelectMany(x => x));
         }
 
         // An application is in use where a container that ships it is, even when the container itself has no SBOM
@@ -109,7 +118,7 @@ internal static class UsagePlanner
                 .DistinctBy(c => BundleLinks.GetKey(c.Name, c.Version))
                 .Select(c => new UncheckedContainer(GetName(x.Key), c)))
             .ToList();
-        var fullyKnown = trusted.Where(x => supplied[x].Cluster is not { } cluster || trusted.Contains(GetTag(cluster))).Concat(gone).Select(GetName).ToList();
+        var fullyKnown = known.Concat(gone).Select(GetName).ToList();
 
         // Probably the same container under another name. Its build would look unused
         var byShortName = containers.ToLookup(x => BundleLinks.GetKey(BundleLinks.GetShortName(x.Name), x.Version));
@@ -170,10 +179,10 @@ internal static class UsagePlanner
             Changes =
             [
                 .. FindChanges(containers, links, bundles, listed, wanted.ToLookup(x => x.Project, x => x.Tag), canDeactivate: problems.Count == 0, canDeactivateApplications: deactivateApplications && (problems.Count == 0) && (unlinked.Count == 0) && (empty.Count == 0)),
-                .. FindClusterChanges(projects, supplied, gone, canDeactivate: problems.Count == 0),
+                .. FindClusterChanges(projects, supplied, trusted, gone, canDeactivate: problems.Count == 0),
             ],
             Problems = problems,
-            AlreadyRemoved = [.. gone.Where(x => !tagged.Contains(x)).Select(GetName)],
+            AlreadyRemoved = [.. gone.Where(x => !tagged.Contains(x)).Except(projects.Where(x => x.IsCluster).SelectMany(x => x.Tags).Where(IsEnvironmentTag).Select(Normalize), StringComparer.Ordinal).Select(GetName)],
             Unknown = unknown,
             UnknownByEnvironment = unknownByEnvironment,
             FullyKnown = fullyKnown,
@@ -228,7 +237,7 @@ internal static class UsagePlanner
     }
 
     /// <summary>A cluster is in use in its own environment, and in each one whose file names it. Only its latest SBOM counts, because it has one version at a time.</summary>
-    private static IEnumerable<ProjectChange> FindClusterChanges(IReadOnlyList<HubProject> projects, Dictionary<string, EnvironmentSbom> supplied, HashSet<string> gone, bool canDeactivate) =>
+    private static IEnumerable<ProjectChange> FindClusterChanges(IReadOnlyList<HubProject> projects, Dictionary<string, EnvironmentSbom> supplied, HashSet<string> trusted, HashSet<string> gone, bool canDeactivate) =>
         projects
             .Where(x => x.IsCluster)
             .GroupBy(x => GetTag(x.Name), StringComparer.Ordinal)
@@ -238,8 +247,8 @@ internal static class UsagePlanner
                 var tags = supplied
                     .Where(x => (x.Key == versions.Key) || ((x.Value.Cluster != null) && (GetTag(x.Value.Cluster) == versions.Key)))
                     .Select(x => x.Key)
-                    // Without a file, an environment stays as it is
-                    .Concat(versions.SelectMany(x => x.Tags).Where(IsEnvironmentTag).Select(Normalize).Where(x => !supplied.ContainsKey(x) && !gone.Contains(x)))
+                    // Without a file that is trusted, an environment stays as it is
+                    .Concat(versions.SelectMany(x => x.Tags).Where(IsEnvironmentTag).Select(Normalize).Where(x => !trusted.Contains(x) && !gone.Contains(x)))
                     .ToHashSet(StringComparer.Ordinal);
                 return versions.OrderByDescending(x => x.IsLatest).Select(x => FindChange(x, x.IsLatest ? tags : [], isNeeded: x.IsLatest, canDeactivate));
             })

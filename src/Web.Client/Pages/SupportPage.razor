@@ -41,7 +41,14 @@
                 @if ((x.Items.Count == 0) && (CurrentState == ToFix))
                 {
                     <p class="empty">
-                        Nothing here is known to have ended, or to end in the next 90 days.
+                        @if (x.Tolerated > 0)
+                        {
+                            <text>Nothing is open here. @Text.Count(x.Tolerated, "release line") that @(x.Tolerated == 1 ? "has" : "have") ended or @(x.Tolerated == 1 ? "ends" : "end") soon @(x.Tolerated == 1 ? "is" : "are") <a href="@GetAddress(CurrentUse, Tolerated)">tolerated</a>.</text>
+                        }
+                        else
+                        {
+                            <text>Nothing here is known to have ended, or to end in the next 90 days.</text>
+                        }
                         @if (x.Counts[SupportState.NotKnown] is > 0 and var unknown)
                         {
                             <text>@(unknown == 1 ? "For 1 release line, that is not known." : $"For {Text.Number(unknown)} release lines, that is not known.")</text>
@@ -65,7 +72,7 @@
                                         <th scope="row">
                                             <div class="name"><a href="@Text.SupportAddress(item.Product, item.Line, item.Versions[0])">@item.Name</a></div>
                                             <div>@(item.Versions[0].Length == 0 && item.Versions.Count == 1 ? "The SBOM has no version" : $"Version {Text.List(item.Versions.Where(v => v.Length > 0))}")@(item.ExtendedLastDay is { } day ? $". Extended support, when you have it: {Text.Day(day)}" : "")</div>
-                                            <small>In @Text.List(item.Products)</small>
+                                            <small><InProducts Items="item.Products" /></small>
                                             <div class="narrow">Environments: @Text.Number(item.Environments). <NewestText Value="item.Newest" IsLabelled="true" />
                                                 <MakerLink Policy="@item.PolicyLink" Source="@item.SourceLink" />
                                             </div>

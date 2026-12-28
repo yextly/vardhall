@@ -46,12 +46,6 @@ internal sealed class ExceptionService(HubReader reader, SupportReader support, 
             return (StatusCodes.Status400BadRequest, $"The environment {unknown} does not run it.");
         }
 
-        var others = await database.SupportExceptions.AsNoTracking().Where(x => (x.Product == request.Product) && (x.Line == request.Line) && (x.EndedAt == null)).ToListAsync(cancellationToken).ConfigureAwait(false);
-        if (others.Exists(x => (ExceptionRules.GetState(x, today) == ExceptionState.Active) && (x.IsEverywhere || environments.Exists(e => ExceptionRules.Includes(x, e)))))
-        {
-            return (StatusCodes.Status409Conflict, "There is already an exception for this. Review it, or end it first.");
-        }
-
         var exception = new SupportException
         {
             Id = Guid.CreateVersion7(),
@@ -69,10 +63,22 @@ internal sealed class ExceptionService(HubReader reader, SupportReader support, 
             MadeBy = actor.Identity!.Name!,
             MadeAt = now,
         };
-        database.SupportExceptions.Add(exception);
-        audit.Add(actor, $"Made an exception, until {Write(ExceptionRules.GetLastDay(exception))}", Describe(exception));
-        await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return null;
+        var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using (transaction.ConfigureAwait(false))
+        {
+            await database.LockDecisionsAsync(cancellationToken).ConfigureAwait(false);
+            var others = await database.SupportExceptions.AsNoTracking().Where(x => (x.Product == request.Product) && (x.Line == request.Line) && (x.EndedAt == null)).ToListAsync(cancellationToken).ConfigureAwait(false);
+            if (others.Exists(x => (ExceptionRules.GetState(x, today) == ExceptionState.Active) && (x.IsEverywhere || environments.Exists(e => ExceptionRules.Includes(x, e)))))
+            {
+                return (StatusCodes.Status409Conflict, "There is already an exception for this. Review it, or end it first.");
+            }
+
+            database.SupportExceptions.Add(exception);
+            audit.Add(actor, $"Made an exception, until {Write(ExceptionRules.GetLastDay(exception))}", Describe(exception));
+            await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return null;
+        }
     }
 
     /// <summary>Keeps an exception until the next review. The old one stays readable.</summary>
@@ -126,8 +132,9 @@ internal sealed class ExceptionService(HubReader reader, SupportReader support, 
         {
             // The one who is first ends it, and the other one gets nothing
             var (name, now, replacedBy) = (actor.Identity!.Name!, clock.GetUtcNow(), next?.Id);
+            var today = DateOnly.FromDateTime(now.UtcDateTime);
             var count = await database.SupportExceptions
-                .Where(x => (x.Id == id) && (x.EndedAt == null))
+                .Where(x => (x.Id == id) && (x.EndedAt == null) && (x.RequiredUntil >= today) && (x.ReviewOn >= today))
                 .ExecuteUpdateAsync(x => x.SetProperty(e => e.EndedBy, name).SetProperty(e => e.EndedAt, now).SetProperty(e => e.ReplacedBy, replacedBy), cancellationToken)
                 .ConfigureAwait(false);
             if (count == 0)

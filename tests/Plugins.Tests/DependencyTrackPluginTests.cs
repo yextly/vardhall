@@ -136,6 +136,11 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
     [InlineData(".net:11.0.0:rc1,.net:*:*", "11.0.0", "11.0.2", false)]
     [InlineData(".net:11.0.0:rc1,.net:*:*", null, "12.0.0", false)]
     [InlineData(".net:11.0.0:rc1,.net:*:*", "10.0.0", "unknown", false)]
+    // The same version with fewer or more parts
+    [InlineData(".net:11.0.0:rc1,.net:11.0:*", null, null, false)]
+    [InlineData(".net:11.0.0:rc1,.net:11.0.0.0:*", null, null, false)]
+    [InlineData(".net:11.0.0:rc1,.net:*:*", "11.0.0.0", "11.0.2", false)]
+    [InlineData(".net:11.0.0:rc1,.net:*:*", "10.0.0", "11.0", true)]
     public async Task OnlyPreviewsAreNamedOnlyWhenNothingContainsTheFinalVersion(string products, string? start, string? end, bool expected)
     {
         AddRuntime("11.0.0");
@@ -153,6 +158,14 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         Assert.Single(_source.Paths, x => x.StartsWith("/v1/vulnerability/source/NVD/vuln/CVE-2026-9", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void ARangeCanIncludeItsEndWithFewerParts() => Assert.False(PreviewReader.HasOnlyPreviews(
+        [
+            new() { ["identityType"] = "CPE", ["identity"] = "cpe:2.3:a:microsoft:.net:11.0.0:rc1:*:*:*:*:*:*", ["versionType"] = "EXACT" },
+            new() { ["identityType"] = "CPE", ["identity"] = "cpe:2.3:a:microsoft:.net:*:*:*:*:*:*:*:*", ["versionType"] = "RANGE", ["versionStartIncluding"] = "10.0.0", ["versionEndIncluding"] = "11.0" },
+        ],
+        "cpe:2.3:a:microsoft:.net:11.0.0:*:*:*:*:*:*:*"));
+
     [Theory]
     [InlineData("11.0.1", true)]
     [InlineData("11.0.0", false)]
@@ -168,6 +181,33 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
 
         // A later version is not asked for, and an entry that cannot be read is no failure
         Assert.False((await ReadFindingAsync(plugin)).HasHasOnlyPreviews);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    // The answer of a version without this address, or of a key without the right
+    [InlineData(null, false)]
+    public async Task ANoAboutAttackersNeedsTheirList(bool? isLoaded, bool isKnown)
+    {
+        _source.AddFinding(_shop, _library, "CVE-2026-9");
+        _source.KnowsExploited = isLoaded == true;
+        if (isLoaded == null)
+        {
+            _source.Override = x => x.RequestUri!.AbsolutePath.StartsWith("/api/v2/", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.NotFound) : null;
+        }
+
+        await using var plugin = await StartAsync();
+        var parts = await TestedPlugin.ReadAsync(plugin.Findings.GetFindings(new FindingsRequest { PluginId = Id }, TestedPlugin.Headers()));
+
+        var found = parts.Select(x => x.Vulnerability).OfType<V1.Vulnerability>().ToDictionary(x => x.Number);
+        Assert.Equal((isKnown, false), (found["CVE-2026-9"].HasIsExploited, found["CVE-2026-9"].IsExploited));
+        // A "yes" is true in any case
+        Assert.True(found["CVE-2026-1"].IsExploited);
+        Assert.Equal(isKnown, !_log.All.Any(x => x.Contains("was not read completely", StringComparison.Ordinal)));
+        // Loaded in between, the list says nothing about an answer from before
+        var paths = _source.Paths.ToList();
+        Assert.True(paths.FindIndex(x => x.EndsWith("/kev-assertions", StringComparison.Ordinal)) < paths.FindIndex(x => x.StartsWith("/v1/finding", StringComparison.Ordinal)));
     }
 
     private void AddRuntime(string version)

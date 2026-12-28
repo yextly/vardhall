@@ -85,6 +85,24 @@ public sealed class ClusterBomCompleterTests
     }
 
     [Fact]
+    public void WhatTrivyDescribesWithoutItsContentIsNotShownAsChecked()
+    {
+        var bom = CreateCluster("v1.34.2", "pkg:golang/github.com%2Fcri-o%2Fcri-o@v1.34.2", "pkg:oci/etcd@sha256:00?repository_url=registry.example.com%2Fetcd", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25");
+        var components = bom["components"]!.AsArray();
+        components.Add((JsonNode)new JsonObject { ["type"] = "operating-system", ["bom-ref"] = "os", ["name"] = "ubuntu", ["version"] = "24.04.2" });
+        // The group of the parts of a node, and a kubelet whose version has no package URL
+        components.Add((JsonNode)new JsonObject { ["type"] = "application", ["bom-ref"] = "group", ["name"] = "node-core-components" });
+        components.Add((JsonNode)new JsonObject { ["type"] = "application", ["bom-ref"] = "kubelet", ["name"] = "k8s.io/kubelet", ["version"] = "v1.34.2-hotfix.1" });
+
+        var result = ClusterBomCompleter.AddPublishedNames(bom)!;
+
+        string[] expected = ["k8s.io/kubelet v1.34.2-hotfix.1", "pkg:golang/github.com%2Fcri-o%2Fcri-o@v1.34.2", "pkg:oci/etcd@sha256:00?repository_url=registry.example.com%2Fetcd", "ubuntu 24.04.2"];
+        Assert.Equal(expected, result.NotTranslated);
+        Assert.Equal(["component-0", "component-1", "kubelet", "os"], components.Where(x => x!["properties"]?.ToJsonString().Contains("vardhall:identified", StringComparison.Ordinal) == true).Select(x => x!["bom-ref"]!.GetValue<string>()).Order(StringComparer.Ordinal));
+        ClusterBomCompleter.CheckNames(bom);
+    }
+
+    [Fact]
     public void ContainerdInAContainerIsOnlyALibrary()
     {
         var bom = CreateCluster("v1.34.2", "pkg:golang/github.com/containerd/containerd@v1.7.25");

@@ -11,6 +11,8 @@
     "vuln-data-source/osv": { "enabled": true, "ecosystems": ["NuGet", "npm", "Ubuntu"], "aliasSyncEnabled": true },
     "vuln-data-source/github": { "enabled": false },
     "vuln-data-source/jvn": { "enabled": false },
+    "kev-data-source/cisa": { "enabled": true },
+    "kev-data-source/enisa": { "enabled": true },
     "vuln-analyzer/internal": { "enabled": true },
     "vuln-analyzer/checkmarx": { "enabled": false },
     "vuln-analyzer/oss-index": { "enabled": false },

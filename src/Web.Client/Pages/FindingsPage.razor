@@ -38,6 +38,10 @@
             @if (x.Counts == null)
             {
                 <p class="empty">The vulnerabilities are not known. This does not mean that there are none.</p>
+                @if ((CurrentGroup == Group.Open) && (GetOthers(x) is { Count: > 0 } known))
+                {
+                    <p>Known, and not open: @ShowOthers(known)</p>
+                }
             }
             else
             {
@@ -49,13 +53,14 @@
                     @if ((CurrentGroup == Group.Open) && (GetOthers(x) is { Count: > 0 } others))
                     {
                         <span class="count">Not in these numbers:
-                            @for (var i = 0; i < others.Count; i++)
-                            {
-                                @(i == 0 ? "" : i == others.Count - 1 ? " and " : ", ")<a href="@GetAddress(CurrentUse, _current, others[i].Group, IsUrgent, Environment)">@others[i].Name</a>
-                            }
+                            @ShowOthers(others)
                         </span>
                     }
                 </p>
+                @if (IsUrgent && (x.WithoutLikelihood > 0))
+                {
+                    <p>@Text.Count(x.WithoutLikelihood, "other vulnerability", "other vulnerabilities") @(x.WithoutLikelihood == 1 ? "has" : "have") no likelihood, so it is not known whether @(x.WithoutLikelihood == 1 ? "it is" : "they are") urgent.</p>
+                }
                 @if (x.Items.Count == 0)
                 {
                     <p class="empty">The hub reports nothing that matches these filters.</p>
@@ -83,10 +88,10 @@
                                             {
                                                 <small>Covered until @Text.Day(cover.LastDay) by the exception for <a href="@Text.SupportAddress(cover.Product, cover.Line, "", "exceptions")">@cover.Name</a>. @Text.Cause(cover.Cause)</small>
                                             }
-                                            <div class="narrow">@finding.ComponentName @finding.ComponentVersion. In @Text.List(finding.Products). Environments: @Text.Number(finding.Environments). <NewestText Value="finding.Newest" IsLabelled="true" /></div>
+                                            <div class="narrow">@finding.ComponentName @finding.ComponentVersion. <InProducts Items="finding.Products" />. Environments: @Text.Number(finding.Environments). <NewestText Value="finding.Newest" IsLabelled="true" /></div>
                                         </th>
                                         <td><div class="badges"><RatingBadge Value="finding.Rating" /><RiskText Finding="finding" /></div></td>
-                                        <td class="extra">@finding.ComponentName @finding.ComponentVersion<small>In @Text.List(finding.Products)</small></td>
+                                        <td class="extra">@finding.ComponentName @finding.ComponentVersion<small><InProducts Items="finding.Products" /></small></td>
                                         <td class="number extra"><b class="big">@Text.Number(finding.Environments)</b></td>
                                         <td class="extra"><NewestText Value="finding.Newest" /></td>
                                     </tr>
@@ -113,6 +118,14 @@
 </Loaded>
 
 @code {
+    private RenderFragment ShowOthers(List<(Group Group, string Name)> others) =>
+        @<text>
+            @for (var i = 0; i < others.Count; i++)
+            {
+                @(i == 0 ? "" : i == others.Count - 1 ? " and " : ", ")<a href="@GetAddress(CurrentUse, _current, others[i].Group, IsUrgent, Environment)">@others[i].Name</a>
+            }
+        </text>;
+
     private const int Step = 50;
     private const int Most = 1000;
 

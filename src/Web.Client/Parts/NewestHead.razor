@@ -7,5 +7,5 @@
     public bool IsVulnerability { get; set; }
 
     public static string Explain(bool isVulnerability) =>
-        $"\"Not found\" can also mean that the component could not be checked there{(isVulnerability ? ", or that somebody suppressed the vulnerability at its source" : "")}. Open the build to see.";
+        $"\"Not found\" can also mean that the component could not be checked there{(isVulnerability ? ", that somebody suppressed the vulnerability at its source, or that it is a false alarm there" : "")}. Open the build to see.";
 }
