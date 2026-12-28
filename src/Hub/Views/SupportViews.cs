@@ -168,6 +168,14 @@ internal static class SupportViews
     private static IEnumerable<(SupportKey Key, (HubProject Project, ComponentName Component, SupportMatch Match) Entry)> GetEntries(Snapshot snapshot, SupportReport report) =>
         report.Builds.SelectMany(x => x.Value.Matches.Select(m => (SupportKey.Create(m.Component, m.Match), (snapshot.Find(x.Key)!, m.Component, m.Match))));
 
+    /// <summary>The release lines that at least one build has, so they have a page.</summary>
+    public static IReadOnlySet<(string Product, string Line)> GetLines(Snapshot snapshot, SupportReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        return GetEntries(snapshot, report).Where(x => x.Key.Line != null).Select(x => (x.Key.Product, x.Key.Line!)).ToHashSet();
+    }
+
     /// <summary>In which environments a release line runs. Without the lines that nothing runs.</summary>
     public static ILookup<(string Product, string Line), string> GetEnvironments(Snapshot snapshot, SupportReport report)
     {

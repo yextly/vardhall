@@ -7,6 +7,8 @@ internal sealed record AffectedBuild
 
     public required bool IsContainer { get; init; }
 
+    public bool IsCluster { get; init; }
+
     /// <summary>Where it runs. For an application, also where its containers do.</summary>
     public required IReadOnlyList<string> Environments { get; init; }
 

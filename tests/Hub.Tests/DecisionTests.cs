@@ -62,6 +62,76 @@ public sealed class DecisionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ADecisionAboutAnApplicationDoesNotCountForAClusterWithTheSameName()
+    {
+        var application = AddBuild("edge", "1");
+        AddBuild("edge", "1", "PLATFORM")["purl"] = "pkg:k8s/k8s.io%2Fkubernetes@1.33.4";
+
+        await DecideAsync(DecisionScope.Product, application);
+
+        Assert.Equal(["edge 1"], await GetOpenAsync());
+        Assert.Equal(BuildKind.Cluster, (await GetFindingAsync()).Builds.Single(x => !x.IsDecided).Build.Kind);
+    }
+
+    [Fact]
+    public async Task WhatAnOldDecisionDoesNotCoverCanBeDecided()
+    {
+        const string Old = "GHSA-aaaa-bbbb-cccc";
+        var orders = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");
+        var component = _host.Hub.AddComponent(orders, "Quill", "1.0", Quill);
+        var finding = _host.Hub.AddFinding(orders, component, Old, source: "GITHUB");
+        Assert.Equal(HttpStatusCode.NoContent, await SendAsync(_administrator, Create(DecisionScope.Everywhere, null) with { Vulnerability = Old }));
+
+        // Now it has a number, and another source reports only that one
+        _host.Hub.Findings.Remove(finding);
+        _host.Hub.AddFinding(orders, component, Old, source: "GITHUB", alias: new JsonObject { ["cveId"] = Number, ["ghsaId"] = Old });
+        _host.Hub.AddFinding(orders, component, Number);
+        ReadAgain();
+        Assert.Equal(1, (await GetListAsync("")).Total);
+
+        await DecideAsync(DecisionScope.Everywhere, null);
+
+        Assert.Equal(0, (await GetListAsync("")).Total);
+        Assert.Equal(HttpStatusCode.Conflict, await SendAsync(_administrator, Create(DecisionScope.Everywhere, null)));
+    }
+
+    [Fact]
+    public async Task AProductCanBeDecidedWhileOneOfItsBuildsIsOpen()
+    {
+        const string Old = "GHSA-aaaa-bbbb-cccc";
+        var first = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");
+        var finding = _host.Hub.AddFinding(first, _host.Hub.AddComponent(first, "Quill", "1.0", Quill), Old, source: "GITHUB");
+        Assert.Equal(HttpStatusCode.NoContent, await SendAsync(_administrator, Create(DecisionScope.Product, first) with { Vulnerability = Old }));
+
+        _host.Hub.Findings.Remove(finding);
+        _host.Hub.AddFinding(first, _host.Hub.AddComponent(first, "Quill", "1.0", Quill), Old, source: "GITHUB", alias: new JsonObject { ["cveId"] = Number, ["ghsaId"] = Old });
+        AddBuild("Orders", "2");
+        ReadAgain();
+        Assert.Equal(["Orders 2"], await GetOpenAsync());
+
+        await DecideAsync(DecisionScope.Product, first);
+
+        Assert.Empty(await GetOpenAsync());
+    }
+
+    [Fact]
+    public async Task TwoPeopleCannotMakeTheSameDecision()
+    {
+        AddBuild("Orders", "1");
+        // Read before, so both only wait for the database
+        await GetFindingAsync();
+
+        List<Task<HttpStatusCode>> both;
+        await using (await _host.Database.LockAsync("decisions"))
+        {
+            both = [SendAsync(_administrator, Create(DecisionScope.Everywhere, null)), SendAsync(_administrator, Create(DecisionScope.Everywhere, null))];
+            await _host.Database.WaitForLocksAsync(2);
+        }
+
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.Conflict], (await Task.WhenAll(both)).Order());
+    }
+
+    [Fact]
     public async Task ADecisionForEverywhereCoversEveryNumberOfTheProblem()
     {
         var alias = new JsonObject { ["cveId"] = Number, ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" };

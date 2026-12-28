@@ -75,7 +75,8 @@ public sealed class ViewTests : IAsyncLifetime
         var all = (await _host.GetAsync<FindingList>("vulnerabilities")).Content;
         Assert.Equal(["CVE-2026-6", "CVE-2026-4", "CVE-2026-5", "CVE-2026-1", "CVE-2026-2", "CVE-2026-3"], all.Items.Select(x => x.Vulnerability));
         Assert.Equal((true, true, null), (all.Items[0].IsExploited, all.Items[0].IsUrgent, all.Items[0].Likelihood));
-        Assert.Equal(3, all.Urgent);
+        // The first one could be urgent too
+        Assert.Equal((3, 1), (all.Urgent, all.WithoutLikelihood));
 
         var urgent = (await _host.GetAsync<FindingList>("vulnerabilities?urgent=true&severity=Low")).Content;
         Assert.Equal(["CVE-2026-6", "CVE-2026-5"], urgent.Items.Select(x => x.Vulnerability));

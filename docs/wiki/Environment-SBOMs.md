@@ -61,7 +61,8 @@ Without the digest, a container is found by its repository and tag. That is wron
 - Each build gets the tag `env:<name>` for every environment that uses it. What a cluster shares gets the tag of each environment on that cluster too, and so does the
   SBOM of the cluster itself when it was uploaded under the same name
 - A container without an SBOM in the hub has no build that could get a tag. Vardhall remembers it by itself, and the pages show it as not checked where it runs, also when an
-  environment runs nothing else. It leaves the list when its SBOM is uploaded. Until the next `vardhall mark`, its build does not count as in use
+  environment runs nothing else. It leaves the list when its SBOM is uploaded. Until the next `vardhall mark`, its build does not count as in use. That run
+  marks it also without a file of the environment, or with an incomplete one
 - A build in use is active. So are the latest build of each container and the newest build of each version line, even when nobody uses them yet. The others become inactive, which means obsolete: they are not checked for new vulnerabilities any more
 - The version line comes from the tag `line:<name>`, which `vardhall upload --line` adds. The newest build is the one with the highest version. The one uploaded last
   stays active too, because a version may be no number
@@ -75,7 +76,7 @@ Without the digest, a container is found by its repository and tag. That is wron
 A build in use must never stop being checked because of an error. So:
 
 - An unreadable file stops the run before anything is changed
-- An environment without a file keeps its builds and is reported
+- An environment without a file keeps its builds and is reported, also when Vardhall only remembers a container without an SBOM there
 - An old, empty or incomplete file can add builds to an environment, but takes none away
 - A container that seems to be in the hub under another name is reported
 - A latest build without an SBOM, which a failed upload leaves behind, is reported

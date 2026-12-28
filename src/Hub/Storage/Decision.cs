@@ -18,11 +18,13 @@ internal sealed class Decision
 
     public required DecisionScope Scope { get; init; }
 
-    /// <summary>The name of the application or container. Null when it counts everywhere.</summary>
+    /// <summary>The name of the application, container or cluster. Null when it counts everywhere.</summary>
     /// <remarks>By name and not by the id of the plugin, because another inventory has other ids.</remarks>
     public string? Product { get; init; }
 
     public bool IsContainer { get; init; }
+
+    public bool IsCluster { get; init; }
 
     /// <summary>Only for a decision about one build.</summary>
     public string? Version { get; init; }

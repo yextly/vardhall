@@ -101,16 +101,27 @@ internal static class ClusterBomCompleter
             added.Add(part.Purl);
         }
 
-        foreach (var component in all.Where(x => x["purl"]?.GetValue<string>() is { } purl && notTranslated.Contains(purl)))
+        // Read before the others are added, which are not of Kubernetes
+        var unknown = string.Join(", ", notTranslated);
+        foreach (var component in all.Where(x => IsNotTranslated(x, notTranslated)))
         {
             MarkAsNotIdentified(component);
+            notTranslated.Add(component["purl"]?.GetValue<string>() ?? $"{component["name"]?.GetValue<string>()} {component["version"]?.GetValue<string>()}".Trim());
         }
 
         // Without it, the most important part of the cluster would look free of vulnerabilities
         return isKubernetesKnown
             ? new ClusterNames { Added = added, NotTranslated = [.. notTranslated] }
-            : throw new CollectionException($"The version of Kubernetes is not one that vulnerabilities are published for: {string.Join(", ", notTranslated)}. EKS, GKE and OpenShift fix problems without changing it, so they are not supported.");
+            : throw new CollectionException($"The version of Kubernetes is not one that vulnerabilities are published for: {unknown}. EKS, GKE and OpenShift fix problems without changing it, so they are not supported.");
     }
+
+    // What Trivy writes about a cluster without its content: the system of a node, the images of Kubernetes, and runtimes other than containerd
+    private static bool IsNotTranslated(JsonObject component, SortedSet<string> notTranslated) => component["purl"]?.GetValue<string>() is { } purl
+        ? notTranslated.Contains(purl) || PublishedClusterPart.IsWithoutVulnerabilities(purl)
+        : component["cpe"] == null
+            && component["type"]?.GetValue<string>() is var type
+            // The group of the parts of a node has no version
+            && ((type == "operating-system") || ((type == "application") && !string.IsNullOrEmpty(component["version"]?.GetValue<string>())));
 
     // The recommended policies report it, so it does not look checked
     private static void MarkAsNotIdentified(JsonObject component)

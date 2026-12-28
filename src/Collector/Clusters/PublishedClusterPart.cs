@@ -30,6 +30,13 @@ internal sealed partial record PublishedClusterPart
     public static bool IsClusterPart(string purl) =>
         purl.StartsWith(ClusterType, StringComparison.Ordinal) || (Parse(purl) is { Type: "golang", Name: ContainerdName });
 
+    /// <summary>Tells whether the package URL is of something that no recommended source knows by this name, such as CRI-O or an image.</summary>
+    public static bool IsWithoutVulnerabilities(string purl)
+    {
+        ArgumentNullException.ThrowIfNull(purl);
+        return purl.StartsWith("pkg:oci/", StringComparison.Ordinal) || (purl.StartsWith("pkg:golang/", StringComparison.Ordinal) && (Find(purl) == null));
+    }
+
     /// <returns>Null when no published name is known.</returns>
     public static PublishedClusterPart? Find(string purl)
     {

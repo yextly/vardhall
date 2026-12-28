@@ -24,11 +24,6 @@ internal static class FindingViews
     public static FindingList GetList(Snapshot snapshot, FindingUse? use, IReadOnlyCollection<Severity> severities, FindingGroup group, bool isUrgent, string? environment, int take)
     {
         var all = Summarize(snapshot, environment, group).ToList();
-        if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete))
-        {
-            return new FindingList { Counts = null, Items = [], Total = 0 };
-        }
-
         bool HasSeverity(FindingSummary summary) => (severities.Count == 0) || severities.Contains(summary.Rating.Severity);
         bool HasUse(FindingSummary summary) => (use == null) || (summary.Use == use);
 
@@ -39,12 +34,20 @@ internal static class FindingViews
 
         int Count(FindingGroup other) => other == group ? matching.Count : Summarize(snapshot, environment, other).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
 
+        // None in use is not zero while something in use was not looked at, also when a build that nobody uses has some
+        var isNoneInUse = use == FindingUse.InUse ? !all.Exists(HasUse) : all.Count == 0;
+        if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete) || ((group == FindingGroup.Open) && isNoneInUse && snapshot.HasUnknownInUse(environment)))
+        {
+            return new FindingList { Counts = null, Items = [], Total = 0, Decided = Count(FindingGroup.Decided), FalseAlarms = Count(FindingGroup.FalseAlarm), Covered = Count(FindingGroup.Covered) };
+        }
+
         return new FindingList
         {
             Counts = Enum.GetValues<FindingUse>().ToDictionary(x => x, x => summaries.Count(s => s.Use == x)),
             Severities = all.Where(x => HasUse(x) && HasUrgency(x)).CountBy(x => x.Rating.Severity).ToDictionary(),
             Items = [.. matching.Take(take)],
             Urgent = all.Count(x => x.IsUrgent && HasSeverity(x) && HasUse(x)),
+            WithoutLikelihood = all.Count(x => !x.IsUrgent && (x.Likelihood == null) && HasSeverity(x) && HasUse(x)),
             Total = matching.Count,
             Decided = Count(FindingGroup.Decided),
             FalseAlarms = Count(FindingGroup.FalseAlarm),
