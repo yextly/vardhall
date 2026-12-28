@@ -8,7 +8,7 @@ Vardhall shows the weak points of every environment, so nobody reads anything wi
 - **A provider only says who somebody is.** What this person may do is decided by Vardhall, with the role of the account
 - **An account is found only by its link:** the name of the provider and the permanent id of the person there. Never by a name or an email address, because those can go to
   somebody else
-- **No account is ever created by signing in.** An administrator creates it
+- **No account is ever created by signing in.** An administrator creates it, and only for staff
 - **Pipelines use keys.** A key stands for no person, so it is no provider
 - **A password alone opens nothing,** unless the whole installation is in [test mode](#test-mode)
 
@@ -33,11 +33,10 @@ There are no limits for single environments yet. **Everybody who can sign in see
   lost, `recover` helps
 - Five wrong attempts lock an account for five minutes. When the password was right and a code was wrong, each lock is twice as long as the one before, up to five hours and
   twenty minutes, until the person gets in. A personal link opens a locked account too, and setting it up again ends the lock
-- There is no master password. Instead, whoever has access to the container runs `recover`. That also works while the account of the administrator is locked
 - Every refusal gives the same answer, so nobody learns which accounts exist
 - A code has six digits and works once. After a newer code was used, the ones before it do not work any more
-- `recover`, for when no administrator can sign in, removes the password and ends the sessions of the account at once. Only the link that it prints opens the account. When
-  that is too old, run it again
+- There is no master password. When no administrator can sign in, whoever has access to the container runs `recover`, also while the account is locked. It removes the password and
+  ends the sessions of the account at once. Only the link that it prints opens the account. When that is too old, run it again
 - A session ends after eight hours. Blocking an account ends its sessions at the next request
 - An account that nobody used for 90 days is blocked. The administrator who signed in last never is
 - The last administrator cannot be blocked, or get another role
