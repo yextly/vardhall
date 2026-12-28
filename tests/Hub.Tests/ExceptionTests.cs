@@ -21,6 +21,7 @@ public sealed class ExceptionTests : IAsyncLifetime
         await File.WriteAllTextAsync(file, """
             { "result": [{ "name": "quill", "label": "Quill", "identifiers": [{ "type": "purl", "id": "pkg:nuget/Quill" }], "releases": [
               { "name": "1", "isEol": true, "eolFrom": "2025-06-30" },
+              { "name": "3", "isEol": false, "eolFrom": "2026-02-15" },
               { "name": "2", "isEol": false, "eolFrom": "2030-06-30" }] }] }
             """, TestContext.Current.CancellationToken);
         _host = await SignInHost.StartAsync("--support-dates", file);
@@ -118,7 +119,7 @@ public sealed class ExceptionTests : IAsyncLifetime
     [Theory]
     [InlineData(false, 0.099, 0)]
     [InlineData(false, 0.1, 1)]
-    [InlineData(false, null, 0)]
+    [InlineData(false, null, 1)]
     [InlineData(true, null, 1)]
     public async Task WhatAttackersUseOrAreLikelyToUseStaysOpen(bool isExploited, double? likelihood, int expected)
     {
@@ -135,14 +136,39 @@ public sealed class ExceptionTests : IAsyncLifetime
     {
         var build = AddBuild("Orders", "1", tags: "env:east");
         var component = _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0");
-        _host.Hub.AddFinding(build, component, "CVE-2026-1", alias: new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" }, isExploited: true);
+        _host.Hub.AddFinding(build, component, "CVE-2026-1", alias: new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" }, isExploited: true, likelihood: 0.001);
         // This source does not know the other number
-        _host.Hub.AddFinding(build, component, "GHSA-aaaa-bbbb-cccc", source: "GITHUB");
+        _host.Hub.AddFinding(build, component, "GHSA-aaaa-bbbb-cccc", source: "GITHUB", likelihood: 0.001);
         await MakeAsync(Good);
 
         var list = await GetFindingsAsync("");
 
         Assert.Equal((2, 0), (list.Total, list.Covered));
+    }
+
+    [Fact]
+    public async Task OneSourceWithALikelihoodIsEnough()
+    {
+        var build = AddBuild("Orders", "1", tags: "env:east");
+        AddFinding(build, "CVE-2026-1");
+        _host.Hub.AddFinding(build, _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0"), "GHSA-aaaa-bbbb-cccc", source: "GITHUB", alias: new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" });
+        await MakeAsync(Good);
+
+        var list = await GetFindingsAsync("");
+
+        Assert.Equal((0, 1), (list.Total, list.Covered));
+    }
+
+    [Fact]
+    public async Task VulnerabilitiesAreCoveredOnlyAfterTheEndOfTheSupport()
+    {
+        var build = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:east");
+        _host.Hub.AddFinding(build, _host.Hub.AddComponent(build, "Quill", "3.0", "pkg:nuget/Quill@3.0"), "CVE-2026-1", likelihood: 0.001);
+        await MakeAsync(Good with { Line = "3" });
+
+        Assert.Equal(1, (await GetListAsync("")).Tolerated);
+        var list = await GetFindingsAsync("");
+        Assert.Equal((1, 0), (list.Total, list.Covered));
     }
 
     [Theory]

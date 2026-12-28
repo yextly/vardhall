@@ -33,6 +33,8 @@ internal sealed class CoverSet
         var findings = snapshot.AllFindings ?? [];
         // One source can know that attackers use it while another does not say so, and has it under another number
         var dangerous = findings.Where(x => IsDangerous(x.Vulnerability)).SelectMany(x => GetNumbers(x.Vulnerability)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // One source with a likelihood is enough. Without any, nobody knows whether it is likely
+        var rated = findings.Where(x => x.Vulnerability.Likelihood != null).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
 
         foreach (var build in findings.GroupBy(x => x.Project))
         {
@@ -44,12 +46,13 @@ internal sealed class CoverSet
             var project = snapshot.Find(build.Key)!;
             var environments = snapshot.GetEnvironments(project);
             var components = matches.Matches
-                .Where(x => (x.Match.Release != null) && (SupportViews.GetState(x.Match, report.Today) is SupportState.Ended or SupportState.EndsSoon))
+                // Until the end, the maker still fixes them
+                .Where(x => (x.Match.Release != null) && (SupportViews.GetState(x.Match, report.Today) == SupportState.Ended))
                 .SelectMany(x => byLine[(x.Match.Product.Id, x.Match.Release!.Version)].Select(e => (x.Component.Key, Exception: e)))
                 .Where(x => x.Exception.IsEverywhere || environments.Any(e => ExceptionRules.Includes(x.Exception, e)))
                 .ToLookup(x => x.Key, x => x.Exception);
 
-            foreach (var finding in build.Where(x => components.Contains(x.Component.Key) && !GetNumbers(x.Vulnerability).Any(dangerous.Contains)))
+            foreach (var finding in build.Where(x => components.Contains(x.Component.Key) && rated.Contains(x.Vulnerability.Id) && !GetNumbers(x.Vulnerability).Any(dangerous.Contains)))
             {
                 result._exceptions.Add(finding, [.. components[finding.Component.Key].Distinct()]);
             }

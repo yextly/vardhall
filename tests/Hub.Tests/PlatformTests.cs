@@ -94,6 +94,16 @@ public sealed class PlatformTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ALowerClusterCountsAlsoWhenAnotherOneCannotBeRead()
+    {
+        await StartAsync("1.33");
+        AddCluster("east", "1.30.2");
+        AddCluster("west", "unknown");
+
+        Assert.Equal("1.30", (await GetKubernetesAsync()).LowestRelease);
+    }
+
+    [Fact]
     public async Task AFailedUploadOfAClusterDoesNotRaiseTheLowestRelease()
     {
         await StartAsync(null);

@@ -26,8 +26,8 @@ internal static partial class KubernetesRelease
             .Where(x => x.Newest?.IsActive ?? x.IsActive)
             .Select(x => ParseVersion(x.Newest?.Version))
             .ToList();
-        // A cluster that nobody can read could run the lowest one, and then too much would be called gone
-        return releases.Contains(null) ? configured : releases.Append(configured).Min();
+        // A cluster that nobody can read could run the lowest one, and then too much would be called gone. Only the user can say that it does not
+        return releases.Contains(null) && (configured == null) ? null : releases.Append(configured).Min();
     }
 
     /// <summary>Reads a release such as 1.33, v1.33 or 1.33.4. A fix never removes anything, so its number is left out.</summary>
