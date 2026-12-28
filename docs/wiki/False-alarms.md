@@ -8,7 +8,9 @@ does not have it, the finding leaves the open list. The rules are fixed, so the 
 | Ubuntu packages that Canonical already fixed | `ubuntu-fixed` | The SBOM says which source package and which release of Ubuntu it is. Canonical fixed the CVE in this version of the package, or in an earlier one. The software has the same version as in the fixed package, because a package of another repository does not have the patch |
 | Final versions of .NET where only the previews have it | `dotnet-previews` | It is a runtime in the first final version, such as 11.0.0. NVD lists only previews of it, and no range that contains it. Microsoft fixed the CVE in this version or in a preview |
 
-The data come from the [plugin for fixed versions](Plugins.md#the-plugin-for-fixed-versions). Without it, nothing is a false alarm.
+The data come from the [plugin for fixed versions](Plugins.md#the-plugin-for-fixed-versions). Without it, nothing is a false alarm. When it fails, or a maker does not answer it, the last
+data count for 7 days. After that, everything that depends on them is open again, because a maker can withdraw a fix.
+When only one release of Ubuntu or .NET cannot be read, only its false alarms are open again, and the page "Plugins" says why.
 
 ## Settings
 

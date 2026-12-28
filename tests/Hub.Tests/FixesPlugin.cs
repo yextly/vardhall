@@ -17,6 +17,9 @@ internal sealed class FixesPlugin : IAsyncDisposable
 
     public bool IsFailing { get; set; }
 
+    /// <summary>When the maker last confirmed the fixes. Null for now.</summary>
+    public DateTimeOffset? ConfirmedAt { get; set; }
+
     /// <summary>The answer waits for this.</summary>
     public Task Gate { get; set; } = Task.CompletedTask;
 
@@ -48,7 +51,7 @@ internal sealed class FixesPlugin : IAsyncDisposable
                 throw new PluginException("The maker has a pause.", canPassByItself: true);
             }
 
-            await responseStream.WriteAsync(new FixesPart { Validity = new Validity { ValidFor = TimeSpan.FromMinutes(1).ToDuration() } }).ConfigureAwait(false);
+            await responseStream.WriteAsync(new FixesPart { Validity = new Validity { ValidFor = TimeSpan.FromMinutes(1).ToDuration(), ConfirmedAt = plugin.ConfirmedAt?.ToTimestamp() } }).ConfigureAwait(false);
             foreach (var package in plugin.Packages)
             {
                 await responseStream.WriteAsync(new FixesPart { Package = package }).ConfigureAwait(false);

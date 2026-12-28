@@ -1,10 +1,11 @@
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.FalseAlarms;
 
 /// <summary>Compares each reading once with what the makers fixed. No page waits long for it, because until then everything is only open.</summary>
-internal sealed class FalseAlarmReader(FalseAlarmSettings settings)
+internal sealed class FalseAlarmReader(FalseAlarmSettings settings, TimeProvider clock)
 {
     /// <summary>The first download takes a minute. A page shows what is there after this time.</summary>
     public static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(1);
@@ -46,9 +47,14 @@ internal sealed class FalseAlarmReader(FalseAlarmSettings settings)
         return snapshot.With(set.Value, fixes.Problems);
     }
 
-    // What was fixed stays fixed, so the last answer is good until the next one is there
+    // The last answer is good until the next one is there, but not for longer than any other. Nobody may have opened a page for days
     private async Task<FixesReading?> FindFixesAsync(Snapshot snapshot, CancellationToken cancellationToken)
     {
+        if (clock.GetUtcNow() - _last?.ConfirmedAt > FixesAge.Maximum)
+        {
+            _last = null;
+        }
+
         if (!snapshot.Fixes.IsCompleted && (_last == null))
         {
             await Task.WhenAny(snapshot.Fixes, Task.Delay(LongestWait, cancellationToken)).ConfigureAwait(false);

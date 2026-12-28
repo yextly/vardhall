@@ -115,7 +115,8 @@ export VARDHALL_PLUGIN_KEY=...
 dotnet run --project src/FixedVersionsPlugin -- --urls http://127.0.0.1:5300
 ```
 
-- **It is never told what you use.** It gives everything, and asks each source once a day whether something changed. When one does not answer, its last good data stays
+- **It is never told what you use.** It gives everything, and asks each source once a day whether something changed. When one does not answer, its last good data stays for 7 days
+- Vardhall does not use fixes that nobody confirmed for 7 days, whatever plugin they come from. So a plugin of this kind sets `confirmed_at`, and a `valid_for` of less than that
 - `--ubuntu-releases jammy,noble,resolute` names the releases of Ubuntu, and `--dotnet-releases 8.0,9.0,10.0,11.0` those of .NET. These are the defaults
 - `--ubuntu-security <address>` and `--dotnet-metadata <address>` read a copy of the folders `https://security-metadata.canonical.com/oval/` and
   `https://builds.dotnet.microsoft.com/dotnet/release-metadata/`, for a network without internet access. The container needs no other address

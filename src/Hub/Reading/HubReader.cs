@@ -343,14 +343,16 @@ internal sealed class HubReader : IDisposable
 
     private static bool AreOverlapping(string first, string second) => first.StartsWith(second, StringComparison.OrdinalIgnoreCase) || second.StartsWith(first, StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<FixesReading> ReadFixesAsync(IReadOnlyList<Source> sources, CancellationToken cancellationToken)
+    private async Task<FixesReading> ReadFixesAsync(IReadOnlyList<Source> sources, CancellationToken cancellationToken)
     {
         foreach (var (source, answer, failure) in await Task.WhenAll(sources.Select(x => ReadAsync(x, x.Container.ReadFixesAsync(x.Plugin!, x.Failure, cancellationToken)))).ConfigureAwait(false))
         {
-            (source.Fixes, source.FixesFailure, source.AreFixesRead) = (answer, failure, true);
+            source.AreFixesTooOld = (answer != null) && (_clock.GetUtcNow() - answer.ReadAt > FixesAge.Maximum);
+            (source.Fixes, source.FixesFailure, source.AreFixesRead) = (answer, source.AreFixesTooOld ? $"{failure} Its fixes are older than {FixesAge.Maximum.Days} days, so they are not used.".TrimStart() : failure, true);
         }
 
-        return new FixesReading(new FixCatalog(sources.SelectMany(x => x.Fixes?.Content.Fixes ?? [])), [.. sources.SelectMany(x => x.CreateFixesProblems())]);
+        var current = sources.Where(x => !x.AreFixesTooOld).Select(x => x.Fixes).OfType<Dated<FixesAnswer>>().ToList();
+        return new FixesReading(new FixCatalog(current.SelectMany(x => x.Content.Fixes)), [.. sources.SelectMany(x => x.CreateFixesProblems())], current.Min(x => (DateTimeOffset?)x.ReadAt));
     }
 
     private async Task<List<Source>> DescribeAsync(CancellationToken cancellationToken)
@@ -490,6 +492,8 @@ internal sealed class HubReader : IDisposable
 
         public bool AreFixesRead { get; set; }
 
+        public bool AreFixesTooOld { get; set; }
+
         public Dated<FixesAnswer>? Fixes { get; set; }
 
         public Dated<InventoryAnswer>? Builds { get; set; }
@@ -533,8 +537,8 @@ internal sealed class HubReader : IDisposable
             .. (Platform?.Content.Problems ?? []).Select(x => new Problem($"A part of the entries of {plugin!.Name} is missing or old.", Name(x))),
         ];
 
-        /// <summary>An old answer is no problem for the reader, because what was fixed stays fixed. The page of the plugins says it.</summary>
-        public IEnumerable<Problem> CreateFixesProblems() => (FixesFailure != null) && (Fixes == null)
+        /// <summary>An answer of the last days is no problem for the reader, because what was fixed mostly stays fixed. The page of the plugins says it.</summary>
+        public IEnumerable<Problem> CreateFixesProblems() => (FixesFailure != null) && ((Fixes == null) || AreFixesTooOld)
             ? [new Problem("A part of the false alarms is not recognized, so they are in the lists.", Name(FixesFailure))]
             : [];
 
