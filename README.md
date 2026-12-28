@@ -5,7 +5,7 @@
 Software security hub: collects SBOMs, tracks known vulnerabilities and end-of-life dates, and shows
 which products and environments are affected.
 
-> **Status:** early design. The `vardhall` command-line tool is usable. The [web pages](#run-the-web-pages) are a first version that only reads.
+> **Status:** early design. The `vardhall` command-line tool is usable. The [web pages](#run-the-web-pages) are a first version.
 
 ## Goals
 
@@ -88,7 +88,7 @@ vardhall apis --manifests rendered.yaml --name shop --version 1.4.0 --out shop-c
 - Each API is a component, such as `policy/v1beta1 PodDisruptionBudget`, with the property `vardhall:kind` set to `api`
 - **It sees only what was rendered.** Give `helm template` the values and the `--kube-version` that you install with. A chart can use another API for another version of Kubernetes
 - Something that is not a Kubernetes object is an error, because a missing API would not be noticed
-- It does not say which APIs are removed. Vardhall does not compare them yet
+- It does not say which APIs are removed. [Vardhall shows that](docs/wiki/Web-UI.md#kubernetes) after you upload the file
 - Vulnerabilities do not apply to an API, so the [recommended settings](#configure-dependency-track) do not report it as not checked. Run `vardhall configure` before the first upload of
   such an SBOM
 
