@@ -214,6 +214,34 @@ public sealed class PageTests : BunitContext
         Assert.Equal("https://example.com/fix", card.QuerySelector("a")!.GetAttribute("href"));
     }
 
+    [Theory]
+    [InlineData(true, false, "It is not in the list of the open ones while the exception counts.")]
+    [InlineData(true, true, "It is not open in any build.")]
+    [InlineData(false, false, "It stays open where the exception does not count")]
+    public void ThePageOfTheVulnerabilitySaysWhereAnExceptionCovers(bool isCovered, bool hasDecision, string note)
+    {
+        var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Container, Name = "shop", Version = "1", IsActive = true };
+        Services.GetRequiredService<NavigationManager>().NavigateTo("vulnerability?vulnerability=CVE-2026-1&component=quill");
+        Answer("vulnerability?vulnerability=CVE-2026-1&component=quill", new FindingDetail
+        {
+            Summary = CreateFinding() with { IsProbablyFalse = true, Exceptions = [new("quill", "1", "Quill 1", ExceptionCause.NoReplacement, new DateOnly(2026, 7, 1))] },
+            OtherNames = [],
+            Containers = [],
+            Applications = [],
+            Bundles = [],
+            Usage = [],
+            Sources = [],
+            NewestBuilds = [],
+            Builds = [new FindingBuild(build, false, IsCovered: isCovered), .. hasDecision ? [new FindingBuild(build, true)] : Array.Empty<FindingBuild>()],
+            Evidence = [new(FalseAlarmCheck.UbuntuFixed, "Canonical fixed it in version 1.", null, "Makers")],
+        });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(note, page.Markup, StringComparison.Ordinal));
+        Assert.Equal(!isCovered, page.Markup.Contains("It stays open until a person confirms", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void AFailureSaysThatNothingIsKnown()
     {

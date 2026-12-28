@@ -31,8 +31,8 @@ internal sealed class CoverSet
         var result = new CoverSet();
         var byLine = exceptions.ToLookup(x => (x.Product, x.Line));
         var findings = snapshot.AllFindings ?? [];
-        // One source can know that attackers use it while another does not say so
-        var dangerous = findings.Where(x => IsDangerous(x.Vulnerability)).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
+        // One source can know that attackers use it while another does not say so, and has it under another number
+        var dangerous = findings.Where(x => IsDangerous(x.Vulnerability)).SelectMany(x => GetNumbers(x.Vulnerability)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var build in findings.GroupBy(x => x.Project))
         {
@@ -49,7 +49,7 @@ internal sealed class CoverSet
                 .Where(x => x.Exception.IsEverywhere || environments.Any(e => ExceptionRules.Includes(x.Exception, e)))
                 .ToLookup(x => x.Key, x => x.Exception);
 
-            foreach (var finding in build.Where(x => components.Contains(x.Component.Key) && !dangerous.Contains(x.Vulnerability.Id)))
+            foreach (var finding in build.Where(x => components.Contains(x.Component.Key) && !GetNumbers(x.Vulnerability).Any(dangerous.Contains)))
             {
                 result._exceptions.Add(finding, [.. components[finding.Component.Key].Distinct()]);
             }
@@ -60,6 +60,8 @@ internal sealed class CoverSet
 
     /// <summary>The exceptions that count for a finding in at least one environment.</summary>
     public IReadOnlyList<SupportException> Find(Finding finding) => _exceptions.GetValueOrDefault(finding) ?? [];
+
+    private static IEnumerable<string> GetNumbers(Vulnerability vulnerability) => vulnerability.Names.Append(vulnerability.Id);
 
     // What nobody says this of could be used by attackers
     private static bool IsDangerous(Vulnerability vulnerability) => (vulnerability.IsExploited != false) || (vulnerability.Likelihood >= Likely);

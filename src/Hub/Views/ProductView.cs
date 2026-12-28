@@ -41,7 +41,7 @@ internal static class ProductView
             VersionsInUse = used.Count,
             MostUsed = used.MaxBy(x => snapshot.GetEnvironments(x).Count) is { } most ? snapshot.CreateLink(most) : null,
             // One build that is not known makes the whole number unknown
-            FindingsInUse = findings.Contains(null) ? null : findings.SelectMany(x => x!).DistinctBy(FindingKey.Create).Count(),
+            FindingsInUse = findings.Contains(null) ? null : findings.SelectMany(x => x!).Where(x => snapshot.GetEnvironments(x, FindingGroup.Open).Any()).DistinctBy(FindingKey.Create).Count(),
             FindingsInNewest = newest == null ? null : snapshot.CountFindings(newest),
         };
     }

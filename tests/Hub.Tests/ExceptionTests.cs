@@ -130,6 +130,21 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.Equal((expected, 1 - expected), (list.Total, list.Covered));
     }
 
+    [Fact]
+    public async Task WhatAttackersUseStaysOpenAlsoUnderAnotherNumber()
+    {
+        var build = AddBuild("Orders", "1", tags: "env:east");
+        var component = _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0");
+        _host.Hub.AddFinding(build, component, "CVE-2026-1", alias: new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" }, isExploited: true);
+        // This source does not know the other number
+        _host.Hub.AddFinding(build, component, "GHSA-aaaa-bbbb-cccc", source: "GITHUB");
+        await MakeAsync(Good);
+
+        var list = await GetFindingsAsync("");
+
+        Assert.Equal((2, 0), (list.Total, list.Covered));
+    }
+
     [Theory]
     [InlineData(false, 1)]
     [InlineData(true, 0)]
@@ -142,6 +157,8 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.Empty((await GetFindingsAsync("&use=InUse")).Items);
         Assert.Equal(expected, (await GetFindingsAsync("&use=Newest")).Items.Count);
         Assert.Single((await GetFindingsAsync("&use=InUse&covered=true")).Items);
+        var product = Assert.Single((await GetAsync<ProductList>("products")).Applications);
+        Assert.Equal((0, expected), (product.FindingsInUse, product.FindingsInNewest));
         var component = Assert.Single((await GetAsync<BuildDetail>($"builds/{build["uuid"]}")).Components, x => x.Name == "Quill");
         Assert.Equal((isEverywhere ? CheckResult.Covered : CheckResult.Found, expected, 1 - expected), (component.Result, component.Findings.Count, component.Covered.Count));
     }
