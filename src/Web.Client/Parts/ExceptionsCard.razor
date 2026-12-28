@@ -1,0 +1,154 @@
+@inject SessionState State
+@inject TimeProvider Clock
+
+<Card Title="Exceptions" Note="@Describe(Line)">
+    @if (_failure != null)
+    {
+        <p class="notice" role="alert">@_failure</p>
+    }
+    @if (_done != null)
+    {
+        <p role="status">@_done</p>
+    }
+    <ul class="lines">
+        @foreach (var item in Line.Exceptions)
+        {
+            <li>
+                <ExceptionText Value="item" />
+                @if (CanDecide && (item.State == ExceptionState.Active))
+                {
+                    @if (_reviewed == item.Id)
+                    {
+                        <form class="form" @onsubmit="() => ReviewAsync(item)">
+                            <label>What the review found <textarea @bind="_note" required maxlength="1000" rows="2"></textarea></label>
+                            <label>Next review <input type="date" @bind="_nextReview" required min="@Write(Today)" max="@Write(Today.AddYears(1))" /></label>
+                            <button type="submit" class="button primary" disabled="@_isBusy">Keep it</button>
+                        </form>
+                    }
+                    <div class="badges">
+                        @if (_reviewed != item.Id)
+                        {
+                            <button type="button" class="button" disabled="@_isBusy" @onclick="() => StartReview(item)">Review</button>
+                        }
+                        <button type="button" class="button" disabled="@_isBusy" @onclick="() => EndAsync(item)">End it</button>
+                    </div>
+                }
+            </li>
+        }
+    </ul>
+    @if (Line.Exceptions.Count == 0)
+    {
+        <p>There is no exception for this release line.</p>
+    }
+    <p>An exception documents a risk. It does not make it smaller or legal. After the end of support, the maker often publishes no more vulnerabilities, so "nothing found" means little.</p>
+    @if (CanDecide && (Line.Summary is { Line: not null, State: SupportState.Ended or SupportState.EndsSoon }))
+    {
+        <form class="form" @onsubmit="MakeAsync">
+            <fieldset>
+                <legend>Counts for</legend>
+                @foreach (var name in Line.Usage.Select(x => x.Environment).Where(x => !Line.ToleratedIn.Contains(x)))
+                {
+                    <label class="check"><input type="checkbox" checked="@_environments.Contains(name)" disabled="@_isEverywhere" @onchange="() => Toggle(name)" /> @name</label>
+                }
+                <label class="check"><input type="checkbox" @bind="_isEverywhere" /> Everywhere, also in the newest builds and in later environments</label>
+            </fieldset>
+            <label>
+                Why it has to stay
+                <select @bind="_cause">
+                    @foreach (var cause in Enum.GetValues<ExceptionCause>())
+                    {
+                        <option value="@cause">@Text.Cause(cause)</option>
+                    }
+                </select>
+            </label>
+            <label>Reference, if there is one <input @bind="_reference" maxlength="200" /><small>Such as the number of a contract or ticket. Every reader sees it, so do not copy the text of a contract.</small></label>
+            <label>Responsible person <input @bind="_responsible" required maxlength="200" /></label>
+            <label>What reduces the risk <textarea @bind="_measures" required maxlength="1000" rows="3"></textarea><small>Such as "not reachable from the internet". Write "none" when there is nothing.</small></label>
+            <label>Required until <input type="date" @bind="_requiredUntil" required min="@Write(Today)" /></label>
+            <label>Next review <input type="date" @bind="_reviewOn" required min="@Write(Today)" max="@Write(Today.AddYears(1))" /><small>At most a year from now. Without a review in time, everything is open again. Days end in UTC.</small></label>
+            <button type="submit" class="button primary" disabled="@_isBusy">Save</button>
+        </form>
+    }
+</Card>
+
+@code {
+    private readonly HashSet<string> _environments = [];
+    private bool _isEverywhere;
+    private ExceptionCause _cause;
+    private string? _reference;
+    private string? _responsible;
+    private string? _measures;
+    private DateOnly? _requiredUntil;
+    private DateOnly? _reviewOn;
+    private Guid? _reviewed;
+    private string? _note;
+    private DateOnly? _nextReview;
+    private string? _failure;
+    private string? _done;
+    private bool _isBusy;
+
+    [Parameter, EditorRequired]
+    public SupportDetail Line { get; set; } = null!;
+
+    /// <summary>The release line has to be read again.</summary>
+    [Parameter, EditorRequired]
+    public EventCallback Changed { get; set; }
+
+    private bool CanDecide => State.Session?.Role is Role.Editor or Role.Administrator;
+
+    private DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
+
+    private void Toggle(string name)
+    {
+        if (!_environments.Remove(name))
+        {
+            _environments.Add(name);
+        }
+    }
+
+    private void StartReview(ExceptionInfo item) => (_reviewed, _note, _nextReview) = (item.Id, null, null);
+
+    private async Task MakeAsync()
+    {
+        var request = new ExceptionRequest(Line.Summary.Product, Line.Summary.Line, _isEverywhere ? [] : [.. _environments], _isEverywhere, _cause, _reference, _responsible, _measures, _requiredUntil, _reviewOn);
+        if (await ChangeAsync(HttpMethod.Post, "exceptions", request, "The exception counts now.").ConfigureAwait(true))
+        {
+            _environments.Clear();
+            (_isEverywhere, _reference, _responsible, _measures, _requiredUntil, _reviewOn) = (false, null, null, null, null, null);
+        }
+    }
+
+    private async Task ReviewAsync(ExceptionInfo item)
+    {
+        if (await ChangeAsync(HttpMethod.Post, $"exceptions/{item.Id}/review", new ExceptionReview(_note, _nextReview), "The exception stays until the next review.").ConfigureAwait(true))
+        {
+            _reviewed = null;
+        }
+    }
+
+    private Task EndAsync(ExceptionInfo item) => ChangeAsync(HttpMethod.Delete, $"exceptions/{item.Id}", null, "The exception does not count any more.");
+
+    private async Task<bool> ChangeAsync(HttpMethod method, string address, object? request, string done)
+    {
+        (_isBusy, _failure, _done) = (true, null, null);
+        try
+        {
+            (_, _failure) = await State.AskAsync<SignInAnswer>(method, address, request).ConfigureAwait(true);
+            _done = _failure == null ? done : null;
+            // Also after a failure, because somebody else can have changed it
+            await Changed.InvokeAsync().ConfigureAwait(true);
+            return _failure == null;
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private static string? Describe(SupportDetail line) =>
+        line.ToleratedIn.Count == 0 ? null
+        : line.ToleratedIn.Count == line.Usage.Count ? "Every environment that runs it has an exception."
+        : $"{Text.Number(line.ToleratedIn.Count)} of {Text.Count(line.Usage.Count, "environment")} {(line.ToleratedIn.Count == 1 ? "has" : "have")} an exception. It is open in the others.";
+
+    private static string Write(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+}

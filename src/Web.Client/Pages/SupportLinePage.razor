@@ -1,6 +1,6 @@
 @page "/support-line/{TabId?}"
 
-<Loaded T="SupportDetail" Address="@GetAddress("")" Title="@(Product ?? "End of life")" Heading="@(x => x.Summary.Name)" IsBelow="true" Tabs="GetTabs" TabId="@TabId">
+<Loaded @ref="_loaded" T="SupportDetail" Address="@GetAddress("")" Title="@(Product ?? "End of life")" Heading="@(x => x.Summary.Name)" IsBelow="true" Tabs="GetTabs" TabId="@TabId">
     <Lead Context="x">
         @(x.Summary.State switch
         {
@@ -13,6 +13,10 @@
     </Lead>
     <Aside Context="x">
         <SupportBadge Value="x.Summary.State" Day="x.Summary.LastDay" />
+        @if (x.ToleratedIn.Count > 0)
+        {
+            <span class="badge low">Tolerated in @Text.Number(x.ToleratedIn.Count) of @Text.Count(x.Usage.Count, "environment")</span>
+        }
         @if (x.Summary.PolicyLink is { } policy)
         {
             <ExternalLink Address="@policy" IsButton="true">Support policy of the maker</ExternalLink>
@@ -63,6 +67,8 @@
                     </LongTable>
                 </Card>
                 break;
+            case Exceptions:
+                break;
             default:
                 <div class="halves">
                     <Card Title="Dates" Help="Extended support has to be bought or turned on, so it does not change the state here." Note="@(x.IsOwn ? "From your own list." : null)">
@@ -110,6 +116,8 @@
                 </div>
                 break;
         }
+        @* Always there, so a reader can look at another tab without losing what is written in the form *@
+        <div hidden="@(Tab.Find(GetTabs(x), TabId).Id != Exceptions)"><ExceptionsCard Line="x" Changed="() => _loaded!.ReloadAsync()" /></div>
     </ChildContent>
 </Loaded>
 
@@ -117,6 +125,9 @@
     private const string Usage = "usage";
     private const string Files = "files";
     private const string Newest = "newest";
+    private const string Exceptions = "exceptions";
+
+    private Loaded<SupportDetail>? _loaded;
 
     [Parameter]
     public string? TabId { get; set; }
@@ -138,6 +149,7 @@
         new(Usage, "Where it runs", GetAddress(Usage), detail.Usage.Count),
         new(Files, "Files", GetAddress(Files), detail.Files?.Count),
         new(Newest, "Newest builds", GetAddress(Newest), detail.NewestBuilds.Count),
+        new(Exceptions, "Exceptions", GetAddress(Exceptions), detail.Exceptions.Count(x => x.State == ExceptionState.Active)),
     ];
 
     private string GetAddress(string tab) => Text.SupportAddress(Product ?? "", Line, Version ?? "", tab);

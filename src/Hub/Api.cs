@@ -36,11 +36,19 @@ internal static class Api
         group.MapGet("/environments", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
         group.MapGet("/environment", (DecisionReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
         group.MapGet("/search", SearchAsync);
-        group.MapGet("/support", async (HubReader reader, SupportReader support, FindingUse? use, SupportState? state, bool? toFix, int? take, CancellationToken token) =>
+        group.MapGet("/support", async (HubReader reader, SupportReader support, ExceptionReader exceptions, FindingUse? use, SupportState? state, bool? toFix, bool? tolerated, int? take, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
-            return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, use, state, toFix == true, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
+            var active = await exceptions.GetActiveAsync(token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, active, use, state, toFix == true, tolerated == true, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
+        });
+        group.MapGet("/exceptions", async (HubReader reader, SupportReader support, ExceptionReader exceptions, CancellationToken token) =>
+        {
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
+            var all = await exceptions.GetHistoryAsync(null, null, token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, AddNeed(snapshot, report, all), report.Problems));
         });
         group.MapGet("/kubernetes-apis", async (HubReader reader, SupportReader support, FindingUse? use, CancellationToken token) =>
         {
@@ -48,13 +56,24 @@ internal static class Api
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, ApiViews.GetList(snapshot, report, use, support.LowestKubernetes), report.Problems));
         });
-        group.MapGet("/support-line", async (HubReader reader, SupportReader support, string product, string? line, string? version, CancellationToken token) =>
+        group.MapGet("/support-line", async (HubReader reader, SupportReader support, ExceptionReader exceptions, string product, string? line, string? version, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
-            return SupportViews.GetDetail(snapshot, report, new SupportKey(product, line, line == null ? version ?? "" : null)) is { } detail
-                ? Results.Ok(CreateAnswer(snapshot, detail with { Files = await FindFilesAsync(reader, snapshot, detail, token).ConfigureAwait(false) }, report.Problems))
-                : FailNotFound(snapshot.Problems.Concat(report.Problems));
+            if (SupportViews.GetDetail(snapshot, report, new SupportKey(product, line, line == null ? version ?? "" : null)) is not { } detail)
+            {
+                return FailNotFound(snapshot.Problems.Concat(report.Problems));
+            }
+
+            var all = line == null ? [] : AddNeed(snapshot, report, await exceptions.GetHistoryAsync(product, line, token).ConfigureAwait(false));
+            var active = all.Where(x => x.State == ExceptionState.Active).ToList();
+            detail = detail with
+            {
+                Files = await FindFilesAsync(reader, snapshot, detail, token).ConfigureAwait(false),
+                Exceptions = all,
+                ToleratedIn = [.. detail.Usage.Select(x => x.Environment).Where(x => active.Exists(e => e.IsEverywhere || e.Environments.Contains(x, StringComparer.OrdinalIgnoreCase)))],
+            };
+            return Results.Ok(CreateAnswer(snapshot, detail, report.Problems));
         });
         group.MapGet("/plugins", async (HubReader reader, ClaimsPrincipal user, TimeProvider clock, CancellationToken token) =>
         {
@@ -65,6 +84,18 @@ internal static class Api
 
         // Otherwise a wrong address would answer with the start page
         group.Map("/{**rest}", () => SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such address."));
+    }
+
+    // An incomplete reading must not say that something is not needed any more
+    private static IReadOnlyList<ExceptionInfo> AddNeed(Snapshot snapshot, SupportReport report, IReadOnlyList<ExceptionInfo> exceptions)
+    {
+        if ((exceptions.Count == 0) || !report.IsKnown || !snapshot.IsComplete || (snapshot.Problems.Count > 0) || (report.Problems.Count > 0))
+        {
+            return exceptions;
+        }
+
+        var environments = SupportViews.GetEnvironments(snapshot, report);
+        return [.. exceptions.Select(x => x with { IsNeeded = environments[(x.Product, x.Line)].Any(e => x.IsEverywhere || x.Environments.Contains(e, StringComparer.OrdinalIgnoreCase)) })];
     }
 
     private static async Task<IResult> SearchAsync(HubReader reader, string? q, CancellationToken token)

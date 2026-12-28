@@ -1,0 +1,24 @@
+@page "/exceptions"
+
+<Loaded T="IReadOnlyList<ExceptionInfo>" Address="exceptions" Title="Exceptions" Intro="Products without support that have to stay, with the reason and the last day." Help="An exception is made on the page of a release line, in End of life. It documents a risk, and does not make it smaller or legal. After its last day, everything is open again. &quot;No longer needed&quot; means that nothing it counts for runs the product.">
+    <ChildContent Context="x">
+        <section class="card">
+            <LongTable Items="x" Label="Exceptions" Empty="There are no exceptions.">
+                <Header><th scope="col" class="w30">Product</th><th scope="col">Exception</th></Header>
+                <Row Context="item">
+                    <th scope="row">
+                        @if (item.IsNeeded == true)
+                        {
+                            <a href="@Text.SupportAddress(item.Product, item.Line, "", "exceptions")">@item.Name</a>
+                        }
+                        else
+                        {
+                            @item.Name
+                        }
+                    </th>
+                    <td><ExceptionText Value="item" /></td>
+                </Row>
+            </LongTable>
+        </section>
+    </ChildContent>
+</Loaded>

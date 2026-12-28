@@ -83,7 +83,7 @@ C# on .NET 11, with PostgreSQL. The pages are Blazor, running in the browser wit
 | What | Decision |
 | --- | --- |
 | Rules | A rule can set vulnerabilities aside without a person looking at each one, such as those of low or medium severity with a [likelihood](Web-UI.md#what-the-words-mean) below 1 %. They are shown as set aside, never as "not affected" |
-| Exceptions | An editor can record that something has to stay although it has ended, with the person responsible. It can last longer than a year, with a review at least once a year. It covers the vulnerabilities of the component too, future ones included, except those that attackers use or are likely to use |
+| Exceptions for vulnerabilities | The [exception for a product without support](Web-UI.md#exceptions-for-products-without-support) covers the vulnerabilities of the product too, future ones included, except those that attackers use or are likely to use |
 | Accepted risks | "Risk accepted" opens again when attackers start to use the vulnerability. "Not affected" stays, and is listed for a new look |
 | Platforms | A general kind of plugin says what a platform removes and when. Kubernetes becomes the first one, and Azure can follow |
 | Azure | The services in use are read from Bicep, ARM and Terraform files, and optionally from Azure with a role that only reads |

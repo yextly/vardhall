@@ -21,8 +21,11 @@ public sealed record SupportPeriod(DateOnly? LastDay, bool HasEnded);
 
 public sealed record SupportList
 {
-    /// <summary>How many there are in each state, for these builds. Null when no support dates are known.</summary>
+    /// <summary>How many there are in each state, for these builds, without the tolerated ones. Null when no support dates are known.</summary>
     public required IReadOnlyDictionary<SupportState, int>? Counts { get; init; }
+
+    /// <summary>How many have ended or end soon, and have to stay.</summary>
+    public int Tolerated { get; init; }
 
     public required IReadOnlyList<SupportSummary> Items { get; init; }
 
@@ -53,6 +56,9 @@ public sealed record SupportSummary
     public required IReadOnlyList<string> Versions { get; init; }
 
     public required SupportState State { get; init; }
+
+    /// <summary>Set when an exception counts for all the environments of this entry. The others are in an entry of their own.</summary>
+    public ExceptionMark? Tolerated { get; init; }
 
     /// <summary>The last day of security fixes for everybody. Null when it is not known, or not decided yet.</summary>
     public DateOnly? LastDay { get; init; }
@@ -116,6 +122,12 @@ public sealed record SupportDetail
     public required IReadOnlyList<UsageRow> Usage { get; init; }
 
     public required IReadOnlyList<NewestBuild> NewestBuilds { get; init; }
+
+    /// <summary>The ones that count first.</summary>
+    public IReadOnlyList<ExceptionInfo> Exceptions { get; init; } = [];
+
+    /// <summary>The environments that run it and have an exception.</summary>
+    public IReadOnlyList<string> ToleratedIn { get; init; } = [];
 
     /// <summary>Null when they are not known, or there are too many to look them up.</summary>
     public IReadOnlyList<ContainingFile>? Files { get; init; }

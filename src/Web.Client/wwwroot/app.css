@@ -105,6 +105,7 @@ main { width: 100%; max-width: 1280px; margin: 0 auto; padding: 24px 32px 64px; 
 h1 { font-size: 24px; line-height: 1.2; font-weight: 600; text-wrap: balance; overflow-wrap: anywhere; }
 .head p { margin-top: 6px; font-size: 14px; color: var(--quiet); max-width: 75ch; text-wrap: pretty; overflow-wrap: anywhere; }
 .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lines .badges:not(:first-child), .lines .form { margin-top: 10px; }
 /* The pages about the same thing */
 .tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--line-strong); }
 .tabs a { display: flex; align-items: center; flex: none; gap: 7px; min-height: 42px; padding: 0 14px; border-bottom: 3px solid transparent; color: var(--text); text-decoration: none; }
@@ -243,6 +244,10 @@ main > .segments { align-self: flex-start; }
 .form label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
 .form label small { margin-top: 0; font-weight: 400; }
 .form textarea { padding: 10px 12px; resize: vertical; }
+.form fieldset { margin: 0; padding: 8px 16px; border: 1px solid var(--line-strong); border-radius: 4px; }
+.form legend { padding: 0 4px; font-weight: 600; }
+.form .check { flex-direction: row; align-items: center; gap: 8px; }
+.form .check input { flex: none; min-height: 0; padding: 0; }
 .qr { display: block; width: 200px; height: 200px; margin: 12px 0; }
 
 /* Small screens. What the hidden columns say is below the name there */

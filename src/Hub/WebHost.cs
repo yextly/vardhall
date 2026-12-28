@@ -63,6 +63,7 @@ internal static class WebHost
         builder.Services.AddSingleton<AnswerCache>();
         builder.Services.AddSingleton<HubReader>();
         builder.Services.AddScoped<DecisionReader>();
+        builder.Services.AddScoped<ExceptionReader>();
         builder.Services.AddSingleton(SupportSettings.Read(builder.Configuration));
         builder.Services.AddSingleton<SupportReader>();
 
@@ -106,6 +107,7 @@ internal static class WebHost
         SignInApi.Map(group, signIn, app.Services.GetServices<ISignInProvider>());
         CommandApi.Map(group);
         DecisionApi.Map(group, signIn);
+        ExceptionApi.Map(group, signIn);
         Api.Map(group, signIn);
         app.MapGet("/health", GetHealthAsync).AllowAnonymous();
         // Before the session is looked up, so it never needs the database
