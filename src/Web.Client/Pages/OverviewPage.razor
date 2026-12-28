@@ -26,6 +26,10 @@
                         {
                             <p class="summary">Not everything in use was looked at by every source, so there can be more.</p>
                         }
+                        @if (x.OldEnvironments.Count > 0)
+                        {
+                            <p class="notice">The data of <a href="environments">@Text.Count(x.OldEnvironments.Count, "environment")</a> are from @Text.Number(DataAge.MaximumDays) days ago or more, so something else can run there now: @Text.List(x.OldEnvironments, 5)</p>
+                        }
                         @if (x.NeedNewLookInUse > 0)
                         {
                             <p class="notice"><a href="vulnerabilities?use=InUse&lookAgain=true">Look again at @Text.Count(x.NeedNewLookInUse, "vulnerability", "vulnerabilities")</a>. Somebody decided "Not affected", and attackers use @(x.NeedNewLookInUse == 1 ? "it" : "them") since then.</p>
@@ -96,7 +100,7 @@
                         <Fact Name="Active">@Text.Number(x.ActiveBuilds)</Fact>
                         <Fact Name="Obsolete, not checked any more">@Text.Number(x.ObsoleteBuilds)</Fact>
                         <Fact Name="SBOMs imported in the last 24 hours">@Text.Number(x.ImportedInLastDay)</Fact>
-                        <Fact Name="Environments"><a href="environments">@Text.Number(x.Environments)</a></Fact>
+                        <Fact Name="Environments"><a href="environments">@Text.Number(x.Environments)</a>@(x.EnvironmentsOfUnknownAge > 0 ? $", {Text.Number(x.EnvironmentsOfUnknownAge)} without a known day of the last file" : "")</Fact>
                     </dl>
                 </Card>
             </div>

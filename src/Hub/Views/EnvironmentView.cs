@@ -6,7 +6,7 @@ namespace Yextly.Vardhall.Hub.Views;
 
 internal static class EnvironmentView
 {
-    public static IReadOnlyList<EnvironmentSummary> GetList(Snapshot snapshot)
+    public static IReadOnlyList<EnvironmentSummary> GetList(Snapshot snapshot, DateTimeOffset now)
     {
         var missing = MissingBuilds.Find(snapshot);
 
@@ -23,12 +23,13 @@ internal static class EnvironmentView
                 Findings = CountFindings(snapshot, builds, name),
                 Missing = missing.Count(x => x.Environments.Contains(name, StringComparer.OrdinalIgnoreCase)),
                 UncheckedComponents = notChecked + notIdentified,
+                Age = GetAge(snapshot, name, now),
             };
         })];
     }
 
     /// <returns>Null when nothing is known to run there.</returns>
-    public static EnvironmentDetail? GetDetail(Snapshot snapshot, string name)
+    public static EnvironmentDetail? GetDetail(Snapshot snapshot, string name, DateTimeOffset now)
     {
         if (snapshot.Environments.FirstOrDefault(x => x.Equals(name, StringComparison.OrdinalIgnoreCase)) is not { } known)
         {
@@ -55,8 +56,12 @@ internal static class EnvironmentView
                 .ThenBy(x => x.Bundle.Version, StringComparer.OrdinalIgnoreCase)],
             NotCheckedComponents = notChecked,
             NotIdentifiedComponents = notIdentified,
+            Age = GetAge(snapshot, known, now),
         };
     }
+
+    public static DataAge GetAge(Snapshot snapshot, string name, DateTimeOffset now) =>
+        snapshot.GetDataTime(name) is { } from ? new(from, now - from >= TimeSpan.FromDays(DataAge.MaximumDays)) : new(null, false);
 
     private static List<HubProject> GetBuilds(Snapshot snapshot, string name) => [.. snapshot.Projects.Where(x => !x.IsBundle && snapshot.IsUsedIn(x, name))];
 

@@ -27,6 +27,7 @@ internal sealed class Snapshot
     private readonly CoverSet _coverSet = CoverSet.Empty;
     private readonly QuietSet _quietSet = QuietSet.Off;
     private readonly HashSet<Guid> _looked = [];
+    private readonly IReadOnlyDictionary<string, DateTimeOffset?> _times;
 
     /// <param name="readAt">When the builds were read.</param>
     /// <param name="inventory">The builds.</param>
@@ -36,7 +37,8 @@ internal sealed class Snapshot
     /// <param name="running">What the environments run without an SBOM, as the last "vardhall mark" found it.</param>
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
     /// <param name="fixes">What the makers fixed, which no page waits long for. Null when nobody asks for it.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null)
+    /// <param name="times">From when the data of the environments are.</param>
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null, IReadOnlyDictionary<string, DateTimeOffset?>? times = null)
     {
         var (projects, bundles) = inventory;
         ReadAt = readAt;
@@ -45,6 +47,7 @@ internal sealed class Snapshot
         Problems = problems;
         Support = support ?? Task.FromResult(new SupportReading([], [], null, [], []));
         Fixes = fixes ?? Task.FromResult(FixesReading.None);
+        _times = times ?? new Dictionary<string, DateTimeOffset?>();
         _answers = answers;
         Links = new BundleLinks(projects, bundles);
 
@@ -91,6 +94,7 @@ internal sealed class Snapshot
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
         (AllFindings, _allFindings, _exploited, _shared) = (reading.AllFindings, reading._allFindings, reading._exploited, reading._shared);
 
+        _times = reading._times;
         (_decisions, _falseAlarmSet, _coverSet, _quietSet) = (decisions, falseAlarms, covers, quiet);
         // A source that did not look did not agree either
         _looked = quiet.Mode == CheckMode.Off ? [] : [.. Projects.Where(KnowsAllFindings).Select(x => x.Uuid)];
@@ -247,6 +251,9 @@ internal sealed class Snapshot
     }
 
     private bool IsForgotten(Finding finding) => (GetGroup(finding) == FindingGroup.Open) && !IsExploited(finding);
+
+    /// <summary>From when everything is that is said about an environment. Null when that is not known.</summary>
+    public DateTimeOffset? GetDataTime(string environment) => _times.GetValueOrDefault(DatabaseRunningContainers.Clean(environment));
 
     public HubProject? Find(Guid id) => _byId.GetValueOrDefault(id);
 

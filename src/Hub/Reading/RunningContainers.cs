@@ -70,5 +70,5 @@ internal sealed class DatabaseRunningContainers(IServiceScopeFactory scopes) : I
     }
 
     // PostgreSQL does not take every character, and a strange name must not stop the marking of all the others
-    private static string Clean(string name) => string.Concat(name.Select(x => char.IsControl(x) || char.IsSurrogate(x) ? '?' : x));
+    public static string Clean(string name) => string.Concat(name.Select(x => char.IsControl(x) || char.IsSurrogate(x) ? '?' : x));
 }

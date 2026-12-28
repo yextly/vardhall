@@ -1,9 +1,13 @@
 @page "/environment/{TabId?}"
 
 <Loaded T="EnvironmentDetail" Address="@GetAddress("")" Title="@(Name ?? "Environment")" Heading="@(x => x.Name)" IsBelow="true" Tabs="GetTabs" TabId="@TabId">
-    <Lead Context="x">@(x.Findings is { } count ? Text.Count(count, "open vulnerability", "open vulnerabilities") : "The number of vulnerabilities is not known"). @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM. " : "")@(CountUnchecked(x) switch { null => "The number of components that were not checked is not known.", 0 => "", var missing => $"{Text.Count(missing.Value, "component")} not checked." })</Lead>
+    <Lead Context="x">@(x.Findings is { } count ? Text.Count(count, "open vulnerability", "open vulnerabilities") : "The number of vulnerabilities is not known"). @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM. " : "")@(CountUnchecked(x) switch { null => "The number of components that were not checked is not known. ", 0 => "", var missing => $"{Text.Count(missing.Value, "component")} not checked. " })Last file: <AgeText Value="x.Age" />.</Lead>
     <Aside Context="x"><a class="button" href="vulnerabilities?use=InUse&environment=@Uri.EscapeDataString(x.Name)">See vulnerabilities</a></Aside>
     <ChildContent Context="x">
+        @if (x.Age.IsOld)
+        {
+            <p class="notice">What is shown here, or a part of it, is from @Text.Number(DataAge.MaximumDays) days ago or more, so something else can run there now. Look whether "vardhall mark" still runs, and what it reports about this environment and its cluster. An environment that is gone has to be removed with "--remove".</p>
+        }
         @switch (Tab.Find(GetTabs(x), TabId).Id)
         {
             case Containers:

@@ -28,6 +28,12 @@ public sealed record Overview
 
     public required int Environments { get; init; }
 
+    /// <summary>The ones whose data are so old that something else can run there now.</summary>
+    public IReadOnlyList<string> OldEnvironments { get; init; } = [];
+
+    /// <summary>For how many of them nobody knows how old the data are.</summary>
+    public int EnvironmentsOfUnknownAge { get; init; }
+
     public required int BuildsInUse { get; init; }
 
     public required int ActiveBuilds { get; init; }

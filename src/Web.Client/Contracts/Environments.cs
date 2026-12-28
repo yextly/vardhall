@@ -15,6 +15,9 @@ public sealed record EnvironmentSummary
 
     /// <summary>The different components that were not checked or not identified. Null when that could not be read.</summary>
     public required int? UncheckedComponents { get; init; }
+
+    /// <summary>How old what is said here can be.</summary>
+    public DataAge Age { get; init; } = new(null, false);
 }
 
 public sealed record EnvironmentDetail
@@ -37,6 +40,16 @@ public sealed record EnvironmentDetail
     public required int? NotCheckedComponents { get; init; }
 
     public required int? NotIdentifiedComponents { get; init; }
+
+    /// <summary>How old what is said here can be.</summary>
+    public DataAge Age { get; init; } = new(null, false);
+}
+
+/// <param name="From">From when everything is that is shown for the environment: the time of its last trusted file, or of the one of its cluster when that is older. Null when that is not known.</param>
+/// <param name="IsOld">Whether that is at least <see cref="MaximumDays"/> days ago, so something else can run there now.</param>
+public sealed record DataAge(DateTimeOffset? From, bool IsOld)
+{
+    public const int MaximumDays = 30;
 }
 
 public sealed record EnvironmentBuild

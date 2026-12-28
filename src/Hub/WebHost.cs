@@ -62,6 +62,7 @@ internal static class WebHost
         // Without a sign-in there is no database
         builder.Services.AddSingleton(typeof(IAnswerStore), signIn.IsOn ? typeof(DatabaseAnswerStore) : typeof(MemoryAnswerStore));
         builder.Services.AddSingleton(typeof(IRunningContainers), signIn.IsOn ? typeof(DatabaseRunningContainers) : typeof(MemoryRunningContainers));
+        builder.Services.AddSingleton(typeof(IEnvironmentFiles), signIn.IsOn ? typeof(DatabaseEnvironmentFiles) : typeof(MemoryEnvironmentFiles));
         builder.Services.AddSingleton<AnswerCache>();
         builder.Services.AddSingleton<HubReader>();
         builder.Services.AddSingleton(FalseAlarmSettings.Read(builder.Configuration));

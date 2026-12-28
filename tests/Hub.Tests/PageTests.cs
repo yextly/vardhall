@@ -734,6 +734,31 @@ public sealed class PageTests : BunitContext
         Assert.Empty(page.FindAll(".more"));
     }
 
+    [Theory]
+    [InlineData(true, 0, true, "The data of 2 environments are from 30 days ago or more")]
+    [InlineData(false, 1, false, "1 without a known day of the last file")]
+    public void TheOverviewSaysWhichEnvironmentsHaveOldData(bool isOld, int unknown, bool isNotice, string expected)
+    {
+        Answer("overview", CreateOverview() with { OldEnvironments = isOld ? ["north", "south"] : [], EnvironmentsOfUnknownAge = unknown });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, string.Join(' ', page.Find("section, .columns").Parent!.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal));
+        Assert.Equal(isNotice, page.Markup.Contains("north, south", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnEnvironmentSaysHowOldItsDataAre()
+    {
+        EnvironmentSummary Create(string name, DataAge age) => new() { Name = name, Applications = [], Containers = 1, Findings = 0, Missing = 0, UncheckedComponents = 0, Age = age };
+        Answer("environments", (IReadOnlyList<EnvironmentSummary>)[Create("old", new(_readAt, true)), Create("new", new(_readAt, false)), Create("unknown", new(null, false))]);
+        var page = Render<EnvironmentsPage>();
+        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("tbody tr").Count));
+
+        var cells = page.FindAll("tbody tr td:last-child").Select(x => (x.QuerySelector("time") != null, x.TextContent.Contains("Old", StringComparison.Ordinal), x.TextContent.Contains("Not known", StringComparison.Ordinal)));
+        Assert.Equal([(true, true, false), (true, false, false), (false, false, true)], cells);
+    }
+
     [Fact]
     public void ALongTableIsShownInParts()
     {
@@ -1001,6 +1026,21 @@ public sealed class PageTests : BunitContext
         bundles.WaitForAssertion(() => Assert.Contains("The hub has no bundle.", bundles.Find(".empty").TextContent, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnEnvironmentWithOldDataWarns(bool isOld)
+    {
+        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 0, NotIdentifiedComponents = 0, Age = new(_readAt, isOld) });
+        Go("environment?name=test");
+
+        var page = Render<EnvironmentPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Last file:", page.Find(".head p").TextContent, StringComparison.Ordinal));
+        Assert.Equal(isOld, page.Markup.Contains("something else can run there now", StringComparison.Ordinal));
+        Assert.DoesNotContain("Not known", page.Find(".head p").TextContent, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AnEnvironmentSaysOnItsFirstTabWhatIsMissing()
     {
@@ -1010,7 +1050,7 @@ public sealed class PageTests : BunitContext
         var page = Render<EnvironmentPage>();
 
         page.WaitForAssertion(() => Assert.Equal(["Applications 0", "Containers 0", "Cluster 0", "Bundles 1", "Not checked"], GetTabs(page)));
-        Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known.", page.Find(".head p").TextContent.Trim());
+        Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known. Last file: Not known.", string.Join(' ', page.Find(".head p").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
 
         page.Render(x => x.Add(p => p.TabId, "bundles"));
         Assert.Equal("1 of 3", page.Find("tbody td").TextContent);
@@ -1045,7 +1085,7 @@ public sealed class PageTests : BunitContext
         var page = Render<EnvironmentPage>();
 
         page.WaitForAssertion(() => Assert.Equal("Not checked 502", GetTabs(page).Last()));
-        Assert.Equal("0 open vulnerabilities. 502 components not checked.", Normalize(page.Find(".head p").TextContent));
+        Assert.Equal("0 open vulnerabilities. 502 components not checked. Last file: Not known.", Normalize(page.Find(".head p").TextContent));
     }
 
     [Fact]

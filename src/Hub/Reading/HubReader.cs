@@ -27,6 +27,7 @@ internal sealed class HubReader : IDisposable
     private readonly TimeProvider _clock;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly IRunningContainers _running;
+    private readonly IEnvironmentFiles _files;
     private readonly List<PluginContainer> _containers;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _fileSearch = new(1);
@@ -35,11 +36,12 @@ internal sealed class HubReader : IDisposable
     private volatile IReadOnlyList<Source> _sources = [];
     private volatile Task _support = Task.CompletedTask;
 
-    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IRunningContainers running, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
+    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IRunningContainers running, IEnvironmentFiles files, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
     {
         _settings = settings;
         _clock = clock;
         _running = running;
+        _files = files;
         _lifetime = lifetime;
         _containers = [.. settings.Addresses.Select((x, i) => new PluginContainer(x, settings.Key, i + 1, cache, logger))];
     }
@@ -248,6 +250,8 @@ internal sealed class HubReader : IDisposable
 
     private async Task<Reading> ReadAsync(CancellationToken cancellationToken)
     {
+        // Before the builds. The other way round, old builds could get the time of a file that came meanwhile
+        var files = await ReadFilesAsync(cancellationToken).ConfigureAwait(false);
         var sources = await DescribeAsync(cancellationToken).ConfigureAwait(false);
         var inventories = Task.WhenAll(sources.Where(x => x.HasBuilds).Select(x => ReadAsync(x, x.Container.ReadBuildsAsync(x.Plugin!, x.Failure, cancellationToken))));
         var findings = Task.WhenAll(sources.Where(x => x.HasFindings).Select(x => ReadAsync(x, x.Container.ReadFindingsAsync(x.Plugin!, x.Failure, cancellationToken))));
@@ -290,8 +294,28 @@ internal sealed class HubReader : IDisposable
             problems.Add(new($"The vulnerabilities of {Text.Count(other, "build")} are missing here until the next reading, because the list of builds changed meanwhile."));
         }
 
+        if (files == null)
+        {
+            problems.Add(new("How old the data of the environments are could not be read.", "The database of Vardhall did not answer."));
+        }
+
+        // Builds from an older answer do not have what a later file says
+        var times = (files ?? new Dictionary<string, FileAge>()).Where(x => x.Value.SavedAt <= builds.ReadAt).ToDictionary(x => x.Key, x => x.Value.DataFrom, StringComparer.OrdinalIgnoreCase);
         var running = await ReadRunningAsync(problems, cancellationToken).ConfigureAwait(false);
-        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, support, fixes), _clock.GetUtcNow());
+        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, support, fixes, times), _clock.GetUtcNow());
+    }
+
+    /// <returns>Null when the database did not answer.</returns>
+    private async Task<IReadOnlyDictionary<string, FileAge>?> ReadFilesAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _files.GetAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
+        {
+            return null;
+        }
     }
 
     private async Task<IReadOnlyList<UncheckedContainer>> ReadRunningAsync(List<Problem> problems, CancellationToken cancellationToken)

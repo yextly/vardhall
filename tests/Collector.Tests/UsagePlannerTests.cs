@@ -402,6 +402,42 @@ public sealed class UsagePlannerTests
         Assert.Empty(plan.Changes);
     }
 
+    [Theory]
+    [InlineData("alone", 0)]
+    [InlineData("with cluster", 0)]
+    [InlineData("older cluster", 5)]
+    [InlineData("no cluster file", null)]
+    [InlineData("incomplete cluster", null)]
+    [InlineData("nothing known", null)]
+    public void TheDataAreFromTheOlderFileOfAnEnvironmentAndItsCluster(string state, int? hours)
+    {
+        var cluster = Cluster("cluster-a", "3.0");
+        EnvironmentSbom[] files = state switch
+        {
+            "alone" => [Environment(Test, "1.0")],
+            "with cluster" => [EnvironmentOnly(Test, "1.0"), cluster],
+            "older cluster" => [EnvironmentOnly(Test, "1.0"), cluster with { Timestamp = EnvironmentFile.Now.AddHours(-5) }],
+            "incomplete cluster" => [EnvironmentOnly(Test, "1.0"), cluster with { IsComplete = false }],
+            "nothing known" => [Environment(Test, "9.9")],
+            _ => [EnvironmentOnly(Test, "1.0")],
+        };
+
+        var file = Plan([Build("1.0", tags: Tag(Test)), Build("3.0", name: EnvironmentFile.Ingress)], files).Files[Test];
+
+        Assert.Equal(new TrustedFile(EnvironmentFile.Now, hours is { } x ? EnvironmentFile.Now.AddHours(-x) : null), file);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    public void AFileOlderThanTheLastOneTakesNothingAway(int hours, bool isOlder)
+    {
+        var plan = UsagePlanner.Create([Build("1.0"), Build("2.0", tags: Tag(Test))], [], [Environment(Test, "1.0")], [], EnvironmentFile.Now, MaximumAge, deactivateApplications: false, findLastFile: x => x == Test ? EnvironmentFile.Now.AddHours(hours) : null);
+
+        Assert.Equal((isOlder, !isOlder, isOlder ? 1 : 0), (plan.Files.Count == 0, plan.Changes.Any(x => x.Project.Version == "2.0"), plan.Problems.Count));
+        Assert.Contains(plan.Changes, x => x.Project.Version == "1.0" && x.Tags.Contains(Tag(Test)));
+    }
+
     private static HubProject CreateCluster(string version, bool latest, params string[] tags) =>
         Build(version, latest: latest, name: "cluster-a", tags: tags) with { IsContainer = false, IsCluster = true, LastImport = EnvironmentFile.Now };
 

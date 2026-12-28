@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228233000_Rules";
+    public override string LastMigrationId => "20261228234500_EnvironmentFiles";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -340,6 +340,25 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("decisions");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.EnvironmentFile", b =>
+            {
+                b.Property<string>("Environment")
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset?>("DataFrom")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("SavedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("Timestamp")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Environment");
+
+                b.ToTable("environment_files");
             });
 
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.Installation", b =>

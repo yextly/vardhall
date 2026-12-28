@@ -10,8 +10,9 @@ internal static class OverviewView
 
     private const int TopFindings = 5;
 
-    public static Overview Create(Snapshot snapshot)
+    public static Overview Create(Snapshot snapshot, DateTimeOffset now)
     {
+        var ages = snapshot.Environments.Select(x => (Name: x, Age: EnvironmentView.GetAge(snapshot, x, now))).ToList();
         // A bundle has no content of its own, and counting it would count its containers twice
         var builds = snapshot.Projects.Where(x => !x.IsBundle && Snapshot.HasSbom(x)).ToList();
         var used = builds.Where(snapshot.IsInUse).ToList();
@@ -34,6 +35,8 @@ internal static class OverviewView
             SetAsideInUse = snapshot.RuleMode == CheckMode.On ? FindingViews.Summarize(snapshot, group: FindingGroup.SetAside).Count(x => x.Use == FindingUse.InUse) : 0,
             Top = [.. findings.Take(TopFindings)],
             Environments = snapshot.Environments.Count,
+            OldEnvironments = [.. ages.Where(x => x.Age.IsOld).OrderBy(x => x.Age.From).Select(x => x.Name)],
+            EnvironmentsOfUnknownAge = ages.Count(x => x.Age.From == null),
             BuildsInUse = used.Count,
             ActiveBuilds = builds.Count(x => x.IsActive),
             ObsoleteBuilds = builds.Count(x => !x.IsActive),
