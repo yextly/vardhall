@@ -165,6 +165,24 @@ public sealed class ExceptionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhatAttackersUseStaysOpenAlsoWhenAThirdSourceKnowsBothNumbers()
+    {
+        var build = AddBuild("Orders", "1", tags: "env:east");
+        var component = _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0");
+        // The last one is linked with the first one only by the one between them
+        _host.Hub.AddFinding(build, component, "GHSA-aaaa-bbbb-cccc", source: "GITHUB", likelihood: 0.001);
+        _host.Hub.AddFinding(build, component, "OSV-2026-1", source: "OSV", alias: new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" }, likelihood: 0.001);
+        _host.Hub.AddFinding(build, component, "CVE-2026-1", isExploited: true, likelihood: 0.001);
+        AddFinding(build, "CVE-2026-2");
+        await MakeAsync(Good);
+
+        var list = await GetFindingsAsync("");
+
+        // The two with the same CVE number are one entry
+        Assert.Equal((2, 1), (list.Total, list.Covered));
+    }
+
+    [Fact]
     public async Task OneSourceWithALikelihoodIsEnough()
     {
         var build = AddBuild("Orders", "1", tags: "env:east");

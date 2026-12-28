@@ -1,6 +1,7 @@
 using System.Globalization;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Collector.Kubernetes;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Plugins;
@@ -311,9 +312,9 @@ internal sealed class HubReader : IDisposable
         foreach (var (source, answer, failure) in await platforms.ConfigureAwait(false))
         {
             // The parts of one would be counted for the other
-            if (answer != null && sources.FirstOrDefault(x => x.Platform is { } other && (other.Content.Prefix.StartsWith(answer.Content.Prefix, StringComparison.Ordinal) || answer.Content.Prefix.StartsWith(other.Content.Prefix, StringComparison.Ordinal))) is { } taken)
+            if (answer != null && FindOverlap(sources, source.Plugin!.Id, answer.Content.Prefix) is { } other)
             {
-                (source.Platform, source.PlatformFailure, source.IsPlatformRead) = (null, $"Its parts cannot be told from those of {taken.Plugin!.Name}.", true);
+                (source.Platform, source.PlatformFailure, source.IsPlatformRead) = (null, $"Its parts cannot be told from those of {other}.", true);
                 continue;
             }
 
@@ -327,6 +328,20 @@ internal sealed class HubReader : IDisposable
             [.. sources.SelectMany(x => x.CreateSupportProblems(sources.Count(s => s.HasSupport) == 1))],
             [.. sources.SelectMany(x => x.CreatePlatformProblems().Select(p => (x.Plugin!.Id, p)))]);
     }
+
+    /// <returns>The name of the platform that the parts belong to already.</returns>
+    private static string? FindOverlap(IReadOnlyList<Source> sources, string id, string prefix)
+    {
+        // Whatever the order of the plugins is
+        if ((id != KubernetesRelease.Platform) && AreOverlapping(prefix, KubernetesApi.PurlPrefix))
+        {
+            return "Kubernetes";
+        }
+
+        return sources.FirstOrDefault(x => x.Platform is { } other && AreOverlapping(prefix, other.Content.Prefix))?.Plugin!.Name;
+    }
+
+    private static bool AreOverlapping(string first, string second) => first.StartsWith(second, StringComparison.OrdinalIgnoreCase) || second.StartsWith(first, StringComparison.OrdinalIgnoreCase);
 
     private async Task<FixesReading> ReadFixesAsync(IReadOnlyList<Source> sources, CancellationToken cancellationToken)
     {
@@ -356,6 +371,8 @@ internal sealed class HubReader : IDisposable
     }
 
     // Decides what to use of what the plugins offer
+    private static bool IsForAddress(string id) => char.IsAsciiLetterOrDigit(id[0]) && id.All(x => char.IsAsciiLetterLower(x) || char.IsAsciiDigit(x) || (x is '.' or '-'));
+
     private void Select(IReadOnlyList<Source> sources)
     {
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -379,6 +396,12 @@ internal sealed class HubReader : IDisposable
             {
                 source.Refusal = $"It gives the names of components to a service outside. To allow that, add {plugin.Id} to --{PluginSettings.AllowOption}.";
                 source.IsForbidden = plugin.Kinds.Contains(V1.PluginKind.CveFindings);
+                continue;
+            }
+
+            if (plugin.Kinds.Contains(V1.PluginKind.Platform) && !IsForAddress(plugin.Id))
+            {
+                source.Refusal = "The id of a platform can have only small letters, digits, points and hyphens, and starts with a letter or a digit.";
                 continue;
             }
 

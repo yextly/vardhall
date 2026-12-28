@@ -249,9 +249,10 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
 
     private SupportReport CreateReport(Work work)
     {
-        var comparison = work.Comparison.IsCompletedSuccessfully ? work.Comparison.Result : null;
-        // Until the comparison is there, no page has anything
-        List<Problem> problems = work.Comparison.IsCompletedSuccessfully ? [] : [new(StillReading)];
+        // It can end while this runs
+        var isCompared = work.Comparison.IsCompletedSuccessfully;
+        var comparison = isCompared ? work.Comparison.Result : null;
+        List<Problem> problems = isCompared ? [] : [new(StillReading)];
         var builds = new Dictionary<Guid, BuildMatches>();
 
         if (comparison != null)

@@ -140,10 +140,11 @@ dotnet run --project src/KubernetesPlugin -- --urls http://127.0.0.1:5400
 
 A plugin of the kind "platform" adds a page without a change of Vardhall. It gives the start of the package URLs of its platform, and everything that goes away.
 
-- Its id is a part of the address of the page, so it has only small letters, digits, points and hyphens. The start of the package URLs has a type and a namespace, such as `pkg:generic/my-cloud/`, and no other platform can have the same
+- Its id is a part of the address of the page, so it has only small letters, digits, points and hyphens. The start of the package URLs has a type and a namespace, such as `pkg:generic/my-cloud/`
 - The end is a **release** or a **day**. A day is over when it has passed. For Kubernetes, Vardhall knows the [lowest release](Web-UI.md#kubernetes) that you run. For another platform with releases it does not, so nothing is called gone
 - When only a part of the users is affected, the entry says so. Then the page writes "may be affected", and never "gone"
 - An answer with a mistake, such as two entries with the same id, is not used at all. The last good one stays
+- When the starts of two platforms overlap, the one that comes first in `--plugins` is used, and the page of the other one is empty until that is corrected. The start of Kubernetes is reserved for its own plugin
 - The name in the menu and the address of the page are the name and the id of the plugin. It sends data, and never pages or pictures
 
 ## Your own support dates

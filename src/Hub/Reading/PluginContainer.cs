@@ -385,17 +385,8 @@ internal sealed partial class PluginContainer : IDisposable
     private static List<V1.PluginDescription> ReadDescriptions(IReadOnlyList<V1.HostDescription> parts)
     {
         var plugins = parts.Single().Plugins;
-        if (plugins.Any(x => (x.Id.Length is 0 or > MaximumId) || (x.Name.Length == 0)))
-        {
-            throw new FormatException("A plugin has no usable id or no name.");
-        }
-
-        return plugins.Any(x => x.Kinds.Contains(V1.PluginKind.Platform) && !IsForAddress(x.Id))
-            ? throw new FormatException("The id of a platform can have only small letters, digits, points and hyphens, and starts with a letter or a digit.")
-            : [.. plugins];
+        return plugins.Any(x => (x.Id.Length is 0 or > MaximumId) || (x.Name.Length == 0)) ? throw new FormatException("A plugin has no usable id or no name.") : [.. plugins];
     }
-
-    private static bool IsForAddress(string id) => char.IsAsciiLetterOrDigit(id[0]) && id.All(x => char.IsAsciiLetterLower(x) || char.IsAsciiDigit(x) || (x is '.' or '-'));
 
     private static InventoryAnswer CreateInventory(IReadOnlyList<V1.BuildsPart> parts)
     {

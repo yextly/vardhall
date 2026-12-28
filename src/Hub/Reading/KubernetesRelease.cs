@@ -22,9 +22,8 @@ internal static partial class KubernetesRelease
         var releases = snapshot.Projects
             .Where(x => x.IsCluster)
             .GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(x => (Newest: x.FirstOrDefault(c => c.IsLatest), IsActive: x.Any(c => c.IsActive)))
-            .Where(x => x.Newest?.IsActive ?? x.IsActive)
-            .Select(x => ParseVersion(x.Newest?.Version))
+            // Two with one name can both be the newest one, when only the case of their names differs
+            .SelectMany(x => x.Any(c => c.IsLatest) ? x.Where(c => c.IsLatest && c.IsActive).Select(c => ParseVersion(c.Version)) : x.Any(c => c.IsActive) ? [null] : [])
             .ToList();
         // A cluster that nobody can read could run the lowest one, and then too much would be called gone. Only the user can say that it does not
         return releases.Contains(null) && (configured == null) ? null : releases.Append(configured).Min();
