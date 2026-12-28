@@ -1202,6 +1202,22 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void TheListLinksToWhatAnExceptionCovers()
+    {
+        var cover = new ExceptionCover("quill", "1", "Quill 1", ExceptionCause.NoReplacement, new DateOnly(2026, 7, 1));
+        var list = new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1, Decided = 1, FalseAlarms = 2, Covered = 3 };
+        Answer("vulnerabilities?use=InUse&take=50", list);
+        Answer("vulnerabilities?use=InUse&covered=true&take=50", list with { Items = [CreateFinding() with { Exceptions = [cover] }] });
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Contains("Not in these numbers: 1 with a decision, 2 false alarms and 3 covered by an exception", Normalize(page.Find(".summary").TextContent), StringComparison.Ordinal));
+
+        Go(page.FindAll(".summary a")[2].GetAttribute("href")!);
+
+        page.WaitForAssertion(() => Assert.Contains("Covered until 2026-07-01 by the exception for Quill 1. There is no replacement", Normalize(page.Find("tbody").TextContent), StringComparison.Ordinal));
+        Assert.Equal("support-line/exceptions?product=quill&line=1", page.Find("tbody small a").GetAttribute("href"));
+    }
+
+    [Fact]
     public void AFailureReplacesTheOldList()
     {
         Answer("support?use=InUse&toFix=true&take=50", new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 1), Items = [CreateSupport()], Total = 1, NotCovered = 0, FromDistribution = 0 });

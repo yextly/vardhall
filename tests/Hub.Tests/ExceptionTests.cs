@@ -93,6 +93,99 @@ public sealed class ExceptionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ItCoversTheVulnerabilitiesOnlyWhereItCounts()
+    {
+        AddFinding(AddBuild("Orders", "1", tags: ["env:east", "env:west"]), "CVE-2026-1", "CRITICAL");
+        await MakeAsync(Good);
+
+        var open = await GetFindingsAsync("&use=InUse");
+        Assert.Equal((1, 1), (Assert.Single(open.Items).Environments, open.Covered));
+        Assert.Empty(open.Items[0].Exceptions);
+        Assert.Empty((await GetFindingsAsync("&environment=east")).Items);
+        Assert.Single((await GetFindingsAsync("&environment=WEST")).Items);
+        var covered = Assert.Single((await GetFindingsAsync("&use=InUse&covered=true")).Items);
+        Assert.Equal(1, covered.Environments);
+        Assert.Equal(new ExceptionCover("quill", "1", "Quill 1", ExceptionCause.Obligation, Today.AddMonths(6)), Assert.Single(covered.Exceptions));
+        Assert.Equal([("east", 0), ("west", 1)], (await GetAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Select(x => (x.Name, x.Findings!.Value)));
+
+        await MakeAsync(Good with { Environments = ["west"] });
+
+        Assert.Empty((await GetFindingsAsync("")).Items);
+        var overview = await GetAsync<Overview>("overview");
+        Assert.Equal((0, 1), (overview.FindingsInUse, overview.CoveredInUse));
+    }
+
+    [Theory]
+    [InlineData(false, 0.099, 0)]
+    [InlineData(false, 0.1, 1)]
+    [InlineData(false, null, 0)]
+    [InlineData(true, null, 1)]
+    public async Task WhatAttackersUseOrAreLikelyToUseStaysOpen(bool isExploited, double? likelihood, int expected)
+    {
+        AddFinding(AddBuild("Orders", "1", tags: "env:east"), "CVE-2026-1", isExploited: isExploited, likelihood: likelihood);
+        await MakeAsync(Good);
+
+        var list = await GetFindingsAsync("");
+
+        Assert.Equal((expected, 1 - expected), (list.Total, list.Covered));
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task TheVulnerabilitiesOfTheNewestBuildStayOpenUnlessTheExceptionIsForEverywhere(bool isEverywhere, int expected)
+    {
+        var build = AddBuild("Orders", "1", isLatest: true, tags: "env:east");
+        AddFinding(build, "CVE-2026-1");
+        await MakeAsync(isEverywhere ? Good with { Environments = [], IsEverywhere = true } : Good);
+
+        Assert.Empty((await GetFindingsAsync("&use=InUse")).Items);
+        Assert.Equal(expected, (await GetFindingsAsync("&use=Newest")).Items.Count);
+        Assert.Single((await GetFindingsAsync("&use=InUse&covered=true")).Items);
+        var component = Assert.Single((await GetAsync<BuildDetail>($"builds/{build["uuid"]}")).Components, x => x.Name == "Quill");
+        Assert.Equal((isEverywhere ? CheckResult.Covered : CheckResult.Found, expected, 1 - expected), (component.Result, component.Findings.Count, component.Covered.Count));
+    }
+
+    [Fact]
+    public async Task TheOtherComponentsOfTheBuildStayOpen()
+    {
+        var build = AddBuild("Orders", "1", tags: "env:east");
+        AddFinding(build, "CVE-2026-1");
+        _host.Hub.AddFinding(build, _host.Hub.AddComponent(build, "Ink", "1.0", "pkg:nuget/Ink@1.0"), "CVE-2026-1", isExploited: false);
+        await MakeAsync(Good);
+
+        Assert.Equal("Ink", Assert.Single((await GetFindingsAsync("")).Items).ComponentName);
+    }
+
+    [Fact]
+    public async Task TheVulnerabilitiesAreOpenAgainAfterTheEnd()
+    {
+        AddFinding(AddBuild("Orders", "1", tags: "env:east"), "CVE-2026-1");
+        await MakeAsync(Good);
+        Assert.Empty((await GetFindingsAsync("")).Items);
+
+        await _administrator.SendAsync("DELETE", $"api/exceptions/{Assert.Single(await GetAllAsync()).Id}");
+
+        var list = await GetFindingsAsync("");
+        Assert.Equal((1, 0), (list.Total, list.Covered));
+    }
+
+    [Fact]
+    public async Task ThePageOfAVulnerabilitySaysWhatCoversIt()
+    {
+        AddFinding(AddBuild("Orders", "1", tags: "env:east"), "CVE-2026-1");
+        AddFinding(AddBuild("Orders", "2", isLatest: true), "CVE-2026-1");
+        await MakeAsync(Good);
+        var key = Assert.Single((await GetFindingsAsync("")).Items).Component;
+
+        var detail = await GetAsync<FindingDetail>($"vulnerability?vulnerability=CVE-2026-1&component={Uri.EscapeDataString(key)}");
+
+        Assert.Equal([("1", true), ("2", false)], detail.Builds.Select(x => (x.Build.Version, x.IsCovered)));
+        Assert.Equal("Quill 1", Assert.Single(detail.Summary.Exceptions).Name);
+        Assert.Equal(1, detail.Summary.Environments);
+    }
+
+    [Fact]
     public async Task AReviewKeepsItAndItsHistory()
     {
         AddBuild("Orders", "1", tags: "env:east");
@@ -209,6 +302,13 @@ public sealed class ExceptionTests : IAsyncLifetime
         _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0");
         return build;
     }
+
+    private void AddFinding(JsonObject build, string number, string severity = "HIGH", bool isExploited = false, double? likelihood = 0.001) =>
+        _host.Hub.AddFinding(build, _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0"), number, severity, isExploited: isExploited, likelihood: likelihood);
+
+    private async Task<T> GetAsync<T>(string address) => (await _administrator.GetAsync<Answer<T>>("GET", $"api/{address}")).Content;
+
+    private Task<FindingList> GetFindingsAsync(string filter) => GetAsync<FindingList>($"vulnerabilities?take=100{filter}");
 
     private async Task MakeAsync(ExceptionRequest request)
     {

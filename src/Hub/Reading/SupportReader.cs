@@ -117,7 +117,12 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         return new BuildMatches(matches, notCovered, fromDistribution, [.. retirements.Distinct()], otherParts);
     }
 
-    public async Task<SupportReport> GetAsync(Snapshot snapshot, CancellationToken cancellationToken)
+    public Task<SupportReport> GetAsync(Snapshot snapshot, CancellationToken cancellationToken) => GetAsync(snapshot, LongestWait, cancellationToken);
+
+    /// <param name="snapshot">The reading.</param>
+    /// <param name="longestWait">After this time, the answer is what is there.</param>
+    /// <param name="cancellationToken">Ends the request.</param>
+    public async Task<SupportReport> GetAsync(Snapshot snapshot, TimeSpan longestWait, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
@@ -136,7 +141,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
 
         try
         {
-            await reading.WaitAsync(LongestWait, cancellationToken).ConfigureAwait(false);
+            await reading.WaitAsync(longestWait, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {

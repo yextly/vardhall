@@ -126,7 +126,6 @@ C# on .NET 11, with PostgreSQL. The pages are Blazor, running in the browser wit
 | What | Decision |
 | --- | --- |
 | Rules | A rule can set vulnerabilities aside without a person looking at each one, such as those of low or medium severity with a [likelihood](Web-UI.md#what-the-words-mean) below 1 %. They are shown as set aside, never as "not affected" |
-| Exceptions for vulnerabilities | The [exception for a product without support](Web-UI.md#exceptions-for-products-without-support) covers the vulnerabilities of the product too, future ones included, except those that attackers use or are likely to use |
 | Accepted risks | "Risk accepted" opens again when attackers start to use the vulnerability. "Not affected" stays, and is listed for a new look |
 | Azure | A [platform](Plugins.md#a-platform-of-your-own) too. The services in use are read from Bicep, ARM and Terraform files, and optionally from Azure with a role that only reads |
 | Passkeys | They replace the authenticator app |

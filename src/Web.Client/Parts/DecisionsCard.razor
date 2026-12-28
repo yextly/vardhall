@@ -139,7 +139,7 @@
         }
     }
 
-    private static string? Describe(IReadOnlyList<FindingBuild> builds) => builds.Count(x => x.IsDecided || x.IsFalseAlarm) switch
+    private static string? Describe(IReadOnlyList<FindingBuild> builds) => builds.Count(x => x.IsDecided || x.IsFalseAlarm || x.IsCovered) switch
     {
         0 => null,
         var count when count == builds.Count => "The vulnerability is not open in any build.",
