@@ -54,6 +54,12 @@ public sealed record FindingList
 
     /// <summary>How many that an exception covers match the same filters.</summary>
     public int Covered { get; init; }
+
+    /// <summary>How many that a rule sets aside match the same filters, or that it would set aside while it only counts.</summary>
+    public int SetAside { get; init; }
+
+    /// <summary>Whether the rule only counts, so those above are open too.</summary>
+    public bool IsRuleOnlyCounting { get; init; }
 }
 
 /// <summary>One vulnerability in one version of a component.</summary>
@@ -87,6 +93,9 @@ public sealed record FindingSummary
 
     /// <summary>It is not open in any of these builds, because of such a proof.</summary>
     public bool IsFalseAlarm { get; init; }
+
+    /// <summary>A rule is about it, also while the rule only counts.</summary>
+    public bool MatchesRule { get; init; }
 
     public string? Title { get; init; }
 
@@ -140,8 +149,14 @@ public sealed record FindingDetail
     /// <summary>Why it is a false alarm, also when it stays open. Empty when nothing says that it is one.</summary>
     public IReadOnlyList<FalseAlarmEvidence> Evidence { get; init; } = [];
 
+    /// <summary>Whether the rule only counts, so what it matches stays open.</summary>
+    public bool IsRuleOnlyCounting { get; init; }
+
     /// <summary>No source says any more that attackers use it, and it is open because they did.</summary>
     public bool IsKeptOpen { get; init; }
+
+    /// <summary>The same, but only the rule respects it, because nobody decided about it.</summary>
+    public bool IsKeptFromRule { get; init; }
 
     /// <summary>The ones that count first.</summary>
     public IReadOnlyList<DecisionInfo> Decisions { get; init; } = [];

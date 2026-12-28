@@ -58,6 +58,9 @@ internal enum FindingGroup
 
     /// <summary>An exception for the product counts for it.</summary>
     Covered,
+
+    /// <summary>A rule says that it is not urgent.</summary>
+    SetAside,
 }
 
 /// <param name="IsChecked">The plugin looked for vulnerabilities in this build.</param>

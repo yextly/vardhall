@@ -20,6 +20,9 @@ public sealed record Overview
     /// <summary>The ones in use that an exception covers. They are not in the first number either.</summary>
     public int CoveredInUse { get; init; }
 
+    /// <summary>The ones in use that a rule sets aside. They are not in the first number either.</summary>
+    public int SetAsideInUse { get; init; }
+
     /// <summary>The ones in the most environments.</summary>
     public required IReadOnlyList<FindingSummary> Top { get; init; }
 

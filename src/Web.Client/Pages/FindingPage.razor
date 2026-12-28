@@ -22,7 +22,7 @@
                 <ReachCards Containers="x.Containers" Applications="x.Applications" Clusters="x.Clusters" Bundles="x.Bundles" Usage="x.Usage" />
                 break;
             case Newest:
-                <section class="card"><NewestTable Items="x.NewestBuilds" IsVulnerability="true" Decided="@([.. x.Builds.Where(b => b.IsDecided).Select(b => b.Build.Id).OfType<Guid>()])" Covered="@([.. x.Builds.Where(b => b.IsCovered).Select(b => b.Build.Id).OfType<Guid>()])" /></section>
+                <section class="card"><NewestTable Items="x.NewestBuilds" IsVulnerability="true" Decided="@([.. x.Builds.Where(b => b.IsDecided).Select(b => b.Build.Id).OfType<Guid>()])" Covered="@([.. x.Builds.Where(b => b.IsCovered).Select(b => b.Build.Id).OfType<Guid>()])" SetAside="@([.. x.Builds.Where(b => b.IsSetAside).Select(b => b.Build.Id).OfType<Guid>()])" /></section>
                 break;
             case Decisions:
                 break;
@@ -40,6 +40,12 @@
                                 <li><a href="@Text.SupportAddress(cover.Product, cover.Line, "", "exceptions")">@cover.Name</a>, until @Text.Day(cover.LastDay)<small>@Text.Cause(cover.Cause)</small></li>
                             }
                         </ul>
+                    </Card>
+                }
+                @if (x.Summary.MatchesRule)
+                {
+                    <Card Title="@(x.Builds.Any(b => b.IsSetAside) ? "Set aside by a rule" : "A rule is about it")" Note="@GetRuleNote(x)">
+                        <p>It is of low or medium severity, its likelihood is below 1 %, and attackers are not known to use it. This does not mean that nothing is affected. <a href="rules">Rules</a></p>
                     </Card>
                 }
                 @if (x.Evidence.Count > 0)
@@ -138,16 +144,23 @@
         finding.Summary.IsFalseAlarm ? "It is not in the list of the open ones. It comes back by itself when the data change."
         : finding.Builds.All(x => x.IsDecided) ? "Somebody decided about it, so the decision counts."
         : finding.Builds.All(x => x.IsDecided || x.IsCovered) ? "It is not in the list of the open ones while the exception counts."
+        : IsClosed(finding) ? "It is not open in any build."
         : finding.Summary.IsExploited ? "It stays open, because attackers use this vulnerability. A person has to confirm it with a decision."
         : finding.Builds.Any(x => x.IsFalseAlarm) ? "This is proven for some of the builds. In the others it is open."
         : "It stays open until a person confirms it with a decision.";
 
     private static string GetCoverNote(FindingDetail finding) =>
         finding.Builds.All(x => x.IsCovered) ? "It is not in the list of the open ones while the exception counts."
-        : IsClosed(finding) ? "It is not open in any build. In some of them, a decision or a proof counts too."
+        : IsClosed(finding) ? "It is not open in any build. In some of them, a decision, a proof or a rule counts."
         : "It stays open where the exception does not count, such as in other environments and in the newest build.";
 
-    private static bool IsClosed(FindingDetail finding) => finding.Builds.All(x => x.IsDecided || x.IsFalseAlarm || x.IsCovered);
+    private static bool IsClosed(FindingDetail finding) => finding.Builds.All(x => x.IsDecided || x.IsFalseAlarm || x.IsCovered || x.IsSetAside);
+
+    private static string GetRuleNote(FindingDetail finding) =>
+        IsClosed(finding) ? finding.Builds.Any(x => x.IsSetAside) ? "It is not in the list of the open ones. It comes back by itself when one of the values changes." : "It is not open in any build, for another reason."
+        : finding.IsRuleOnlyCounting ? "The rule only counts now, so this stays open."
+        : finding.Builds.Any(x => x.IsSetAside) ? "It is set aside in some of the builds. In the others it is open."
+        : "It is open in some of the builds, where the rule does not count.";
 
     private string GetAddress(string tab) => Text.FindingAddress(Number, Id, tab);
 }

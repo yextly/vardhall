@@ -36,11 +36,13 @@ internal static class FindingViews
         int Count(FindingGroup other) => (other == group) && !needsNewLook ? matching.Count : Summarize(snapshot, environment, other).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
         var newLook = Summarize(snapshot, environment, FindingGroup.Decided, needsNewLook: true).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
 
+        var isOnlyCounting = snapshot.RuleMode == CheckMode.Count;
+
         // None in use is not zero while something in use was not looked at, also when a build that nobody uses has some
         var isNoneInUse = use == FindingUse.InUse ? !all.Exists(HasUse) : all.Count == 0;
         if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete) || ((group == FindingGroup.Open) && isNoneInUse && snapshot.HasUnknownInUse(environment)))
         {
-            return new FindingList { Counts = null, Items = [], Total = 0, NeedNewLook = newLook, Decided = Count(FindingGroup.Decided), FalseAlarms = Count(FindingGroup.FalseAlarm), Covered = Count(FindingGroup.Covered) };
+            return new FindingList { Counts = null, Items = [], Total = 0, NeedNewLook = newLook, Decided = Count(FindingGroup.Decided), FalseAlarms = Count(FindingGroup.FalseAlarm), Covered = Count(FindingGroup.Covered), SetAside = Count(FindingGroup.SetAside), IsRuleOnlyCounting = isOnlyCounting };
         }
 
         return new FindingList
@@ -59,6 +61,8 @@ internal static class FindingViews
             Decided = Count(FindingGroup.Decided),
             FalseAlarms = Count(FindingGroup.FalseAlarm),
             Covered = Count(FindingGroup.Covered),
+            SetAside = Count(FindingGroup.SetAside),
+            IsRuleOnlyCounting = isOnlyCounting,
         };
     }
 
@@ -102,10 +106,12 @@ internal static class FindingViews
         return new FindingDetail
         {
             Summary = Summarize(snapshot, key, findings, affected, group: null),
-            Builds = [.. snapshot.CreateLinks(projects).Select(x => new FindingBuild(x, groups[x.Id!.Value] == FindingGroup.Decided, groups[x.Id!.Value] == FindingGroup.FalseAlarm, groups[x.Id!.Value] == FindingGroup.Covered, newLook.Contains(x.Id!.Value)))],
+            Builds = [.. snapshot.CreateLinks(projects).Select(x => new FindingBuild(x, groups[x.Id!.Value] == FindingGroup.Decided, groups[x.Id!.Value] == FindingGroup.FalseAlarm, groups[x.Id!.Value] == FindingGroup.Covered, newLook.Contains(x.Id!.Value), groups[x.Id!.Value] == FindingGroup.SetAside))],
             Evidence = [.. findings.Select(snapshot.GetEvidence).OfType<Evidence>().Distinct().Select(x => new FalseAlarmEvidence(x.Check, x.Text, x.Link, x.Plugin))],
             Decisions = [.. history.Where(x => findings.Exists(f => snapshot.IsAbout(x, f))).Select(x => CreateDecision(x, reader.Today, snapshot, findings)).OrderBy(x => x.State != DecisionState.Active)],
-            IsKeptOpen = findings.Exists(x => (snapshot.GetGroup(x) == FindingGroup.Open) && !snapshot.IsExploited(x) && snapshot.RemembersAttacks(x)),
+            IsRuleOnlyCounting = snapshot.RuleMode == CheckMode.Count,
+            IsKeptOpen = findings.Exists(snapshot.IsKeptOpen),
+            IsKeptFromRule = findings.Exists(snapshot.IsKeptFromRule),
             OtherNames = [.. records.SelectMany(x => x.Vulnerability.Names).Where(x => (x != vulnerability) && !Vulnerability.IsCve(x)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)],
             OtherVulnerabilities = [.. records.SelectMany(x => x.Vulnerability.Names).Where(x => (x != vulnerability) && Vulnerability.IsCve(x)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)],
             Description = records.Select(x => x.Vulnerability.Description).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
@@ -206,6 +212,7 @@ internal static class FindingViews
             IsUrgent = isExploited || (likelihood >= Likely) || ((rating.Severity >= Severity.High) && (likelihood >= LikelyWhenSevere)),
             IsProbablyFalse = findings.Any(x => snapshot.GetEvidence(x) != null),
             IsFalseAlarm = groups.Contains(FindingGroup.FalseAlarm) && !groups.Contains(FindingGroup.Open),
+            MatchesRule = findings.Any(snapshot.MatchesRule),
             Title = findings.Select(x => x.Vulnerability.Title).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
             Environments = environments.SelectMany(x => x).SelectMany(x => x).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             Products = GetProducts(snapshot, projects, IsInUse),

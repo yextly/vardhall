@@ -896,7 +896,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         layout.WaitForAssertion(() => Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent));
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Rules", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -1162,6 +1162,98 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Equal(["Quill 1"], page.FindAll("tbody th a").Select(x => x.TextContent)));
         Assert.Contains("No longer needed", page.FindAll("tbody tr")[1].TextContent, StringComparison.Ordinal);
         Assert.Empty(page.FindAll("tbody button"));
+    }
+
+    [Theory]
+    [InlineData(CheckMode.On, "3 vulnerabilities in use are set aside, and 5 in all builds.")]
+    [InlineData(CheckMode.Count, "3 vulnerabilities in use would be set aside, and 5 in all builds. They are still open.")]
+    [InlineData(CheckMode.Off, "It changes nothing.")]
+    public async Task TheRuleSaysWhatItSetsAside(CheckMode mode, string expected)
+    {
+        await SignInAsync(Role.Viewer);
+        Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, mode, mode == CheckMode.Off ? null : 5, mode == CheckMode.Off ? null : 3, "ada", _readAt) { MissingValues = mode == CheckMode.Off ? 0 : 2 }]);
+
+        var page = Render<RulesPage>();
+
+        string GetText() => string.Join(' ', page.Find("main, section").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        page.WaitForAssertion(() => Assert.Contains(expected, GetText(), StringComparison.Ordinal));
+        Assert.Equal(mode != CheckMode.Off, GetText().Contains("2 vulnerabilities of low or medium severity stay open", StringComparison.Ordinal));
+        Assert.Contains("Set by ada", GetText(), StringComparison.Ordinal);
+        Assert.Empty(page.FindAll("[aria-label='What the rule does'] button"));
+    }
+
+    [Theory]
+    [InlineData(true, true, false, "It is not in the list of the open ones")]
+    [InlineData(true, false, false, "It is set aside in some of the builds. In the others it is open.")]
+    [InlineData(false, false, false, "It is open in some of the builds, where the rule does not count.")]
+    [InlineData(false, false, true, "The rule only counts now, so this stays open.")]
+    public void AVulnerabilitySaysWhatTheRuleDoesWithIt(bool isSetAside, bool isOtherClosed, bool isOnlyCounting, string expected)
+    {
+        ShowFinding(CreateDetail() with
+        {
+            Summary = CreateFinding() with { MatchesRule = true },
+            Builds = [new FindingBuild(_orders, false, IsSetAside: isSetAside), new FindingBuild(_orders with { Id = Guid.NewGuid() }, isOtherClosed)],
+            IsRuleOnlyCounting = isOnlyCounting,
+        });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, page.Markup, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true, "Only a decision closes it")]
+    [InlineData(false, "So no rule sets it aside.")]
+    public void AVulnerabilitySaysWhyAnOldAttackKeepsItOpen(bool isDecided, string expected)
+    {
+        ShowFinding(CreateDetail() with { IsKeptOpen = isDecided, IsKeptFromRule = !isDecided });
+
+        var page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
+
+        page.WaitForAssertion(() => Assert.Contains(expected, page.Find(".notice").TextContent, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnEditorTurnsTheRuleOn()
+    {
+        await SignInAsync(Role.Editor);
+        Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, CheckMode.Off, null, null, null, null)]);
+        _host.Answers["rules/LowRisk"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Equal(["Off", "Only count", "On"], page.FindAll("[aria-label='What the rule does'] button").Select(x => x.TextContent)));
+
+        await page.FindAll("[aria-label='What the rule does'] button")[2].ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("The rule is on.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("rules/LowRisk", _host.Paths);
+    }
+
+    [Theory]
+    [InlineData(true, "It comes back by itself when one of the values changes.")]
+    [InlineData(false, "The rule only counts now, so this stays open.")]
+    public void ThePageOfAVulnerabilityNamesTheRule(bool isSetAside, string expected)
+    {
+        var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Container, Name = "shop", Version = "1", IsActive = true };
+        Services.GetRequiredService<NavigationManager>().NavigateTo("vulnerability?vulnerability=CVE-2026-1&component=quill");
+        Answer("vulnerability?vulnerability=CVE-2026-1&component=quill", CreateDetail() with { Summary = CreateFinding() with { MatchesRule = true }, IsRuleOnlyCounting = !isSetAside, Builds = [new FindingBuild(build, false, IsSetAside: isSetAside)] });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, page.Markup, StringComparison.Ordinal));
+        Assert.Contains("This does not mean that nothing is affected.", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, "4 set aside by a rule")]
+    [InlineData(true, null)]
+    public void TheListNamesWhatTheRuleSetsAside(bool isOnlyCounting, string? expected)
+    {
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = Enum.GetValues<FindingUse>().ToDictionary(x => x, _ => 0), Items = [], Total = 0, SetAside = 4, IsRuleOnlyCounting = isOnlyCounting });
+
+        var page = Render<FindingsPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(isOnlyCounting ? "A rule would set aside" : "Set aside by a rule", page.Markup, StringComparison.Ordinal));
+        Assert.Equal(expected, page.FindAll(".count a").SingleOrDefault()?.TextContent);
     }
 
     [Fact]

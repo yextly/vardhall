@@ -26,6 +26,10 @@
             {
                 <small>Covered by an exception</small>
             }
+            @if ((newest.IsAffected == true) && newest.Build?.Id is { } quiet && SetAside.Contains(quiet))
+            {
+                <small>Set aside by a rule</small>
+            }
         </td>
     </Row>
 </LongTable>
@@ -45,4 +49,8 @@
     /// <summary>The builds where an exception covers it.</summary>
     [Parameter]
     public IReadOnlyCollection<Guid> Covered { get; set; } = [];
+
+    /// <summary>The builds where a rule sets it aside.</summary>
+    [Parameter]
+    public IReadOnlyCollection<Guid> SetAside { get; set; } = [];
 }

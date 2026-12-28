@@ -16,7 +16,11 @@
     }
     @if (Finding.IsKeptOpen)
     {
-        <p class="notice">Attackers used this vulnerability, although no source says it any more. Only a decision closes it, and no exception or proof of the maker.</p>
+        <p class="notice">Attackers used this vulnerability, although no source says it any more. Only a decision closes it, and no exception, rule or proof of the maker.</p>
+    }
+    else if (Finding.IsKeptFromRule)
+    {
+        <p class="notice">Attackers used this vulnerability, although no source says it any more. So no rule sets it aside.</p>
     }
     <ul class="lines">
         @foreach (var decision in Finding.Decisions)
@@ -155,7 +159,7 @@
         }
     }
 
-    private static string? Describe(IReadOnlyList<FindingBuild> builds) => builds.Count(x => x.IsDecided || x.IsFalseAlarm || x.IsCovered) switch
+    private static string? Describe(IReadOnlyList<FindingBuild> builds) => builds.Count(x => x.IsDecided || x.IsFalseAlarm || x.IsCovered || x.IsSetAside) switch
     {
         0 => null,
         var count when count == builds.Count => "The vulnerability is not open in any build.",

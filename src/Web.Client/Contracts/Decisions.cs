@@ -85,4 +85,5 @@ public sealed record DecisionMark(DecisionKind Kind, DateOnly? EndsOn);
 /// <param name="IsFalseAlarm">It is not open there, because a maker proves that it is wrong.</param>
 /// <param name="IsCovered">It is not open there, because an exception covers it everywhere the build is used.</param>
 /// <param name="NeedsNewLook">Whether attackers use it since the decision, so somebody should decide again.</param>
-public sealed record FindingBuild(BuildLink Build, bool IsDecided, bool IsFalseAlarm = false, bool IsCovered = false, bool NeedsNewLook = false);
+/// <param name="IsSetAside">It is not open there, because a rule sets it aside.</param>
+public sealed record FindingBuild(BuildLink Build, bool IsDecided, bool IsFalseAlarm = false, bool IsCovered = false, bool NeedsNewLook = false, bool IsSetAside = false);

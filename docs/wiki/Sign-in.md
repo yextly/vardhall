@@ -17,7 +17,7 @@ Vardhall shows the weak points of every environment, so nobody reads anything wi
 | Role | May |
 | --- | --- |
 | Viewer | Read everything |
-| Editor | Also [decide about vulnerabilities](Web-UI.md#decisions-about-vulnerabilities), and make [exceptions for products without support](Web-UI.md#exceptions-for-products-without-support) |
+| Editor | Also [decide about vulnerabilities](Web-UI.md#decisions-about-vulnerabilities), make [exceptions for products without support](Web-UI.md#exceptions-for-products-without-support), and turn the [rule for low risk](Web-UI.md#the-rule-for-low-risk) on and off |
 | Administrator | Also manage accounts and keys, and read the audit log |
 
 There are no limits for single environments yet. **Everybody who can sign in sees all of them.**
@@ -106,7 +106,7 @@ A key is shown once, ends after a year at most, and can be revoked. No key can m
 
 ## What is recorded
 
-Sign-ins, refused ones included, every change of an account or key, every decision about a vulnerability, every exception, and what keys did, for 90 days by default:
+Sign-ins, refused ones included, every change of an account or key, every decision about a vulnerability, every exception, every change of a rule, and what keys did, for 90 days by default:
 
 - Each SBOM that was accepted, with the build
 - Each `vardhall mark` that had something to change, with the environments and the number of builds. The builds themselves are in its answer
