@@ -6,6 +6,7 @@ using Grpc.Net.Client;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
+using Yextly.Vardhall.Hub.FalseAlarms;
 using V1 = Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.Hub.Reading;
@@ -35,6 +36,7 @@ internal sealed partial class PluginContainer : IDisposable
     private readonly V1.CveFindings.CveFindingsClient _findings;
     private readonly V1.Lifecycle.LifecycleClient _lifecycle;
     private readonly V1.Platforms.PlatformsClient _platforms;
+    private readonly V1.Fixes.FixesClient _fixes;
 
     public PluginContainer(Uri address, string key, int position, AnswerCache cache, ILogger<PluginContainer> logger)
     {
@@ -56,6 +58,7 @@ internal sealed partial class PluginContainer : IDisposable
         _findings = new V1.CveFindings.CveFindingsClient(_channel);
         _lifecycle = new V1.Lifecycle.LifecycleClient(_channel);
         _platforms = new V1.Platforms.PlatformsClient(_channel);
+        _fixes = new V1.Fixes.FixesClient(_channel);
     }
 
     /// <summary>Its place in the settings. A page or a log cannot say the address.</summary>
@@ -192,6 +195,13 @@ internal sealed partial class PluginContainer : IDisposable
     public Task<CachedAnswer<Platform>> ReadPlatformAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
         plugin, "retirements", refusal, V1.RetirementsPart.Parser, x => _platforms.GetRetirements(new V1.RetirementsRequest { PluginId = plugin.Id }, x), x => x.Validity, x => CreatePlatform(plugin, x), cancellationToken);
 
+    /// <summary>Everything that a plugin knows about fixes.</summary>
+    /// <param name="plugin">The plugin to ask.</param>
+    /// <param name="refusal">Why it cannot be asked now. Null when it can.</param>
+    /// <param name="cancellationToken">Stops the waiting.</param>
+    public Task<CachedAnswer<FixesAnswer>> ReadFixesAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
+        plugin, "fixes", refusal, V1.FixesPart.Parser, x => _fixes.GetFixes(new V1.FixesRequest { PluginId = plugin.Id }, x), x => x.Validity, x => CreateFixes(plugin.Name, x), cancellationToken);
+
     /// <returns>No names when the plugin does not know the vulnerability.</returns>
     public Task<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds)> FindVulnerabilityAsync(V1.PluginDescription plugin, string number, CancellationToken cancellationToken) =>
         AskAsync<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds)>(plugin.Name, async () =>
@@ -237,7 +247,7 @@ internal sealed partial class PluginContainer : IDisposable
         {
             V1.UploadState.Imported => ImportState.Completed,
             V1.UploadState.Failed => ImportState.Failed,
-            // Also when the plugin does not know it. That is never a success
+            V1.UploadState.Unspecified => ImportState.Unknown,
             _ => ImportState.Running,
         };
     }, cancellationToken);
@@ -288,6 +298,11 @@ internal sealed partial class PluginContainer : IDisposable
                     if (part is V1.RetirementsPart { PartCase: V1.RetirementsPart.PartOneofCase.Problem } retirements)
                     {
                         retirements.Problem = Clean(retirements.Problem);
+                    }
+
+                    if (part is V1.FixesPart { PartCase: V1.FixesPart.PartOneofCase.Problem } fixes)
+                    {
+                        fixes.Problem = Clean(fixes.Problem);
                     }
 
                     parts.Add(part);
@@ -424,6 +439,8 @@ internal sealed partial class PluginContainer : IDisposable
                         Analyzer = part.Finding.FoundBy.Length == 0 ? null : part.Finding.FoundBy,
                         FoundAt = part.Finding.FoundAt?.ToDateTimeOffset(),
                         Plugin = plugin,
+                        SourcePackage = part.Finding.SourcePackage is { Release.Length: > 0, Name.Length: > 0, Version.Length: > 0 } source ? new SourcePackage(source.Release, source.Name, source.Version) : null,
+                        HasOnlyPreviews = part.Finding.HasHasOnlyPreviews ? part.Finding.HasOnlyPreviews : null,
                     });
                     break;
                 case V1.FindingsPart.PartOneofCase.Unchecked:
@@ -470,6 +487,19 @@ internal sealed partial class PluginContainer : IDisposable
         hash.AppendData(Encoding.UTF8.GetBytes(prefix));
         retirements.ForEach(x => hash.AppendData(x.ToByteArray()));
         return new Platform(plugin.Id, plugin.Name, prefix, [.. retirements.Select(x => Retirement.Create(plugin.Id, prefix, x))], [.. parts.Where(x => x.PartCase == V1.RetirementsPart.PartOneofCase.Problem).Select(x => x.Problem)], Convert.ToHexString(hash.GetHashAndReset()));
+    }
+
+    private static FixesAnswer CreateFixes(string plugin, IReadOnlyList<V1.FixesPart> parts)
+    {
+        var fixes = new List<(string, string, string, KnownFix)>();
+        foreach (var package in parts.Where(x => x.PartCase == V1.FixesPart.PartOneofCase.Package).Select(x => x.Package))
+        {
+            fixes.AddRange(package.Fixes.Select(x => x.Version.Length == 0
+                ? throw new FormatException("A fix has no version.")
+                : (package.Release, package.Name, x.Number, new KnownFix(x.Version, SupportProduct.ReadLink(x.Link), plugin))));
+        }
+
+        return new FixesAnswer(fixes, [.. parts.Where(x => x.PartCase == V1.FixesPart.PartOneofCase.Problem).Select(x => x.Problem)]);
     }
 
     private static HubProject CreateProject(V1.Build build) => new()

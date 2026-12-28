@@ -59,10 +59,12 @@ internal static class BuildView
         var isComplete = snapshot.KnowsFindings(project);
         var findings = snapshot.GetFindings(project)?.ToLookup(x => x.Component.Key);
         var decided = snapshot.Decided.Where(x => x.Project == project.Uuid).ToLookup(x => x.Component.Key);
+        var falseAlarms = snapshot.FalseAlarms.Where(x => x.Project == project.Uuid).ToLookup(x => x.Component.Key);
         var reported = snapshot.GetUnchecked(project)?.GroupBy(x => x.Component).ToDictionary(x => x.Key, GetReported);
 
-        CheckResult GetResult(BuildComponent component, bool isAffected, bool isDecided) =>
+        CheckResult GetResult(BuildComponent component, bool isAffected, bool isDecided, bool isFalseAlarm) =>
             isAffected ? CheckResult.Found
+            : isFalseAlarm ? CheckResult.FalseAlarm
             : isDecided ? CheckResult.Decided
             : reported?.TryGetValue(component.Name, out var result) == true && (result != CheckResult.NotChecked) ? result
             : !component.IsIdentified ? CheckResult.NotIdentified
@@ -82,14 +84,15 @@ internal static class BuildView
                     Name = x.Name.Name,
                     Version = x.Name.Version,
                     Purl = x.Name.Purl,
-                    Result = GetResult(x, own.Count > 0, decided[x.Name.Key].Any()),
+                    Result = GetResult(x, own.Count > 0, decided[x.Name.Key].Any(), falseAlarms[x.Name.Key].Any()),
                     Rating = own.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
                     Findings = CreateFindings(own),
                     Decided = CreateFindings(decided[x.Name.Key]),
+                    FalseAlarms = CreateFindings(falseAlarms[x.Name.Key]),
                 };
             })
             // What needs attention first
-            .OrderBy(x => x.Result switch { CheckResult.Found => 0, CheckResult.NotIdentified => 1, CheckResult.NotChecked => 2, CheckResult.Decided => 3, CheckResult.NoPublicSource => 4, _ => 5 })
+            .OrderBy(x => x.Result switch { CheckResult.Found => 0, CheckResult.NotIdentified => 1, CheckResult.NotChecked => 2, CheckResult.Decided or CheckResult.FalseAlarm => 3, CheckResult.NoPublicSource => 4, _ => 5 })
             .ThenByDescending(x => x.Rating?.Severity)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Version, StringComparer.Ordinal)];

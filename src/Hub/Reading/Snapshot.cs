@@ -1,6 +1,7 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -19,6 +20,7 @@ internal sealed class Snapshot
     private readonly ILookup<Guid, Finding>? _findings;
     private readonly ILookup<string, Decision>? _decisions;
     private readonly IReadOnlyList<FindingsAnswer> _answers;
+    private readonly FalseAlarmSet _falseAlarmSet = FalseAlarmSet.Empty;
 
     /// <param name="readAt">When the builds were read.</param>
     /// <param name="inventory">The builds.</param>
@@ -27,7 +29,8 @@ internal sealed class Snapshot
     /// <param name="problems">What is missing or old, in words for the reader of a page.</param>
     /// <param name="running">What the environments run without an SBOM, as the last "vardhall mark" found it.</param>
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null)
+    /// <param name="fixes">What the makers fixed, which no page waits long for. Null when nobody asks for it.</param>
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null)
     {
         var (projects, bundles) = inventory;
         ReadAt = readAt;
@@ -35,6 +38,7 @@ internal sealed class Snapshot
         IsComplete = isComplete;
         Problems = problems;
         Support = support ?? Task.FromResult(new SupportReading([], [], null, []));
+        Fixes = fixes ?? Task.FromResult(FixesReading.None);
         _answers = answers;
         Links = new BundleLinks(projects, bundles);
 
@@ -50,7 +54,7 @@ internal sealed class Snapshot
             .ToLookup(x => x.Key, x => x.Bundle);
         AllFindings = answers.Count == 0 ? null : [.. answers.SelectMany(x => x.Findings).Where(x => _byId.ContainsKey(x.Project))];
         _allFindings = AllFindings?.ToLookup(x => x.Project);
-        (Findings, _findings, Decided) = (AllFindings, _allFindings, []);
+        (Findings, _findings, Decided, FalseAlarms) = (AllFindings, _allFindings, [], []);
 
         // An application gets the tags of its containers only at the next "vardhall mark"
         _environments = projects.ToDictionary(
@@ -71,18 +75,19 @@ internal sealed class Snapshot
             .ToList();
     }
 
-    private Snapshot(Snapshot reading, IReadOnlyList<Decision> decisions)
+    private Snapshot(Snapshot reading, ILookup<string, Decision>? decisions, FalseAlarmSet falseAlarms, IReadOnlyList<Problem> problems)
     {
-        (ReadAt, Inventory, IsComplete, Problems, Support, Links, Environments, UncheckedContainers, WithoutDecisions) =
-            (reading.ReadAt, reading.Inventory, reading.IsComplete, reading.Problems, reading.Support, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
+        (ReadAt, Inventory, IsComplete, Problems, Support, Fixes, Links, Environments, UncheckedContainers, WithoutDecisions) =
+            (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
         (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
         (AllFindings, _allFindings) = (reading.AllFindings, reading._allFindings);
 
-        _decisions = decisions.ToLookup(x => x.Component, StringComparer.Ordinal);
-        var sorted = AllFindings?.ToLookup(x => GetDecisions(x).Any());
-        Findings = sorted == null ? null : [.. sorted[false]];
-        Decided = sorted == null ? [] : [.. sorted[true]];
+        (_decisions, _falseAlarmSet) = (decisions, falseAlarms);
+        var sorted = AllFindings?.ToLookup(GetGroup);
+        Findings = sorted == null ? null : [.. sorted[FindingGroup.Open]];
+        Decided = sorted == null ? [] : [.. sorted[FindingGroup.Decided]];
+        FalseAlarms = sorted == null ? [] : [.. sorted[FindingGroup.FalseAlarm]];
         _findings = Findings?.ToLookup(x => x.Project);
     }
 
@@ -102,6 +107,9 @@ internal sealed class Snapshot
 
     /// <summary>The ones that a decision counts for.</summary>
     public IReadOnlyList<Finding> Decided { get; }
+
+    /// <summary>The ones that a maker proves wrong, and that nobody decided about.</summary>
+    public IReadOnlyList<Finding> FalseAlarms { get; }
 
     /// <summary>Everything that was found, whatever somebody decided about it.</summary>
     public IReadOnlyList<Finding>? AllFindings { get; }
@@ -124,12 +132,34 @@ internal sealed class Snapshot
     /// <summary>Never fails. A source outside can be slow, and most pages do not need it.</summary>
     public Task<SupportReading> Support { get; }
 
+    /// <summary>Never fails, for the same reason.</summary>
+    public Task<FixesReading> Fixes { get; }
+
     /// <summary>An entry without an import comes from a failed upload, and says nothing about the build.</summary>
     public static bool HasSbom(HubProject project) => project.LastImport != null;
 
     /// <summary>The same reading, where the findings with a decision are not open any more.</summary>
     /// <param name="decisions">Only those that count today.</param>
-    public Snapshot With(IReadOnlyList<Decision> decisions) => new(WithoutDecisions, decisions);
+    public Snapshot With(IReadOnlyList<Decision> decisions) => new(WithoutDecisions, decisions.ToLookup(x => x.Component, StringComparer.Ordinal), _falseAlarmSet, Problems);
+
+    /// <summary>The same reading, where the false alarms are not open any more.</summary>
+    /// <param name="falseAlarms">What the makers prove.</param>
+    /// <param name="problems">What is missing or old in it, in words for the reader of a page.</param>
+    public Snapshot With(FalseAlarmSet falseAlarms, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, falseAlarms, [.. Problems, .. problems]);
+
+    /// <summary>A decision comes first, because a person looked at it.</summary>
+    public FindingGroup GetGroup(Finding finding) =>
+        GetDecisions(finding).Any() ? FindingGroup.Decided : _falseAlarmSet.IsClosed(finding) ? FindingGroup.FalseAlarm : FindingGroup.Open;
+
+    public IReadOnlyList<Finding> GetFindings(FindingGroup group) => group switch
+    {
+        FindingGroup.Decided => Decided,
+        FindingGroup.FalseAlarm => FalseAlarms,
+        _ => Findings ?? [],
+    };
+
+    /// <summary>Why a finding is a false alarm, also when it stays open. Null when nothing says that it is one.</summary>
+    public Evidence? GetEvidence(Finding finding) => _falseAlarmSet.Find(finding);
 
     /// <summary>The decisions that count for a finding.</summary>
     public IEnumerable<Decision> GetDecisions(Finding finding) =>

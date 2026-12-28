@@ -34,12 +34,12 @@ internal sealed class FakeVardhall : HttpMessageHandler
 
         if (request.Method == HttpMethod.Get)
         {
-            Assert.Equal($"/api/uploads/{_upload}", request.RequestUri!.AbsolutePath);
+            Assert.Equal($"/api/v1/uploads/{_upload}", request.RequestUri!.AbsolutePath);
             var state = ImportStates.Count > 1 ? ImportStates.Dequeue() : ImportStates.Peek();
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new UploadProgress { State = state }, VardhallJsonContext.Default.UploadProgress) };
         }
 
-        Assert.Equal("/api/uploads", request.RequestUri!.AbsolutePath);
+        Assert.Equal("/api/v1/uploads", request.RequestUri!.AbsolutePath);
         Assert.Equal(["gzip"], request.Content!.Headers.ContentEncoding);
         using var content = new MemoryStream();
         using (var gzip = new GZipStream(await request.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), CompressionMode.Decompress))

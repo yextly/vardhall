@@ -22,7 +22,7 @@
                 <ReachCards Containers="x.Containers" Applications="x.Applications" Clusters="x.Clusters" Bundles="x.Bundles" Usage="x.Usage" />
                 break;
             case Newest:
-                <section class="card"><NewestTable Items="x.NewestBuilds" IsVulnerability="true" Decided="@([.. x.Builds.Where(b => b.IsDecided).Select(b => b.Build.Id).OfType<Guid>()])" /></section>
+                <section class="card"><NewestTable Items="x.NewestBuilds" IsVulnerability="true" Decided="@([.. x.Builds.Where(b => b.IsDecided).Select(b => b.Build.Id).OfType<Guid>()])" FalseAlarms="@([.. x.Builds.Where(b => b.IsFalseAlarm).Select(b => b.Build.Id).OfType<Guid>()])" /></section>
                 break;
             case Decisions:
                 break;
@@ -30,6 +30,24 @@
                 @if (!string.IsNullOrWhiteSpace(x.Description))
                 {
                     <Card Title="Description"><p class="description">@x.Description</p></Card>
+                }
+                @if (x.Evidence.Count > 0)
+                {
+                    <Card Title="@(x.Summary.IsFalseAlarm ? "False alarm" : "Probably a false alarm")" Note="@GetNote(x)">
+                        <ul class="plain">
+                            @foreach (var evidence in x.Evidence)
+                            {
+                                <li>
+                                    @($"{evidence.Text} ")
+                                    @if (evidence.Link != null)
+                                    {
+                                        <ExternalLink Address="@evidence.Link">What the maker says</ExternalLink>
+                                    }
+                                    <small>@Text.Check(evidence.Check). Data from: @evidence.Plugin</small>
+                                </li>
+                            }
+                        </ul>
+                    </Card>
                 }
                 <Card Title="What each source says" IsFlush="true">
                     <LongTable Items="x.Sources" Label="Sources" Empty="The hub names no source.">
@@ -104,6 +122,13 @@
         new(Newest, "Newest builds", GetAddress(Newest), finding.NewestBuilds.Count),
         new(Decisions, "Decisions", GetAddress(Decisions), finding.Decisions.Count),
     ];
+
+    private static string GetNote(FindingDetail finding) =>
+        finding.Summary.IsFalseAlarm ? "It is not in the list of the open ones. It comes back by itself when the data change."
+        : finding.Summary.IsExploited ? "It stays open, because attackers use this vulnerability. A person has to confirm it with a decision."
+        : finding.Builds.Any(x => x.IsFalseAlarm) ? "This is proven for some of the builds. In the others it is open."
+        : finding.Builds.All(x => x.IsDecided) ? "Somebody decided about it, so the decision counts."
+        : "It stays open until a person confirms it with a decision.";
 
     private string GetAddress(string tab) => Text.FindingAddress(Number, Id, tab);
 }

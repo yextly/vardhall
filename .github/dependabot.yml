@@ -21,6 +21,7 @@ updates:
     directories:
       - "/src/DependencyTrackPlugin"
       - "/src/EndOfLifePlugin"
+      - "/src/FixedVersionsPlugin"
       - "/src/Hub"
       - "/src/KubernetesPlugin"
       - "/tests/collectors/npm"

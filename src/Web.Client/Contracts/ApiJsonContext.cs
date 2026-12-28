@@ -17,6 +17,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 [JsonSerializable(typeof(Answer<RetirementList>))]
 [JsonSerializable(typeof(Answer<IReadOnlyList<PlatformLink>>))]
 [JsonSerializable(typeof(Answer<IReadOnlyList<PluginStatus>>))]
+[JsonSerializable(typeof(Answer<IReadOnlyList<FalseAlarmCheckStatus>>))]
 [JsonSerializable(typeof(Failure))]
 [JsonSerializable(typeof(IReadOnlyList<SignInChoice>))]
 [JsonSerializable(typeof(PasswordSignIn))]
@@ -34,6 +35,9 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 [JsonSerializable(typeof(KeyCreated))]
 [JsonSerializable(typeof(AuditPage))]
 [JsonSerializable(typeof(DecisionRequest))]
+[JsonSerializable(typeof(Answer<IReadOnlyList<ExceptionInfo>>))]
+[JsonSerializable(typeof(ExceptionRequest))]
+[JsonSerializable(typeof(ExceptionReview))]
 public sealed partial class ApiJsonContext : JsonSerializerContext;
 
 /// <param name="Reason">Written for the reader of the page. It has no address and no key.</param>

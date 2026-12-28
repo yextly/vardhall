@@ -6,4 +6,7 @@ internal enum ImportState
     Running,
     Completed,
     Failed,
+
+    /// <summary>There is no such import, or it ended too long ago. Never a success.</summary>
+    Unknown,
 }

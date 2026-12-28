@@ -7,7 +7,7 @@ services:
     build: &hub-build { context: .., dockerfile: src/Hub/Dockerfile }
     image: vardhall-hub
     command:
-      - --plugins=http://dependency-track-plugin:8080,http://end-of-life-plugin:8080,http://kubernetes-plugin:8080
+      - --plugins=http://dependency-track-plugin:8080,http://end-of-life-plugin:8080,http://fixed-versions-plugin:8080,http://kubernetes-plugin:8080
       # A new trial needs only a password. For the code of an authenticator app too, write TEST_MODE=false in .env
       - --test-mode=${TEST_MODE:-true}
       # The lowest release of Kubernetes that the invented environments run. The SBOM of a cluster with a lower one counts instead
@@ -50,6 +50,15 @@ services:
   end-of-life-plugin:
     build: { context: .., dockerfile: src/EndOfLifePlugin/Dockerfile }
     image: vardhall-end-of-life-plugin
+    env_file: *plugin-key
+    environment: { SSL_CERT_DIR: "/etc/ssl/certs:/certificates" }
+    networks: [plugins, internet]
+    volumes: ["./certificates:/certificates:ro"]
+    <<: *closed
+
+  fixed-versions-plugin:
+    build: { context: .., dockerfile: src/FixedVersionsPlugin/Dockerfile }
+    image: vardhall-fixed-versions-plugin
     env_file: *plugin-key
     environment: { SSL_CERT_DIR: "/etc/ssl/certs:/certificates" }
     networks: [plugins, internet]

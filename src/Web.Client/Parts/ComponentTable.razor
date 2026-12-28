@@ -23,7 +23,7 @@
                 }
                 else
                 {
-                    <span class="badge @(component.Result switch { CheckResult.Clean => "good", CheckResult.Decided or CheckResult.NoPublicSource => "low", _ => "unknown" })">@Text.Result(component.Result)</span>
+                    <span class="badge @(component.Result switch { CheckResult.Clean => "good", CheckResult.Decided or CheckResult.FalseAlarm or CheckResult.NoPublicSource => "low", _ => "unknown" })">@Text.Result(component.Result)</span>
                 }
             </td>
             <td>
@@ -35,6 +35,10 @@
                     @foreach (var finding in component.Decided)
                     {
                         <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> (decided) <EntryLink Number="@finding.Vulnerability" /></li>
+                    }
+                    @foreach (var finding in component.FalseAlarms)
+                    {
+                        <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> (false alarm) <EntryLink Number="@finding.Vulnerability" /></li>
                     }
                 </ul>
             </td>

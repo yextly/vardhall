@@ -96,7 +96,8 @@ internal sealed class DependencyTrackHub : IHub
         {
             "COMPLETED" => ImportState.Completed,
             "FAILED" => ImportState.Failed,
-            // Also without a status, which means that the hub does not know the token. That is never a success
+            // It stores the import before it answers the upload, so this is never a new one. It forgets each some time after its end
+            null => ImportState.Unknown,
             _ => ImportState.Running,
         };
     }

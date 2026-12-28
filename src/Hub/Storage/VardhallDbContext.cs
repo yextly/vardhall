@@ -33,6 +33,8 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
 
     public DbSet<Decision> Decisions => Set<Decision>();
 
+    public DbSet<SupportException> SupportExceptions => Set<SupportException>();
+
     public DbSet<RunningContainer> RunningContainers => Set<RunningContainer>();
 
     /// <summary>Brings the tables up to date, one set-up at a time. The lock of the framework ends after each step, so two of them could do the next one twice.</summary>
@@ -152,6 +154,18 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(d => d.Reason).HasMaxLength(Decision.MaximumReason);
             x.Property(d => d.MadeBy).HasMaxLength(300);
             x.Property(d => d.UndoneBy).HasMaxLength(300);
+        });
+        builder.Entity<SupportException>(x =>
+        {
+            x.ToTable("support_exceptions");
+            x.Property(e => e.Id).ValueGeneratedNever();
+            x.Property(e => e.Cause).HasConversion<string>().HasMaxLength(20);
+            x.Property(e => e.Reference).HasMaxLength(SupportException.MaximumName);
+            x.Property(e => e.Responsible).HasMaxLength(SupportException.MaximumName);
+            x.Property(e => e.Measures).HasMaxLength(SupportException.MaximumText);
+            x.Property(e => e.Note).HasMaxLength(SupportException.MaximumText);
+            x.Property(e => e.MadeBy).HasMaxLength(300);
+            x.Property(e => e.EndedBy).HasMaxLength(300);
         });
         builder.Entity<RunningContainer>(x =>
         {

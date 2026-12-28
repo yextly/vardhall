@@ -1,6 +1,7 @@
 using System.Globalization;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Web.Client;
@@ -239,6 +240,7 @@ internal sealed class HubReader : IDisposable
         var inventories = Task.WhenAll(sources.Where(x => x.HasBuilds).Select(x => ReadAsync(x, x.Container.ReadBuildsAsync(x.Plugin!, x.Failure, cancellationToken))));
         var findings = Task.WhenAll(sources.Where(x => x.HasFindings).Select(x => ReadAsync(x, x.Container.ReadFindingsAsync(x.Plugin!, x.Failure, cancellationToken))));
         var support = ReadSupportAsync([.. sources.Where(x => x.HasSupport || x.HasPlatform)], cancellationToken);
+        var fixes = ReadFixesAsync([.. sources.Where(x => x.HasFixes)], cancellationToken);
         await Task.WhenAll(inventories, findings).ConfigureAwait(false);
 
         foreach (var (source, answer, failure) in await inventories.ConfigureAwait(false))
@@ -251,7 +253,7 @@ internal sealed class HubReader : IDisposable
             (source.Findings, source.FindingsFailure) = (answer, failure);
         }
 
-        (_sources, _support) = (sources, support);
+        (_sources, _support) = (sources, Task.WhenAll(support, fixes));
         var inventory = sources.Find(x => x.HasBuilds);
         if (inventory?.Builds is not { } builds)
         {
@@ -277,7 +279,7 @@ internal sealed class HubReader : IDisposable
         }
 
         var running = await ReadRunningAsync(problems, cancellationToken).ConfigureAwait(false);
-        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, support), _clock.GetUtcNow());
+        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, support, fixes), _clock.GetUtcNow());
     }
 
     private async Task<IReadOnlyList<UncheckedContainer>> ReadRunningAsync(List<Problem> problems, CancellationToken cancellationToken)
@@ -313,6 +315,16 @@ internal sealed class HubReader : IDisposable
             [.. sources.Select(x => x.Platform?.Content).OfType<Platform>()],
             sources.Min(x => x.Support?.ReadAt),
             [.. sources.SelectMany(x => x.CreateSupportProblems(sources.Count(s => s.HasSupport) == 1))]);
+    }
+
+    private static async Task<FixesReading> ReadFixesAsync(IReadOnlyList<Source> sources, CancellationToken cancellationToken)
+    {
+        foreach (var (source, answer, failure) in await Task.WhenAll(sources.Select(x => ReadAsync(x, x.Container.ReadFixesAsync(x.Plugin!, x.Failure, cancellationToken)))).ConfigureAwait(false))
+        {
+            (source.Fixes, source.FixesFailure, source.AreFixesRead) = (answer, failure, true);
+        }
+
+        return new FixesReading(new FixCatalog(sources.SelectMany(x => x.Fixes?.Content.Fixes ?? [])), [.. sources.SelectMany(x => x.CreateFixesProblems())]);
     }
 
     private async Task<List<Source>> DescribeAsync(CancellationToken cancellationToken)
@@ -362,7 +374,8 @@ internal sealed class HubReader : IDisposable
             hasInventory |= source.HasBuilds;
             source.HasSupport = plugin.Kinds.Contains(V1.PluginKind.Lifecycle);
             source.HasPlatform = plugin.Kinds.Contains(V1.PluginKind.Platform);
-            if (!source.HasFindings && !source.HasBuilds && !source.HasSupport && !source.HasPlatform)
+            source.HasFixes = plugin.Kinds.Contains(V1.PluginKind.Fixes);
+            if (!source.HasFindings && !source.HasBuilds && !source.HasSupport && !source.HasPlatform && !source.HasFixes)
             {
                 source.Refusal = plugin.Kinds.Contains(V1.PluginKind.Inventory) ? "Another plugin already gives the builds." : "It has nothing that this version of Vardhall can use.";
             }
@@ -437,6 +450,14 @@ internal sealed class HubReader : IDisposable
 
         public bool IsPlatformRead { get; set; }
 
+        public bool HasFixes { get; set; }
+
+        public string? FixesFailure { get; set; }
+
+        public bool AreFixesRead { get; set; }
+
+        public Dated<FixesAnswer>? Fixes { get; set; }
+
         public Dated<InventoryAnswer>? Builds { get; set; }
 
         public Dated<FindingsAnswer>? Findings { get; set; }
@@ -473,6 +494,11 @@ internal sealed class HubReader : IDisposable
             .. (Platform?.Content.Problems ?? []).Select(x => new Problem($"A part of the entries of {plugin!.Name} is missing or old.", Name(x))),
         ];
 
+        /// <summary>An old answer is no problem for the reader, because what was fixed stays fixed. The page of the plugins says it.</summary>
+        public IEnumerable<Problem> CreateFixesProblems() => (FixesFailure != null) && (Fixes == null)
+            ? [new Problem("A part of the false alarms is not recognized, so they are in the lists.", Name(FixesFailure))]
+            : [];
+
         private Problem Describe(string contents, string reason, DateTimeOffset? readAt) => new(
             readAt is { } time
                 ? $"The {contents} are from {time.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC, because newer ones could not be read."
@@ -483,19 +509,20 @@ internal sealed class HubReader : IDisposable
 
         public PluginStatus CreateStatus()
         {
-            var reasons = new[] { Refusal, Failure, BuildsFailure, FindingsFailure, SupportFailure, PlatformFailure }.OfType<string>().Distinct().ToList();
+            var reasons = new[] { Refusal, Failure, BuildsFailure, FindingsFailure, SupportFailure, PlatformFailure, FixesFailure }.OfType<string>().Distinct().ToList();
 
             return new PluginStatus
             {
                 Name = plugin?.Name ?? container.Label,
-                Contents = [.. HasBuilds ? new[] { PluginContent.Builds } : [], .. HasFindings ? new[] { PluginContent.Findings } : [], .. HasSupport ? new[] { PluginContent.SupportDates } : [], .. HasPlatform ? new[] { PluginContent.Retirements } : []],
+                Contents = [.. HasBuilds ? new[] { PluginContent.Builds } : [], .. HasFindings ? new[] { PluginContent.Findings } : [], .. HasSupport ? new[] { PluginContent.SupportDates } : [], .. HasPlatform ? new[] { PluginContent.Retirements } : [], .. HasFixes ? new[] { PluginContent.Fixes } : []],
                 State = (Refusal != null) || IsOtherVersion ? PluginState.NotUsed : reasons.Count > 0 ? PluginState.Failed : PluginState.Working,
                 Reason = reasons.Count > 0 ? string.Join(' ', reasons)
                     : HasSupport && !IsSupportRead ? "Its support dates are still being read."
                     : HasPlatform && !IsPlatformRead ? "Its entries are still being read."
-                    : (Findings?.Content.Problems ?? []).Concat(Support?.Content.Problems ?? []).Concat(Platform?.Content.Problems ?? []).ToList() is { Count: > 0 } problems ? string.Join(' ', problems) : null,
+                    : HasFixes && !AreFixesRead ? "Its fixes are still being read."
+                    : (Findings?.Content.Problems ?? []).Concat(Support?.Content.Problems ?? []).Concat(Platform?.Content.Problems ?? []).Concat(Fixes?.Content.Problems ?? []).ToList() is { Count: > 0 } problems ? string.Join(' ', problems) : null,
                 // The oldest one, because a page can need all of them
-                AnsweredAt = new[] { Builds?.ReadAt, Findings?.ReadAt, Support?.ReadAt, Platform?.ReadAt }.Min(),
+                AnsweredAt = new[] { Builds?.ReadAt, Findings?.ReadAt, Support?.ReadAt, Platform?.ReadAt, Fixes?.ReadAt }.Min(),
             };
         }
     }

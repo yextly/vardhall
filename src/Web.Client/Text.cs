@@ -107,11 +107,27 @@ public static partial class Text
             : $"{entry.Replacement}, {(start.IsDay ? "after" : "since")} {start.Value}";
     }
 
+    public static string Check(FalseAlarmCheck check) => check switch
+    {
+        FalseAlarmCheck.UbuntuFixed => "Ubuntu packages that Canonical already fixed",
+        FalseAlarmCheck.DotNetPreviews => "Final versions of .NET where only the previews have it",
+        _ => check.ToString(),
+    };
+
+    public static string Mode(CheckMode mode) => mode switch
+    {
+        CheckMode.On => "Takes them out of the list",
+        CheckMode.Count => "Only marks them",
+        CheckMode.Off => "Off",
+        _ => mode.ToString(),
+    };
+
     public static string Content(PluginContent content) => content switch
     {
         PluginContent.Findings => "Vulnerabilities",
         PluginContent.SupportDates => "Support dates",
         PluginContent.Retirements => "What a platform removes",
+        PluginContent.Fixes => "Fixed versions, for the false alarms",
         _ => content.ToString(),
     };
 
@@ -123,11 +139,20 @@ public static partial class Text
         return mark.EndsOn is { } day ? $"{Decision(mark.Kind)} until {Day(day)}" : Decision(mark.Kind);
     }
 
+    public static string Cause(ExceptionCause cause) => cause switch
+    {
+        ExceptionCause.Obligation => "Required by a contract or a law",
+        ExceptionCause.NoReplacement => "There is no replacement",
+        ExceptionCause.UpdateNotAgreed => "The customer has not agreed to the update yet",
+        _ => "Paid extended support covers it",
+    };
+
     public static string Result(CheckResult result) => result switch
     {
         CheckResult.Clean => "No known vulnerabilities",
         CheckResult.Found => "With open vulnerabilities",
         CheckResult.Decided => "Only decided vulnerabilities",
+        CheckResult.FalseAlarm => "Only false alarms or decided",
         CheckResult.NotChecked => "Not checked",
         CheckResult.NotIdentified => "Not identified",
         CheckResult.NoPublicSource => "Not in any public source",

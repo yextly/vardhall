@@ -152,6 +152,69 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void ThePageOfThePluginsShowsTheChecks()
+    {
+        Answer<IReadOnlyList<PluginStatus>>("plugins", [new() { Name = "Makers", Contents = [PluginContent.Fixes], State = PluginState.Working }]);
+        Answer<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", [new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 96, 0), new(FalseAlarmCheck.DotNetPreviews, CheckMode.Count, 0, 35)]);
+
+        var page = Render<PluginsPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("tbody tr").Count));
+        Assert.Matches("Ubuntu packages.*Takes them out of the list.*96", page.FindAll("tbody tr")[1].TextContent.ReplaceLineEndings(" "));
+        Assert.Matches("Final versions of .NET.*Only marks them.*35", page.FindAll("tbody tr")[2].TextContent.ReplaceLineEndings(" "));
+        Assert.Single(page.FindAll("h1"));
+    }
+
+    [Fact]
+    public void FalseAlarmsHaveAListOfTheirOwn()
+    {
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding() with { IsProbablyFalse = true }], Total = 1, FalseAlarms = 2 });
+        Answer("vulnerabilities?use=InUse&falseAlarms=true&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding() with { IsProbablyFalse = true, IsFalseAlarm = true }], Total = 2, FalseAlarms = 2 });
+
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Contains("Probably a false alarm", page.Find("tbody").TextContent, StringComparison.Ordinal));
+        Assert.Equal("2 false alarms", page.Find("[role=status] a").TextContent);
+
+        page.FindAll("label.check").Single(x => x.TextContent.Contains("False alarms", StringComparison.Ordinal)).QuerySelector("input")!.Change(true);
+
+        page.WaitForAssertion(() => Assert.Contains("2 vulnerabilities match", page.Find("[role=status]").TextContent, StringComparison.Ordinal));
+        Assert.DoesNotContain("Probably", page.Find("tbody").TextContent, StringComparison.Ordinal);
+        Assert.Contains("False alarm", page.Find("tbody").TextContent, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, true, "False alarm", "comes back by itself")]
+    [InlineData(true, false, "Probably a false alarm", "attackers use")]
+    [InlineData(false, false, "Probably a false alarm", "until a person confirms")]
+    public void TheProofIsOnThePageOfTheVulnerability(bool isExploited, bool isFalseAlarm, string title, string note)
+    {
+        var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Container, Name = "shop", Version = "1", IsActive = true };
+        Services.GetRequiredService<NavigationManager>().NavigateTo("vulnerability?vulnerability=CVE-2026-1&component=quill");
+        Answer("vulnerability?vulnerability=CVE-2026-1&component=quill", new FindingDetail
+        {
+            Summary = CreateFinding() with { IsExploited = isExploited, IsProbablyFalse = true, IsFalseAlarm = isFalseAlarm },
+            OtherNames = [],
+            Containers = [],
+            Applications = [],
+            Bundles = [],
+            Usage = [],
+            Sources = [],
+            NewestBuilds = [],
+            Builds = [new FindingBuild(build, false, isFalseAlarm)],
+            Evidence = [new(FalseAlarmCheck.UbuntuFixed, "Canonical fixed it in version 1.", "https://example.com/fix", "Makers")],
+        });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Canonical fixed it in version 1.", page.Markup, StringComparison.Ordinal));
+        var card = page.FindAll("section.card").Single(x => x.TextContent.Contains("Canonical", StringComparison.Ordinal));
+        Assert.Equal(title, card.QuerySelector("h2")!.TextContent.Trim());
+        Assert.Contains(note, card.TextContent, StringComparison.Ordinal);
+        Assert.Contains("version 1. What the maker says", string.Join(' ', card.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal);
+        Assert.Equal("https://example.com/fix", card.QuerySelector("a")!.GetAttribute("href"));
+    }
+
+    [Fact]
     public void AFailureSaysThatNothingIsKnown()
     {
         _host.Answers["overview"] = (HttpStatusCode.ServiceUnavailable, """{"reason":"Dependency-Track cannot be reached."}""");
@@ -651,7 +714,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         layout.WaitForAssertion(() => Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent));
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -791,6 +854,53 @@ public sealed class PageTests : BunitContext
 
         Go("support?state=notknown");
         page.WaitForAssertion(() => Assert.Equal(["In use", "Not known"], page.FindAll("[aria-pressed=true]").Select(x => x.TextContent)));
+    }
+
+    [Theory]
+    [InlineData(Role.Viewer, false)]
+    [InlineData(Role.Editor, true)]
+    public async Task AnExceptionIsMadeForTheEnvironmentsWithoutOne(Role role, bool isShown)
+    {
+        const string Address = "support-line?product=quill&line=1%2B";
+        await SignInAsync(role);
+        var line = CreateLine() with { Usage = [CreateUsage("east"), CreateUsage("west")], ToleratedIn = ["east"], Exceptions = [CreateException()] };
+        Answer(Address, line);
+        Go(Address);
+        var page = Render<SupportLinePage>(x => x.Add(p => p.TabId, "exceptions"));
+
+        page.WaitForAssertion(() => Assert.Contains("1 of 2 environments has an exception. It is open in the others.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("Tolerated in 1 of 2 environments", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("Until 2026-06-30", page.Markup, StringComparison.Ordinal);
+        Assert.Equal(isShown, page.FindAll("form").Count == 1);
+        Assert.Equal(isShown ? ["Review", "End it", "Save"] : [], page.FindAll(".card button:not(.help)").Select(x => x.TextContent));
+        if (!isShown)
+        {
+            return;
+        }
+
+        Assert.Equal(["west", "Everywhere, also in the newest builds and in later environments"], page.FindAll("fieldset label").Select(x => x.TextContent.Trim()));
+        _host.Answers["exceptions"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        await page.Find("fieldset input").ChangeAsync(new ChangeEventArgs { Value = true });
+        await page.FindAll("form > label > input")[1].ChangeAsync(new ChangeEventArgs { Value = "Ada" });
+        await page.Find("form textarea").ChangeAsync(new ChangeEventArgs { Value = "none" });
+        await page.Find("form").SubmitAsync();
+
+        page.WaitForAssertion(() => Assert.Contains("The exception counts now.", page.Markup, StringComparison.Ordinal));
+        var sent = JsonSerializer.Deserialize(_host.Bodies.Single(), ApiJsonContext.Default.ExceptionRequest)!;
+        Assert.Equal(("quill", "1+", false, "Ada", "none"), (sent.Product, sent.Line, sent.IsEverywhere, sent.Responsible, sent.Measures));
+        Assert.Equal(["west"], sent.Environments);
+    }
+
+    [Fact]
+    public void AnExceptionThatNobodyNeedsIsStillListed()
+    {
+        Answer<IReadOnlyList<ExceptionInfo>>("exceptions", [CreateException() with { IsNeeded = true }, CreateException() with { Name = "Ink 3", IsNeeded = false }]);
+
+        var page = Render<ExceptionsPage>();
+
+        // Its release line has no page any more
+        page.WaitForAssertion(() => Assert.Equal(["Quill 1"], page.FindAll("tbody th a").Select(x => x.TextContent)));
+        Assert.Contains("No longer needed", page.FindAll("tbody tr")[1].TextContent, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1156,6 +1266,28 @@ public sealed class PageTests : BunitContext
         Products = ["Orders"],
         Use = FindingUse.InUse,
         Newest = NewestState.Free,
+    };
+
+    private static SupportDetail CreateLine() => new() { Summary = CreateSupport(), IsOwn = false, Components = [], Containers = [], Applications = [], Bundles = [], Usage = [], NewestBuilds = [] };
+
+    private static UsageRow CreateUsage(string environment) => new() { Environment = environment, Applications = [], Containers = [] };
+
+    private static ExceptionInfo CreateException() => new()
+    {
+        Id = Guid.NewGuid(),
+        Product = "quill",
+        Line = "1+",
+        Name = "Quill 1",
+        Environments = ["east"],
+        IsEverywhere = false,
+        Cause = ExceptionCause.Obligation,
+        Responsible = "Ada",
+        Measures = "Not reachable from outside",
+        RequiredUntil = new DateOnly(2028, 1, 31),
+        ReviewOn = new DateOnly(2026, 6, 30),
+        State = ExceptionState.Active,
+        MadeBy = "grace",
+        MadeAt = _readAt,
     };
 
     private static FindingDetail CreateDetail() => new() { Summary = CreateFinding(), OtherNames = [], Containers = [], Applications = [], Bundles = [], Usage = [], Sources = [], NewestBuilds = [] };

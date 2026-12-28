@@ -1,0 +1,50 @@
+@implements IDisposable
+@inject HubApi Api
+
+@if ((_checks != null) || (_failure != null))
+{
+    <Card Title="Checks for false alarms" Note="A false alarm is a vulnerability that the maker of a component proves wrong. What attackers use always stays open." IsFlush="true">
+        @if (_checks == null)
+        {
+            <p class="empty">What the checks found is not known. <ZonedText Value="@_failure!.Reason" /></p>
+        }
+        else
+        {
+            <LongTable Items="_checks" Label="Checks for false alarms" Empty="There is no check.">
+                <Header><th scope="col" class="w45">Check</th><th scope="col">What it does</th><th scope="col" class="number">Not in the lists</th><th scope="col" class="number">Probable, still open</th></Header>
+                <Row Context="check">
+                    <th scope="row">@Text.Check(check.Check)</th>
+                    <td>@Text.Mode(check.Mode)</td>
+                    <td class="number">@Text.Number(check.Closed)</td>
+                    <td class="number">@Text.Number(check.Open)</td>
+                </Row>
+            </LongTable>
+        }
+    </Card>
+}
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+
+    private IReadOnlyList<FalseAlarmCheckStatus>? _checks;
+    private Failure? _failure;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var (answer, failure) = await Api.GetAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", _stop.Token).ConfigureAwait(true);
+            (_checks, _failure) = (answer?.Content, failure);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+        {
+            // The reader went on to something else
+        }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+}

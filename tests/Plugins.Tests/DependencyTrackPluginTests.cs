@@ -105,6 +105,82 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
     }
 
     [Theory]
+    [InlineData("pkg:deb/ubuntu/quill@2.0-1?arch=amd64&distro=ubuntu-24.04", "ubuntu-24.04 quill 2.0-1")]
+    [InlineData("pkg:deb/ubuntu/quill@2.0-1?arch=source&distro=ubuntu-24.04", "ubuntu-24.04 quill 2.0-1")]
+    [InlineData("pkg:deb/ubuntu/quill-bin@1%3A2.0-1?arch=amd64&distro=ubuntu-24.04&upstream=quill%402.0-1", "ubuntu-24.04 quill 2.0-1")]
+    [InlineData("pkg:deb/ubuntu/quill-bin@2.0-1?distro=ubuntu-24.04&upstream=quill", "ubuntu-24.04 quill 2.0-1")]
+    // Nothing is guessed
+    [InlineData("pkg:deb/ubuntu/quill-bin@2.0-1?distro=ubuntu-24.04&upstream=quill%40", null)]
+    [InlineData("pkg:deb/ubuntu/quill@2.0-1?arch=amd64", null)]
+    [InlineData("pkg:deb/ubuntu/quill@2.0-1?distro=debian-13", null)]
+    [InlineData("pkg:rpm/redhat/quill@2.0-1?distro=rhel-9.7", null)]
+    public async Task AFindingHasTheSourceOfItsPackage(string purl, string? expected)
+    {
+        _source.AddFinding(_shop, _source.AddComponent(_shop, "quill", "2.0-1", purl), "CVE-2026-9");
+        await using var plugin = await StartAsync();
+
+        var source = (await ReadFindingAsync(plugin)).SourcePackage;
+
+        Assert.Equal(expected, source == null ? null : $"{source.Release} {source.Name} {source.Version}");
+    }
+
+    [Theory]
+    [InlineData(".net:11.0.0:rc1", null, null, true)]
+    [InlineData(".net:11.0.0:preview7,.net:11.0.0:rc2,.net:10.0.0:*,asp.net_core:11.0.0:*", null, null, true)]
+    [InlineData(".net:11.0.0:rc1,.net:11.0.0:*", null, null, false)]
+    [InlineData(".net:11.0.0:rc1,.net:11.0.0:sp1", null, null, false)]
+    // No preview at all
+    [InlineData(".net:10.0.0:*", null, null, false)]
+    // A range before the final version, and three that contain it
+    [InlineData(".net:11.0.0:rc1,.net:*:*", "10.0.0", "10.0.15", true)]
+    [InlineData(".net:11.0.0:rc1,.net:*:*", "11.0.0", "11.0.2", false)]
+    [InlineData(".net:11.0.0:rc1,.net:*:*", null, "12.0.0", false)]
+    [InlineData(".net:11.0.0:rc1,.net:*:*", "10.0.0", "unknown", false)]
+    public async Task OnlyPreviewsAreNamedOnlyWhenNothingContainsTheFinalVersion(string products, string? start, string? end, bool expected)
+    {
+        AddRuntime("11.0.0");
+        _source.Affected["CVE-2026-9"] = [.. products.Split(',').Select(x => x.Contains(":*:", StringComparison.Ordinal)
+            ? new JsonObject { ["identityType"] = "CPE", ["identity"] = $"cpe:2.3:a:microsoft:{x}:*:*:*:*:*:*", ["versionType"] = "RANGE", ["versionStartIncluding"] = start, ["versionEndExcluding"] = end }
+            : new JsonObject { ["identityType"] = "CPE", ["identity"] = $"cpe:2.3:a:microsoft:{x}:*:*:*:*:*:*", ["versionType"] = "EXACT", ["version"] = x.Split(':')[1] })];
+        await using var plugin = await StartAsync();
+
+        var finding = await ReadFindingAsync(plugin);
+
+        Assert.True(finding.HasHasOnlyPreviews);
+        Assert.Equal(expected, finding.HasOnlyPreviews);
+        // Read once for a while
+        await ReadFindingAsync(plugin);
+        Assert.Single(_source.Paths, x => x.StartsWith("/v1/vulnerability/source/NVD/vuln/CVE-2026-9", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("11.0.1", true)]
+    [InlineData("11.0.0", false)]
+    public async Task WhatNobodyLookedAtIsMissing(string version, bool isKnown)
+    {
+        AddRuntime(version);
+        if (isKnown)
+        {
+            _source.Affected["CVE-2026-9"] = [];
+        }
+
+        await using var plugin = await StartAsync();
+
+        // A later version is not asked for, and an entry that cannot be read is no failure
+        Assert.False((await ReadFindingAsync(plugin)).HasHasOnlyPreviews);
+    }
+
+    private void AddRuntime(string version)
+    {
+        var component = _source.AddComponent(_shop, "Example.Runtime", version, $"pkg:nuget/Example.Runtime@{version}");
+        component["cpe"] = $"cpe:2.3:a:microsoft:.net:{version}:*:*:*:*:*:*:*";
+        _source.AddFinding(_shop, component, "CVE-2026-9");
+    }
+
+    private static async Task<V1.Finding> ReadFindingAsync(TestedPlugin plugin) =>
+        (await TestedPlugin.ReadAsync(plugin.Findings.GetFindings(new FindingsRequest { PluginId = Id }, TestedPlugin.Headers()))).Select(x => x.Finding).OfType<V1.Finding>().Single(x => x.VulnerabilityId == "NVD/CVE-2026-9");
+
+    [Theory]
     [InlineData(HttpStatusCode.BadRequest)]
     [InlineData(HttpStatusCode.RequestEntityTooLarge)]
     public async Task ARefusedSbomHasTheReasonWithoutTheKeyAndTheAddress(HttpStatusCode answer)
@@ -141,7 +217,8 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
     [Theory]
     [InlineData("PENDING", UploadState.Running)]
     [InlineData("FAILED", UploadState.Failed)]
-    [InlineData(null, UploadState.Running)]
+    [InlineData("NEW", UploadState.Running)]
+    [InlineData(null, UploadState.Unspecified)]
     public async Task AnImportCountsOnlyWhenDependencyTrackSaysThatItIsDone(string? answer, UploadState expected)
     {
         _source.Server.ImportStates.Clear();

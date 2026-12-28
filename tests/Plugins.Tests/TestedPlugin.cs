@@ -40,6 +40,8 @@ internal sealed class TestedPlugin : IAsyncDisposable
 
     public Lifecycle.LifecycleClient Lifecycle => new(_channel);
 
+    public Fixes.FixesClient Fixes => new(_channel);
+
     public Platforms.PlatformsClient Platforms => new(_channel);
 
     public static Metadata Headers(string key = Key) => new() { { "authorization", $"Bearer {key}" } };

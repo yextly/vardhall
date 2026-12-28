@@ -23,10 +23,10 @@ public sealed record DailyAnswer<T>(IReadOnlyList<T> Items, DateTimeOffset Confi
     public string? DescribeProblem(string subject) => Problem == null ? null : $"{Problem} {subject} from {ConfirmedAt.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.";
 }
 
-/// <summary>A public file that a plugin reads once a day.</summary>
+/// <summary>What all the daily sources have in common.</summary>
 public static class DailySource
 {
-    // The largest of them has about 3 MB
+    // The largest file has about 14 MB
     private const int MaximumBytes = 64 * 1024 * 1024;
 
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(1);
@@ -42,33 +42,38 @@ public static class DailySource
     public static IServiceCollection AddDailySource<T>(this IServiceCollection services, string name, string option, string address, Func<byte[], IReadOnlyList<T>> read)
     {
         services.TryAddSingleton(TimeProvider.System);
-        services.TryAddSingleton<HttpMessageHandler>(_ => new SocketsHttpHandler
-        {
-            // It reaches only the address that somebody chose
-            AllowAutoRedirect = false,
-            AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
-        });
+        services.TryAddSingleton(_ => CreateHandler());
         return services.AddSingleton(x => new DailySource<T>(
             name,
             ReadAddress(option, x.GetRequiredService<IConfiguration>()[option], address),
             read,
-            CreateClient(x.GetRequiredService<HttpMessageHandler>()),
+            CreateClient(x.GetRequiredService<HttpMessageHandler>(), TimeSpan.FromMinutes(1)),
             x.GetRequiredService<TimeProvider>(),
             x.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DailySource).FullName!)));
     }
 
-    private static HttpClient CreateClient(HttpMessageHandler handler)
+    public static HttpMessageHandler CreateHandler() => new SocketsHttpHandler
     {
-        var client = new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(1), MaxResponseContentBufferSize = MaximumBytes };
+        // It reaches only the address that somebody chose
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        ConnectTimeout = TimeSpan.FromSeconds(10),
+    };
+
+    /// <param name="handler">Stays open, because all the sources of a container share it.</param>
+    /// <param name="timeout">For the whole file.</param>
+    public static HttpClient CreateClient(HttpMessageHandler handler, TimeSpan timeout)
+    {
+        var client = new HttpClient(handler, disposeHandler: false) { Timeout = timeout, MaxResponseContentBufferSize = MaximumBytes };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("Vardhall");
         return client;
     }
 
-    private static Uri ReadAddress(string option, string? text, string example) =>
+    /// <exception cref="PluginException">It is no address of a file.</exception>
+    public static Uri ReadAddress(string option, string? text, string example) =>
         Uri.TryCreate(text ?? example, UriKind.Absolute, out var address) && (address.Scheme is "https" or "http") && (address.UserInfo.Length == 0)
             ? address
-            : throw new PluginException($"--{option} needs the whole address of the file, such as {example}.");
+            : throw new PluginException($"--{option} needs the whole address, such as {example}.");
 }
 
 /// <summary>Asks the source once a day whether something changed, and keeps the last good answer when that fails.</summary>

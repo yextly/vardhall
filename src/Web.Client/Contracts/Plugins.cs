@@ -17,6 +17,9 @@ public enum PluginContent
     Findings,
     SupportDates,
     Retirements,
+
+    /// <summary>In which version the makers fixed a vulnerability.</summary>
+    Fixes,
 }
 
 public sealed record PluginStatus
