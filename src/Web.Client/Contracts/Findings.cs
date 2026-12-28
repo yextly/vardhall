@@ -46,6 +46,9 @@ public sealed record FindingList
     /// <summary>How many findings with a decision match the same filters.</summary>
     public int Decided { get; init; }
 
+    /// <summary>How many of them somebody should look at again.</summary>
+    public int NeedNewLook { get; init; }
+
     /// <summary>How many false alarms match the same filters.</summary>
     public int FalseAlarms { get; init; }
 
@@ -75,6 +78,9 @@ public sealed record FindingSummary
 
     /// <summary>To look at before the others, because of the two above.</summary>
     public bool IsUrgent { get; init; }
+
+    /// <summary>Somebody decided about it before attackers used it, and the decision still counts.</summary>
+    public bool NeedsNewLook { get; init; }
 
     /// <summary>A maker proves that it is a false alarm in one of these builds. When it is still open, a person has to confirm it.</summary>
     public bool IsProbablyFalse { get; init; }
@@ -108,6 +114,9 @@ public sealed record FindingDetail
     /// <summary>Its other numbers.</summary>
     public required IReadOnlyList<string> OtherNames { get; init; }
 
+    /// <summary>The CVE numbers of other vulnerabilities that one of the sources names together with this one.</summary>
+    public IReadOnlyList<string> OtherVulnerabilities { get; init; } = [];
+
     public string? Description { get; init; }
 
     public required IReadOnlyList<BuildLink> Containers { get; init; }
@@ -130,6 +139,9 @@ public sealed record FindingDetail
 
     /// <summary>Why it is a false alarm, also when it stays open. Empty when nothing says that it is one.</summary>
     public IReadOnlyList<FalseAlarmEvidence> Evidence { get; init; } = [];
+
+    /// <summary>No source says any more that attackers use it, and it is open because they did.</summary>
+    public bool IsKeptOpen { get; init; }
 
     /// <summary>The ones that count first.</summary>
     public IReadOnlyList<DecisionInfo> Decisions { get; init; } = [];

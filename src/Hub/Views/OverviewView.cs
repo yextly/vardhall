@@ -28,6 +28,7 @@ internal static class OverviewView
             FindingsInUse = isKnown ? findings.Count : null,
             CanBeMore = isKnown && snapshot.CanHaveMoreInUse(),
             DecidedInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Decided).Count(x => x.Use == FindingUse.InUse),
+            NeedNewLookInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Decided, needsNewLook: true).Count(x => x.Use == FindingUse.InUse),
             FalseAlarmsInUse = FindingViews.Summarize(snapshot, group: FindingGroup.FalseAlarm).Count(x => x.Use == FindingUse.InUse),
             CoveredInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Covered).Count(x => x.Use == FindingUse.InUse),
             Top = [.. findings.Take(TopFindings)],

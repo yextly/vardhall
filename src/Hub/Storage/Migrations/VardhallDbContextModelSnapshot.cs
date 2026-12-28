@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228150000_ClusterDecisions";
+    public override string LastMigrationId => "20261228210000_ExploitedDecisions";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -265,6 +265,9 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("Id")
                     .HasColumnType("uuid");
 
+                b.Property<DateTimeOffset?>("AttackedAt")
+                    .HasColumnType("timestamp with time zone");
+
                 b.Property<string>("Component")
                     .IsRequired()
                     .HasColumnType("text");
@@ -317,6 +320,9 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Vulnerability")
                     .IsRequired()
                     .HasColumnType("text");
+
+                b.Property<bool>("WasExploited")
+                    .HasColumnType("boolean");
 
                 b.HasKey("Id");
 

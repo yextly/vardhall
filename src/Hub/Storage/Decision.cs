@@ -34,6 +34,12 @@ internal sealed class Decision
     /// <summary>The last day on which it counts, in UTC.</summary>
     public DateOnly? EndsOn { get; init; }
 
+    /// <summary>Whether attackers already used it then. False also when nobody said so, and for the decisions from before this was kept.</summary>
+    public bool WasExploited { get; init; }
+
+    /// <summary>When Vardhall first saw that attackers use it, after the decision. Null when it never did, and when the person knew it.</summary>
+    public DateTimeOffset? AttackedAt { get; set; }
+
     public required string MadeBy { get; init; }
 
     public required DateTimeOffset MadeAt { get; init; }

@@ -10,6 +10,14 @@
     {
         <p role="status">@_done</p>
     }
+    @if (Finding.Summary.NeedsNewLook)
+    {
+        <p class="notice">Attackers use this vulnerability since somebody decided about it. Look again, and decide again or undo the decision.</p>
+    }
+    @if (Finding.IsKeptOpen)
+    {
+        <p class="notice">Attackers used this vulnerability, although no source says it any more. Only a decision closes it, and no exception or proof of the maker.</p>
+    }
     <ul class="lines">
         @foreach (var decision in Finding.Decisions)
         {
@@ -17,12 +25,16 @@
                 <b>@Text.Decision(decision.Kind)</b> <span class="badge @(decision.State == DecisionState.Active ? "good" : "low")">@DescribeState(decision)</span>
                 <small>Counts for: @DescribeScope(decision)</small>
                 <p class="reason">@decision.Reason</p>
+                @if (decision is { State: DecisionState.Active, IsFromBeforeAttackers: true })
+                {
+                    <small>Made before attackers used it</small>
+                }
                 <small>By @decision.MadeBy, <Moment Value="decision.MadeAt" /></small>
                 @if (decision is { UndoneBy: { } person, UndoneAt: { } time })
                 {
                     <small>Undone by @person, <Moment Value="time" /></small>
                 }
-                @if (CanDecide && (decision.State == DecisionState.Active))
+                @if (CanDecide && (decision.State is DecisionState.Active or DecisionState.Reopened))
                 {
                     <button type="button" class="button" disabled="@_isBusy" @onclick="() => UndoAsync(decision)">Undo</button>
                 }
@@ -46,11 +58,15 @@
                 </select>
                 <small>@(_kind == DecisionKind.NotAffected ? "The vulnerability cannot be used here." : "It can be used, and you take the risk until a day.")</small>
             </label>
+            @if (_kind == DecisionKind.RiskAccepted)
+            {
+                <p class="@(Finding.Summary.IsExploited ? "notice" : null)">@(Finding.Summary.IsExploited ? "Attackers use this vulnerability already. The decision counts until its last day." : "It is open again when attackers start to use it.")</p>
+            }
             <label>
                 Counts for
                 <select @bind="_target" required>
                     <option value="">Choose</option>
-                    @foreach (var item in Finding.Builds.Where(x => !x.IsDecided))
+                    @foreach (var item in Finding.Builds.Where(x => !x.IsDecided || x.NeedsNewLook))
                     {
                         <option value="@($"{DecisionScope.Build} {item.Build.Id}")">Only @item.Build.ShortName @item.Build.Version</option>
                     }
@@ -109,7 +125,7 @@
         }
 
         Guid? build = target.Length > 1 ? Guid.Parse(target[1]) : null;
-        var request = new DecisionRequest(Finding.Summary.Vulnerability, Finding.Summary.Component, _kind, scope, build, _reason, _endsOn);
+        var request = new DecisionRequest(Finding.Summary.Vulnerability, Finding.Summary.Component, _kind, scope, build, _reason, _endsOn, Finding.Summary.IsExploited);
         return ChangeAsync(HttpMethod.Post, "decisions", request, "The decision counts now.");
     }
 
@@ -150,6 +166,8 @@
     {
         { State: DecisionState.Undone } => "Undone",
         { State: DecisionState.Ended, EndsOn: { } day } => $"Ended {Text.Day(day)}",
+        { State: DecisionState.Replaced } => "Replaced by a newer one",
+        { State: DecisionState.Reopened } => "Open again, because attackers use it",
         { EndsOn: { } day } => $"Until {Text.Day(day)}",
         _ => "No end",
     };

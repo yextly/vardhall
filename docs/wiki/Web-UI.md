@@ -10,7 +10,7 @@ This is a first version. The pages only read, apart from accounts, keys, [except
 | Page | Shows |
 | --- | --- |
 | Overview | The first vulnerabilities to look at, the builds without an SBOM, and how much could not be checked |
-| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision, [false alarms](False-alarms.md), covered by an [exception](#exceptions-for-products-without-support) |
+| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision, [look again](#decisions-about-vulnerabilities), [false alarms](False-alarms.md), covered by an [exception](#exceptions-for-products-without-support) |
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
@@ -122,9 +122,15 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 | Everywhere | Yes |
 
 - It is always about one vulnerability in **one version of a component**. Another version is open again
-- All the numbers of a problem count as one, such as a CVE and a GHSA number. Two CVE numbers are always two problems
+- All the numbers of a problem count as one, such as a CVE and a GHSA number. Two CVE numbers are always two problems, so an advisory that names two of them is in the list once for each, and needs a decision for each
 - An application and the container that ships it are two products. A vulnerability in both needs two decisions, or one for everywhere
 - After the last day, in UTC, the vulnerability is open again
+- **When attackers start to use a vulnerability, "Risk accepted" does not count any more, and it is open again.** "Not affected" still counts, but the entry is under "Look again" in the list, and "Overview" says how many there are. It leaves that list when somebody decides again, or undoes the decision
+- Vardhall remembers that it saw this, so nothing that somebody decided about is closed again when a source loses its list of what attackers use. This is also true for an exception or a false alarm, and after the decision ended or was undone. Only a new decision closes it. It looks every hour, also when nobody opens a page
+- A decision that is made after that replaces the older one. When the newer one ends, the vulnerability is open, and the older one does not come back. Undoing the newer one brings the older one back, as it was
+- What attackers do with one CVE number says nothing about another one, also when an advisory names both. When only the advisory itself says that attackers use it, and nothing else says it for one of its CVE numbers, it counts for each of them
+- The risk of a vulnerability that attackers already use can be accepted. The form says that they do, and the decision then counts until its last day
+- A decision from before Vardhall kept this counts as made before attackers used the vulnerability
 - Every decision needs a reason. An undone or ended one stays on the page of the vulnerability, and the [audit log](Sign-in.md#what-is-recorded) says who made and undid it
 - A decision changes what is counted as open. It does not change what is inside a build, so the search, the difference between two builds and `vardhall affected` still show it
 - A suppression in Dependency-Track still hides a vulnerability completely. Decide in Vardhall instead, so the reason is visible

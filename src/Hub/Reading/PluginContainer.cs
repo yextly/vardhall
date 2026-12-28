@@ -416,7 +416,7 @@ internal sealed partial class PluginContainer : IDisposable
 
     private static FindingsAnswer CreateFindings(string plugin, IReadOnlyList<V1.FindingsPart> parts)
     {
-        var vulnerabilities = new Dictionary<string, Vulnerability>(StringComparer.Ordinal);
+        var vulnerabilities = new Dictionary<string, IReadOnlyList<Vulnerability>>(StringComparer.Ordinal);
         var findings = new List<Finding>();
         var builds = new Dictionary<Guid, BuildCheck>();
         var uncheckedComponents = new List<UncheckedComponent>();
@@ -427,23 +427,23 @@ internal sealed partial class PluginContainer : IDisposable
             switch (part.PartCase)
             {
                 case V1.FindingsPart.PartOneofCase.Vulnerability:
-                    vulnerabilities.Add(part.Vulnerability.Id, CreateVulnerability(part.Vulnerability));
+                    vulnerabilities.Add(part.Vulnerability.Id, CreateVulnerabilities(part.Vulnerability));
                     break;
                 case V1.FindingsPart.PartOneofCase.Build:
                     builds.Add(Guid.Parse(part.Build.BuildId), new BuildCheck(part.Build.Outcome == V1.Outcome.Checked, part.Build.KnowsUnchecked));
                     break;
                 case V1.FindingsPart.PartOneofCase.Finding:
-                    findings.Add(new Finding
+                    findings.AddRange(vulnerabilities[part.Finding.VulnerabilityId].Select(x => new Finding
                     {
                         Project = Guid.Parse(part.Finding.BuildId),
                         Component = CreateName(part.Finding.Component),
-                        Vulnerability = vulnerabilities[part.Finding.VulnerabilityId],
+                        Vulnerability = x,
                         Analyzer = part.Finding.FoundBy.Length == 0 ? null : part.Finding.FoundBy,
                         FoundAt = part.Finding.FoundAt?.ToDateTimeOffset(),
                         Plugin = plugin,
                         SourcePackage = part.Finding.SourcePackage is { Release.Length: > 0, Name.Length: > 0, Version.Length: > 0 } source ? new SourcePackage(source.Release, source.Name, source.Version) : null,
                         HasOnlyPreviews = part.Finding.HasHasOnlyPreviews ? part.Finding.HasOnlyPreviews : null,
-                    });
+                    }));
                     break;
                 case V1.FindingsPart.PartOneofCase.Unchecked:
                     uncheckedComponents.Add(new UncheckedComponent(Guid.Parse(part.Unchecked.BuildId), CreateName(part.Unchecked.Component), part.Unchecked.IsIdentified, part.Unchecked.HasNoPublicSource));
@@ -532,13 +532,14 @@ internal sealed partial class PluginContainer : IDisposable
         Purl = component.Purl.Length == 0 ? null : component.Purl,
     };
 
-    private static Vulnerability CreateVulnerability(V1.Vulnerability vulnerability)
+    /// <returns>One for each problem that it names.</returns>
+    private static IReadOnlyList<Vulnerability> CreateVulnerabilities(V1.Vulnerability vulnerability)
     {
         List<string> names = [.. vulnerability.Numbers.Prepend(vulnerability.Number).Distinct(StringComparer.OrdinalIgnoreCase)];
 
-        return new Vulnerability
+        return [.. Vulnerability.ChooseIds(names).Select(id => new Vulnerability
         {
-            Id = Vulnerability.ChooseId(names),
+            Id = id,
             Name = vulnerability.Number,
             Names = names,
             Source = vulnerability.Source,
@@ -549,7 +550,7 @@ internal sealed partial class PluginContainer : IDisposable
             IsExploited = vulnerability.HasIsExploited ? vulnerability.IsExploited : null,
             // A value that makes no sense is no value
             Likelihood = vulnerability.HasLikelihood && (vulnerability.Likelihood is >= 0 and <= 1) ? vulnerability.Likelihood : null,
-        };
+        })];
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Container} did not answer completely: {Code}. {Reason}")]

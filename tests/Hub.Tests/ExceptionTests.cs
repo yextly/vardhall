@@ -213,6 +213,46 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.Equal((expected, 1 - expected), (list.Total, list.Covered));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhatAttackersUsedStaysOpenAlsoWhenTheSourceForgetsIt(bool isUndone)
+    {
+        AddFinding(AddBuild("Orders", "1", tags: "env:east"), "CVE-2026-1", likelihood: 0.01);
+        await MakeAsync(Good);
+        var risk = new DecisionRequest("CVE-2026-1", "pkg:nuget/Quill@1.0", DecisionKind.RiskAccepted, DecisionScope.Everywhere, null, "x", Today);
+        Assert.Equal(HttpStatusCode.NoContent, await SendAsync("api/decisions", risk));
+        foreach (var isExploited in new[] { true, false })
+        {
+            Assert.Single(_host.Hub.Findings)["vulnerability"]!["isKev"] = isExploited;
+            _host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
+
+            var list = await GetFindingsAsync("");
+            Assert.Equal((1, 0, 1), (list.Total, list.Covered, Assert.Single(list.Items).Environments));
+        }
+
+        const string Address = "vulnerability?vulnerability=CVE-2026-1&component=pkg%3Anuget%2FQuill%401.0";
+        var detail = await GetAsync<FindingDetail>(Address);
+        Assert.True(detail.IsKeptOpen);
+        var visitor = _administrator;
+        if (isUndone)
+        {
+            Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("DELETE", $"api/decisions/{Assert.Single(detail.Decisions).Id}")).Status);
+        }
+        else
+        {
+            // A session lasts eight hours
+            _host.Time.Now += TimeSpan.FromHours(7);
+            (visitor, _, _) = await _host.AddAsync(_administrator, "vera", Role.Viewer);
+            _host.Time.Now = new DateTimeOffset(Today.AddDays(1), new TimeOnly(0, 1), TimeSpan.Zero);
+        }
+
+        detail = (await visitor.GetAsync<Answer<FindingDetail>>("GET", $"api/{Address}")).Content;
+        Assert.Equal((isUndone ? DecisionState.Undone : DecisionState.Ended, true), (Assert.Single(detail.Decisions).State, detail.IsKeptOpen));
+        var last = (await visitor.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities?take=100")).Content;
+        Assert.Equal((1, 0), (last.Total, last.Covered));
+    }
+
     [Fact]
     public async Task WhatAttackersUseStaysOpenAlsoUnderAnotherNumber()
     {
@@ -257,6 +297,20 @@ public sealed class ExceptionTests : IAsyncLifetime
         var list = await GetFindingsAsync("");
 
         Assert.Equal((0, 1), (list.Total, list.Covered));
+    }
+
+    [Fact]
+    public async Task TheLikelihoodOfAnAdvisoryForTwoCveNumbersIsNotTheOneOfEach()
+    {
+        const string Advisory = "GHSA-aaaa-bbbb-cccc";
+        var build = AddBuild("Orders", "1", tags: "env:east");
+        var finding = _host.Hub.AddFinding(build, _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0"), Advisory, source: "GITHUB", alias: new JsonObject { ["cveId"] = "CVE-2026-1", ["ghsaId"] = Advisory }, likelihood: 0.001);
+        finding["vulnerability"]!["aliases"]!.AsArray().Add(new JsonObject { ["cveId"] = "CVE-2026-2", ["ghsaId"] = Advisory });
+        AddFinding(build, "CVE-2026-2");
+        await MakeAsync(Good);
+
+        // Only the second one has a record with a likelihood of its own
+        Assert.Equal(["CVE-2026-1"], (await GetFindingsAsync("")).Items.Select(x => x.Vulnerability));
     }
 
     [Fact]

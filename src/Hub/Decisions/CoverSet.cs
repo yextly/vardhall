@@ -31,9 +31,9 @@ internal sealed class CoverSet
         var result = new CoverSet();
         var byLine = exceptions.ToLookup(x => (x.Product, x.Line));
         var findings = snapshot.AllFindings ?? [];
-        var dangerous = LinkedNumbers.Find(findings, IsDangerous);
-        // One source with a likelihood is enough. Without any, nobody knows whether it is likely
-        var rated = findings.Where(x => x.Vulnerability.Likelihood != null).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
+        var dangerous = LinkedNumbers.Find(findings, IsDangerous, isExplained: false);
+        // One source with a likelihood is enough. Without any, nobody knows whether it is likely. The one of an advisory for several CVE numbers can be for another of them
+        var rated = findings.Where(x => (x.Vulnerability.Likelihood != null) && (Vulnerability.ChooseIds(x.Vulnerability.Names).Count == 1)).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
 
         foreach (var build in findings.GroupBy(x => x.Project))
         {
@@ -51,7 +51,7 @@ internal sealed class CoverSet
                 .Where(x => x.Exception.IsEverywhere || environments.Any(e => ExceptionRules.Includes(x.Exception, e)))
                 .ToLookup(x => x.Key, x => x.Exception);
 
-            foreach (var finding in build.Where(x => components.Contains(x.Component.Key) && rated.Contains(x.Vulnerability.Id) && !LinkedNumbers.HasAny(x.Vulnerability, dangerous)))
+            foreach (var finding in build.Where(x => components.Contains(x.Component.Key) && rated.Contains(x.Vulnerability.Id) && !dangerous.Include(x.Vulnerability)))
             {
                 result._exceptions.Add(finding, [.. components[finding.Component.Key].Distinct()]);
             }

@@ -32,6 +32,8 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
 
     public HttpClient Client { get; private set; } = null!;
 
+    public string PluginAddress => _plugin!.Address;
+
     public IServiceProvider Services => _app!.Services;
 
     public ConcurrentQueue<string> Lines { get; } = [];

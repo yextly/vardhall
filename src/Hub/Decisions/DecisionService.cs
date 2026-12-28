@@ -33,6 +33,12 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
             return (StatusCodes.Status404NotFound, "The hub had no such vulnerability when it was read.");
         }
 
+        var isExploited = findings.Exists(snapshot.IsExploited);
+        if (isExploited && !request.IsExploited)
+        {
+            return (StatusCodes.Status409Conflict, "Attackers use this vulnerability, and the page did not say it yet. Look at it again, and then decide.");
+        }
+
         HubProject? project = null;
         if (request.Scope != DecisionScope.Everywhere)
         {
@@ -58,6 +64,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
             Version = request.Scope == DecisionScope.Build ? project!.Version ?? "" : null,
             Reason = reason,
             EndsOn = request.EndsOn,
+            WasExploited = isExploited,
             MadeBy = actor.Identity!.Name!,
             MadeAt = now,
         };
@@ -66,10 +73,11 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
         await using (transaction.ConfigureAwait(false))
         {
             await database.LockDecisionsAsync(cancellationToken).ConfigureAwait(false);
-            var others = await database.Decisions.AsNoTracking().Where(x => (x.Component == decision.Component) && (x.Scope == decision.Scope) && (x.UndoneAt == null)).ToListAsync(cancellationToken).ConfigureAwait(false);
+            var others = new DecisionSet(await database.Decisions.AsNoTracking().Where(x => (x.Component == decision.Component) && (x.UndoneAt == null)).ToListAsync(cancellationToken).ConfigureAwait(false), today);
             // Another source can know the problem by a number that the old decision does not include. Then it is still open
+            // One from before attackers used it can be decided again
             var included = findings.Where(x => (project == null) || (request.Scope == DecisionScope.Product ? snapshot.Find(x.Project)!.ProductKey == project.ProductKey : x.Project == project.Uuid));
-            if (included.All(f => others.Exists(x => (DecisionRules.GetState(x, today) == DecisionState.Active) && DecisionRules.Covers(x, snapshot.Find(f.Project)!, f))))
+            if (included.All(f => others.Find(snapshot, f).Any(x => (x.Scope == decision.Scope) && DecisionRules.KnowsAttackers(x, snapshot.IsExploited(f)))))
             {
                 return (StatusCodes.Status409Conflict, "There is already a decision for this. Undo it first.");
             }
@@ -120,7 +128,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
 
     private static string Describe(Decision decision)
     {
-        var kind = decision.Kind == DecisionKind.RiskAccepted ? "Accepted the risk of a vulnerability" : "Decided that a vulnerability does not affect";
+        var kind = decision.Kind == DecisionKind.RiskAccepted ? $"Accepted the risk of a vulnerability{(decision.WasExploited ? " that attackers use" : "")}" : "Decided that a vulnerability does not affect";
         return decision.EndsOn is { } end ? $"{kind}, until {end.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}" : kind;
     }
 

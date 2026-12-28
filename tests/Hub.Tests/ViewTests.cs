@@ -75,7 +75,7 @@ public sealed class ViewTests : IAsyncLifetime
         var finding = new Finding { Project = project.Uuid, Component = new() { Name = "quill", Version = "1.0" }, Vulnerability = new() { Id = "CVE-2026-1", Name = "CVE-2026-1", Names = ["CVE-2026-1"], Source = "NVD" } };
         var decision = new Decision { Id = Guid.NewGuid(), Vulnerability = "CVE-2026-1", Component = finding.Component.Key, Kind = DecisionKind.NotAffected, Scope = DecisionScope.Product, Product = "East", IsCluster = isCluster, Reason = "x", MadeBy = "x", MadeAt = default };
 
-        Assert.Equal((expected, true), (DecisionRules.Covers(decision, project, finding), DecisionRules.Covers(decision, project with { Name = "East" }, finding)));
+        Assert.Equal((expected, true), (DecisionRules.Covers(decision, project, finding, new HashSet<string>()), DecisionRules.Covers(decision, project with { Name = "East" }, finding, new HashSet<string>())));
     }
 
     [Fact]

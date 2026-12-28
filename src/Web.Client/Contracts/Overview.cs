@@ -11,6 +11,9 @@ public sealed record Overview
     /// <summary>The findings in use that somebody decided about. They are not in the number above.</summary>
     public int DecidedInUse { get; init; }
 
+    /// <summary>The ones of them that somebody should look at again, because attackers use them since the decision.</summary>
+    public int NeedNewLookInUse { get; init; }
+
     /// <summary>The false alarms in use. They are not in the number above either.</summary>
     public int FalseAlarmsInUse { get; init; }
 

@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.Storage;
@@ -155,6 +157,7 @@ public sealed class DecisionTests : IAsyncLifetime
     [InlineData("GHSA-a", "CVE-2026-1", "CVE-2026-1,GHSA-a", true)]
     [InlineData("CVE-2026-2", "CVE-2026-1", "CVE-2026-1,CVE-2026-2", false)]
     [InlineData("GHSA-b", "CVE-2026-1", "CVE-2026-1,GHSA-a", false)]
+    [InlineData("GHSA-a", "CVE-2026-1", "GHSA-a,CVE-2026-1,CVE-2026-2", false)]
     public void TwoCveNumbersAreNeverTheSameProblem(string decided, string id, string names, bool isSame)
     {
         var decision = new Decision { Id = Guid.NewGuid(), Vulnerability = decided, Component = Quill, Kind = DecisionKind.NotAffected, Scope = DecisionScope.Everywhere, Reason = "x", MadeBy = "x", MadeAt = default };
@@ -165,7 +168,7 @@ public sealed class DecisionTests : IAsyncLifetime
             Vulnerability = new Vulnerability { Id = id, Name = id, Names = names.Split(','), Source = "NVD" },
         };
 
-        Assert.Equal(isSame, DecisionRules.IsAbout(decision, finding));
+        Assert.Equal(isSame, DecisionRules.IsAbout(decision, finding, Reading.LinkedNumbers.FindShared([finding])));
     }
 
     [Fact]
@@ -188,6 +191,264 @@ public sealed class DecisionTests : IAsyncLifetime
         Assert.Equal(DecisionState.Ended, Assert.Single(finding.Decisions).State);
         Assert.False(Assert.Single(finding.Builds).IsDecided);
     }
+
+    [Fact]
+    public async Task AnAcceptedRiskIsOpenAgainWhenAttackersStartToUseIt()
+    {
+        AddBuild("Orders", "1", tags: "env:test");
+        await DecideAsync(DecisionScope.Everywhere, null, DecisionKind.RiskAccepted, Today.AddDays(30));
+        Assert.Equal(0, (await GetListAsync("")).Total);
+
+        StartAttacks();
+
+        var list = await GetListAsync("");
+        Assert.Equal((1, 0, 0), (list.Total, list.Decided, list.NeedNewLook));
+        var finding = await GetFindingAsync();
+        Assert.Equal((DecisionState.Reopened, true), (Assert.Single(finding.Decisions).State, finding.Decisions[0].IsFromBeforeAttackers));
+        Assert.False(Assert.Single(finding.Builds).IsDecided);
+
+        // Now the person knows it. The old decision is not in the way
+        Assert.Equal(HttpStatusCode.Conflict, await SendAsync(_administrator, Create(DecisionScope.Everywhere, null) with { Kind = DecisionKind.RiskAccepted, EndsOn = Today.AddDays(30) }));
+        await DecideAsync(DecisionScope.Everywhere, null, DecisionKind.RiskAccepted, Today.AddDays(30), isExploited: true);
+
+        Assert.Equal((0, 0), ((await GetListAsync("")).Total, (await GetListAsync("")).NeedNewLook));
+        Assert.Equal([DecisionState.Active, DecisionState.Replaced], (await GetFindingAsync()).Decisions.Select(x => x.State));
+        Assert.Equal(HttpStatusCode.Conflict, await SendAsync(_administrator, Create(DecisionScope.Everywhere, null) with { IsExploited = true }));
+        var lines = (await _administrator.GetAsync<AuditPage>("GET", "api/audit")).Lines.Select(x => x.Action);
+        Assert.Single(lines, x => x.StartsWith("Accepted the risk of a vulnerability that attackers use, until", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WhatIsNotAffectedNeedsANewLookWhenAttackersStartToUseIt()
+    {
+        AddBuild("Orders", "1", tags: "env:test");
+        AddBuild("Billing", "1", tags: "env:test");
+        await DecideAsync(DecisionScope.Everywhere, null);
+        Assert.Equal((0, 0), ((await GetListAsync("")).NeedNewLook, (await GetListAsync("&lookAgain=true")).Total));
+
+        StartAttacks();
+
+        var list = await GetListAsync("");
+        Assert.Equal((0, 1, 1), (list.Total, list.Decided, list.NeedNewLook));
+        Assert.True(Assert.Single((await GetListAsync("&lookAgain=true")).Items).NeedsNewLook);
+        var overview = (await _administrator.GetAsync<Answer<Overview>>("GET", "api/overview")).Content;
+        Assert.Equal((0, 1, 1), (overview.FindingsInUse, overview.DecidedInUse, overview.NeedNewLookInUse));
+        var finding = await GetFindingAsync();
+        Assert.Equal((DecisionState.Active, true), (Assert.Single(finding.Decisions).State, finding.Decisions[0].IsFromBeforeAttackers));
+        Assert.All(finding.Builds, x => Assert.True(x.IsDecided && x.NeedsNewLook));
+
+        // A new look at one of the builds is not one at the other
+        await DecideAsync(DecisionScope.Build, _host.Hub.Server.Projects[0], isExploited: true);
+        Assert.Equal(["Billing"], (await GetFindingAsync()).Builds.Where(x => x.NeedsNewLook).Select(x => x.Build.Name));
+        Assert.Equal(1, (await GetListAsync("&lookAgain=true")).Total);
+
+        await DecideAsync(DecisionScope.Everywhere, null, isExploited: true);
+        list = await GetListAsync("&lookAgain=true");
+        Assert.Equal((0, 1, 0), (list.Total, list.Decided, list.NeedNewLook));
+    }
+
+    [Theory]
+    [InlineData(DecisionKind.RiskAccepted)]
+    [InlineData(DecisionKind.NotAffected)]
+    public async Task AnOlderDecisionDoesNotComeBackWhenTheNewerOneEnds(DecisionKind kind)
+    {
+        AddBuild("Orders", "1", tags: "env:test");
+        await DecideAsync(DecisionScope.Everywhere, null);
+        StartAttacks();
+        await GetListAsync("");
+        await DecideAsync(DecisionScope.Everywhere, null, kind, Today.AddDays(1), isExploited: true);
+        Assert.Equal([DecisionState.Active, DecisionState.Replaced], (await GetFindingAsync()).Decisions.Select(x => x.State));
+        var visitor = _host.CreateVisitor();
+        visitor.Key = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("reader", KeyPurpose.Read, Today.AddDays(30)))).Key;
+
+        _host.Time.Now += TimeSpan.FromDays(2);
+
+        var list = await GetListAsync("", visitor);
+        Assert.Equal((1, 0, 0), (list.Total, list.Decided, list.NeedNewLook));
+    }
+
+    [Theory]
+    [InlineData(DecisionKind.RiskAccepted, 1, 0)]
+    [InlineData(DecisionKind.NotAffected, 0, 1)]
+    public async Task WhatWasSeenStaysWhenTheSourceForgetsWhatAttackersUse(DecisionKind kind, int open, int newLook)
+    {
+        AddBuild("Orders", "1", tags: "env:test");
+        await DecideAsync(DecisionScope.Everywhere, null, kind, Today.AddDays(30));
+        StartAttacks();
+        await GetListAsync("");
+
+        SetAttacks(false);
+
+        var list = await GetListAsync("");
+        Assert.Equal((open, newLook), (list.Total, list.NeedNewLook));
+        // Nobody says it now, and the old decision is still not in the way
+        await DecideAsync(DecisionScope.Everywhere, null);
+        list = await GetListAsync("");
+        Assert.Equal((0, 0), (list.Total, list.NeedNewLook));
+    }
+
+    [Theory]
+    [InlineData(DecisionKind.RiskAccepted, 1, 0)]
+    [InlineData(DecisionKind.NotAffected, 0, 1)]
+    public async Task AnAttackIsRememberedAlsoWhenNobodyOpensAPage(DecisionKind kind, int open, int newLook)
+    {
+        AddBuild("Orders", "1", tags: "env:test");
+        await DecideAsync(DecisionScope.Everywhere, null, kind, Today.AddDays(30));
+        StartAttacks();
+        await _host.Services.GetRequiredService<AttackWatch>().RunOnceAsync(TestContext.Current.CancellationToken);
+
+        SetAttacks(false);
+
+        var list = await GetListAsync("");
+        Assert.Equal((open, newLook), (list.Total, list.NeedNewLook));
+    }
+
+    [Fact]
+    public async Task APageIsShownWhenTheDatabaseCannotKeepAnAttack()
+    {
+        AddBuild("Orders", "1", tags: "env:test");
+        await DecideAsync(DecisionScope.Everywhere, null, DecisionKind.RiskAccepted, Today.AddDays(30));
+        await _host.UseAsync(x => x.GetRequiredService<VardhallDbContext>().Database.ExecuteSqlRawAsync("ALTER TABLE decisions ADD CONSTRAINT full_disk CHECK (\"AttackedAt\" IS NULL)", TestContext.Current.CancellationToken));
+        StartAttacks();
+
+        Assert.Equal(1, (await GetListAsync("")).Total);
+        Assert.Contains(_host.Lines, x => x.Contains("It is tried again", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ADecisionUnderANumberOfSeveralCveNumbersCountsForNoneOfThem()
+    {
+        const string Advisory = "GHSA-aaaa-bbbb-cccc";
+        var orders = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");
+        var library = _host.Hub.AddComponent(orders, "Quill", "1.0", Quill);
+        _host.Hub.AddFinding(orders, library, Advisory, source: "GITHUB");
+        Assert.Equal(HttpStatusCode.NoContent, await SendAsync(_administrator, Create(DecisionScope.Everywhere, null) with { Vulnerability = Advisory }));
+        Assert.Empty((await GetListAsync("")).Items);
+
+        _host.Hub.AddFinding(orders, library, Number, alias: new JsonObject { ["cveId"] = Number, ["ghsaId"] = Advisory });
+        ReadAgain();
+        Assert.Empty((await GetListAsync("")).Items);
+
+        _host.Hub.AddFinding(orders, library, "CVE-2026-2", alias: new JsonObject { ["cveId"] = "CVE-2026-2", ["ghsaId"] = Advisory });
+        ReadAgain();
+        Assert.Equal([Number, "CVE-2026-2"], (await GetListAsync("")).Items.Select(x => x.Vulnerability));
+    }
+
+    [Fact]
+    public async Task ThePluginsAreNotAskedInTheBackgroundWhileNoDecisionCounts()
+    {
+        AddBuild("Orders", "1", tags: "env:test");
+        await DecideAsync(DecisionScope.Everywhere, null, DecisionKind.RiskAccepted, Today);
+        ReadAgain();
+        Assert.True(await IsAskedAsync());
+
+        _host.Time.Now += TimeSpan.FromDays(1);
+        Assert.False(await IsAskedAsync());
+
+        async Task<bool> IsAskedAsync()
+        {
+            _host.Hub.Paths.Clear();
+            await _host.Services.GetRequiredService<AttackWatch>().RunOnceAsync(TestContext.Current.CancellationToken);
+            return !_host.Hub.Paths.IsEmpty;
+        }
+    }
+
+    [Theory]
+    [InlineData(DecisionKind.RiskAccepted, 1, 0)]
+    [InlineData(DecisionKind.NotAffected, 0, 1)]
+    public async Task WhatAttackersUseUnderALinkedNumberCountsForADecision(DecisionKind kind, int open, int newLook)
+    {
+        const string Advisory = "GHSA-aaaa-bbbb-cccc";
+        var orders = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");
+        _host.Hub.AddFinding(orders, _host.Hub.AddComponent(orders, "Quill", "1.0", Quill), Number, alias: new JsonObject { ["cveId"] = Number, ["ghsaId"] = Advisory });
+        await DecideAsync(DecisionScope.Everywhere, null, kind, Today.AddDays(30));
+
+        // Another component, and the record of the decided one does not say it
+        _host.Hub.AddFinding(orders, _host.Hub.AddComponent(orders, "Ink", "1.0", "pkg:nuget/Ink@1.0"), Advisory, source: "GITHUB", isExploited: true);
+        ReadAgain();
+
+        var list = await GetListAsync("");
+        Assert.Equal((1 + open, newLook), (list.Total, list.NeedNewLook));
+        Assert.Equal(HttpStatusCode.Conflict, await SendAsync(_administrator, Create(DecisionScope.Everywhere, null)));
+        await DecideAsync(DecisionScope.Everywhere, null, isExploited: true);
+        Assert.Equal(1, (await GetListAsync("")).Total);
+    }
+
+    [Fact]
+    public async Task ANewLookIsCountedOnlyWhereItIsNeeded()
+    {
+        var used = AddBuild("Orders", "2", tags: "env:test");
+        AddBuild("Orders", "1");
+        await DecideAsync(DecisionScope.Everywhere, null);
+        StartAttacks();
+        await DecideAsync(DecisionScope.Build, used, isExploited: true);
+
+        Assert.Equal(0, (await GetListAsync("&use=InUse&lookAgain=true")).Total);
+        Assert.Equal(1, (await GetListAsync("&use=Other&lookAgain=true")).Total);
+        Assert.Equal(0, (await _administrator.GetAsync<Answer<Overview>>("GET", "api/overview")).Content.NeedNewLookInUse);
+    }
+
+    [Theory]
+    // The record of the first CVE number says it, and an advisory names both
+    [InlineData("CVE-1:CVE-1,GHSA-a:true;GHSA-a:GHSA-a,CVE-1,CVE-2:false;CVE-2:CVE-2,GHSA-a:false", "CVE-1")]
+    // Only the advisory says it, so it can be both
+    [InlineData("CVE-1:CVE-1:false;GHSA-a:GHSA-a,CVE-1,CVE-2:true;CVE-2:CVE-2:false", "CVE-1,CVE-2")]
+    // What has no CVE number can be either of them
+    [InlineData("CVE-1:CVE-1,GHSA-a:true;CVE-2:CVE-2,GHSA-a:false;OSV-1:OSV-1,GHSA-a:false", "CVE-1,OSV-1")]
+    [InlineData("OSV-1:OSV-1,GHSA-a:true;CVE-1:CVE-1,GHSA-a:false;CVE-2:CVE-2,GHSA-a:false", "CVE-1,CVE-2,OSV-1")]
+    [InlineData("GHSA-a:GHSA-a:true;OSV-1:OSV-1,ghsa-a,GHSA-b:false;CVE-1:CVE-1,GHSA-b:false", "CVE-1,GHSA-a,OSV-1")]
+    [InlineData("CVE-1:CVE-1,CVE-2:true;CVE-2:CVE-2:false", "CVE-1")]
+    // The advisory only repeats what the record of the first one says
+    [InlineData("CVE-1:CVE-1:true;GHSA-a:GHSA-a,CVE-1,CVE-2:true;CVE-2:CVE-2:false", "CVE-1")]
+    // No chain leads from one CVE number to another, but what has none can be each one that it is linked to
+    [InlineData("OSV-1:OSV-1,GHSA-a,CVE-1:true;GHSA-a:GHSA-a,CVE-1,CVE-2:false", "CVE-1")]
+    [InlineData("CVE-1:CVE-1,GHSA-c:true;OSV-1:OSV-1,GHSA-c,GHSA-a:false;GHSA-a:GHSA-a,CVE-1,CVE-2:false", "CVE-1,OSV-1")]
+    [InlineData("CVE-1:CVE-1,GHSA-a:true;OSV-1:OSV-1,GHSA-a:false;CVE-2:CVE-2,OSV-1:false", "CVE-1,OSV-1")]
+    [InlineData("GHSA-a:GHSA-a:true;CVE-1:CVE-1,GHSA-a,GHSA-b:false;CVE-2:CVE-2,GHSA-b:false", "CVE-1,CVE-2,GHSA-a")]
+    [InlineData("OSV-1:OSV-1:true;GHSA-a:GHSA-a,OSV-1,CVE-1:false;CVE-2:CVE-2,GHSA-a:false", "CVE-1,CVE-2,OSV-1")]
+    public void AttacksOnOneCveNumberSayNothingAboutAnother(string records, string expected)
+    {
+        List<Finding> findings =
+        [
+            .. from record in records.Split(';')
+               let parts = record.Split(':')
+               let names = parts[1].Split(',')
+               from id in Vulnerability.ChooseIds(names)
+               select new Finding { Project = Guid.Empty, Component = new ComponentName { Name = "Quill", Version = "1.0" }, Vulnerability = new Vulnerability { Id = id, Name = parts[0], Names = names, Source = "x", IsExploited = bool.Parse(parts[2]) } },
+        ];
+
+        var attacked = Reading.LinkedNumbers.Find(findings, x => x.IsExploited == true);
+
+        Assert.Equal(expected.Split(','), findings.Select(x => x.Vulnerability).Where(attacked.Include).Select(x => x.Id).Distinct().Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task ARecordWithTwoCveNumbersIsOpenUntilBothAreDecided()
+    {
+        const string Advisory = "GHSA-aaaa-bbbb-cccc";
+        var orders = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");
+        // Each entry of the other names is a pair
+        var finding = _host.Hub.AddFinding(orders, _host.Hub.AddComponent(orders, "Quill", "1.0", Quill), Advisory, source: "GITHUB", alias: new JsonObject { ["cveId"] = "CVE-2026-2", ["ghsaId"] = Advisory });
+        finding["vulnerability"]!["aliases"]!.AsArray().Add(new JsonObject { ["cveId"] = Number, ["ghsaId"] = Advisory });
+        Assert.Equal([Number, "CVE-2026-2"], (await GetListAsync("")).Items.Select(x => x.Vulnerability));
+
+        var detail = await GetFindingAsync();
+        Assert.Equal([Advisory], detail.OtherNames);
+        Assert.Equal(["CVE-2026-2"], detail.OtherVulnerabilities);
+
+        await DecideAsync(DecisionScope.Everywhere, null);
+        Assert.Equal(["CVE-2026-2"], (await GetListAsync("")).Items.Select(x => x.Vulnerability));
+
+        Assert.Equal(HttpStatusCode.NoContent, await SendAsync(_administrator, Create(DecisionScope.Everywhere, null) with { Vulnerability = "CVE-2026-2" }));
+        Assert.Empty((await GetListAsync("")).Items);
+    }
+
+    [Theory]
+    [InlineData("GHSA-a,CVE-2026-2,CVE-2026-1", "CVE-2026-1,CVE-2026-2")]
+    [InlineData("GHSA-a,CVE-2026-1", "CVE-2026-1")]
+    [InlineData("GHSA-a,OSV-1", "GHSA-a")]
+    [InlineData("CVE-2026-2,CVE-2026-1", "CVE-2026-2")]
+    public void ARecordIsAnEntryForEachCveNumberUnlessItIsAboutOne(string names, string expected) => Assert.Equal(expected.Split(','), Vulnerability.ChooseIds(names.Split(',')));
 
     [Fact]
     public async Task AnUndoneDecisionStaysReadable()
@@ -300,9 +561,9 @@ public sealed class DecisionTests : IAsyncLifetime
 
     private static async Task<HttpStatusCode> SendAsync(Visitor visitor, DecisionRequest request) => (await visitor.SendAsync("POST", "api/decisions", request)).Status;
 
-    private async Task DecideAsync(DecisionScope scope, JsonObject? build, DecisionKind kind = DecisionKind.NotAffected, DateOnly? endsOn = null)
+    private async Task DecideAsync(DecisionScope scope, JsonObject? build, DecisionKind kind = DecisionKind.NotAffected, DateOnly? endsOn = null, bool isExploited = false)
     {
-        var (status, body) = await _administrator.SendAsync("POST", "api/decisions", Create(scope, build) with { Kind = kind, EndsOn = endsOn });
+        var (status, body) = await _administrator.SendAsync("POST", "api/decisions", Create(scope, build) with { Kind = kind, EndsOn = endsOn, IsExploited = isExploited });
         Assert.True(status == HttpStatusCode.NoContent, $"{status} {body}");
     }
 
@@ -312,6 +573,18 @@ public sealed class DecisionTests : IAsyncLifetime
         var (library, number) = component ?? ("Quill", "1.0");
         _host.Hub.AddFinding(build, _host.Hub.AddComponent(build, library, number, $"pkg:nuget/{library}@{number}"), Number);
         return build;
+    }
+
+    private void StartAttacks() => SetAttacks(true);
+
+    private void SetAttacks(bool isExploited)
+    {
+        foreach (var finding in _host.Hub.Findings)
+        {
+            finding["vulnerability"]!["isKev"] = isExploited;
+        }
+
+        ReadAgain();
     }
 
     private void ReadAgain() => _host.Time.Now += Reading.HubReader.Lifetime + TimeSpan.FromSeconds(1);

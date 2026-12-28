@@ -50,6 +50,33 @@ public sealed class FalseAlarmTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WhatAttackersUsedIsNoFalseAlarmWhenTheSourceForgetsIt()
+    {
+        await using var host = await SignInHost.StartAsync();
+        await host.RestartAsync("--plugins", $"{host.PluginAddress},{_fixes.Address}");
+        var (administrator, _) = await host.SignInFirstAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        var project = host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
+        var finding = host.Hub.AddFinding(project, host.Hub.AddComponent(project, "quill", "2.0-1ubuntu3.8", Ubuntu), Number);
+        Assert.Equal((0, 1), await CountAsync());
+        var risk = new DecisionRequest(Number, Ubuntu.Split('?')[0], DecisionKind.RiskAccepted, DecisionScope.Everywhere, null, "x", new DateOnly(2026, 1, 30));
+        Assert.Equal(System.Net.HttpStatusCode.NoContent, (await administrator.SendAsync("POST", "api/decisions", risk)).Status);
+
+        foreach (var isExploited in new[] { true, false })
+        {
+            finding["vulnerability"]!["isKev"] = isExploited;
+            host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
+            Assert.Equal((1, 0), await CountAsync());
+        }
+
+        async Task<(int Open, int False)> CountAsync()
+        {
+            var list = (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content;
+            return (list.Total, list.FalseAlarms);
+        }
+    }
+
+    [Fact]
     public async Task WhatIsAlreadyFixedLeavesTheListWithItsProof()
     {
         await StartAsync();
@@ -180,7 +207,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         var snapshot = new Snapshot(DateTimeOffset.UnixEpoch, new InventoryAnswer([old, newest], []), [answer], isComplete, [], [])
             .With(FalseAlarmSet.Create(findings, Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.4")), AllOn), []);
 
-        var list = Views.FindingViews.GetList(snapshot, null, [], FindingGroup.Open, false, null, 10);
+        var list = Views.FindingViews.GetList(snapshot, null, [], FindingGroup.Open, false, false, null, 10);
 
         Assert.Equal(expected, Assert.Single(list.Items).Newest);
     }
@@ -421,7 +448,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         var set = FalseAlarmSet.Create(findings, Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1")), AllOn);
 
         // In both orders, because neither may undo the other
-        foreach (var snapshot in new[] { reading.With(set, []).With([decision]), reading.With([decision]).With(set, []) })
+        foreach (var snapshot in new[] { reading.With(set, []).With(new Decisions.DecisionSet([decision], default)), reading.With(new Decisions.DecisionSet([decision], default)).With(set, []) })
         {
             Assert.Equal((0, "quill", "inkpot"), (snapshot.Findings!.Count, Assert.Single(snapshot.Decided).Component.Name, Assert.Single(snapshot.FalseAlarms).Component.Name));
             Assert.Same(reading, snapshot.WithoutDecisions);

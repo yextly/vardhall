@@ -18,9 +18,10 @@ internal sealed class Snapshot
     private readonly Dictionary<Guid, IReadOnlyList<string>> _environments;
     private readonly ILookup<Guid, Finding>? _allFindings;
     private readonly ILookup<Guid, Finding>? _findings;
-    private readonly ILookup<string, Decision>? _decisions;
+    private readonly DecisionSet? _decisions;
     private readonly IReadOnlyList<FindingsAnswer> _answers;
-    private readonly Lazy<HashSet<string>> _exploited;
+    private readonly Lazy<LinkedNumbers> _exploited;
+    private readonly Lazy<IReadOnlySet<string>> _shared;
     private readonly FalseAlarmSet _falseAlarmSet = FalseAlarmSet.Empty;
     private readonly CoverSet _coverSet = CoverSet.Empty;
 
@@ -57,6 +58,7 @@ internal sealed class Snapshot
         AllFindings = answers.Count == 0 ? null : [.. answers.SelectMany(x => x.Findings).Where(x => _byId.ContainsKey(x.Project))];
         _allFindings = AllFindings?.ToLookup(x => x.Project);
         _exploited = new(() => LinkedNumbers.Find(AllFindings ?? [], x => x.IsExploited == true));
+        _shared = new(() => LinkedNumbers.FindShared(AllFindings ?? []));
         (Findings, _findings, Decided, FalseAlarms, Covered) = (AllFindings, _allFindings, [], [], []);
 
         // An application gets the tags of its containers only at the next "vardhall mark"
@@ -78,13 +80,13 @@ internal sealed class Snapshot
             .ToList();
     }
 
-    private Snapshot(Snapshot reading, ILookup<string, Decision>? decisions, FalseAlarmSet falseAlarms, CoverSet covers, IReadOnlyList<Problem> problems)
+    private Snapshot(Snapshot reading, DecisionSet? decisions, FalseAlarmSet falseAlarms, CoverSet covers, IReadOnlyList<Problem> problems)
     {
         (ReadAt, Inventory, IsComplete, Problems, Support, Fixes, Links, Environments, UncheckedContainers, WithoutDecisions) =
             (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
         (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
-        (AllFindings, _allFindings, _exploited) = (reading.AllFindings, reading._allFindings, reading._exploited);
+        (AllFindings, _allFindings, _exploited, _shared) = (reading.AllFindings, reading._allFindings, reading._exploited, reading._shared);
 
         (_decisions, _falseAlarmSet, _coverSet) = (decisions, falseAlarms, covers);
         var sorted = AllFindings?.ToLookup(GetGroup);
@@ -147,8 +149,7 @@ internal sealed class Snapshot
     public static bool HasSbom(HubProject project) => project.LastImport != null;
 
     /// <summary>The same reading, where the findings with a decision are not open any more.</summary>
-    /// <param name="decisions">Only those that count today.</param>
-    public Snapshot With(IReadOnlyList<Decision> decisions) => new(WithoutDecisions, decisions.ToLookup(x => x.Component, StringComparer.Ordinal), _falseAlarmSet, _coverSet, Problems);
+    public Snapshot With(DecisionSet decisions) => new(WithoutDecisions, decisions, _falseAlarmSet, _coverSet, Problems);
 
     /// <summary>The same reading, where the false alarms are not open any more.</summary>
     /// <param name="falseAlarms">What the makers prove.</param>
@@ -160,9 +161,9 @@ internal sealed class Snapshot
     /// <param name="problems">What is missing in it, in words for the reader of a page.</param>
     public Snapshot With(CoverSet covers, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, _falseAlarmSet, covers, [.. Problems, .. problems]);
 
-    /// <summary>A decision comes first, because a person looked at it.</summary>
+    /// <summary>A decision comes first, because a person looked at it. Without one, what attackers used once stays open.</summary>
     public FindingGroup GetGroup(Finding finding) =>
-        GetDecisions(finding).Any() ? FindingGroup.Decided : _falseAlarmSet.IsClosed(finding) ? FindingGroup.FalseAlarm : IsCoveredCompletely(finding) ? FindingGroup.Covered : FindingGroup.Open;
+        GetDecisions(finding).Any() ? FindingGroup.Decided : RemembersAttacks(finding) ? FindingGroup.Open : _falseAlarmSet.IsClosed(finding) ? FindingGroup.FalseAlarm : IsCoveredCompletely(finding) ? FindingGroup.Covered : FindingGroup.Open;
 
     public IReadOnlyList<Finding> GetFindings(FindingGroup group) => group switch
     {
@@ -176,14 +177,26 @@ internal sealed class Snapshot
     public Evidence? GetEvidence(Finding finding) => _falseAlarmSet.Find(finding);
 
     /// <summary>Whether a source says that attackers use it, also under a linked number.</summary>
-    public bool IsExploited(Finding finding) => LinkedNumbers.HasAny(finding.Vulnerability, _exploited.Value);
+    public bool IsExploited(Finding finding) => _exploited.Value.Include(finding.Vulnerability);
 
     /// <summary>The decisions that count for a finding.</summary>
     public IEnumerable<Decision> GetDecisions(Finding finding) =>
-        _decisions?[finding.Component.Key].Where(x => DecisionRules.Covers(x, _byId[finding.Project], finding)) ?? [];
+        _decisions?.Find(this, finding) ?? [];
+
+    /// <summary>Whether a decision is about the same problem in the same version of the component.</summary>
+    public bool IsAbout(Decision decision, Finding finding) => DecisionRules.IsAbout(decision, finding, _shared.Value);
+
+    /// <summary>Whether it is about it, and for its build. It can have ended.</summary>
+    public bool Covers(Decision decision, Finding finding) => DecisionRules.Covers(decision, _byId[finding.Project], finding, _shared.Value);
+
+    /// <summary>Whether a newer decision counts for a finding instead of this one, also when the newer one ended.</summary>
+    public bool IsReplaced(Decision decision, Finding finding) => _decisions?.IsReplaced(decision, this, finding) == true;
+
+    /// <summary>Whether somebody should look again, because attackers use it since the decision. It is still decided.</summary>
+    public bool NeedsNewLook(Finding finding) => GetDecisions(finding).ToList() is { Count: > 0 } decisions && decisions.TrueForAll(x => !DecisionRules.KnowsAttackers(x, IsExploited(finding)));
 
     /// <summary>The exceptions that count for a finding in at least one environment.</summary>
-    public IReadOnlyList<SupportException> GetExceptions(Finding finding) => _coverSet.Find(finding);
+    public IReadOnlyList<SupportException> GetExceptions(Finding finding) => RemembersAttacks(finding) ? [] : _coverSet.Find(finding);
 
     /// <summary>The environments where a finding is in this group. An exception can count for only some of those that use the build.</summary>
     /// <param name="finding">One that is in the group.</param>
@@ -318,6 +331,9 @@ internal sealed class Snapshot
 
     public static IReadOnlyList<BuildLink> Sort(IEnumerable<BuildLink> builds) =>
         [.. builds.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Version, StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>Whether attackers used it once, and somebody decided about it. Also when no source says it now.</summary>
+    public bool RemembersAttacks(Finding finding) => _decisions?.RemembersAttacks(this, finding) == true;
 
     // The newest build stays open, because the next delivery would bring it to the others
     private bool IsCoveredCompletely(Finding finding)
