@@ -34,7 +34,10 @@ A name or a mode that does not exist stops the start. The page "Plugins" shows e
 ## What is never a false alarm
 
 - **What attackers use,** also when another source says so under a linked number. It stays open and is marked "Probably a false alarm". A person confirms it with a [decision](Web-UI.md#decisions-about-vulnerabilities)
-- Everything, while a source of vulnerabilities cannot be reached and its last answer is older than 7 days, because attackers can use it since then. The pages say so
+- Everything, while the answer of a plugin that can know vulnerabilities is missing or too old, because it could say that attackers use it. The pages say so. This is the case when:
+  - It did not answer yet, for example after a start without a database. A plugin container that never answered counts too, because nobody knows what is in it
+  - It does not answer any more, and its last answer is older than 7 days
+  - Vardhall does not use it, because another plugin has the same id, or because it has another version of the contract and its earlier answer is missing or older than 7 days
 - Everything, until Dependency-Track has loaded the list of what attackers use. Without it, nobody knows. The page "Plugins" says how many stay open for this reason
 - What another source reports in the same build without being proven wrong, also under the name of the source package. Only findings of NVD can be wrong in these two ways
 - What Canonical lists as still affected, also in a part only, or fixes only with Ubuntu Pro

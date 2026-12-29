@@ -22,11 +22,11 @@ public enum CheckMode
 
 /// <summary>One check, as the installation uses it.</summary>
 /// <param name="Closed">How many false alarms it recognized. Null when the vulnerabilities are not known.</param>
-/// <param name="Open">How many of its false alarms stay open, because attackers use them, a source is silent for too long, or the mode is to count only.</param>
+/// <param name="Open">How many of its false alarms stay open, because attackers use them, an answer of a plugin is missing or too old, or the mode is to count only.</param>
 /// <param name="Unknown">How many of the open ones stay open because no source says whether attackers use them.</param>
 public sealed record FalseAlarmCheckStatus(FalseAlarmCheck Check, CheckMode Mode, int? Closed, int? Open, int Unknown = 0)
 {
-    /// <summary>How many of the open ones stay open only because a source of vulnerabilities is silent for too long.</summary>
+    /// <summary>How many of the open ones stay open only because an answer of a plugin that can know vulnerabilities is missing or too old.</summary>
     public int HeldBack { get; init; }
 }
 

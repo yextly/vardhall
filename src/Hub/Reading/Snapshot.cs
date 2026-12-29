@@ -144,11 +144,11 @@ internal sealed class Snapshot
     /// <summary>Whether every plugin told its findings. Otherwise there can be more, so none is not zero.</summary>
     public bool IsComplete { get; }
 
-    /// <summary>Whether a source is silent for too long. Then nothing closes by itself, because attackers can use it since then.</summary>
-    public bool HasOldFindings => _answers.Any(x => x.IsTooOld);
+    /// <summary>Whether an answer of a plugin that can know vulnerabilities is missing or too old. Then nothing closes by itself, because it could say that attackers use it.</summary>
+    public bool MissesFindings => !IsComplete || _answers.Any(x => x.IsTooOld);
 
     /// <summary>Whether a rule can say something. It needs every source, none that is silent for too long, and no rule that is on and cannot be used.</summary>
-    public bool IsEnoughForRules => IsComplete && !_quietSet.IsStopped && !HasOldFindings;
+    public bool IsEnoughForRules => !MissesFindings && !_quietSet.IsStopped;
 
     /// <summary>What could not be read, in words for the reader of a page.</summary>
     public IReadOnlyList<Problem> Problems { get; }
@@ -205,7 +205,7 @@ internal sealed class Snapshot
     /// <summary>Why a finding is a false alarm, also when it stays open. Null when nothing says that it is one.</summary>
     public Evidence? GetEvidence(Finding finding) => _falseAlarmSet.Find(finding);
 
-    /// <summary>Whether it is a false alarm that is open only because a source is silent for too long.</summary>
+    /// <summary>Whether it is a false alarm that is open only because an answer of a plugin is missing or too old.</summary>
     public bool IsHeldBack(Finding finding) => _falseAlarmSet.IsHeldBack(finding) && (GetGroup(finding) == FindingGroup.Open) && !RemembersAttacks(finding);
 
     /// <summary>Whether the rule is about it, also while it only counts. What attackers used once is never set aside.</summary>
