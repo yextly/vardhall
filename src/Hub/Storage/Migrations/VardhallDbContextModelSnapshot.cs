@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228234500_EnvironmentFiles";
+    public override string LastMigrationId => "20261229125916_OwnRules";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -254,6 +254,12 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("Address")
                     .HasMaxLength(60)
                     .HasColumnType("character varying(60)");
+
+                b.Property<string>("After")
+                    .HasColumnType("text");
+
+                b.Property<string>("Before")
+                    .HasColumnType("text");
 
                 b.Property<string>("Provider")
                     .HasMaxLength(50)
@@ -511,6 +517,49 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("sessions");
             });
 
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredRule", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("ChangedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ChangedBy")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("character varying(2000)");
+
+                b.Property<string>("Scope")
+                    .IsRequired()
+                    .HasColumnType("jsonb");
+
+                b.Property<uint>("Version")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
+                b.HasKey("Id");
+
+                b.ToTable("own_rules");
+            });
+
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.SupportException", b =>
             {
                 b.Property<Guid>("Id")
@@ -528,7 +577,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(300)
                     .HasColumnType("character varying(300)");
 
-                b.Property<List<string>>("Environments")
+                b.PrimitiveCollection<List<string>>("Environments")
                     .IsRequired()
                     .HasColumnType("text[]");
 

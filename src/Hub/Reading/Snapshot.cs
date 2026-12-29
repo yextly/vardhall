@@ -147,8 +147,8 @@ internal sealed class Snapshot
     /// <summary>Whether a source is silent for too long. Then nothing closes by itself, because attackers can use it since then.</summary>
     public bool HasOldFindings => _answers.Any(x => x.IsTooOld);
 
-    /// <summary>Whether a rule can say something. It needs every source, and none that is silent for too long.</summary>
-    public bool IsEnoughForRules => IsComplete && !HasOldFindings;
+    /// <summary>Whether a rule can say something. It needs every source, none that is silent for too long, and no rule that is on and cannot be used.</summary>
+    public bool IsEnoughForRules => IsComplete && !_quietSet.IsStopped && !HasOldFindings;
 
     /// <summary>What could not be read, in words for the reader of a page.</summary>
     public IReadOnlyList<Problem> Problems { get; }

@@ -3,7 +3,7 @@
 The pages show which environments and bundles are affected, what is in use, and what could **not** be checked. They are the only pages people use. Dependency-Track stays behind
 them, as a [plugin](Hub.md). Its settings are still made there, by administrators.
 
-This is a first version. The pages only read, apart from accounts, keys, [exceptions](#exceptions-for-products-without-support), [decisions](#decisions-about-vulnerabilities) and the [rule for low risk](#the-rule-for-low-risk). The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
+This is a first version. The pages only read, apart from accounts, keys, [exceptions](#exceptions-for-products-without-support), [decisions](#decisions-about-vulnerabilities) and rules. The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
 
 ## The pages
 
@@ -14,7 +14,7 @@ This is a first version. The pages only read, apart from accounts, keys, [except
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
-| Rules | What the [rule for low risk](#the-rule-for-low-risk) sets aside, and who turned it on |
+| Rules | What the [rule for low risk](#the-rule-for-low-risk) sets aside, and who turned it on. Also what [rules of your own](#rules-of-your-own) would do |
 | Kubernetes | The APIs that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page, and without its plugin there is no entry in the menu |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Applications, Containers | Each one with its newest build and what is in use |
@@ -141,7 +141,7 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 
 ## The rule for low risk
 
-A rule sets vulnerabilities aside without a person looking at each one. There is one, and it is **off** until somebody changes it on the page "Rules". An editor can let it count. **Only an administrator can turn it on,** and change it while it is on.
+A rule sets vulnerabilities aside without a person looking at each one. This one is built in, and it is **off** until somebody changes it on the page "Rules". An editor can let it count. **Only an administrator can turn it on,** and change it while it is on.
 
 | Setting | What happens |
 | --- | --- |
@@ -159,6 +159,22 @@ A rule sets vulnerabilities aside without a person looking at each one. There is
 - A decision, a false alarm and an exception come first
 - The search, the page of a build and `vardhall affected` still show it
 - The [audit log](Sign-in.md#what-is-recorded) says who changed it
+
+## Rules of your own
+
+An editor writes them on the page "Rules". **In this version they only count.** They change no list and no number, and show what they would do. Turning them on comes later.
+
+- A rule does one of two things: it **sets aside** what is not urgent, or it **marks as urgent** what matters to you, however low its severity is
+- It matches when every condition is true. The conditions are the severity, the [likelihood](#what-the-words-mean), the kind of component, such as `deb`, and its name, such as `linux-*`
+- It counts everywhere, or only for some products. An application and the container that ships it are two products. A container has its full name, with the registry
+- "Show what it matches" says how many it is about now, before anything is saved. New vulnerabilities will match too
+- **No rule sets aside what attackers use or used once, what is urgent, or what is not known.** This is not part of the rule, so nobody can turn it off. For the severity and the likelihood, the worst value of all sources decides
+- When a source never answered, or cannot be reached and its last answer is older than 7 days, the page gives no number. It never shows 0 instead
+- After its last day, in UTC, a rule matches nothing
+- When two people change the same rule, the second one is told, and sees what the first one did
+- **A rule that this version does not know completely matches nothing,** and the page says so. This happens after going back to an older version. When such a rule is on, no other rule sets anything aside, because it could say that something is urgent
+- Everybody who can sign in sees the rules and their reasons, so write no secrets there
+- There can be 200 rules
 
 ## End of life
 
@@ -210,7 +226,7 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 | "Fixed in" | The hub does not send it with the vulnerabilities |
 | How much was checked without a vulnerability | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
-| Rules of your own | Not built yet. There is one [rule](#the-rule-for-low-risk) |
+| Turning on a [rule of your own](#rules-of-your-own) | Not built yet. They only count |
 | Decisions about bundles and environments | Not built yet |
 
 ## How it works

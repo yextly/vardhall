@@ -31,10 +31,14 @@ internal sealed class QuietSet
 
     public CheckMode Mode { get; }
 
+    /// <summary>A rule that is on cannot be used. It could say that something is urgent, so no other one sets anything aside.</summary>
+    public bool IsStopped { get; private init; }
+
     /// <param name="findings">What the sources say.</param>
     /// <param name="mode">What the rule does.</param>
     /// <param name="limits">What it does not set aside, although it matches.</param>
-    public static QuietSet Create(IReadOnlyCollection<Finding> findings, CheckMode mode, RuleLimits limits) => new(mode, findings, limits);
+    /// <param name="isStopped">Whether another rule that is on cannot be used.</param>
+    public static QuietSet Create(IReadOnlyCollection<Finding> findings, CheckMode mode, RuleLimits limits, bool isStopped = false) => new(mode, findings, limits) { IsStopped = isStopped };
 
     /// <summary>Whether the rule is about it, also while it only counts.</summary>
     public bool Matches(Finding finding) => (_loud != null) && !IsLoud(finding.Vulnerability) && !_loud.Include(finding.Vulnerability) && _limits!.Allow(finding);

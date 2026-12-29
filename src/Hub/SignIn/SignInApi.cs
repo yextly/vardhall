@@ -89,7 +89,7 @@ internal static class SignInApi
                 .Where(x => (before == null) || (x.Id < before))
                 .OrderByDescending(x => x.Id)
                 .Take(AuditPageSize + 1)
-                .Select(x => new AuditLine { Id = x.Id, Time = x.Time, Actor = x.Actor, Action = x.Action, Subject = x.Subject, Provider = x.Provider, Address = x.Address })
+                .Select(x => new AuditLine { Id = x.Id, Time = x.Time, Actor = x.Actor, Action = x.Action, Subject = x.Subject, Before = x.Before, After = x.After, Provider = x.Provider, Address = x.Address })
                 .ToListAsync(token)
                 .ConfigureAwait(false);
             return Results.Ok(new AuditPage([.. entries.Take(AuditPageSize)], settings.AuditDays, entries.Count > AuditPageSize));

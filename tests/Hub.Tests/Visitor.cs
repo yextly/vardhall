@@ -48,7 +48,7 @@ internal sealed class Visitor(HttpClient client, TimeProvider? clock = null)
 
         if (body != null)
         {
-            request.Content = JsonContent.Create(body, body.GetType(), options: _options);
+            request.Content = body as HttpContent ?? JsonContent.Create(body, body.GetType(), options: _options);
         }
 
         using var response = await client.SendAsync(request, TestContext.Current.CancellationToken).ConfigureAwait(false);

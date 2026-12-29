@@ -16,7 +16,25 @@
                 <td><Moment Value="line.Time" /></td>
                 <th scope="row">@line.Actor</th>
                 <td>@line.Action</td>
-                <td>@line.Subject</td>
+                <td>
+                    @line.Subject
+                    @if ((line.Before != null) || (line.After != null))
+                    {
+                        <details>
+                            <summary>What changed</summary>
+                            @if (line.Before != null)
+                            {
+                                <p>Before</p>
+                                <pre>@line.Before</pre>
+                            }
+                            @if (line.After != null)
+                            {
+                                <p>After</p>
+                                <pre>@line.After</pre>
+                            }
+                        </details>
+                    }
+                </td>
                 <td>@line.Provider</td>
                 <td>@line.Address</td>
             </Row>

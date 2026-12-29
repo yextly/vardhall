@@ -27,6 +27,14 @@ public sealed class HubApi(HttpClient client, Action? signedOut = null)
         return (answer, failure);
     }
 
+    /// <summary>The same for a part of a page. The rest of it is as old as before, so the time of the page stays.</summary>
+    public async Task<(Answer<T>? Answer, Failure? Failure)> GetPartAsync<T>(string address, CancellationToken cancellationToken)
+    {
+        var result = await ReadAsync<T>(address, cancellationToken).ConfigureAwait(true);
+        cancellationToken.ThrowIfCancellationRequested();
+        return result;
+    }
+
     private async Task<(Answer<T>? Answer, Failure? Failure)> ReadAsync<T>(string address, CancellationToken cancellationToken)
     {
         try

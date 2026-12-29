@@ -52,15 +52,38 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
 
         snapshot = await CoverAsync(decisions.Count == 0 ? snapshot : snapshot.With(new DecisionSet(decisions, today)), cancellationToken).ConfigureAwait(false);
         var mode = await GetModeAsync(cancellationToken).ConfigureAwait(false);
-        if ((mode == CheckMode.Off) && (attacked.Count == 0))
+        // Only a newer version of Vardhall turns them on
+        var foreign = await _database.OwnRules.AsNoTracking().Where(x => (x.Mode != StoredRule.OnlyCounts) && (x.Mode != StoredRule.Off)).Select(x => x.Name).OrderBy(x => x).ToListAsync(cancellationToken).ConfigureAwait(false);
+        if ((mode == CheckMode.Off) && (attacked.Count == 0) && (foreign.Count == 0))
         {
             return snapshot;
         }
 
         var findings = snapshot.AllFindings ?? [];
-        return snapshot.With(QuietSet.Create(findings, mode, RuleLimits.Create(findings, attacked, mode == CheckMode.Off ? new HashSet<Guid>() : snapshot.GetBuildsForRules())),
+        var isStopped = foreign.Count > 0;
+        if (isStopped)
+        {
+            snapshot = snapshot.With(QuietSet.Off, [new($"This version of Vardhall cannot use every rule that is on: {string.Join(", ", foreign.Select(x => $"\"{x}\""))}. No rule does anything until Vardhall is updated, or an administrator deletes {(foreign.Count == 1 ? "it" : "them")}.")]);
+        }
+
+        return snapshot.With(QuietSet.Create(findings, mode, RuleLimits.Create(findings, attacked, (mode == CheckMode.Off) || isStopped ? new HashSet<Guid>() : snapshot.GetBuildsForRules()), isStopped),
             // Otherwise there would be more open ones from one day to the next, and nobody would know why. When a source never answered, the pages say that already
             (mode == CheckMode.On) && snapshot.IsComplete && !snapshot.IsEnoughForRules ? [new($"No rule sets anything aside now, because a source cannot be reached and its last answer is older than {RuleLimits.MaximumAge.Days} days.")] : []);
+    }
+
+    /// <summary>The same, with what the page of the rules needs to count.</summary>
+    public async Task<RuleReading> GetForRulesAsync(CancellationToken cancellationToken)
+    {
+        var snapshot = await GetAsync(cancellationToken).ConfigureAwait(false);
+        if (_database == null)
+        {
+            return new RuleReading(snapshot, RuleLimits.Create([], new HashSet<string>(), new HashSet<Guid>()), [], Today);
+        }
+
+        var decisions = await _database.Decisions.AsNoTracking().Where(x => x.WasExploited || (x.AttackedAt != null)).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var attacked = await GetAttackedAsync(_database, decisions, cancellationToken).ConfigureAwait(false);
+        var rules = await _database.OwnRules.AsNoTracking().OrderBy(x => x.Name).ThenBy(x => x.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+        return new RuleReading(snapshot, RuleLimits.Create(snapshot.AllFindings ?? [], attacked, snapshot.GetBuildsForRules()), rules, Today);
     }
 
     /// <summary>Remembers what attackers use now, without a page. It asks no plugin while no decision could change and no rule looks at it.</summary>
@@ -76,7 +99,8 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
             .Where(x => (x.UndoneAt == null) && !x.WasExploited && (x.AttackedAt == null) && ((x.EndsOn == null) || (x.EndsOn >= today)))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
-        if ((decisions.Count > 0) || (await GetModeAsync(cancellationToken).ConfigureAwait(false) != CheckMode.Off))
+        if ((decisions.Count > 0) || (await GetModeAsync(cancellationToken).ConfigureAwait(false) != CheckMode.Off)
+            || await _database.OwnRules.AnyAsync(x => x.Mode != StoredRule.Off, cancellationToken).ConfigureAwait(false))
         {
             var attacked = await GetAttackedAsync(_database, decisions, cancellationToken).ConfigureAwait(false);
             await KeepAttacksAsync(_database, await reader.GetAsync(cancellationToken).ConfigureAwait(false), decisions, attacked, cancellationToken).ConfigureAwait(false);

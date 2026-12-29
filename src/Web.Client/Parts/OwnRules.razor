@@ -1,0 +1,215 @@
+@implements IDisposable
+@inject HubApi Api
+@inject SessionState State
+
+@if (CanWrite || (_rules.Count > 0) || (_missing != null))
+{
+    <h2>Rules of your own</h2>
+    <p class="note">In this version they only count, so they change nothing. They show what a rule would set aside or mark as urgent.</p>
+    @if (_failure != null)
+    {
+        <p class="notice" role="alert">@_failure</p>
+    }
+    @if (_done != null)
+    {
+        <p role="status">@_done</p>
+    }
+    @if (_missing != null)
+    {
+        <div class="notice" role="alert">
+            <p>These rules could not be read. <ZonedText Value="@_missing.Reason" /></p>
+            <button type="button" class="button" disabled="@_isBusy" @onclick="LoadAsync">Try again</button>
+        </div>
+    }
+    @if (CanWrite && (_isNew || IsRead))
+    {
+        @if (_isNew)
+        {
+            <Card Title="New rule">
+                <RuleForm Save="SaveAsync" Cancel="Close" IsBusy="_isBusy" />
+            </Card>
+        }
+        else
+        {
+            <p><button type="button" class="button" disabled="@_isBusy" @onclick="StartNew">New rule</button></p>
+        }
+    }
+    @* While they cannot be read, only what somebody types stays *@
+    @foreach (var rule in _rules.Where(x => IsRead || (x.Id == _edited)))
+    {
+        <Card @key="rule.Id" Title="@rule.Name" Note="@rule.Reason">
+            @if (_edited == rule.Id)
+            {
+                <RuleForm Rule="rule" Save="SaveAsync" Cancel="Close" IsBusy="_isBusy" />
+            }
+            else
+            {
+                @if (rule.Scope is { } scope)
+                {
+                    <p><b>@(scope.Effect == RuleEffect.SetAside ? "Would set aside" : "Would mark as urgent")</b> what fits all of this:</p>
+                    <ul>
+                        @foreach (var condition in Text.RuleConditions(scope))
+                        {
+                            <li>@condition</li>
+                        }
+                    </ul>
+                    @if (rule.HasEnded)
+                    {
+                        <p>Its last day is over, so it matches nothing.</p>
+                    }
+                    else if (rule.Counts is { } counts)
+                    {
+                        <RuleCountsText Counts="counts" Effect="scope.Effect" />
+                    }
+                    else
+                    {
+                        <p>It is off.</p>
+                    }
+                }
+                else
+                {
+                    <p class="notice">This version of Vardhall cannot use this rule, so it does nothing.@(rule.IsOn ? " It is on, so no other rule sets anything aside either." : "") Update Vardhall, or delete the rule.</p>
+                }
+                <p><small>Set by @rule.ChangedBy, <Moment Value="rule.ChangedAt" /></small></p>
+                @if (CanWrite && (!rule.IsOn || (State.Session?.Role == Role.Administrator)))
+                {
+                    <div class="badges">
+                        @if (_deleted == rule.Id)
+                        {
+                            <button type="button" class="button primary" disabled="@_isBusy" @onclick="() => DeleteAsync(rule)">Delete it for good</button>
+                            <button type="button" class="button" disabled="@_isBusy" @onclick="Close">Keep it</button>
+                        }
+                        else
+                        {
+                            @if (rule.Scope != null)
+                            {
+                                <button type="button" class="button" disabled="@_isBusy" aria-label="@($"Change {rule.Name}")" @onclick="() => StartChange(rule)">Change</button>
+                            }
+                            <button type="button" class="button" disabled="@_isBusy" aria-label="@($"Delete {rule.Name}")" @onclick="() => StartDelete(rule)">Delete</button>
+                        }
+                    </div>
+                }
+            }
+        </Card>
+    }
+}
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+    // Taken once, because the source has none any more when the reader left during a change
+    private readonly CancellationToken _left;
+
+    private IReadOnlyList<OwnRuleInfo> _rules = [];
+    private bool _wasRead;
+    private Failure? _missing;
+    private bool _isNew;
+    private Guid? _edited;
+    private Guid? _deleted;
+    // Of the rule that is open to be changed or deleted
+    private uint _version;
+    private string? _failure;
+    private string? _done;
+    private bool _isBusy;
+
+    public OwnRules()
+    {
+        _left = _stop.Token;
+    }
+
+    /// <summary>The numbers of the page belong to a rule that is saved or deleted too, so it has to be read again.</summary>
+    [Parameter]
+    public EventCallback Changed { get; set; }
+
+    private bool IsRead => _wasRead && (_missing == null);
+
+    private bool CanWrite => State.Session?.Role is Role.Editor or Role.Administrator;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    /// <summary>Asks again. An open form stays, unless its rule is not the same any more.</summary>
+    public async Task ReloadAsync()
+    {
+        await LoadAsync().ConfigureAwait(true);
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var (answer, failure) = await Api.GetPartAsync<IReadOnlyList<OwnRuleInfo>>("rules/own", _left).ConfigureAwait(true);
+            (_rules, _missing, _wasRead) = (answer?.Content ?? _rules, failure, true);
+            // Otherwise the next click would overwrite what somebody else did
+            if (((_edited ?? _deleted) is { } open) && !_rules.Any(x => (x.Id == open) && (x.Version == _version)))
+            {
+                Close();
+                _failure = "Somebody else changed or deleted this rule. Look at it as it is now, and try again.";
+            }
+        }
+        catch (OperationCanceledException) when (_left.IsCancellationRequested)
+        {
+            // The reader went on to something else
+        }
+    }
+
+    private void StartNew()
+    {
+        Close();
+        _isNew = true;
+    }
+
+    private void StartChange(OwnRuleInfo rule)
+    {
+        Close();
+        (_edited, _version) = (rule.Id, rule.Version);
+    }
+
+    private void StartDelete(OwnRuleInfo rule)
+    {
+        Close();
+        (_deleted, _version) = (rule.Id, rule.Version);
+    }
+
+    private void Close() => (_isNew, _edited, _deleted, _failure, _done) = (false, null, null, null, null);
+
+    private Task SaveAsync(OwnRuleRequest request) => _edited is { } id
+        ? ChangeAsync(HttpMethod.Put, $"rules/own/{id}", request, "The rule was changed.")
+        : ChangeAsync(HttpMethod.Post, "rules/own", request, "The rule is saved, and only counts.");
+
+    private Task DeleteAsync(OwnRuleInfo rule) => ChangeAsync(HttpMethod.Delete, $"rules/own/{rule.Id}?version={rule.Version.ToString(CultureInfo.InvariantCulture)}", null, "The rule is deleted.");
+
+    private async Task ChangeAsync(HttpMethod method, string address, OwnRuleRequest? request, string done)
+    {
+        (_isBusy, _failure, _done) = (true, null, null);
+        StateHasChanged();
+        try
+        {
+            var (_, failure) = await State.AskAsync<SignInAnswer>(method, address, request).ConfigureAwait(true);
+            // After a failure, what was typed stays
+            if ((failure == null) || (_deleted != null))
+            {
+                Close();
+            }
+
+            // Also after a failure, because somebody else can have changed it
+            await LoadAsync().ConfigureAwait(true);
+            (_failure, _done) = (failure, failure == null ? done : null);
+            if ((failure == null) && !_left.IsCancellationRequested)
+            {
+                await Changed.InvokeAsync().ConfigureAwait(true);
+            }
+        }
+        finally
+        {
+            _isBusy = false;
+            // The form calls it, and only the form is drawn again by itself
+            StateHasChanged();
+        }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+}

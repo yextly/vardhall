@@ -1,7 +1,7 @@
 @page "/rules"
 @inject SessionState State
 
-<Loaded @ref="_loaded" T="IReadOnlyList<RuleStatus>" Address="rules" Title="Rules" Intro="A rule sets vulnerabilities aside without a person looking at each one." Help="Set aside means that it is not urgent. It never means that nothing is affected. What a rule sets aside has its own filter in the list, and comes back by itself on the day one of its values changes. What attackers use is never set aside, and a value that no source gives never counts as low. A decision of a person comes first.">
+<Loaded @ref="_loaded" T="IReadOnlyList<RuleStatus>" Address="rules" TriedAgain="() => _own!.ReloadAsync()" Title="Rules" Intro="A rule sets vulnerabilities aside without a person looking at each one." Help="Set aside means that it is not urgent. It never means that nothing is affected. What a rule sets aside has its own filter in the list, and comes back by itself on the day one of its values changes. What attackers use is never set aside, and a value that no source gives never counts as low. A decision of a person comes first.">
     <ChildContent Context="x">
         @if (_failure != null)
         {
@@ -38,7 +38,7 @@
                     }
                     else if (rule.Matching == null)
                     {
-                        <text>Not all the vulnerabilities are known, because a source never answered, none is connected, or one cannot be reached and its last answer is older than 7 days. So nobody can say how many it matches, and nothing is set aside until then.</text>
+                        <text>Not all the vulnerabilities are known, because a source never answered, none is connected, one cannot be reached and its last answer is older than 7 days, or a rule of your own is on and cannot be used. So nobody can say how many it matches, and nothing is set aside until then.</text>
                     }
                     else
                     {
@@ -58,11 +58,14 @@
         }
     </ChildContent>
 </Loaded>
+@* Not inside, because a form would be gone when the part above cannot be read again *@
+<OwnRules @ref="_own" Changed="() => _loaded!.ReloadAsync()" />
 
 @code {
     private static readonly CheckMode[] _modes = [CheckMode.Off, CheckMode.Count, CheckMode.On];
 
     private Loaded<IReadOnlyList<RuleStatus>>? _loaded;
+    private OwnRules? _own;
     private string? _failure;
     private string? _done;
     private bool _isBusy;
@@ -80,6 +83,8 @@
             _done = _failure == null ? mode switch { CheckMode.On => "The rule is on.", CheckMode.Count => "The rule only counts now.", _ => "The rule is off." } : null;
             // Also after a failure, because somebody else can have changed it
             await _loaded!.ReloadAsync().ConfigureAwait(true);
+            // The page has one time for all its numbers
+            await _own!.ReloadAsync().ConfigureAwait(true);
         }
         finally
         {

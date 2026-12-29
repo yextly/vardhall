@@ -94,6 +94,11 @@ internal static class Api
             var rules = await reader.GetRulesAsync(token).ConfigureAwait(false);
             return await AnswerAsync(reader, x => RuleView.Create(x, rules), token).ConfigureAwait(false);
         });
+        group.MapGet("/rules/own", async (DecisionReader reader, CancellationToken token) =>
+        {
+            var reading = await reader.GetForRulesAsync(token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(reading.Snapshot, OwnRuleView.Create(reading)));
+        });
         group.MapGet("/plugins", async (HubReader reader, ClaimsPrincipal user, TimeProvider clock, CancellationToken token) =>
         {
             var plugins = await reader.GetPluginsAsync(token).ConfigureAwait(false);

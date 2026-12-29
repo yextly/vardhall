@@ -1,0 +1,318 @@
+@inject HubApi Api
+@inject SessionState State
+@inject TimeProvider Clock
+@implements IDisposable
+
+@* Both buttons send the form, so the browser looks first whether a day is only half written. It would be read as none *@
+<form class="form" @onsubmit="SubmitAsync" @onchange="Forget" @oninput="Forget">
+    <label>Name <input @bind="_name" maxlength="@RuleChecks.MaximumName" aria-invalid="@IsWrong(RuleField.Name)" />@Show(RuleField.Name)</label>
+    <label>Reason <textarea @bind="_reason" maxlength="@RuleChecks.MaximumReason" rows="3" aria-invalid="@IsWrong(RuleField.Reason)"></textarea><small>Every reader sees it, so write no secrets.</small>@Show(RuleField.Reason)</label>
+    <label>
+        What it does
+        <select @bind="_effect" disabled="@(Rule != null)">
+            <option value="@RuleEffect.SetAside">Set aside, because it is not urgent</option>
+            <option value="@RuleEffect.Urgent">Mark as urgent</option>
+        </select>
+        @if (Rule != null)
+        {
+            <small>A rule keeps its effect. Make a new rule for the other one.</small>
+        }
+    </label>
+    @if (_effect == RuleEffect.SetAside)
+    {
+        <label>
+            Severity
+            <select @bind="_highest">
+                @foreach (var severity in _severities)
+                {
+                    <option value="@severity">At most @severity.ToString().ToLowerInvariant()</option>
+                }
+            </select>
+            @Show(RuleField.Severity)
+        </label>
+        <label>Likelihood below, in percent <input inputmode="decimal" @bind="_percent" aria-invalid="@IsWrong(RuleField.Likelihood)" /><small>Of an attack in the next 30 days (EPSS). Less than 10, such as 0.5. Empty asks nothing.</small>@Show(RuleField.Likelihood)</label>
+    }
+    else
+    {
+        <label>
+            Severity
+            <select @bind="_lowest">
+                <option value="">Any</option>
+                @foreach (var severity in _severities)
+                {
+                    <option value="@severity">At least @severity.ToString().ToLowerInvariant()</option>
+                }
+            </select>
+            @Show(RuleField.Severity)
+        </label>
+        <label>Likelihood from, in percent <input inputmode="decimal" @bind="_percent" aria-invalid="@IsWrong(RuleField.Likelihood)" /><small>Of an attack in the next 30 days (EPSS). Less than 10, such as 0.5. Empty asks nothing.</small>@Show(RuleField.Likelihood)</label>
+    }
+    <label>Kinds of component <textarea @bind="_types" rows="2" aria-invalid="@IsWrong(RuleField.Types)"></textarea><small>One in each line, such as deb or nuget. Empty asks nothing.</small>@Show(RuleField.Types)</label>
+    <label>Names of components <textarea @bind="_names" rows="3" aria-invalid="@IsWrong(RuleField.Names)"></textarea><small>One in each line, such as linux-*. A star is any text, a question mark one character, and a backslash before them makes them normal. Upper and lower case are the same. Empty asks nothing.</small>@Show(RuleField.Names)</label>
+    @Show(RuleField.Conditions)
+    <label>
+        Counts
+        <select @bind="_place" aria-invalid="@IsWrong(RuleField.Products)">
+            <option value="">Choose</option>
+            <option value="@Everywhere">Everywhere, also in later products</option>
+            <option value="@OnlyProducts">Only for some products</option>
+        </select>
+        @Show(RuleField.Products)
+    </label>
+    @if (_place == OnlyProducts)
+    {
+        <fieldset>
+            <legend>Products</legend>
+            <p class="note">An application and the container that ships it are two products.</p>
+            <ul class="lines">
+                @foreach (var product in _products)
+                {
+                    <li>@Text.Product(product) <button type="button" class="button" aria-label="@($"Remove {Text.Product(product)}")" @onclick="() => Remove(product)">Remove</button></li>
+                }
+            </ul>
+            @if (_missing != null)
+            {
+                <p class="notice" role="alert">The products could not be read. <ZonedText Value="@_missing.Reason" /></p>
+            }
+            <label>Name <input list="@_listId" @bind="_product" /></label>
+            <datalist id="@_listId">
+                @foreach (var product in _offered.Except(_products))
+                {
+                    <option value="@Text.Product(product)"></option>
+                }
+            </datalist>
+            @if (_unknown != null)
+            {
+                <p class="problem" role="alert">There is no product "@_unknown". Choose one of the list.</p>
+            }
+            <button type="button" class="button" @onclick="Add">Add</button>
+        </fieldset>
+    }
+    <label>Last day, if it has one <input type="date" @bind="_lastDay" min="@Text.Day(Today)" aria-invalid="@IsWrong(RuleField.LastDay)" /><small>From the next day on it matches nothing. Days end in UTC.</small>@Show(RuleField.LastDay)</label>
+    @if (_failure != null)
+    {
+        <p class="notice" role="alert">@_failure</p>
+    }
+    <div role="status">
+        @if (_counts != null)
+        {
+            <RuleCountsText Counts="_counts" Effect="_effect" />
+        }
+    </div>
+    <div class="badges">
+        <button type="submit" class="button primary" disabled="@(IsBusy || _isCounting)" @onclick="() => _isPreview = false">Save</button>
+        <button type="submit" class="button" disabled="@(IsBusy || _isCounting)" @onclick="() => _isPreview = true">Show what it matches</button>
+        <button type="button" class="button" disabled="@IsBusy" @onclick="Cancel">Cancel</button>
+    </div>
+</form>
+
+@code {
+    private const string Everywhere = "Everywhere";
+    private const string OnlyProducts = "Products";
+
+    private static readonly Severity[] _severities = [Severity.Low, Severity.Medium, Severity.High, Severity.Critical];
+
+    private readonly CancellationTokenSource _stop = new();
+    private readonly string _listId = $"products-{Guid.NewGuid():N}";
+    private readonly List<ProductName> _products = [];
+    private IReadOnlyList<ProductName> _offered = [];
+    private IReadOnlyList<RuleProblem> _problems = [];
+    private Failure? _missing;
+    private RuleCounts? _counts;
+    private string? _failure;
+    private bool _isCounting;
+    private bool _isPreview;
+    private int _changes;
+
+    private uint? _version;
+    private string? _name;
+    private string? _reason;
+    private RuleEffect _effect;
+    private Severity _highest = Severity.Medium;
+    private Severity? _lowest;
+    // As text, because a number that the browser cannot read would be none, and the rule would match more
+    private string? _percent;
+    private string? _types;
+    private string? _names;
+    private string? _place;
+    private string? _product;
+    private string? _unknown;
+    private DateOnly? _lastDay;
+
+    /// <summary>The rule to change. Null for a new one.</summary>
+    [Parameter]
+    public OwnRuleInfo? Rule { get; set; }
+
+    [Parameter, EditorRequired]
+    public Func<OwnRuleRequest, Task> Save { get; set; } = null!;
+
+    [Parameter, EditorRequired]
+    public EventCallback Cancel { get; set; }
+
+    [Parameter]
+    public bool IsBusy { get; set; }
+
+    private DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Rule is { Scope: { } scope })
+        {
+            (_name, _reason, _effect) = (Rule.Name, Rule.Reason, scope.Effect);
+            (_highest, _lowest, _percent) = (scope.HighestSeverity ?? Severity.Medium, scope.LowestSeverity, (scope.LikelihoodBelowPercent ?? scope.LikelihoodFromPercent) is { } percent ? Text.Percent(percent) : null);
+            // The parameter can change while the fields stay
+            _version = Rule.Version;
+            (_types, _names) = (Join(scope.ComponentTypes), Join(scope.ComponentNames));
+            (_place, _lastDay) = (scope.IsEverywhere ? Everywhere : OnlyProducts, scope.LastDay);
+            _products.AddRange(scope.Products ?? []);
+        }
+
+        try
+        {
+            var (answer, failure) = await Api.GetPartAsync<ProductList>("products", _stop.Token).ConfigureAwait(true);
+            _missing = failure;
+            _offered = answer == null ? [] : [.. Name(BuildKind.Application, answer.Content.Applications), .. Name(BuildKind.Container, answer.Content.Containers), .. Name(BuildKind.Cluster, answer.Content.Clusters)];
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+        {
+            // The form is closed
+        }
+
+        static IEnumerable<ProductName> Name(BuildKind kind, IEnumerable<Product> products) => products.Select(x => new ProductName { Kind = kind, Name = x.Name });
+    }
+
+    // What is shown would be about something else
+    private void Forget()
+    {
+        (_counts, _failure) = (null, null);
+        _changes++;
+    }
+
+    private void Add() => TryAdd();
+
+    /// <returns>False when there is no such product. Nothing typed is no problem.</returns>
+    private bool TryAdd()
+    {
+        var text = _product?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            _unknown = null;
+            return true;
+        }
+
+        if (_offered.FirstOrDefault(x => Text.Product(x).Equals(text, StringComparison.OrdinalIgnoreCase)) is not { } product)
+        {
+            _unknown = text;
+            return false;
+        }
+
+        if (!_products.Contains(product))
+        {
+            _products.Add(product);
+        }
+
+        (_product, _unknown) = (null, null);
+        Forget();
+        return true;
+    }
+
+    private void Remove(ProductName product)
+    {
+        _products.Remove(product);
+        Forget();
+    }
+
+    private async Task SubmitAsync()
+    {
+        Forget();
+        _problems = [];
+        // What was typed counts too, also without the button
+        if ((_place == OnlyProducts) && !TryAdd())
+        {
+            return;
+        }
+
+        var percent = ReadPercent();
+        if ((percent == null) && !string.IsNullOrWhiteSpace(_percent))
+        {
+            _problems = [new(RuleField.Likelihood, $"\"{_percent.Trim()}\" is no number. Write it such as 0.5.")];
+            return;
+        }
+
+        var scope = CreateScope(percent);
+        if (_isPreview)
+        {
+            _problems = RuleChecks.Find(scope, Today);
+            if (_problems.Count == 0)
+            {
+                await CountAsync(scope).ConfigureAwait(true);
+            }
+
+            return;
+        }
+
+        var request = new OwnRuleRequest { Name = _name?.Trim() ?? "", Reason = _reason?.Trim() ?? "", Scope = scope, Version = _version };
+        _problems = RuleChecks.Find(request, Today);
+        if (_problems.Count == 0)
+        {
+            await Save(request).ConfigureAwait(true);
+        }
+    }
+
+    private async Task CountAsync(RuleScope scope)
+    {
+        var changes = _changes;
+        _isCounting = true;
+        try
+        {
+            var (counts, failure) = await State.AskAsync<RuleCounts>(HttpMethod.Post, "rules/own/preview", scope).ConfigureAwait(true);
+            // Somebody can go on typing meanwhile
+            if (changes == _changes)
+            {
+                (_counts, _failure) = (counts, failure);
+            }
+        }
+        finally
+        {
+            _isCounting = false;
+        }
+    }
+
+    // Many people write a comma. A sign for thousands makes no sense here
+    private double? ReadPercent() =>
+        double.TryParse(_percent?.Trim().Replace(',', '.'), NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value : null;
+
+    private RuleScope CreateScope(double? percent) => new()
+    {
+        Effect = _effect,
+        HighestSeverity = _effect == RuleEffect.SetAside ? _highest : null,
+        LikelihoodBelowPercent = _effect == RuleEffect.SetAside ? percent : null,
+        LowestSeverity = _effect == RuleEffect.Urgent ? _lowest : null,
+        LikelihoodFromPercent = _effect == RuleEffect.Urgent ? percent : null,
+        ComponentTypes = Split(_types),
+        ComponentNames = Split(_names),
+        IsEverywhere = _place == Everywhere,
+        Products = _place == OnlyProducts ? [.. _products] : null,
+        LastDay = _lastDay,
+    };
+
+    private string? IsWrong(RuleField field) => _problems.Any(x => x.Field == field) ? "true" : null;
+
+    private RenderFragment Show(RuleField field) =>
+        @<text>
+            @foreach (var problem in _problems.Where(x => x.Field == field))
+            {
+                <span class="problem" role="alert">@problem.Reason</span>
+            }
+        </text>;
+
+    private static string? Join(IReadOnlyList<string>? items) => items == null ? null : string.Join('\n', items);
+
+    private static IReadOnlyList<string>? Split(string? text) => text?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is { Length: > 0 } items ? items : null;
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+}

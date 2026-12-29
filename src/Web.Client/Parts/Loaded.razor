@@ -65,7 +65,7 @@
         <p><ZonedText Value="@_failure.Reason" /></p>
         <Cause Details="@_failure.Details" />
         <p>This does not mean that nothing was found.</p>
-        <button type="button" class="button" @onclick="LoadAsync">Try again</button>
+        <button type="button" class="button" @onclick="TryAgainAsync">Try again</button>
     </section>
 }
 else if (_answer == null)
@@ -170,6 +170,10 @@ else
     [Parameter]
     public bool KeepsContent { get; set; }
 
+    /// <summary>After "Try again", for what the page reads by itself. The page has one time for all its numbers.</summary>
+    [Parameter]
+    public EventCallback TriedAgain { get; set; }
+
     [Parameter, EditorRequired]
     public RenderFragment<T> ChildContent { get; set; } = _ => _ => { };
 
@@ -186,6 +190,12 @@ else
     {
         await AskAsync().ConfigureAwait(true);
         StateHasChanged();
+    }
+
+    private async Task TryAgainAsync()
+    {
+        await LoadAsync().ConfigureAwait(true);
+        await TriedAgain.InvokeAsync().ConfigureAwait(true);
     }
 
     private Task LoadAsync()

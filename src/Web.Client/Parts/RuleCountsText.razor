@@ -1,0 +1,30 @@
+@if (Counts.Matching is not { } matching)
+{
+    <p>Nobody can say how many it matches now. A source never answered, none is connected, one cannot be reached and its last answer is older than 7 days, or a rule that is on cannot be used.</p>
+}
+else
+{
+    <p>@Text.Count(matching, "vulnerability", "vulnerabilities") would be @(Effect == RuleEffect.SetAside ? "set aside" : "urgent"), and @Text.Number(Counts.MatchingInUse!.Value) of them @(Counts.MatchingInUse == 1 ? "is" : "are") in use. New vulnerabilities will match too.</p>
+    @if (Counts.MissingValues > 0)
+    {
+        <p>@Text.Number(Counts.MissingValues) more could match, but a value is not known, or a source did not look at the build.@(Effect == RuleEffect.SetAside ? Counts.MissingValues == 1 ? " It stays open." : " They stay open." : "")</p>
+    }
+    @if (Counts.Examples.Count > 0)
+    {
+        <p>@(Counts.Examples.Count < matching ? "Some of them:" : "These are:")</p>
+        <ul>
+            @foreach (var example in Counts.Examples)
+            {
+                <li><a href="@Text.FindingAddress(example.Vulnerability, example.Component)">@example.Vulnerability</a> in @example.Component</li>
+            }
+        </ul>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public RuleCounts Counts { get; set; } = null!;
+
+    [Parameter, EditorRequired]
+    public RuleEffect Effect { get; set; }
+}

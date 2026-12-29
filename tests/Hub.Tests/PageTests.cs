@@ -1463,6 +1463,321 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public async Task ARuleIsWrittenWithItsPreview()
+    {
+        await SignInAsync(Role.Editor);
+        Answer<IReadOnlyList<RuleStatus>>("rules", []);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", []);
+        Answer("products", new ProductList { Applications = [], Containers = [CreateProduct("registry.example/shop")], Bundles = [] });
+        _host.Answers["rules/own/preview"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new RuleCounts(1200, 1, 3, [new("CVE-2026-1", "pkg:deb/ubuntu/quill@1")]), ApiJsonContext.Default.RuleCounts));
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Contains(page.FindAll("button"), x => x.TextContent == "New rule"));
+        await Click("New rule");
+
+        // Nothing is sent while something is missing, and each field says why
+        await Click("Save");
+        Assert.Equal(["The name is missing.", "The reason is missing.", "Say more than the severity: a likelihood, a kind or a name of the component.", "Choose either everywhere or some products."], page.FindAll("form .problem").Select(x => x.TextContent));
+        Assert.Empty(_host.Bodies);
+
+        await page.FindAll("form input")[0].ChangeAsync(new ChangeEventArgs { Value = "Kernel headers" });
+        await page.FindAll("form textarea")[0].ChangeAsync(new ChangeEventArgs { Value = "No kernel runs in a container" });
+        await page.FindAll("form textarea")[2].ChangeAsync(new ChangeEventArgs { Value = "linux-*\r\n\r\n quill " });
+        await page.FindAll("form select")[2].ChangeAsync(new ChangeEventArgs { Value = "Products" });
+        await page.Find("input[list]").ChangeAsync(new ChangeEventArgs { Value = "shop" });
+        await Click("Add");
+        Assert.Contains("There is no product", page.Markup, StringComparison.Ordinal);
+        await page.Find("input[list]").ChangeAsync(new ChangeEventArgs { Value = "registry.example/shop (container)" });
+        await Click("Add");
+        await Click("Show what it matches");
+
+        page.WaitForAssertion(() => Assert.Contains("1,200 vulnerabilities would be set aside, and 1 of them is in use. New vulnerabilities will match too.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("3 more could match", page.Markup, StringComparison.Ordinal);
+        // A number about other conditions would be wrong
+        await page.FindAll("form select")[1].ChangeAsync(new ChangeEventArgs { Value = "Low" });
+        await page.Find("form").TriggerEventAsync("oninput", new ChangeEventArgs());
+        Assert.DoesNotContain("would be set aside", page.Find("form").TextContent, StringComparison.Ordinal);
+
+        _host.Answers["rules/own"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new Answer<IReadOnlyList<OwnRuleInfo>> { ReadAt = _readAt, Problems = [], Content = [CreateOwnRule()] }, ApiJsonContext.Default.AnswerIReadOnlyListOwnRuleInfo));
+        await Click("Save");
+        page.WaitForAssertion(() => Assert.Contains("The rule is saved, and only counts.", page.Markup, StringComparison.Ordinal));
+        Assert.Empty(page.FindAll("form"));
+        var sent = JsonSerializer.Deserialize(_host.Bodies.Last(), ApiJsonContext.Default.OwnRuleRequest)!;
+        Assert.Equal(("Kernel headers", "No kernel runs in a container", null), (sent.Name, sent.Reason, sent.Version));
+        Assert.Equal((RuleEffect.SetAside, Severity.Low, false), (sent.Scope.Effect, sent.Scope.HighestSeverity, sent.Scope.IsEverywhere));
+        Assert.Equal(["linux-*", "quill"], sent.Scope.ComponentNames);
+        Assert.Equal(new ProductName { Kind = BuildKind.Container, Name = "registry.example/shop" }, Assert.Single(sent.Scope.Products!));
+
+        Task Click(string text) => page.FindAll("button").Single(x => x.TextContent == text).ClickAsync(new());
+    }
+
+    /// <summary>A value that is left out would make the rule match more than somebody wrote.</summary>
+    [Fact]
+    public async Task WhatCannotBeReadIsNotLeftOut()
+    {
+        await SignInAsync(Role.Editor);
+        Answer("products", new ProductList { Applications = [], Containers = [CreateProduct("first"), CreateProduct("second")], Bundles = [] });
+        List<OwnRuleRequest> saved = [];
+        var page = Render<RuleForm>(x => x
+            .Add(p => p.Rule, CreateOwnRule() with { Scope = CreateOwnRule().Scope! with { IsEverywhere = false, Products = [new() { Kind = BuildKind.Container, Name = "first" }] } })
+            .Add(p => p.Save, request => { saved.Add(request); return Task.CompletedTask; })
+            .Add(p => p.Cancel, () => { }));
+
+        await page.Find("input[inputmode]").ChangeAsync(new ChangeEventArgs { Value = "0..5" });
+        await page.Find("form").SubmitAsync();
+        Assert.Contains("is no number", page.Find(".problem").TextContent, StringComparison.Ordinal);
+        await page.Find("input[inputmode]").ChangeAsync(new ChangeEventArgs { Value = "0,5" });
+        // Typed, and never added with the button
+        await page.Find("input[list]").ChangeAsync(new ChangeEventArgs { Value = "third (container)" });
+        await page.Find("form").SubmitAsync();
+        Assert.Contains("There is no product", page.Find(".problem").TextContent, StringComparison.Ordinal);
+        Assert.Empty(saved);
+        await page.Find("input[list]").ChangeAsync(new ChangeEventArgs { Value = "second (container)" });
+        await page.Find("form").SubmitAsync();
+
+        var scope = Assert.Single(saved).Scope;
+        Assert.Equal(0.5, scope.LikelihoodBelowPercent);
+        Assert.Equal(["first", "second"], scope.Products!.Select(x => x.Name));
+    }
+
+    [Fact]
+    public async Task WhatWasTypedStaysWhileTheHostIsAway()
+    {
+        await SignInAsync(Role.Editor);
+        ShowOwnRules(CreateOwnRule());
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Contains(page.FindAll("button"), x => x.TextContent == "Change"));
+        await page.FindAll("button").Single(x => x.TextContent == "Change").ClickAsync(new());
+        await page.Find("form textarea").ChangeAsync(new ChangeEventArgs { Value = "A long reason" });
+        foreach (var address in new[] { "rules/own", $"rules/own/{CreateOwnRule().Id}" })
+        {
+            _host.Answers[address] = (HttpStatusCode.ServiceUnavailable, """{"reason":"The hub starts again."}""");
+        }
+
+        await page.Find("form").SubmitAsync();
+
+        page.WaitForAssertion(() => Assert.Contains("These rules could not be read.", page.Markup, StringComparison.Ordinal));
+        Assert.Equal("A long reason", page.Find("form textarea").GetAttribute("value"));
+        // Old numbers would look like new ones
+        await page.FindAll("button").Single(x => x.TextContent == "Cancel").ClickAsync(new());
+        Assert.DoesNotContain("would be set aside", page.Markup, StringComparison.Ordinal);
+        ShowOwnRules(CreateOwnRule());
+        await page.FindAll("button").Single(x => x.TextContent == "Try again").ClickAsync(new());
+        page.WaitForAssertion(() => Assert.Contains("2 vulnerabilities would be set aside", page.Markup, StringComparison.Ordinal));
+    }
+
+    /// <summary>The form has the text of an old version. Sending it with the new one would overwrite what somebody else did.</summary>
+    [Fact]
+    public async Task TryingAgainDoesNotGiveAnOldFormTheNewVersion()
+    {
+        await SignInAsync(Role.Editor);
+        var rule = CreateOwnRule();
+        ShowOwnRules(rule);
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Contains(page.FindAll("button"), x => x.TextContent == "Change"));
+        await page.FindAll("button").Single(x => x.TextContent == "Change").ClickAsync(new());
+        foreach (var address in new[] { "rules/own", $"rules/own/{rule.Id}" })
+        {
+            _host.Answers[address] = (HttpStatusCode.ServiceUnavailable, """{"reason":"The hub starts again."}""");
+        }
+
+        await page.Find("form").SubmitAsync();
+        page.WaitForAssertion(() => Assert.Contains(page.FindAll("button"), x => x.TextContent == "Try again"));
+        Assert.Single(page.FindAll("form"));
+        ShowOwnRules(rule with { Version = 8, Scope = rule.Scope! with { ComponentNames = ["linux-libc-*"] } });
+        await page.FindAll("button").Single(x => x.TextContent == "Try again").ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("Somebody else changed or deleted this rule.", page.Markup, StringComparison.Ordinal));
+        Assert.Empty(page.FindAll("form"));
+        Assert.Contains("linux-libc-*", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFormStaysWhenTheRestOfThePageCannotBeReadAgain()
+    {
+        await SignInAsync(Role.Administrator);
+        Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, CheckMode.Off, null, null, null, null)]);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [CreateOwnRule()]);
+        _host.Answers["rules/LowRisk"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Contains(page.FindAll("button"), x => x.TextContent == "New rule"));
+        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("[aria-label='What the rule does'] button").Count));
+        await page.FindAll("button").Single(x => x.TextContent == "New rule").ClickAsync(new());
+        await page.Find("form textarea").ChangeAsync(new ChangeEventArgs { Value = "A long reason" });
+        _host.Answers["rules"] = (HttpStatusCode.ServiceUnavailable, """{"reason":"The hub starts again."}""");
+        // The numbers of both parts belong to the same time
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [CreateOwnRule() with { Counts = new RuleCounts(5, 1, 0, []) }]);
+
+        await page.FindAll("[aria-label='What the rule does'] button")[1].ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("5 vulnerabilities would be set aside", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("This page has no data", page.Markup, StringComparison.Ordinal);
+        Assert.Equal("A long reason", page.Find("form textarea").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task TryingAgainReadsTheOwnRulesToo()
+    {
+        await SignInAsync(Role.Editor);
+        ShowOwnRules(CreateOwnRule());
+        _host.Answers["rules"] = (HttpStatusCode.ServiceUnavailable, """{"reason":"The hub starts again."}""");
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Contains("2 vulnerabilities would be set aside", page.Markup, StringComparison.Ordinal));
+        Answer<IReadOnlyList<RuleStatus>>("rules", []);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [CreateOwnRule() with { Counts = new RuleCounts(5, 1, 0, []) }]);
+
+        await page.FindAll("button").Single(x => x.TextContent == "Try again").ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("5 vulnerabilities would be set aside", page.Markup, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SomebodyCanLeaveDuringAChange()
+    {
+        await SignInAsync(Role.Administrator);
+        ShowOwnRules(CreateOwnRule());
+        var part = Render<OwnRules>();
+
+        part.Instance.Dispose();
+
+        Assert.Null(await Record.ExceptionAsync(() => part.InvokeAsync(part.Instance.ReloadAsync)));
+    }
+
+    [Theory]
+    [InlineData(0.00005, "0.00005")]
+    [InlineData(0.7, "0.7")]
+    [InlineData(9.0, "9")]
+    public void AShareIsWrittenAsPeopleDo(double value, string expected) => Assert.Equal(expected, Text.Percent(value));
+
+    [Fact]
+    public async Task ThePageIsReadAgainAfterAChange()
+    {
+        await SignInAsync(Role.Administrator);
+        var rule = CreateOwnRule() with { Scope = null, Counts = null, IsOn = true };
+        Answer<IReadOnlyList<RuleStatus>>("rules", [], "This version of Vardhall cannot use every rule that is on.");
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [rule]);
+        _host.Answers[$"rules/own/{rule.Id}?version=7"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Contains(page.FindAll("button"), x => x.TextContent == "Delete"));
+        await page.FindAll("button").Single(x => x.TextContent == "Delete").ClickAsync(new());
+        ShowOwnRules();
+
+        await page.FindAll("button").Single(x => x.TextContent == "Delete it for good").ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.DoesNotContain("cannot use every rule", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("The rule is deleted.", page.Markup, StringComparison.Ordinal);
+    }
+
+    /// <summary>The form opens with medium, so nobody sets aside more without choosing it.</summary>
+    [Fact]
+    public async Task TheFormOpensWithTheCarefulChoice()
+    {
+        await SignInAsync(Role.Editor);
+        var page = Render<RuleForm>(x => x.Add(p => p.Save, _ => Task.CompletedTask).Add(p => p.Cancel, () => { }));
+
+        Assert.Equal(["SetAside", "Medium", ""], page.FindAll("select").Select(x => ((AngleSharp.Html.Dom.IHtmlSelectElement)x).Value));
+    }
+
+    [Theory]
+    [InlineData(Role.Viewer, false)]
+    [InlineData(Role.Editor, true)]
+    public async Task OnlyWhoMayWriteRulesGetsTheButtons(Role role, bool isShown)
+    {
+        await SignInAsync(role);
+        ShowOwnRules(CreateOwnRule());
+
+        var page = Render<RulesPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Name of component: linux-*", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("2 vulnerabilities would be set aside", page.Markup, StringComparison.Ordinal);
+        Assert.Equal(isShown ? ["New rule", "Change", "Delete"] : [], page.FindAll("button").Select(x => x.TextContent).Where(x => x is "New rule" or "Change" or "Delete"));
+    }
+
+    [Theory]
+    [InlineData(Role.Editor, false)]
+    [InlineData(Role.Administrator, true)]
+    public async Task ARuleThatCannotBeUsedCanOnlyBeDeleted(Role role, bool isShown)
+    {
+        await SignInAsync(role);
+        ShowOwnRules(CreateOwnRule() with { Scope = null, Counts = null, IsOn = true });
+
+        var page = Render<RulesPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("This version of Vardhall cannot use this rule, so it does nothing. It is on, so no other rule sets anything aside either.", page.Markup, StringComparison.Ordinal));
+        Assert.Equal(isShown ? ["Delete"] : [], page.FindAll("button").Select(x => x.TextContent).Where(x => x is "Change" or "Delete"));
+    }
+
+    [Fact]
+    public async Task ANumberThatNobodyKnowsIsNotZero()
+    {
+        await SignInAsync(Role.Editor);
+        ShowOwnRules(CreateOwnRule() with { Counts = new RuleCounts(null, null, 0, []) });
+
+        var page = Render<RulesPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Nobody can say how many it matches now.", page.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("would be set aside", page.Markup, StringComparison.Ordinal);
+    }
+
+    /// <summary>Otherwise the next click would overwrite what somebody else did.</summary>
+    [Fact]
+    public async Task AFormAboutAnOldVersionIsClosed()
+    {
+        await SignInAsync(Role.Editor);
+        var rule = CreateOwnRule();
+        ShowOwnRules(rule);
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Contains(page.FindAll("button"), x => x.TextContent == "Change"));
+        await page.FindAll("button").Single(x => x.TextContent == "Change").ClickAsync(new());
+        Assert.Equal("Kernel headers", page.Find("form input").GetAttribute("value"));
+        _host.Answers[$"rules/own/{rule.Id}"] = (HttpStatusCode.Conflict, """{"reason":"Somebody else changed this rule."}""");
+        ShowOwnRules(rule with { Version = 8, Scope = rule.Scope! with { ComponentNames = ["linux-libc-*"] } });
+
+        await page.Find("form").SubmitAsync();
+
+        page.WaitForAssertion(() => Assert.Contains("Somebody else changed this rule.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("linux-libc-*", page.Markup, StringComparison.Ordinal);
+        Assert.Empty(page.FindAll("form"));
+        Assert.Equal(7u, JsonSerializer.Deserialize(_host.Bodies.Single(), ApiJsonContext.Default.OwnRuleRequest)!.Version);
+    }
+
+    [Fact]
+    public async Task ARuleIsDeletedOnlyAfterASecondClick()
+    {
+        await SignInAsync(Role.Editor);
+        var rule = CreateOwnRule();
+        ShowOwnRules(rule);
+        _host.Answers[$"rules/own/{rule.Id}?version=7"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Contains(page.FindAll("button"), x => x.TextContent == "Delete"));
+
+        await page.FindAll("button").Single(x => x.TextContent == "Delete").ClickAsync(new());
+        Assert.DoesNotContain(_host.Paths, x => x.Contains("version=7", StringComparison.Ordinal));
+        await page.FindAll("button").Single(x => x.TextContent == "Delete it for good").ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("The rule is deleted.", page.Markup, StringComparison.Ordinal));
+    }
+
+    private static OwnRuleInfo CreateOwnRule() => new()
+    {
+        Id = Guid.Parse("0197a000-0000-7000-8000-000000000001"),
+        Version = 7,
+        Name = "Kernel headers",
+        Reason = "No kernel runs in a container",
+        Scope = new() { Effect = RuleEffect.SetAside, HighestSeverity = Severity.Medium, ComponentNames = ["linux-*"], IsEverywhere = true },
+        Counts = new RuleCounts(2, 1, 0, []),
+        ChangedBy = "ada",
+        ChangedAt = _readAt,
+    };
+
+    private static Product CreateProduct(string name) => new() { Name = name, Environments = 1, VersionsInUse = 1, FindingsInUse = 0, FindingsInNewest = 0 };
+
+    private void ShowOwnRules(params OwnRuleInfo[] rules)
+    {
+        Answer<IReadOnlyList<RuleStatus>>("rules", []);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", rules);
+    }
+
+    [Fact]
     public async Task AnAdministratorTurnsTheRuleOn()
     {
         await SignInAsync(Role.Administrator);
