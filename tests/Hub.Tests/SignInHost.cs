@@ -91,6 +91,18 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
         return (visitor, app, await GetIdAsync(administrator, name).ConfigureAwait(false));
     }
 
+    public static async Task SetLimitsAsync(Visitor administrator, params (string Name, decimal Value)[] limits)
+    {
+        var (status, body) = await SendLimitsAsync(administrator, limits).ConfigureAwait(false);
+        Assert.True(status == System.Net.HttpStatusCode.NoContent, $"{status} {body}");
+    }
+
+    public static async Task<(System.Net.HttpStatusCode Status, string Body)> SendLimitsAsync(Visitor administrator, params (string Name, decimal Value)[] limits)
+    {
+        var version = (await administrator.GetAsync<Answer<LimitList>>("GET", "api/limits").ConfigureAwait(false)).Content.Version;
+        return await administrator.SendAsync("PUT", "api/limits", new LimitChange(version, limits.ToDictionary(x => x.Name, x => x.Value))).ConfigureAwait(false);
+    }
+
     public static async Task<Guid> GetIdAsync(Visitor administrator, string name) =>
         (await administrator.GetAsync<IReadOnlyList<AccountInfo>>("GET", "api/accounts").ConfigureAwait(false)).Single(x => x.UserName == name).Id;
 

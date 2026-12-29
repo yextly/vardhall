@@ -1,8 +1,9 @@
 @page "/vulnerabilities"
+@inherits LimitsComponent
 @inject NavigationManager Navigation
 @inject SessionState State
 
-<Loaded @ref="_loaded" T="FindingList" KeepsContent="true" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. A rule can mark others as urgent too. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. A false alarm is one that the maker of the component proves wrong, for example because the installed version has the fix. The page of a vulnerability shows the proof. &quot;Look again&quot; shows what was decided as not affected before attackers used it. An exception for a product whose support has ended covers its vulnerabilities where it counts, but never those that attackers use, that have a likelihood of 10 % or more, or where one of the two is not known. &quot;Set aside by a rule&quot; means not urgent, and never that nothing is affected. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
+<Loaded @ref="_loaded" T="FindingList" KeepsContent="true" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="@Explanation">
     <BeforeContent Context="known">
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -187,6 +188,8 @@
 </Loaded>
 
 @code {
+    private string Explanation => $"Urgent means that attackers are known to use it, or that this is likely in the next 30 days: {Limits.Percent(LimitNames.UrgentLikelihood)} or more, or {Limits.Percent(LimitNames.SevereLikelihood)} or more when it is high or critical. A rule can mark others as urgent too. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. A false alarm is one that the maker of the component proves wrong, for example because the installed version has the fix. The page of a vulnerability shows the proof. \"Look again\" shows what was decided as not affected before attackers used it. An exception for a product whose support has ended covers its vulnerabilities where it counts, but never those that attackers use, that have a likelihood of {Limits.Percent(LimitNames.UrgentLikelihood)} or more, or where one of the two is not known. \"Set aside by a rule\" means not urgent, and never that nothing is affected. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, \"Not found\" can also mean one of these two.";
+
     private RenderFragment ShowOthers(List<(Group Group, string Name)> others) =>
         @<text>
             @for (var i = 0; i < others.Count; i++)

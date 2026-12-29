@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
@@ -175,20 +177,72 @@ public sealed class RuleTests : IAsyncLifetime
             scanner.FailsAfter = 0;
         }
 
-        await GoToAsync(start + RuleLimits.MaximumAge, app);
+        await GoToAsync(start + InstanceLimits.Default.RuleSourceAge, app);
         Assert.Equal(expected, await CountAsync());
         Assert.Equal(1, (await GetRuleAsync()).Matching);
         var filter = mode == CheckMode.On ? "&setAside=true" : "&wouldSetAside=true";
         Assert.NotNull((await GetListAsync(filter)).Counts);
         Assert.DoesNotContain(await GetProblemsAsync(), x => x.StartsWith("No rule", StringComparison.Ordinal));
 
-        await GoToAsync(start + RuleLimits.MaximumAge + HubReader.Lifetime, app);
+        await GoToAsync(start + InstanceLimits.Default.RuleSourceAge + HubReader.Lifetime, app);
         Assert.Equal((1, 0), await CountAsync());
         var rule = await GetRuleAsync();
         Assert.Equal((null, null, 1), (rule.Matching, rule.MatchingInUse, rule.MissingValues));
         // None would say that the rule matches nothing
         Assert.Null((await GetListAsync(filter)).Counts);
         Assert.Equal(mode == CheckMode.On, (await GetProblemsAsync()).Any(x => x.StartsWith("No rule sets anything aside now", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData(3, 2, true)]
+    [InlineData(3, 4, false)]
+    [InlineData(14, 13, true)]
+    [InlineData(14, 15, false)]
+    public async Task TheLastAnswerOfASilentSourceCountsForTheChosenDays(int limit, int days, bool isStillValid)
+    {
+        await using var scanner = new InventedPlugin();
+        await scanner.StartAsync();
+        var app = await RestartWithAsync(scanner);
+        var build = AddBuild();
+        AddFinding(build);
+        scanner.AddBuild(FakeHub.GetId(build));
+        await SetAsync(CheckMode.On);
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.RuleSourceAge, limit));
+        Assert.Equal((0, 1), await CountAsync());
+
+        await scanner.DisposeAsync();
+        await GoToAsync(_host.Time.Now.AddDays(days), app);
+
+        Assert.Equal(isStillValid ? (0, 1) : (1, 0), await CountAsync());
+    }
+
+    [Theory]
+    [InlineData("MEDIUM", 0.02, "2", "2.01")]
+    [InlineData("LOW", 0.007, "0.7", "0.71")]
+    public async Task WhatIsOfLowRiskFollowsItsLimit(string severity, double likelihood, string open, string setAside)
+    {
+        AddFinding(AddBuild(), severity: severity, likelihood: likelihood);
+        await SetAsync(CheckMode.On);
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.LowRiskLikelihood, decimal.Parse(open, CultureInfo.InvariantCulture)));
+        Assert.Equal((1, 0), await CountAsync());
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.LowRiskLikelihood, decimal.Parse(setAside, CultureInfo.InvariantCulture)));
+        Assert.Equal((0, 1), await CountAsync());
+        Assert.Contains($"its likelihood is below {setAside} %,", Assert.Single((await GetFindingAsync()).Summary.Rules).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WhatIsUrgentWhenItIsHighFollowsItsLimit()
+    {
+        AddFinding(AddBuild(), severity: "HIGH", likelihood: 0.02);
+        Assert.Equal(1, (await GetListAsync("")).Urgent);
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.SevereLikelihood, 3));
+        Assert.Equal(0, (await GetListAsync("")).Urgent);
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.SevereLikelihood, 2));
+        Assert.Equal(1, (await GetListAsync("")).Urgent);
     }
 
     /// <summary>One plugin gives both, and what is behind it does not answer. Nobody asks for the vulnerabilities, because they are still valid.</summary>
@@ -208,7 +262,7 @@ public sealed class RuleTests : IAsyncLifetime
         Assert.Equal((0, 1), await CountAsync());
 
         scanner.IsWithoutBuilds = true;
-        await GoToAsync(_host.Time.Now + RuleLimits.MaximumAge + HubReader.Lifetime, app);
+        await GoToAsync(_host.Time.Now + InstanceLimits.Default.RuleSourceAge + HubReader.Lifetime, app);
 
         Assert.Equal((1, 0), await CountAsync());
         Assert.Equal(1, scanner.Requests);
@@ -227,7 +281,7 @@ public sealed class RuleTests : IAsyncLifetime
         await SetAsync(CheckMode.On);
         Assert.Equal((0, 1), await CountAsync());
 
-        await GoToAsync(_host.Time.Now + (2 * RuleLimits.MaximumAge), app);
+        await GoToAsync(_host.Time.Now + (2 * InstanceLimits.Default.RuleSourceAge), app);
 
         Assert.Equal((0, 1), await CountAsync());
         Assert.Equal(1, scanner.Requests);

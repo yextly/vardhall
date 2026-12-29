@@ -1,5 +1,5 @@
-@implements IDisposable
 @inject HubApi Api
+@inherits LimitsComponent
 
 @if ((_checks != null) || (_failure != null))
 {
@@ -21,7 +21,7 @@
             </LongTable>
             @if (_checks.Sum(x => x.HeldBack) is > 0 and var heldBack)
             {
-                <p class="card-foot">@Text.Number(heldBack) of the probable ones @(heldBack == 1 ? "is" : "are") open because the answer of a plugin that can know vulnerabilities is missing or older than 7 days. It could say that attackers use them.</p>
+                <p class="card-foot">@Text.Number(heldBack) of the probable ones @(heldBack == 1 ? "is" : "are") open because the answer of a plugin that can know vulnerabilities is missing or older than @Limits.Days(LimitNames.RuleSourceAge). It could say that attackers use them.</p>
             }
             @if (_checks.Sum(x => x.Unknown) is > 0 and var unknown)
             {
@@ -50,9 +50,10 @@
         }
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
         _stop.Cancel();
         _stop.Dispose();
+        base.Dispose();
     }
 }

@@ -16,12 +16,12 @@ internal static class RuleJson
 
     public static string Write(RuleScope scope) => JsonSerializer.Serialize(scope, RuleJsonContext.Default.RuleScope);
 
-    /// <returns>Null when this version does not know all of it, or would refuse it in the form.</returns>
+    /// <returns>Null when this version does not know all of it, or no instance would accept it in the form.</returns>
     public static RuleScope? Read(string text)
     {
         try
         {
-            return JsonSerializer.Deserialize(text, RuleJsonContext.Default.RuleScope) is { } scope && (RuleChecks.Find(scope).Count == 0) ? scope : null;
+            return JsonSerializer.Deserialize(text, RuleJsonContext.Default.RuleScope) is { } scope && (RuleChecks.Find(scope, RuleChecks.HighestUrgentPercent).Count == 0) ? scope : null;
         }
         catch (JsonException)
         {

@@ -404,6 +404,21 @@ public sealed class RuleFileTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, (await _host.CreateVisitor().SendAsync("GET", "api/rules/own/file")).Status);
     }
 
+    /// <summary>Otherwise the hub would not start any more after somebody lowered the limit on the page.</summary>
+    [Fact]
+    public async Task ALowerLimitDoesNotStopAFileThatWasRightBefore()
+    {
+        const string Scope = """{ "effect": "SetAside", "highestSeverity": "Medium", "componentNames": ["linux-*"], "likelihoodBelowPercent": 15, "isEverywhere": true }""";
+        Write("rules.json", Rule("Kernel", Scope));
+
+        await RestartAsync("--rules-directory", _folder);
+
+        Assert.Equal(15, Assert.Single(await GetRulesAsync()).Scope!.LikelihoodBelowPercent);
+        // The same for a file that somebody saved before
+        Assert.Equal(new RuleImport(1, 0), await ImportAsync($$"""{ "format": 1, "rules": [{{Rule("Other", Scope)}}] }"""));
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostAsync(_administrator, $$"""{ "format": 1, "rules": [{{Rule("Third", Scope.Replace("15", "20", StringComparison.Ordinal))}}] }""")).Status);
+    }
+
     private Task ExecuteAsync(string statement) => _host.UseAsync(x => x.GetRequiredService<VardhallDbContext>().Database.ExecuteSqlRawAsync(statement.Replace("{", "{{", StringComparison.Ordinal).Replace("}", "}}", StringComparison.Ordinal), TestContext.Current.CancellationToken));
 
     // The client of a visitor ends with the host. The session is in the database

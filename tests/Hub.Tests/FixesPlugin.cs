@@ -20,6 +20,9 @@ internal sealed class FixesPlugin : IAsyncDisposable
     /// <summary>When the maker last confirmed the fixes. Null for now.</summary>
     public DateTimeOffset? ConfirmedAt { get; set; }
 
+    /// <summary>The ages in the questions.</summary>
+    public List<TimeSpan> Ages { get; } = [];
+
     /// <summary>The answer waits for this.</summary>
     public Task Gate { get; set; } = Task.CompletedTask;
 
@@ -45,6 +48,7 @@ internal sealed class FixesPlugin : IAsyncDisposable
     {
         public override async Task GetFixes(FixesRequest request, IServerStreamWriter<FixesPart> responseStream, ServerCallContext context)
         {
+            plugin.Ages.Add(request.MaximumAge.ToTimeSpan());
             await plugin.Gate.WaitAsync(context.CancellationToken).ConfigureAwait(false);
             if (plugin.IsFailing)
             {

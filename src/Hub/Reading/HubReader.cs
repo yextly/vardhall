@@ -3,7 +3,7 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Kubernetes;
 using Yextly.Vardhall.Hub.FalseAlarms;
-using Yextly.Vardhall.Hub.Rules;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Web.Client;
@@ -29,20 +29,22 @@ internal sealed class HubReader : IDisposable
     private readonly IHostApplicationLifetime _lifetime;
     private readonly IRunningContainers _running;
     private readonly IEnvironmentFiles _files;
+    private readonly LimitCache _limits;
     private readonly List<PluginContainer> _containers;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _fileSearch = new(1);
-    private Task<Reading>? _current;
+    private (string Version, Task<Reading> Reading)? _current;
 
     private volatile IReadOnlyList<Source> _sources = [];
     private volatile Task _support = Task.CompletedTask;
 
-    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IRunningContainers running, IEnvironmentFiles files, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
+    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IRunningContainers running, IEnvironmentFiles files, LimitCache limits, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
     {
         _settings = settings;
         _clock = clock;
         _running = running;
         _files = files;
+        _limits = limits;
         _lifetime = lifetime;
         _containers = [.. settings.Addresses.Select((x, i) => new PluginContainer(x, settings.Key, i + 1, cache, logger))];
     }
@@ -50,16 +52,17 @@ internal sealed class HubReader : IDisposable
     /// <exception cref="PluginFailureException">The builds were never read, so nothing can be said.</exception>
     public async Task<Snapshot> GetAsync(CancellationToken cancellationToken)
     {
+        var limits = await _limits.GetAsync(cancellationToken).ConfigureAwait(false);
         Task<Reading> current;
         lock (_lock)
         {
-            if ((_current == null) || (_current.IsCompleted && !IsFresh(_current)))
+            if ((_current is not { } last) || (last.Version != limits.Version) || (last.Reading.IsCompleted && !IsFresh(last.Reading)))
             {
                 // Not stopped with the request that started it, because others can wait for it
-                _current = Task.Run(() => ReadAsync(_lifetime.ApplicationStopping), CancellationToken.None);
+                _current = last = (limits.Version, Task.Run(() => ReadAsync(limits, _lifetime.ApplicationStopping), CancellationToken.None));
             }
 
-            current = _current;
+            current = last.Reading;
         }
 
         return (await current.WaitAsync(cancellationToken).ConfigureAwait(false)).Snapshot;
@@ -250,9 +253,9 @@ internal sealed class HubReader : IDisposable
         reading.IsCompletedSuccessfully && (_clock.GetUtcNow() - reading.Result.EndedAt < (reading.Result.Snapshot.Problems.Count == 0 ? Lifetime : IncompleteLifetime));
 
     // Also when the answer says that it is valid for longer. A source that works can say that, but nobody knows what one that is silent would say now
-    private bool IsTooOld(Source source) => ((source.Failure ?? source.FindingsFailure ?? source.BuildsFailure) != null) && (_clock.GetUtcNow() - source.Findings!.ReadAt > RuleLimits.MaximumAge);
+    private bool IsTooOld(Source source, InstanceLimits limits) => ((source.Failure ?? source.FindingsFailure ?? source.BuildsFailure) != null) && (_clock.GetUtcNow() - source.Findings!.ReadAt > limits.RuleSourceAge);
 
-    private async Task<Reading> ReadAsync(CancellationToken cancellationToken)
+    private async Task<Reading> ReadAsync(InstanceLimits limits, CancellationToken cancellationToken)
     {
         // Before the builds. The other way round, old builds could get the time of a file that came meanwhile
         var files = await ReadFilesAsync(cancellationToken).ConfigureAwait(false);
@@ -260,7 +263,7 @@ internal sealed class HubReader : IDisposable
         var inventories = Task.WhenAll(sources.Where(x => x.HasBuilds).Select(x => ReadAsync(x, x.Container.ReadBuildsAsync(x.Plugin!, x.Failure, cancellationToken))));
         var findings = Task.WhenAll(sources.Where(x => x.HasFindings).Select(x => ReadAsync(x, x.Container.ReadFindingsAsync(x.Plugin!, x.Failure, cancellationToken))));
         var support = ReadSupportAsync([.. sources.Where(x => x.HasSupport || x.HasPlatform || x.IsDuplicate)], cancellationToken);
-        var fixes = ReadFixesAsync([.. sources.Where(x => x.HasFixes || x.IsDuplicate)], cancellationToken);
+        var fixes = ReadFixesAsync([.. sources.Where(x => x.HasFixes || x.IsDuplicate)], limits.FixesAge, cancellationToken);
         await Task.WhenAll(inventories, findings).ConfigureAwait(false);
 
         foreach (var (source, answer, failure) in await inventories.ConfigureAwait(false))
@@ -273,7 +276,15 @@ internal sealed class HubReader : IDisposable
             (source.Findings, source.FindingsFailure) = (answer, failure);
         }
 
-        (_sources, _support) = (sources, Task.WhenAll(support, fixes));
+        lock (_lock)
+        {
+            // One with older limits can end later than the next one. It is still better than none
+            if ((_current?.Version == limits.Version) || (_sources.Count == 0))
+            {
+                (_sources, _support) = (sources, Task.WhenAll(support, fixes));
+            }
+        }
+
         var inventory = sources.Find(x => x.HasBuilds);
         if (inventory?.Builds is not { } builds)
         {
@@ -281,7 +292,7 @@ internal sealed class HubReader : IDisposable
         }
 
         var imports = builds.Content.Projects.ToDictionary(x => x.Uuid, x => x.LastImport);
-        var answers = sources.Where(x => x.Findings != null).Select(x => x.Findings!.Content.WithoutNewer(imports, x.Findings.ReadAt) with { Plugin = x.Plugin!.Name, IsTooOld = IsTooOld(x) }).ToList();
+        var answers = sources.Where(x => x.Findings != null).Select(x => x.Findings!.Content.WithoutNewer(imports, x.Findings.ReadAt) with { Plugin = x.Plugin!.Name, IsTooOld = IsTooOld(x, limits) }).ToList();
         // A container that never answered can hold anything. A second plugin with the same id would have vulnerabilities that nobody asks for
         var isComplete = sources.TrueForAll(x => (x.Plugin != null) && (!x.HasFindings || (x.Findings != null)) && !x.IsLeftOut(V1.PluginKind.CveFindings));
         var problems = sources.SelectMany(x => x.CreateProblems(sources.Count(s => s.HasFindings) == 1)).ToList();
@@ -306,7 +317,7 @@ internal sealed class HubReader : IDisposable
         // Builds from an older answer do not have what a later file says
         var times = (files ?? new Dictionary<string, FileAge>()).Where(x => x.Value.SavedAt <= builds.ReadAt).ToDictionary(x => x.Key, x => x.Value.DataFrom, StringComparer.OrdinalIgnoreCase);
         var running = await ReadRunningAsync(problems, cancellationToken).ConfigureAwait(false);
-        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, support, fixes, times), _clock.GetUtcNow());
+        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, support, fixes, times, limits), _clock.GetUtcNow());
     }
 
     /// <returns>Null when the database did not answer.</returns>
@@ -379,16 +390,16 @@ internal sealed class HubReader : IDisposable
 
     private static bool AreOverlapping(string first, string second) => first.StartsWith(second, StringComparison.OrdinalIgnoreCase) || second.StartsWith(first, StringComparison.OrdinalIgnoreCase);
 
-    private async Task<FixesReading> ReadFixesAsync(IReadOnlyList<Source> sources, CancellationToken cancellationToken)
+    private async Task<FixesReading> ReadFixesAsync(IReadOnlyList<Source> sources, TimeSpan maximumAge, CancellationToken cancellationToken)
     {
-        foreach (var (source, answer, failure) in await Task.WhenAll(sources.Where(x => x.HasFixes).Select(x => ReadAsync(x, x.Container.ReadFixesAsync(x.Plugin!, x.Failure, cancellationToken)))).ConfigureAwait(false))
+        foreach (var (source, answer, failure) in await Task.WhenAll(sources.Where(x => x.HasFixes).Select(x => ReadAsync(x, x.Container.ReadFixesAsync(x.Plugin!, maximumAge, x.Failure, cancellationToken)))).ConfigureAwait(false))
         {
-            source.AreFixesTooOld = (answer != null) && (_clock.GetUtcNow() - answer.ReadAt > FixesAge.Maximum);
-            (source.Fixes, source.FixesFailure, source.AreFixesRead) = (answer, source.AreFixesTooOld ? $"{failure} Its fixes are older than {FixesAge.Maximum.Days} days, so they are not used.".TrimStart() : failure, true);
+            source.AreFixesTooOld = (answer != null) && (_clock.GetUtcNow() - answer.ReadAt > maximumAge);
+            (source.Fixes, source.FixesFailure, source.AreFixesRead) = (answer, source.AreFixesTooOld ? $"{failure} Its fixes are older than {Text.Count(maximumAge.Days, "day")}, so they are not used.".TrimStart() : failure, true);
         }
 
         var current = sources.Where(x => !x.AreFixesTooOld).Select(x => x.Fixes).OfType<Dated<FixesAnswer>>().ToList();
-        return new FixesReading(new FixCatalog(current.SelectMany(x => x.Content.Fixes)), [.. sources.SelectMany(x => x.CreateFixesProblems())], current.Min(x => (DateTimeOffset?)x.ReadAt));
+        return new FixesReading(new FixCatalog(current.SelectMany(x => x.Content.Fixes)), [.. sources.SelectMany(x => x.CreateFixesProblems())], current.Min(x => (DateTimeOffset?)x.ReadAt), maximumAge);
     }
 
     private async Task<List<Source>> DescribeAsync(CancellationToken cancellationToken)

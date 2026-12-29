@@ -1,7 +1,7 @@
 @inject HubApi Api
+@inherits LimitsComponent
 @inject SessionState State
 @inject TimeProvider Clock
-@implements IDisposable
 
 @* Both buttons send the form, so the browser looks first whether a day is only half written. It would be read as none *@
 <form class="form" @onsubmit="SubmitAsync" @onchange="Forget" @oninput="Forget">
@@ -30,7 +30,7 @@
             </select>
             @Show(RuleField.Severity)
         </label>
-        <label>Likelihood below, in percent <input inputmode="decimal" @bind="_percent" aria-invalid="@IsWrong(RuleField.Likelihood)" /><small>Of an attack in the next 30 days (EPSS). Less than 10, such as 0.5. Empty asks nothing.</small>@Show(RuleField.Likelihood)</label>
+        <label>Likelihood below, in percent <input inputmode="decimal" @bind="_percent" aria-invalid="@IsWrong(RuleField.Likelihood)" /><small>Of an attack in the next 30 days (EPSS). @LikelihoodHint Empty asks nothing.</small>@Show(RuleField.Likelihood)</label>
     }
     else
     {
@@ -45,7 +45,7 @@
             </select>
             @Show(RuleField.Severity)
         </label>
-        <label>Likelihood from, in percent <input inputmode="decimal" @bind="_percent" aria-invalid="@IsWrong(RuleField.Likelihood)" /><small>Of an attack in the next 30 days (EPSS). Less than 10, such as 0.5. Empty asks nothing.</small>@Show(RuleField.Likelihood)</label>
+        <label>Likelihood from, in percent <input inputmode="decimal" @bind="_percent" aria-invalid="@IsWrong(RuleField.Likelihood)" /><small>Of an attack in the next 30 days (EPSS). @LikelihoodHint Empty asks nothing.</small>@Show(RuleField.Likelihood)</label>
     }
     <label>Kinds of component <textarea @bind="_types" rows="2" aria-invalid="@IsWrong(RuleField.Types)"></textarea><small>One in each line, such as deb or nuget. Empty asks nothing.</small>@Show(RuleField.Types)</label>
     <label>Names of components <textarea @bind="_names" rows="3" aria-invalid="@IsWrong(RuleField.Names)"></textarea><small>One in each line, such as linux-*. A star is any text, a question mark one character, and a backslash before them makes them normal. Upper and lower case are the same. Empty asks nothing.</small>@Show(RuleField.Names)</label>
@@ -242,7 +242,7 @@
         var scope = CreateScope(percent);
         if (_isPreview)
         {
-            _problems = RuleChecks.Find(scope, Today);
+            _problems = RuleChecks.Find(scope, Today, UrgentPercent);
             if (_problems.Count == 0)
             {
                 await CountAsync(scope).ConfigureAwait(true);
@@ -252,7 +252,7 @@
         }
 
         var request = new OwnRuleRequest { Name = _name?.Trim() ?? "", Reason = _reason?.Trim() ?? "", Scope = scope, Version = _version };
-        _problems = RuleChecks.Find(request, Today);
+        _problems = RuleChecks.Find(request, Today, UrgentPercent);
         if (_problems.Count == 0)
         {
             await Save(request).ConfigureAwait(true);
@@ -277,6 +277,11 @@
             _isCounting = false;
         }
     }
+
+    // The host checks it again, so nothing wrong is saved when the limit is not known here
+    private decimal UrgentPercent => Limits.GetValue(LimitNames.UrgentLikelihood) ?? RuleChecks.HighestUrgentPercent;
+
+    private string LikelihoodHint => Limits.GetValue(LimitNames.UrgentLikelihood) is { } urgent ? $"Less than {Text.LimitValue(urgent)}, such as {Text.LimitValue(Math.Min(0.5m, urgent / 2))}." : "Such as 0.5.";
 
     // Many people write a comma. A sign for thousands makes no sense here
     private double? ReadPercent() =>
@@ -310,9 +315,10 @@
 
     private static IReadOnlyList<string>? Split(string? text) => text?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) is { Length: > 0 } items ? items : null;
 
-    public void Dispose()
+    public override void Dispose()
     {
         _stop.Cancel();
         _stop.Dispose();
+        base.Dispose();
     }
 }

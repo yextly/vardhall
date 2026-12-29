@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Views;
@@ -52,14 +53,14 @@ internal static class RuleApi
         // Whoever can read the rules can have them as a file
         api.MapGet("/rules/own/file", async (RuleFileService files, CancellationToken token) =>
             Results.File(await files.ExportAsync(token).ConfigureAwait(false), "application/json", "vardhall-rules.json"));
-        group.MapPost("/preview", async (HttpRequest request, ClaimsPrincipal user, DecisionReader reader, CancellationToken token) =>
+        group.MapPost("/preview", async (HttpRequest request, ClaimsPrincipal user, DecisionReader reader, RequestLimits limits, CancellationToken token) =>
         {
             if (await RuleJson.ReadScopeAsync(request, token).ConfigureAwait(false) is not { } scope)
             {
                 return Answer(_notUnderstood);
             }
 
-            if (RuleChecks.Find(scope, reader.Today) is [var problem, ..])
+            if (RuleChecks.Find(scope, reader.Today, (await limits.GetAsync(token).ConfigureAwait(false)).UrgentPercent) is [var problem, ..])
             {
                 return SignInApi.Fail(StatusCodes.Status400BadRequest, problem.Reason);
             }

@@ -46,7 +46,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
         var chosen = vulnerabilities.ToHashSet(StringComparer.Ordinal);
         var all = (snapshot.AllFindings ?? []).Where(x => (x.Component.Key == request.Component) && chosen.Contains(x.Vulnerability.Id)).ToLookup(x => x.Vulnerability.Id, StringComparer.Ordinal);
         // What the sources forgot is not in this reading
-        var attacks = isOne ? null : RuleLimits.Create(snapshot.AllFindings ?? [], await DecisionReader.GetAttackedAsync(database, await database.Decisions.AsNoTracking().Where(x => x.WasExploited || (x.AttackedAt != null)).ToListAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false), new HashSet<Guid>());
+        var attacks = isOne ? null : RuleLimits.Create(snapshot.AllFindings ?? [], await DecisionReader.GetAttackedAsync(database, await database.Decisions.AsNoTracking().Where(x => x.WasExploited || (x.AttackedAt != null)).ToListAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false), new HashSet<Guid>(), snapshot.Limits);
         var decisions = new List<(Decision Decision, List<Finding> Findings)>();
         foreach (var vulnerability in vulnerabilities)
         {

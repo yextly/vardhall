@@ -3,7 +3,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 /// <summary>What sets vulnerabilities aside without a person looking at each one.</summary>
 public enum RuleKind
 {
-    /// <summary>Low or medium, with a likelihood below 1 %, and not used by attackers.</summary>
+    /// <summary>Low or medium, with a likelihood below <see cref="LimitNames.LowRiskLikelihood"/>, and not used by attackers.</summary>
     LowRisk,
 }
 

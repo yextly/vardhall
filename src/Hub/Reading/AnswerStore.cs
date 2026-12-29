@@ -20,7 +20,8 @@ internal interface IAnswerStore
     Task<StoredAnswer?> FindAsync(AnswerKey key, CancellationToken cancellationToken);
 
     /// <summary>Keeps the newer one, when another copy of Vardhall was faster.</summary>
-    Task SaveAsync(AnswerKey key, StoredAnswer answer, DateTimeOffset now, CancellationToken cancellationToken);
+    /// <param name="replacesNewer">The time does not say which answer is the newer one, so this one is kept in any case.</param>
+    Task SaveAsync(AnswerKey key, StoredAnswer answer, DateTimeOffset now, bool replacesNewer, CancellationToken cancellationToken);
 }
 
 /// <summary>For a test installation, which has no database.</summary>
@@ -30,7 +31,7 @@ internal sealed class MemoryAnswerStore : IAnswerStore
 
     public Task<StoredAnswer?> FindAsync(AnswerKey key, CancellationToken cancellationToken) => Task.FromResult(_answers.GetValueOrDefault(key));
 
-    public Task SaveAsync(AnswerKey key, StoredAnswer answer, DateTimeOffset now, CancellationToken cancellationToken)
+    public Task SaveAsync(AnswerKey key, StoredAnswer answer, DateTimeOffset now, bool replacesNewer, CancellationToken cancellationToken)
     {
         _answers[key] = answer;
         return Task.CompletedTask;
@@ -59,7 +60,7 @@ internal sealed class DatabaseAnswerStore(IServiceScopeFactory scopes) : IAnswer
         }
     }
 
-    public async Task SaveAsync(AnswerKey key, StoredAnswer answer, DateTimeOffset now, CancellationToken cancellationToken)
+    public async Task SaveAsync(AnswerKey key, StoredAnswer answer, DateTimeOffset now, bool replacesNewer, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(answer);
 
@@ -73,7 +74,7 @@ internal sealed class DatabaseAnswerStore(IServiceScopeFactory scopes) : IAnswer
                 VALUES ({key.Source}, {key.Plugin}, {key.Question}, {Format}, {answer.ConfirmedAt}, {answer.ValidUntil}, {answer.Content})
                 ON CONFLICT ("Source", "Plugin", "Question") DO UPDATE
                 SET "Format" = excluded."Format", "ConfirmedAt" = excluded."ConfirmedAt", "ValidUntil" = excluded."ValidUntil", "Content" = excluded."Content"
-                WHERE plugin_answers."ConfirmedAt" <= excluded."ConfirmedAt" OR plugin_answers."ConfirmedAt" > {now} OR plugin_answers."Format" <> excluded."Format"
+                WHERE {replacesNewer} OR plugin_answers."ConfirmedAt" <= excluded."ConfirmedAt" OR plugin_answers."ConfirmedAt" > {now} OR plugin_answers."Format" <> excluded."Format"
                 """,
                 cancellationToken).ConfigureAwait(false);
         }

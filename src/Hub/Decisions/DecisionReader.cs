@@ -5,6 +5,7 @@ using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
+using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Decisions;
@@ -38,7 +39,7 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
     private static Snapshot AddHeldBack(Snapshot snapshot) =>
         // Only now it is known whether they are open, because a decision or an exception can hold them too
         snapshot.GetFindings(FindingGroup.Open).Any(snapshot.IsHeldBack)
-            ? snapshot.With([new($"The false alarms are in the lists, because the answer of a plugin that can know vulnerabilities is missing or older than {RuleLimits.MaximumAge.Days} days. It could say that attackers use them.")])
+            ? snapshot.With([new($"The false alarms are in the lists, because the answer of a plugin that can know vulnerabilities is missing or older than {Text.Count(snapshot.Limits.RuleSourceAge.Days, "day")}. It could say that attackers use them.")])
             : snapshot;
 
     // The rules of the same moment, because a page would show a rule as on that the reading does not know yet
@@ -88,7 +89,7 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
         // Otherwise there would be more open ones from one day to the next, and nobody would know why. When a source never answered, the pages say that already
         else if (((mode == CheckMode.On) || set.CanSetAside) && snapshot.IsComplete && !snapshot.IsEnoughForRules)
         {
-            problems.Add(new($"No rule sets anything aside now, because a source cannot be used and its last answer is older than {RuleLimits.MaximumAge.Days} days."));
+            problems.Add(new($"No rule sets anything aside now, because a source cannot be used and its last answer is older than {Text.Count(snapshot.Limits.RuleSourceAge.Days, "day")}."));
         }
 
         return (snapshot.With(quiet, set, problems), rules);
@@ -101,12 +102,12 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
         snapshot = AddNotices(snapshot);
         if (_database == null)
         {
-            return new RuleReading(snapshot, RuleLimits.Create([], new HashSet<string>(), new HashSet<Guid>()), [], Today);
+            return new RuleReading(snapshot, RuleLimits.Create([], new HashSet<string>(), new HashSet<Guid>(), snapshot.Limits), [], Today);
         }
 
         var decisions = await _database.Decisions.AsNoTracking().Where(x => x.WasExploited || (x.AttackedAt != null)).ToListAsync(cancellationToken).ConfigureAwait(false);
         var attacked = await GetAttackedAsync(_database, decisions, cancellationToken).ConfigureAwait(false);
-        return new RuleReading(snapshot, RuleLimits.Create(snapshot.AllFindings ?? [], attacked, snapshot.GetBuildsForRules()), rules, Today);
+        return new RuleReading(snapshot, RuleLimits.Create(snapshot.AllFindings ?? [], attacked, snapshot.GetBuildsForRules(), snapshot.Limits), rules, Today);
     }
 
     /// <summary>Remembers what attackers use now, without a page. It asks no plugin while no decision could change and no rule looks at it.</summary>

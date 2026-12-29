@@ -1,3 +1,4 @@
+@inherits LimitsComponent
 @inject SessionState State
 @inject TimeProvider Clock
 
@@ -40,7 +41,7 @@
     {
         <p>There is no exception for this release line.</p>
     }
-    <p>When the support has ended, an exception also covers the vulnerabilities of the product where it counts, later ones included. Those that attackers use, or that have a likelihood of 10 % or more, stay open. So do those where one of the two is not known, and when your sources never say it, nothing is covered.</p>
+    <p>When the support has ended, an exception also covers the vulnerabilities of the product where it counts, later ones included. Those that attackers use, or that have a likelihood of @Limits.Percent(LimitNames.UrgentLikelihood) or more, stay open. So do those where one of the two is not known, and when your sources never say it, nothing is covered.</p>
     <p>An exception documents a risk. It does not make it smaller or legal. After the end of support, the maker often publishes no more vulnerabilities, so "nothing found" means little.</p>
     @if (CanDecide && (Line.Summary is { Line: not null, State: SupportState.Ended or SupportState.EndsSoon }))
     {

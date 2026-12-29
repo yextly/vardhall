@@ -12,10 +12,6 @@ namespace Yextly.Vardhall.Hub.Views;
 
 internal static class FindingViews
 {
-    // An urgent one has at least this likelihood, or the lower one when it is high or critical
-    private const double Likely = RuleLimits.Likely;
-    private const double LikelyWhenSevere = RuleLimits.LikelyWhenSevere;
-
     /// <param name="snapshot">The reading.</param>
     /// <param name="use">Which builds. Null for all.</param>
     /// <param name="severities">Only these. Empty for all.</param>
@@ -258,7 +254,7 @@ internal static class FindingViews
             WasExploited = findings.Any(snapshot.WasExploited),
             Likelihood = likelihood,
             NeedsNewLook = findings.Any(snapshot.NeedsNewLook),
-            IsUrgent = isExploited || (likelihood >= Likely) || ((rating.Severity >= Severity.High) && (likelihood >= LikelyWhenSevere)) || rules.Any(x => x.Effect == RuleEffect.Urgent),
+            IsUrgent = isExploited || (likelihood >= snapshot.Limits.UrgentLikelihood) || ((rating.Severity >= Severity.High) && (likelihood >= snapshot.Limits.SevereLikelihood)) || rules.Any(x => x.Effect == RuleEffect.Urgent),
             IsProbablyFalse = findings.Any(x => snapshot.GetEvidence(x) != null),
             IsFalseAlarm = groups.Contains(FindingGroup.FalseAlarm) && !groups.Contains(FindingGroup.Open),
             Rules = rules,
@@ -282,7 +278,7 @@ internal static class FindingViews
         rules.AddRange(groups[FindingGroup.Open].SelectMany(snapshot.GetUrgentRules).DistinctBy(x => x.Id).Select(x => new RuleMark(x.Name, x.Reason, RuleEffect.Urgent)));
         if ((snapshot.RuleMode != CheckMode.Off) && groups[snapshot.RuleMode == CheckMode.On ? FindingGroup.SetAside : FindingGroup.Open].Any(snapshot.MatchesLowRisk))
         {
-            rules.Add(new RuleMark(Text.Rule(RuleKind.LowRisk), Text.RuleReason(RuleKind.LowRisk), RuleEffect.SetAside, snapshot.RuleMode == CheckMode.Count));
+            rules.Add(new RuleMark(Text.Rule(RuleKind.LowRisk), Text.RuleReason(RuleKind.LowRisk, snapshot.Limits.LowRiskPercent), RuleEffect.SetAside, snapshot.RuleMode == CheckMode.Count));
         }
 
         rules.AddRange(groups[FindingGroup.SetAside].SelectMany(snapshot.GetSetAsideRules).DistinctBy(x => x.Id).Select(x => new RuleMark(x.Name, x.Reason, RuleEffect.SetAside)));

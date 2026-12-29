@@ -53,9 +53,9 @@ internal sealed class RuleCache
     {
         var findings = reading.AllFindings ?? [];
         var setsAside = !isStopped && ((mode != CheckMode.Off) || rules.Any(x => x.Scope.Effect == RuleEffect.SetAside));
-        var limits = RuleLimits.Create(findings, attacked, setsAside ? reading.GetBuildsForRules() : new HashSet<Guid>());
+        var limits = RuleLimits.Create(findings, attacked, setsAside ? reading.GetBuildsForRules() : new HashSet<Guid>(), reading.Limits);
         return (
-            QuietSet.Create(findings, mode, limits, isStopped),
+            QuietSet.Create(findings, mode, limits, reading.Limits.LowRiskLikelihood, isStopped),
             rules.Count == 0 ? OwnRuleSet.Empty : OwnRuleSet.Create(new RuleMatcher(findings, findings, limits, reading.GetProduct, today), rules));
     }
 

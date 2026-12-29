@@ -9,9 +9,6 @@ namespace Yextly.Vardhall.Hub.Decisions;
 /// <summary>The vulnerabilities in one reading that belong to a product with an exception.</summary>
 internal sealed class CoverSet
 {
-    /// <summary>What is at least this likely stays open, as what attackers use.</summary>
-    public const double Likely = 0.1;
-
     private readonly Dictionary<Finding, IReadOnlyList<SupportException>> _exceptions = new(ReferenceEqualityComparer.Instance);
 
     private CoverSet()
@@ -31,7 +28,7 @@ internal sealed class CoverSet
         var result = new CoverSet();
         var byLine = exceptions.ToLookup(x => (x.Product, x.Line));
         var findings = snapshot.AllFindings ?? [];
-        var dangerous = LinkedNumbers.Find(findings, IsDangerous, isExplained: false);
+        var dangerous = LinkedNumbers.Find(findings, x => IsDangerous(x, snapshot.Limits.UrgentLikelihood), isExplained: false);
         var rated = FindRated(findings);
 
         foreach (var build in findings.GroupBy(x => x.Project))
@@ -68,5 +65,5 @@ internal sealed class CoverSet
     public IReadOnlyList<SupportException> Find(Finding finding) => _exceptions.GetValueOrDefault(finding) ?? [];
 
     // What nobody says this of could be used by attackers
-    private static bool IsDangerous(Vulnerability vulnerability) => (vulnerability.IsExploited != false) || (vulnerability.Likelihood >= Likely);
+    private static bool IsDangerous(Vulnerability vulnerability, double likely) => (vulnerability.IsExploited != false) || (vulnerability.Likelihood >= likely);
 }

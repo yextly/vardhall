@@ -249,7 +249,7 @@ public sealed class AnswerCacheTests
         var store = host.Services.GetRequiredService<IAnswerStore>();
         var key = new AnswerKey("source", "plugin", "question");
         var now = host.Time.Now;
-        Task SaveAsync(byte content, DateTimeOffset confirmedAt) => store.SaveAsync(key, new StoredAnswer(confirmedAt, now.AddHours(1), [content]), now, TestContext.Current.CancellationToken);
+        Task SaveAsync(byte content, DateTimeOffset confirmedAt, bool replacesNewer = false) => store.SaveAsync(key, new StoredAnswer(confirmedAt, now.AddHours(1), [content]), now, replacesNewer, TestContext.Current.CancellationToken);
         async Task<byte> FindAsync() => Assert.Single((await store.FindAsync(key, TestContext.Current.CancellationToken))!.Content);
 
         await SaveAsync(1, now);
@@ -258,6 +258,9 @@ public sealed class AnswerCacheTests
 
         await SaveAsync(3, now);
         Assert.Equal(3, await FindAsync());
+
+        await SaveAsync(4, now.AddHours(-3), replacesNewer: true);
+        Assert.Equal(4, await FindAsync());
     }
 
     [Fact]

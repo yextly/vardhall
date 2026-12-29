@@ -129,9 +129,11 @@ public static partial class Text
     };
 
     /// <summary>Why the rule sets something aside.</summary>
-    public static string RuleReason(RuleKind rule) => rule switch
+    /// <param name="rule">The rule.</param>
+    /// <param name="percent">What is at least this likely is not of low risk.</param>
+    public static string RuleReason(RuleKind rule, decimal percent) => rule switch
     {
-        RuleKind.LowRisk => "It is of low or medium severity, its likelihood is below 1 %, and attackers are not known to use it.",
+        RuleKind.LowRisk => $"It is of low or medium severity, its likelihood is below {LimitValue(percent)} %, and attackers are not known to use it.",
         _ => "",
     };
 

@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client;
@@ -8,17 +9,20 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.Rules;
 
 /// <summary>Creates, changes, turns on and deletes the rules that people write.</summary>
-internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit, RuleDirectory directory, TimeProvider clock)
+internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit, RuleDirectory directory, RequestLimits limits, TimeProvider clock)
 {
     private static readonly (int, string) _notUsable = (StatusCodes.Status409Conflict, "This version of Vardhall cannot use this rule, so it cannot change it either. It can only delete it.");
 
     private DateOnly Today => DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
 
     /// <returns>Null when it is done, and otherwise why not.</returns>
-    public Task<(int Status, string Reason)?> CreateAsync(ClaimsPrincipal actor, OwnRuleRequest request, CancellationToken cancellationToken) =>
-        ChangeAsync(async () =>
+    public async Task<(int Status, string Reason)?> CreateAsync(ClaimsPrincipal actor, OwnRuleRequest request, CancellationToken cancellationToken)
+    {
+        // Before the lock, because it can need a connection of its own
+        var urgentPercent = (await limits.GetAsync(cancellationToken).ConfigureAwait(false)).UrgentPercent;
+        return await ChangeAsync(async () =>
         {
-            if (FindProblem(request) is { } problem)
+            if (FindProblem(request, urgentPercent) is { } problem)
             {
                 return problem;
             }
@@ -41,11 +45,14 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
             database.OwnRules.Add(rule);
             audit.AddChange(actor, "Created a rule", rule.Name, null, RuleJson.Describe(rule));
             return null;
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <returns>Null when it is done, and otherwise why not.</returns>
-    public Task<(int Status, string Reason)?> ChangeAsync(ClaimsPrincipal actor, Guid id, OwnRuleRequest request, CancellationToken cancellationToken) =>
-        ChangeAsync(async () =>
+    public async Task<(int Status, string Reason)?> ChangeAsync(ClaimsPrincipal actor, Guid id, OwnRuleRequest request, CancellationToken cancellationToken)
+    {
+        var urgentPercent = (await limits.GetAsync(cancellationToken).ConfigureAwait(false)).UrgentPercent;
+        return await ChangeAsync(async () =>
         {
             var (rule, refusal) = await FindAsync(actor, id, request.Version, cancellationToken).ConfigureAwait(false);
             if (rule == null)
@@ -60,7 +67,7 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
                 return _notUsable;
             }
 
-            if (FindProblem(request) is { } problem)
+            if (FindProblem(request, urgentPercent) is { } problem)
             {
                 return problem;
             }
@@ -80,7 +87,8 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
             (rule.Name, rule.Reason, rule.Scope, rule.ChangedBy, rule.ChangedAt) = (request.Name.Trim(), request.Reason.Trim(), RuleJson.Write(request.Scope), actor.Identity!.Name!, clock.GetUtcNow());
             audit.AddChange(actor, "Changed a rule", rule.Name, before, RuleJson.Describe(rule));
             return null;
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <returns>Null when it is done, and otherwise why not.</returns>
     public Task<(int Status, string Reason)?> ChangeAsync(ClaimsPrincipal actor, Guid id, OwnRuleChange change, CancellationToken cancellationToken) =>
@@ -183,6 +191,6 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
 
     private static RuleScope? ReadUsable(StoredRule rule) => rule.KnownMode == null ? null : RuleJson.Read(rule.Scope);
 
-    private (int Status, string Reason)? FindProblem(OwnRuleRequest request) =>
-        RuleChecks.Find(request, Today) is [var problem, ..] ? (StatusCodes.Status400BadRequest, problem.Reason) : null;
+    private (int Status, string Reason)? FindProblem(OwnRuleRequest request, decimal urgentPercent) =>
+        RuleChecks.Find(request, Today, urgentPercent) is [var problem, ..] ? (StatusCodes.Status400BadRequest, problem.Reason) : null;
 }

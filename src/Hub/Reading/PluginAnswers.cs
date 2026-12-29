@@ -47,7 +47,8 @@ internal sealed record FixesAnswer(IReadOnlyList<(string Release, string Package
 /// <param name="Catalog">Empty when no plugin ever answered.</param>
 /// <param name="Problems">What is missing or old, in words for the reader of a page.</param>
 /// <param name="ConfirmedAt">Since when nobody confirmed the oldest part of the catalog. Null when it is empty.</param>
-internal sealed record FixesReading(FixCatalog Catalog, IReadOnlyList<Problem> Problems, DateTimeOffset? ConfirmedAt = null)
+/// <param name="MaximumAge">What the plugins were asked for. Null when nobody was asked.</param>
+internal sealed record FixesReading(FixCatalog Catalog, IReadOnlyList<Problem> Problems, DateTimeOffset? ConfirmedAt = null, TimeSpan? MaximumAge = null)
 {
     public static FixesReading None { get; } = new(new FixCatalog([]), []);
 }

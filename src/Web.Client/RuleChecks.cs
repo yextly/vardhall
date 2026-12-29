@@ -30,18 +30,21 @@ public static class RuleChecks
     public const int MaximumItems = 50;
     public const int MaximumProducts = 200;
 
-    /// <summary>What is at least this likely, in percent, is always urgent.</summary>
-    public const double UrgentPercent = 10;
+    /// <summary>An instance cannot call only something more likely than this urgent, in percent.</summary>
+    public const int HighestUrgentPercent = 20;
 
     /// <summary>Everything that is wrong with what somebody wants to save.</summary>
-    public static IReadOnlyList<RuleProblem> Find(OwnRuleRequest request, DateOnly today)
+    /// <param name="request">The rule.</param>
+    /// <param name="today">In UTC.</param>
+    /// <param name="urgentPercent">What is at least this likely is always urgent.</param>
+    public static IReadOnlyList<RuleProblem> Find(OwnRuleRequest request, DateOnly today, decimal urgentPercent)
     {
         ArgumentNullException.ThrowIfNull(request);
 
         List<RuleProblem> problems = [];
         AddText(RuleField.Name, "The name", request.Name, MaximumName, allowsLines: false);
         AddText(RuleField.Reason, "The reason", request.Reason, MaximumReason, allowsLines: true);
-        problems.AddRange(Find(request.Scope, today));
+        problems.AddRange(Find(request.Scope, today, urgentPercent));
         return problems;
 
         void AddText(RuleField field, string title, string text, int maximum, bool allowsLines)
@@ -62,11 +65,13 @@ public static class RuleChecks
     }
 
     /// <summary>What is wrong with what somebody wants the rule to do from now on.</summary>
-    public static IReadOnlyList<RuleProblem> Find(RuleScope scope, DateOnly today) =>
-        [.. Find(scope), .. scope?.LastDay < today ? [new RuleProblem(RuleField.LastDay, "The last day is over. Days end in UTC.")] : Array.Empty<RuleProblem>()];
+    public static IReadOnlyList<RuleProblem> Find(RuleScope scope, DateOnly today, decimal urgentPercent) =>
+        [.. Find(scope, urgentPercent), .. scope?.LastDay < today ? [new RuleProblem(RuleField.LastDay, "The last day is over. Days end in UTC.")] : Array.Empty<RuleProblem>()];
 
     /// <summary>What is wrong with what the rule does. A stored rule with a problem matches nothing.</summary>
-    public static IReadOnlyList<RuleProblem> Find(RuleScope scope)
+    /// <param name="scope">What it does.</param>
+    /// <param name="urgentPercent">The highest value for a stored rule, because a rule must not break when somebody lowers the limit. What is urgent stays open anyway.</param>
+    public static IReadOnlyList<RuleProblem> Find(RuleScope scope, decimal urgentPercent)
     {
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -84,9 +89,9 @@ public static class RuleChecks
                 break;
         }
 
-        if ((scope.LikelihoodBelowPercent ?? scope.LikelihoodFromPercent) is { } percent && !((percent > 0) && (percent < UrgentPercent)))
+        if ((scope.LikelihoodBelowPercent ?? scope.LikelihoodFromPercent) is { } percent && !((percent > 0) && (percent < (double)urgentPercent)))
         {
-            problems.Add(new(RuleField.Likelihood, "The likelihood has to be above 0 % and less than 10 %. From 10 % on, everything is urgent already."));
+            problems.Add(new(RuleField.Likelihood, $"The likelihood has to be above 0 % and less than {Text.LimitValue(urgentPercent)} %. From {Text.LimitValue(urgentPercent)} % on, everything is urgent already."));
         }
 
         AddItems(RuleField.Types, "kinds", scope.ComponentTypes, x => x.All(c => char.IsAsciiLetterOrDigit(c) || (c is '.' or '+' or '-')), "A kind of component has only letters, digits, dots, plus signs and hyphens, such as deb or nuget.");

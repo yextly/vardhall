@@ -14,6 +14,18 @@ public static class LimitNames
 
     /// <summary>With this many fewer components than before, an SBOM can be incomplete.</summary>
     public const string ShortSbom = "short-sbom-percent";
+
+    public const string FixesAge = "fixes-age-days";
+
+    public const string RuleSourceAge = "rule-source-age-days";
+
+    public const string UrgentLikelihood = "urgent-likelihood-percent";
+
+    /// <summary>For what is high or critical.</summary>
+    public const string SevereLikelihood = "urgent-likelihood-severe-percent";
+
+    /// <summary>For the rule "low risk".</summary>
+    public const string LowRiskLikelihood = "low-risk-likelihood-percent";
 }
 
 public enum LimitUnit

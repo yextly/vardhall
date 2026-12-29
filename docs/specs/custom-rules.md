@@ -13,6 +13,8 @@ Lets a team write its own rules that set vulnerabilities aside as "not urgent" o
 
 All four slices of section 18 are built: the limits, rules that only count, turning a rule on, and rules in files.
 
+An administrator can change some numbers of this document, such as the likelihood of 10 % and the age of 7 days. They are the defaults of the [limits](../wiki/Limits.md) `urgent-likelihood-percent`, `urgent-likelihood-severe-percent`, `low-risk-likelihood-percent` and `rule-source-age-days`, and the rules read them from there. A rule in a file is accepted with less than 20 %, the highest value of the first limit. So a limit that somebody lowers cannot stop the next start, and a saved file can be added again. What is urgent stays open anyway.
+
 ## 1. Metadata
 
 ```yaml

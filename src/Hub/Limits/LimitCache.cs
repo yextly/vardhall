@@ -122,7 +122,14 @@ internal sealed partial class LimitCache(IServiceScopeFactory scopes, SignInSett
         {
             if (limit.IsIgnored)
             {
-                LogIgnored(limit.Name, limit.Default);
+                if (limits.HasConflict && LimitCatalog.IsLikelihood(limit.Name))
+                {
+                    LogConflict(limit.Name, limit.Default);
+                }
+                else
+                {
+                    LogIgnored(limit.Name, limit.Default);
+                }
             }
             else if (limit.Value != limit.Default)
             {
@@ -137,6 +144,9 @@ internal sealed partial class LimitCache(IServiceScopeFactory scopes, SignInSett
     [LoggerMessage(Level = LogLevel.Information, Message = "The limit {Name} is {Value:0.##}. Its default is {Default:0.##}.")]
     private partial void LogChanged(string name, decimal value, decimal @default);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The stored value of the limit {Name} is not accepted by this version, so its default of {Default:0.##} counts.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The stored value of the limit {Name} is not accepted by this version of Vardhall, so its default of {Default:0.##} counts.")]
     private partial void LogIgnored(string name, decimal @default);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The stored value of the limit {Name} does not count, because the likelihoods do not fit together, so its default of {Default:0.##} counts.")]
+    private partial void LogConflict(string name, decimal @default);
 }

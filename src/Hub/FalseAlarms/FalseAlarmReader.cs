@@ -1,5 +1,4 @@
 using Yextly.Vardhall.Hub.Reading;
-using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.FalseAlarms;
@@ -47,15 +46,10 @@ internal sealed class FalseAlarmReader(FalseAlarmSettings settings, TimeProvider
         return snapshot.With(set.Value, fixes.Problems);
     }
 
-    // The last answer is good until the next one is there, but not for longer than any other. Nobody may have opened a page for days
+    // The last answer is good until the next one is there. Nobody may have opened a page for days
     private async Task<FixesReading?> FindFixesAsync(Snapshot snapshot, CancellationToken cancellationToken)
     {
-        if (clock.GetUtcNow() - _last?.ConfirmedAt > FixesAge.Maximum)
-        {
-            _last = null;
-        }
-
-        if (!snapshot.Fixes.IsCompleted && (_last == null))
+        if (!snapshot.Fixes.IsCompleted && (GetLast(snapshot) == null))
         {
             await Task.WhenAny(snapshot.Fixes, Task.Delay(LongestWait, cancellationToken)).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -63,9 +57,16 @@ internal sealed class FalseAlarmReader(FalseAlarmSettings settings, TimeProvider
 
         if (snapshot.Fixes.IsCompletedSuccessfully)
         {
-            _last = await snapshot.Fixes.ConfigureAwait(false);
+            var fixes = await snapshot.Fixes.ConfigureAwait(false);
+            _last = fixes;
+            return fixes;
         }
 
-        return _last;
+        return GetLast(snapshot);
     }
+
+    /// <returns>Null when it is too old, or was read with another limit. Then it can have too much or too little.</returns>
+    private FixesReading? GetLast(Snapshot snapshot) =>
+        // Another request can change it meanwhile
+        _last is { } last && (last.MaximumAge == snapshot.Limits.FixesAge) && !(clock.GetUtcNow() - last.ConfirmedAt > last.MaximumAge) ? last : null;
 }

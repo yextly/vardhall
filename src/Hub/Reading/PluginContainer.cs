@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Google.Protobuf;
+using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Grpc.Net.Client;
 using Yextly.Vardhall.Collector.DependencyTrack;
@@ -28,6 +30,10 @@ internal sealed partial class PluginContainer : IDisposable
     private readonly Uri _address;
     private readonly string _key;
     private readonly string _source;
+    private const string Fixes = "fixes";
+
+    // With which age each plugin answered last. Not known after a start, and then the kept answer is good until it ends
+    private readonly ConcurrentDictionary<string, TimeSpan> _fixesAges = new(StringComparer.Ordinal);
     private readonly AnswerCache _cache;
     private readonly ILogger _logger;
     private readonly GrpcChannel _channel;
@@ -197,10 +203,26 @@ internal sealed partial class PluginContainer : IDisposable
 
     /// <summary>Everything that a plugin knows about fixes.</summary>
     /// <param name="plugin">The plugin to ask.</param>
+    /// <param name="maximumAge">Fixes that nobody confirmed for longer are not used.</param>
     /// <param name="refusal">Why it cannot be asked now. Null when it can.</param>
     /// <param name="cancellationToken">Stops the waiting.</param>
-    public Task<CachedAnswer<FixesAnswer>> ReadFixesAsync(V1.PluginDescription plugin, string? refusal, CancellationToken cancellationToken) => ReadAsync(
-        plugin, "fixes", refusal, V1.FixesPart.Parser, x => _fixes.GetFixes(new V1.FixesRequest { PluginId = plugin.Id }, x), x => x.Validity, x => CreateFixes(plugin.Name, x), cancellationToken);
+    public Task<CachedAnswer<FixesAnswer>> ReadFixesAsync(V1.PluginDescription plugin, TimeSpan maximumAge, string? refusal, CancellationToken cancellationToken)
+    {
+        // The plugin leaves out what is too old, so its last answer is not the one to this question after a change
+        var isChanged = _fixesAges.GetOrAdd(plugin.Id, maximumAge) != maximumAge;
+        return ReadAsync(
+            plugin,
+            Fixes,
+            refusal,
+            V1.FixesPart.Parser,
+            x => _fixes.GetFixes(new V1.FixesRequest { PluginId = plugin.Id, MaximumAge = maximumAge.ToDuration() }, x),
+            x => x.Validity,
+            x => CreateFixes(plugin.Name, x),
+            cancellationToken,
+            $"{maximumAge.Days}",
+            isChanged,
+            () => _fixesAges[plugin.Id] = maximumAge);
+    }
 
     /// <returns>No names when the plugin does not know the vulnerability.</returns>
     public Task<(IReadOnlyList<string> Names, IReadOnlyList<Guid> Builds)> FindVulnerabilityAsync(V1.PluginDescription plugin, string number, CancellationToken cancellationToken) =>
@@ -271,11 +293,18 @@ internal sealed partial class PluginContainer : IDisposable
         Func<CallOptions, AsyncServerStreamingCall<TPart>> ask,
         Func<TPart, V1.Validity?> findValidity,
         Func<IReadOnlyList<TPart>, T> create,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string details = "",
+        bool isChanged = false,
+        Action? answered = null)
         where TPart : IMessage<TPart> => _cache.GetAsync(
         new Question<TPart, T>
         {
             Key = new AnswerKey(_source, plugin.Id, question),
+            Details = details,
+            IsChanged = isChanged,
+            // The time of fixes is the one of the oldest release, and a release can be back that was missing
+            ReplacesNewer = question == Fixes,
             Parser = parser,
             Create = create,
             AskAsync = x => AskAsync(plugin.Name, async () =>
@@ -308,7 +337,9 @@ internal sealed partial class PluginContainer : IDisposable
                     parts.Add(part);
                 }
 
-                return PluginReply<TPart, T>.Create(parts, create(parts), parts.Select(findValidity).SingleOrDefault(v => v != null));
+                var reply = PluginReply<TPart, T>.Create(parts, create(parts), parts.Select(findValidity).SingleOrDefault(v => v != null));
+                answered?.Invoke();
+                return reply;
             }, x),
         },
         refusal,
