@@ -318,6 +318,38 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Equal(1, (await Host.GetAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks")).Content.Sum(x => x.HeldBack));
     }
 
+    /// <summary>Nobody knows what is in a container that never answered. It could say that attackers use it.</summary>
+    [Fact]
+    public async Task ASourceThatNeverAnsweredKeepsThemOpen()
+    {
+        _host = await TestHost.StartWithAsync([_fixes.Address, "http://127.0.0.1:1"]);
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        AddUbuntu();
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
+
+        Assert.Equal((1, 0), await CountAsync());
+        var list = await GetListAsync();
+        Assert.Contains(list.Problems, x => x.StartsWith("The false alarms are in the lists", StringComparison.Ordinal));
+        Assert.True(Assert.Single(list.Content.Items).IsProbablyFalse);
+        Assert.Equal(1, (await Host.GetAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks")).Content.Sum(x => x.HeldBack));
+    }
+
+    /// <summary>It answers, and Vardhall does not use it. So nobody knows here what it would say.</summary>
+    [Fact]
+    public async Task ASourceThatIsNotUsedKeepsThemOpenToo()
+    {
+        await using var second = new InventedPlugin();
+        second.Description.Id = "dependency-track";
+        await second.StartAsync();
+        _host = await TestHost.StartWithAsync([_fixes.Address, second.Address]);
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        AddUbuntu();
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
+
+        Assert.Equal((1, 0), await CountAsync());
+        Assert.Contains((await GetListAsync()).Problems, x => x.Contains("is missing or older than 7 days", StringComparison.Ordinal));
+    }
+
     /// <summary>A notice about false alarms in the lists would be wrong when none is there because of it.</summary>
     [Theory]
     [InlineData(false, true)]

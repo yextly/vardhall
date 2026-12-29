@@ -20,8 +20,8 @@ internal sealed class FalseAlarmSet
     /// <param name="findings">What the sources say.</param>
     /// <param name="fixes">What the makers fixed.</param>
     /// <param name="settings">What each check does.</param>
-    /// <param name="isTooOld">Whether a source is silent for so long that nobody knows what attackers use now. Then all of them stay open.</param>
-    public static FalseAlarmSet Create(IReadOnlyCollection<Finding> findings, FixCatalog fixes, FalseAlarmSettings settings, bool isTooOld = false)
+    /// <param name="missesFindings">Whether an answer of a plugin is missing, or so old that nobody knows what attackers use now. Then all of them stay open.</param>
+    public static FalseAlarmSet Create(IReadOnlyCollection<Finding> findings, FixCatalog fixes, FalseAlarmSettings settings, bool missesFindings = false)
     {
         ArgumentNullException.ThrowIfNull(findings);
         ArgumentNullException.ThrowIfNull(settings);
@@ -45,7 +45,7 @@ internal sealed class FalseAlarmSet
                 result._evidence.Add(finding, evidence!);
                 if (isClosed)
                 {
-                    (isTooOld ? result._heldBack : result._closed).Add(finding);
+                    (missesFindings ? result._heldBack : result._closed).Add(finding);
                 }
             }
         }
@@ -59,6 +59,6 @@ internal sealed class FalseAlarmSet
     /// <summary>Whether it leaves the open ones.</summary>
     public bool IsClosed(Finding finding) => _closed.Contains(finding);
 
-    /// <summary>Whether it would leave them, and does not only because a source is silent for too long.</summary>
+    /// <summary>Whether it would leave them, and does not only because an answer of a plugin is missing or too old.</summary>
     public bool IsHeldBack(Finding finding) => _heldBack.Contains(finding);
 }

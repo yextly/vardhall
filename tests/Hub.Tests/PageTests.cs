@@ -232,7 +232,7 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("tbody tr").Count));
         Assert.Matches("Ubuntu packages.*Takes them out of the list.*96", page.FindAll("tbody tr")[1].TextContent.ReplaceLineEndings(" "));
-        Assert.Contains("3 of the probable ones are open because a source of vulnerabilities cannot be reached", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("3 of the probable ones are open because the answer of a plugin that can know vulnerabilities is missing", page.Markup, StringComparison.Ordinal);
         Assert.Matches("Final versions of .NET.*Only marks them.*35", page.FindAll("tbody tr")[2].TextContent.ReplaceLineEndings(" "));
         Assert.Single(page.FindAll("h1"));
     }

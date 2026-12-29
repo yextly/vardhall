@@ -21,7 +21,7 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
         var snapshot = await ReadAsync(cancellationToken).ConfigureAwait(false);
         // Only now it is known whether they are open, because a decision or an exception can hold them too
         return snapshot.GetFindings(FindingGroup.Open).Any(snapshot.IsHeldBack)
-            ? snapshot.With([new($"The false alarms are in the lists, because a source of vulnerabilities cannot be reached and its last answer is older than {RuleLimits.MaximumAge.Days} days. Attackers can use them since then.")])
+            ? snapshot.With([new($"The false alarms are in the lists, because the answer of a plugin that can know vulnerabilities is missing or older than {RuleLimits.MaximumAge.Days} days. It could say that attackers use them.")])
             : snapshot;
     }
 
