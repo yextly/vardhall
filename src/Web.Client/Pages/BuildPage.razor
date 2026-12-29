@@ -31,6 +31,10 @@
         }
     </Aside>
     <ChildContent Context="x">
+        @if (x.Shorter is { } shorter)
+        {
+            <p class="notice">This SBOM can be incomplete. It has @Text.Count(shorter.Components, "component"), and an earlier build, <BuildRef Build="shorter.Before" VersionOnly="true" />, has @Text.Number(shorter.ComponentsBefore). What is missing in an SBOM is not checked, so fewer vulnerabilities can be no progress. Look at what creates it.</p>
+        }
         @switch (Tab.Find(GetTabs(x), TabId).Id)
         {
             case Contents:
