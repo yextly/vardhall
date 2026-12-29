@@ -289,7 +289,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         // The next good answer counts again
         (_fixes.IsFailing, _fixes.ConfirmedAt) = (false, null);
         Host.Time.Now += TimeSpan.FromMinutes(10);
-        await GetListAsync();
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((0, 1), await CountAsync());
     }
 
