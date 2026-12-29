@@ -34,6 +34,7 @@ A name or a mode that does not exist stops the start. The page "Plugins" shows e
 ## What is never a false alarm
 
 - **What attackers use,** also when another source says so under a linked number. It stays open and is marked "Probably a false alarm". A person confirms it with a [decision](Web-UI.md#decisions-about-vulnerabilities)
+- Everything, while a source of vulnerabilities cannot be reached and its last answer is older than 7 days, because attackers can use it since then. The pages say so
 - Everything, until Dependency-Track has loaded the list of what attackers use. Without it, nobody knows. The page "Plugins" says how many stay open for this reason
 - What another source reports in the same build without being proven wrong, also under the name of the source package. Only findings of NVD can be wrong in these two ways
 - What Canonical lists as still affected, also in a part only, or fixes only with Ubuntu Pro

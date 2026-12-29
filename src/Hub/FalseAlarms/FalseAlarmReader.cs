@@ -38,7 +38,7 @@ internal sealed class FalseAlarmReader(FalseAlarmSettings settings, TimeProvider
         {
             if ((_current is not { } current) || (current.Snapshot != snapshot) || (current.Fixes != fixes))
             {
-                _current = current = (snapshot, fixes, new Lazy<FalseAlarmSet>(() => FalseAlarmSet.Create(snapshot.AllFindings ?? [], fixes.Catalog, settings)));
+                _current = current = (snapshot, fixes, new Lazy<FalseAlarmSet>(() => FalseAlarmSet.Create(snapshot.AllFindings ?? [], fixes.Catalog, settings, snapshot.HasOldFindings)));
             }
 
             set = current.Set;

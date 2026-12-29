@@ -293,6 +293,64 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Equal((0, 1), await CountAsync());
     }
 
+    /// <summary>The fixes are new, but nobody knows whether attackers use it since the last answer about vulnerabilities.</summary>
+    [Fact]
+    public async Task ASourceThatIsSilentForTooLongOpensThemAgain()
+    {
+        await StartAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        AddUbuntu();
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
+        Assert.Equal((0, 1), await CountAsync());
+
+        await Host.Plugin.StopAsync();
+        Host.Time.Now += TimeSpan.FromDays(7) - TimeSpan.FromMinutes(1);
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
+        Assert.Equal((0, 1), await CountAsync());
+
+        Host.Time.Now += TimeSpan.FromMinutes(10);
+        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
+        Assert.Equal((1, 0), await CountAsync());
+        var list = await GetListAsync();
+        Assert.Contains(list.Problems, x => x.StartsWith("The false alarms are in the lists", StringComparison.Ordinal));
+        // It is still said that it probably is one
+        Assert.True(Assert.Single(list.Content.Items).IsProbablyFalse);
+        Assert.Equal(1, (await Host.GetAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks")).Content.Sum(x => x.HeldBack));
+    }
+
+    /// <summary>A notice about false alarms in the lists would be wrong when none is there because of it.</summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ASourceThatIsSilentForTooLongIsOnlyNamedWhenItOpensSomething(bool isDecided, bool isNamed)
+    {
+        await using var host = await SignInHost.StartAsync();
+        await host.RestartAsync("--plugins", $"{host.PluginAddress},{_fixes.Address}");
+        var (administrator, app) = await host.SignInFirstAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        var project = host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
+        host.Hub.AddFinding(project, host.Hub.AddComponent(project, "quill", "2.0-1ubuntu3.8", Ubuntu), Number);
+        Assert.Equal(1, (await GetListAsync()).Content.FalseAlarms);
+        if (isDecided)
+        {
+            var decision = new DecisionRequest(Number, Ubuntu.Split('?')[0], DecisionKind.NotAffected, DecisionScope.Everywhere, null, "x", new DateOnly(2026, 1, 30));
+            Assert.Equal(System.Net.HttpStatusCode.NoContent, (await administrator.SendAsync("POST", "api/decisions", decision)).Status);
+        }
+
+        await host.StopPluginAsync();
+        host.Time.Now += TimeSpan.FromDays(8);
+        // Nobody stays signed in for so long
+        administrator = host.CreateVisitor();
+        await administrator.SignInAsync("admin", SignInHost.Password, app.GetCode());
+        await administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
+
+        var list = await GetListAsync();
+        Assert.Equal((isDecided ? 0 : 1, 0), (list.Content.Total, list.Content.FalseAlarms));
+        Assert.Equal(isNamed, list.Problems.Any(x => x.StartsWith("The false alarms are in the lists", StringComparison.Ordinal)));
+
+        Task<Answer<FindingList>> GetListAsync() => administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities");
+    }
+
     [Fact]
     public async Task AWeekWithoutAnyPageEndsTheLastAnswerToo()
     {

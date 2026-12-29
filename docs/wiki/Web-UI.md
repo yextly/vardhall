@@ -36,7 +36,7 @@ Vardhall.
 | Covered by an exception | It is in a product without support that has to stay. It is never shown as safe |
 | Set aside by a rule | [The rule for low risk](#the-rule-for-low-risk) is on and matches it. It is not urgent. It never means "not affected" |
 | False alarm | The maker of the component proves that this version does not have it. See [False alarms](False-alarms.md) |
-| Probably a false alarm | The same proof, but it stays open until a person decides, because attackers use it or the check only counts |
+| Probably a false alarm | The same proof, but it stays open, because attackers use it, the check only counts, or a source of vulnerabilities is [silent for too long](False-alarms.md) |
 | Used by attackers | A source knows of attacks with it, such as the list of known exploited vulnerabilities of CISA |
 | Likelihood | How likely it is that somebody uses it in the next 30 days. This is the [EPSS](https://www.first.org/epss/) score. Without a value, nothing is shown |
 | Urgent | Attackers use it, also when a source says so only under a linked number, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. The urgent ones come first. One without a likelihood can be urgent too, so the filter says how many there are |

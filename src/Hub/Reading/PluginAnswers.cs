@@ -30,8 +30,8 @@ internal sealed record FindingsAnswer
     /// <summary>What is missing in it, in words for the reader of a page.</summary>
     public required IReadOnlyList<string> Problems { get; init; }
 
-    /// <summary>The plugin cannot be reached, and confirmed this answer too long ago for a rule.</summary>
-    public bool IsTooOldForRules { get; init; }
+    /// <summary>The plugin cannot be reached, and confirmed this answer too long ago. It can miss what attackers use since then.</summary>
+    public bool IsTooOld { get; init; }
 
     /// <summary>A build that got a new SBOM after this answer is not known in it. What was found in the old one stays.</summary>
     public FindingsAnswer WithoutNewer(IReadOnlyDictionary<Guid, DateTimeOffset?> imports, DateTimeOffset readAt) =>

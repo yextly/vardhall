@@ -125,7 +125,7 @@ public sealed record FindingSummary
     /// <summary>Somebody decided about it before attackers used it, and the decision still counts.</summary>
     public bool NeedsNewLook { get; init; }
 
-    /// <summary>A maker proves that it is a false alarm in one of these builds. When it is still open, a person has to confirm it.</summary>
+    /// <summary>A maker proves that it is a false alarm in one of these builds. It can still be open, and then a person can confirm it.</summary>
     public bool IsProbablyFalse { get; init; }
 
     /// <summary>It is not open in any of these builds, because of such a proof.</summary>
