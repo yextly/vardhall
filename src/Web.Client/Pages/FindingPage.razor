@@ -2,7 +2,7 @@
 @inject SessionState State
 
 <Loaded @ref="_loaded" T="FindingDetail" Address="@Text.FindingAddress(Number, Id)" Title="@(Number.Length > 0 ? Number : "Vulnerability")" Heading="@(x => x.Summary.Vulnerability)" IsBelow="true" Tabs="GetTabs" TabId="@TabId">
-    <Lead Context="x"><b>@x.Summary.ComponentName @x.Summary.ComponentVersion</b>@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")@(x.OtherNames.Count > 0 ? $". Also {string.Join(", ", x.OtherNames)}" : "")</Lead>
+    <Lead Context="x"><b>@x.Summary.ComponentName @x.Summary.ComponentVersion</b>@(string.IsNullOrWhiteSpace(x.Summary.Title) ? "" : $". {x.Summary.Title}")@(x.OtherNames.Count > 0 ? $". Also {string.Join(", ", x.OtherNames)}" : "")@(x.OtherVulnerabilities.Count > 0 ? $". Named together with {string.Join(", ", x.OtherVulnerabilities)} in a source. A decision here counts only for {x.Summary.Vulnerability}" : "")</Lead>
     <Aside Context="x">
         <RatingBadge Value="x.Summary.Rating" />
         <RiskText Finding="x.Summary" />

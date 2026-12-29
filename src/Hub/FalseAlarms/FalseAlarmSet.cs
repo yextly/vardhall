@@ -34,7 +34,7 @@ internal sealed class FalseAlarmSet
             }
 
             // Only a person can close what attackers use, or what nobody says this of
-            var isClosed = all.TrueForAll(x => (settings.Modes[x.Evidence!.Check] == CheckMode.On) && (x.Finding.Vulnerability.IsExploited == false) && !LinkedNumbers.HasAny(x.Finding.Vulnerability, exploited));
+            var isClosed = all.TrueForAll(x => (settings.Modes[x.Evidence!.Check] == CheckMode.On) && (x.Finding.Vulnerability.IsExploited == false) && !exploited.Include(x.Finding.Vulnerability));
             foreach (var (finding, evidence) in all)
             {
                 result._evidence.Add(finding, evidence!);

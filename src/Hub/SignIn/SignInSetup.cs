@@ -40,6 +40,8 @@ internal static class SignInSetup
         services.AddHostedService<InstallationCheck>();
         services.AddSingleton<Maintenance>();
         services.AddHostedService(x => x.GetRequiredService<Maintenance>());
+        services.AddSingleton<AttackWatch>();
+        services.AddHostedService(x => x.GetRequiredService<AttackWatch>());
     }
 
     /// <summary>Also for the commands, which have no pages.</summary>

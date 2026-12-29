@@ -109,6 +109,63 @@ public sealed class PageTests : BunitContext
     }
 
     [Theory]
+    [InlineData(true, "Attackers use this vulnerability already")]
+    [InlineData(false, "open again when attackers start")]
+    public async Task WhoAcceptsARiskReadsWhatAttackersDo(bool isExploited, string expected)
+    {
+        await SignInAsync(Role.Editor);
+        var detail = CreateDetail();
+        ShowFinding(detail with { Summary = detail.Summary with { IsExploited = isExploited }, Builds = [new FindingBuild(_orders, false)] });
+        var page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("form")));
+
+        await page.FindAll("form select")[0].ChangeAsync(new ChangeEventArgs { Value = "RiskAccepted" });
+
+        Assert.Contains(expected, page.Find("form").TextContent, StringComparison.Ordinal);
+        _host.Answers["decisions"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        await page.FindAll("form select")[1].ChangeAsync(new ChangeEventArgs { Value = "Everywhere" });
+        await page.Find("form textarea").ChangeAsync(new ChangeEventArgs { Value = "Behind a wall" });
+        await page.Find("form").SubmitAsync();
+        page.WaitForAssertion(() => Assert.Single(_host.Bodies));
+        Assert.Equal(isExploited, JsonSerializer.Deserialize(_host.Bodies.Single(), ApiJsonContext.Default.DecisionRequest)!.IsExploited);
+    }
+
+    [Fact]
+    public async Task AnOldDecisionCanBeMadeAgainWhenAttackersUseTheVulnerability()
+    {
+        await SignInAsync(Role.Editor);
+        var detail = CreateDetail();
+        ShowFinding(detail with
+        {
+            Summary = detail.Summary with { IsExploited = true, NeedsNewLook = true },
+            Builds = [new FindingBuild(_orders, true, NeedsNewLook: true)],
+            Decisions = [CreateDecision() with { IsFromBeforeAttackers = true }, CreateDecision() with { Kind = DecisionKind.RiskAccepted, State = DecisionState.Reopened, IsFromBeforeAttackers = true }],
+        });
+
+        var page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
+
+        page.WaitForAssertion(() => Assert.Contains("Look again, and decide again", page.Find(".notice").TextContent, StringComparison.Ordinal));
+        Assert.Contains("Made before attackers used it", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("Open again, because attackers use it", page.Markup, StringComparison.Ordinal);
+        Assert.Equal(2, page.FindAll("button").Count(x => x.TextContent == "Undo"));
+        Assert.Contains(page.FindAll("form option"), x => x.TextContent.StartsWith("Only ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheOverviewAndTheListSayWhatNeedsANewLook()
+    {
+        Answer("overview", CreateOverview() with { DecidedInUse = 2, NeedNewLookInUse = 1 });
+        var overview = Render<OverviewPage>();
+        overview.WaitForAssertion(() => Assert.Equal("vulnerabilities?use=InUse&lookAgain=true", overview.Find(".notice a").GetAttribute("href")));
+
+        Answer("vulnerabilities?use=InUse&lookAgain=true&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1, NeedNewLook = 1 });
+        Services.GetRequiredService<NavigationManager>().NavigateTo("vulnerabilities?use=InUse&lookAgain=true");
+        var list = Render<FindingsPage>();
+        list.WaitForAssertion(() => Assert.Contains("1 vulnerability matches", list.Find("[role=status]").TextContent, StringComparison.Ordinal));
+        Assert.True(list.FindAll("label.check").Single(x => x.TextContent.Contains("Look again (1)", StringComparison.Ordinal)).QuerySelector("input")!.HasAttribute("checked"));
+    }
+
+    [Theory]
     [InlineData(BuildKind.Cluster, 2)]
     [InlineData(BuildKind.Application, 1)]
     public async Task ADecisionCanBeAboutEachClusterWhoseNameDiffersInCase(BuildKind kind, int expected)
@@ -256,6 +313,19 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Contains(note, page.Markup, StringComparison.Ordinal));
         Assert.Equal(!isCovered, page.Markup.Contains("It stays open until a person confirms", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ThePageOfAVulnerabilityNamesTheOtherOnesAndWhatWasReplaced()
+    {
+        Services.GetRequiredService<NavigationManager>().NavigateTo("vulnerability?vulnerability=CVE-2026-1&component=quill");
+        Answer("vulnerability?vulnerability=CVE-2026-1&component=quill", CreateDetail() with { IsKeptOpen = true, OtherVulnerabilities = ["CVE-2026-2", "CVE-2026-3"], Decisions = [CreateDecision() with { State = DecisionState.Replaced }] });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Named together with CVE-2026-2, CVE-2026-3 in a source. A decision here counts only for CVE-2026-1", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("Replaced by a newer one", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("Only a decision closes it", page.Markup, StringComparison.Ordinal);
     }
 
     [Fact]

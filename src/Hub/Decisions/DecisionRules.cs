@@ -7,19 +7,29 @@ namespace Yextly.Vardhall.Hub.Decisions;
 /// <summary>What a decision counts for.</summary>
 internal static class DecisionRules
 {
-    public static bool Covers(Decision decision, HubProject project, Finding finding) => IsAbout(decision, finding) && Includes(decision, project);
+    /// <param name="decision">The decision.</param>
+    /// <param name="project">The build with the finding.</param>
+    /// <param name="finding">The finding.</param>
+    /// <param name="shared">The numbers that belong to several CVE numbers.</param>
+    public static bool Covers(Decision decision, HubProject project, Finding finding, IReadOnlySet<string> shared) => IsAbout(decision, finding, shared) && Includes(decision, project);
 
     /// <summary>Whether it is the same problem in the same version of the component, whichever source reports it.</summary>
-    public static bool IsAbout(Decision decision, Finding finding) =>
+    public static bool IsAbout(Decision decision, Finding finding, IReadOnlySet<string> shared) =>
         (decision.Component == finding.Component.Key)
         && (IsSame(decision.Vulnerability, finding.Vulnerability.Id)
-            // A problem can get its CVE number after the decision. Two CVE numbers are always two problems, also when one record names both
-            || (!Vulnerability.IsCve(decision.Vulnerability) && finding.Vulnerability.Names.Any(x => IsSame(x, decision.Vulnerability))));
+            // A problem can get its CVE number after the decision. With two of them, each is a problem that nobody decided about yet
+            || (!Vulnerability.IsCve(decision.Vulnerability) && (!Vulnerability.IsCve(finding.Vulnerability.Id) || !shared.Contains(decision.Vulnerability)) && finding.Vulnerability.Names.Any(x => IsSame(x, decision.Vulnerability))));
 
     public static DecisionState GetState(Decision decision, DateOnly today) =>
         decision.UndoneAt != null ? DecisionState.Undone
         : decision.EndsOn < today ? DecisionState.Ended
         : DecisionState.Active;
+
+    /// <summary>Whether it still counts when attackers use the vulnerability. Nobody accepts a risk that became much higher later.</summary>
+    public static bool Counts(Decision decision, bool isExploited) => (decision.Kind != DecisionKind.RiskAccepted) || KnowsAttackers(decision, isExploited);
+
+    /// <summary>Whether the person knew what is known about attackers. What was seen once stays, also when the sources do not say it any more.</summary>
+    public static bool KnowsAttackers(Decision decision, bool isExploited) => decision.WasExploited || (!isExploited && (decision.AttackedAt == null));
 
     private static bool Includes(Decision decision, HubProject project) => decision.Scope switch
     {
