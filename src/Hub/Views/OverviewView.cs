@@ -1,4 +1,5 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -10,9 +11,9 @@ internal static class OverviewView
 
     private const int TopFindings = 5;
 
-    public static Overview Create(Snapshot snapshot, DateTimeOffset now)
+    public static Overview Create(Snapshot snapshot, InstanceLimits limits, DateTimeOffset now)
     {
-        var ages = snapshot.Environments.Select(x => (Name: x, Age: EnvironmentView.GetAge(snapshot, x, now))).ToList();
+        var ages = snapshot.Environments.Select(x => (Name: x, Age: EnvironmentView.GetAge(snapshot, limits, x, now))).ToList();
         // A bundle has no content of its own, and counting it would count its containers twice
         var builds = snapshot.Projects.Where(x => !x.IsBundle && Snapshot.HasSbom(x)).ToList();
         var used = builds.Where(snapshot.IsInUse).ToList();

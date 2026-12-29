@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229142856_RuleFiles";
+    public override string LastMigrationId => "20261229173601_StoredLimits";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -515,6 +515,29 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("AccountId");
 
                 b.ToTable("sessions");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredLimit", b =>
+            {
+                b.Property<string>("Name")
+                    .HasMaxLength(50)
+                    .HasColumnType("character varying(50)");
+
+                b.Property<DateTimeOffset>("ChangedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ChangedBy")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<decimal>("Value")
+                    .HasPrecision(9, 2)
+                    .HasColumnType("numeric(9,2)");
+
+                b.HasKey("Name");
+
+                b.ToTable("limits");
             });
 
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredRule", b =>

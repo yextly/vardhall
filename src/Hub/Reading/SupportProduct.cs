@@ -28,8 +28,6 @@ internal readonly record struct SupportEnd(DateOnly? LastDay, bool HasEnded)
 /// <summary>A line of versions that is supported together, such as 24.04 of Ubuntu.</summary>
 internal sealed record SupportRelease
 {
-    public const int SoonDays = 90;
-
     public required string Version { get; init; }
 
     public required string Name { get; init; }
@@ -54,10 +52,12 @@ internal sealed record SupportRelease
     public string? Source { get; init; }
 
     /// <summary>From the day, because a flag was true only when the data was made. The last day itself still has support.</summary>
-    public SupportState GetState(DateOnly today) =>
+    /// <param name="today">In UTC.</param>
+    /// <param name="soonDays">So many days before its last day, it ends soon.</param>
+    public SupportState GetState(DateOnly today, int soonDays) =>
         Security.LastDay is not { } day ? Security.HasEnded ? SupportState.Ended : SupportState.Supported
         : day < today ? SupportState.Ended
-        : day.DayNumber - today.DayNumber <= SoonDays ? SupportState.EndsSoon
+        : day.DayNumber - today.DayNumber <= soonDays ? SupportState.EndsSoon
         : SupportState.Supported;
 }
 

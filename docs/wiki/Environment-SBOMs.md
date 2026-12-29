@@ -58,7 +58,7 @@ Without the digest, a container is found by its repository and tag. That is wron
 
 `vardhall mark` reads the files and marks the container builds in Dependency-Track. The [README](../../README.md) shows how to run it.
 
-The pages show for each environment the time that its last file has, or the one of its cluster when that is older. **After 30 days without a new file they warn,** because something else can run there now, for example when the nightly run stopped. A file that is too old, from the future, empty or incomplete does not count as
+The pages show for each environment the time that its last file has, or the one of its cluster when that is older. **After 30 days without a new file they warn** ([by default](Limits.md)), because something else can run there now, for example when the nightly run stopped. A file that is too old, from the future, empty or incomplete does not count as
 a new one, and neither does a run that could not change everything. Vardhall does not know the time of files from before it kept this, so it says "Not known" until a file counts.
 
 The time stays as it was, or "Not known", also in these cases, because a part of what the page shows is then older:

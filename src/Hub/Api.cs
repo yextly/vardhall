@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.FalseAlarms;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.SignIn;
@@ -23,32 +24,44 @@ internal static class Api
         // Before the others, so no address can forget it
         group.AddEndpointFilter(async (context, next) => Hide(await HandleAsync(context, next).ConfigureAwait(false), context.HttpContext.User, settings));
 
-        group.MapGet("/overview", (DecisionReader reader, TimeProvider clock, CancellationToken token) => AnswerAsync(reader, x => OverviewView.Create(x, clock.GetUtcNow()), token));
+        group.MapGet("/overview", async (DecisionReader reader, RequestLimits limits, TimeProvider clock, CancellationToken token) =>
+        {
+            var current = await limits.GetAsync(token).ConfigureAwait(false);
+            return await AnswerAsync(reader, x => OverviewView.Create(x, current, clock.GetUtcNow()), token).ConfigureAwait(false);
+        });
         group.MapGet("/vulnerabilities", (DecisionReader reader, FindingUse? use, Severity[] severity, bool? decided, bool? falseAlarms, bool? covered, bool? setAside, bool? wouldSetAside, bool? lookAgain, bool? urgent, string? environment, string? component, bool? byComponent, int? take, CancellationToken token) =>
             AnswerAsync(reader, x => FindingViews.GetList(x, use, severity, lookAgain == true ? FindingGroup.Decided : falseAlarms == true ? FindingGroup.FalseAlarm : decided == true ? FindingGroup.Decided : covered == true ? FindingGroup.Covered : setAside == true ? FindingGroup.SetAside : wouldSetAside == true ? FindingGroup.WouldSetAside : FindingGroup.Open, urgent == true, lookAgain == true, environment, component, byComponent == true, Math.Clamp(take ?? 50, 1, MaximumItems)), token));
         group.MapGet("/vulnerability", (DecisionReader reader, string vulnerability, string component, CancellationToken token) =>
             FindAsync(reader, x => FindingViews.GetDetailAsync(reader, x, vulnerability, component, token), token));
         group.MapGet("/products", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, ProductView.Create, token));
-        group.MapGet("/builds/{id:guid}", async (DecisionReader decisions, HubReader reader, SupportReader support, ExceptionReader exceptions, TimeProvider clock, Guid id, CancellationToken token) =>
+        group.MapGet("/builds/{id:guid}", async (DecisionReader decisions, HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, TimeProvider clock, Guid id, CancellationToken token) =>
         {
             var snapshot = await decisions.GetAsync(token).ConfigureAwait(false);
-            var (build, problems) = await BuildView.CreateAsync(reader, support, clock, await exceptions.GetActiveAsync(token).ConfigureAwait(false), snapshot, id, token).ConfigureAwait(false);
+            var (build, problems) = await BuildView.CreateAsync(reader, support, await limits.GetAsync(token).ConfigureAwait(false), clock, await exceptions.GetActiveAsync(token).ConfigureAwait(false), snapshot, id, token).ConfigureAwait(false);
             return build == null ? FailNotFound(snapshot.Problems) : Results.Ok(CreateAnswer(snapshot, build, problems));
         });
-        group.MapGet("/environments", (DecisionReader reader, TimeProvider clock, CancellationToken token) => AnswerAsync(reader, x => EnvironmentView.GetList(x, clock.GetUtcNow()), token));
-        group.MapGet("/environment", (DecisionReader reader, TimeProvider clock, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name, clock.GetUtcNow())), token));
+        group.MapGet("/environments", async (DecisionReader reader, RequestLimits limits, TimeProvider clock, CancellationToken token) =>
+        {
+            var current = await limits.GetAsync(token).ConfigureAwait(false);
+            return await AnswerAsync(reader, x => EnvironmentView.GetList(x, current, clock.GetUtcNow()), token).ConfigureAwait(false);
+        });
+        group.MapGet("/environment", async (DecisionReader reader, RequestLimits limits, TimeProvider clock, string name, CancellationToken token) =>
+        {
+            var current = await limits.GetAsync(token).ConfigureAwait(false);
+            return await FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, current, name, clock.GetUtcNow())), token).ConfigureAwait(false);
+        });
         group.MapGet("/search", SearchAsync);
-        group.MapGet("/support", async (HubReader reader, SupportReader support, ExceptionReader exceptions, FindingUse? use, SupportState? state, bool? toFix, bool? tolerated, int? take, CancellationToken token) =>
+        group.MapGet("/support", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, FindingUse? use, SupportState? state, bool? toFix, bool? tolerated, int? take, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
-            var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
+            var report = await support.GetAsync(snapshot, await limits.GetAsync(token).ConfigureAwait(false), token).ConfigureAwait(false);
             var active = await exceptions.GetActiveAsync(token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, active, use, state, toFix == true, tolerated == true, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
         });
-        group.MapGet("/exceptions", async (HubReader reader, SupportReader support, ExceptionReader exceptions, CancellationToken token) =>
+        group.MapGet("/exceptions", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
-            var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
+            var report = await support.GetAsync(snapshot, await limits.GetAsync(token).ConfigureAwait(false), token).ConfigureAwait(false);
             var all = await exceptions.GetHistoryAsync(null, null, token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, AddNeed(snapshot, report, all), report.Problems));
         });
@@ -57,7 +70,7 @@ internal static class Api
             var (platforms, problems) = await reader.GetPlatformsAsync(token).ConfigureAwait(false);
             return Results.Ok(new Answer<IReadOnlyList<PlatformLink>> { ReadAt = clock.GetUtcNow(), Problems = [.. problems.Select(x => x.Text)], Content = platforms });
         });
-        group.MapGet("/platforms/{id}", async (HubReader reader, SupportReader support, string id, FindingUse? use, CancellationToken token) =>
+        group.MapGet("/platforms/{id}", async (HubReader reader, SupportReader support, RequestLimits limits, string id, FindingUse? use, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var (platforms, problems) = await reader.GetPlatformsAsync(token).ConfigureAwait(false);
@@ -66,13 +79,13 @@ internal static class Api
                 return FailNotFound(problems, "No plugin for this platform is connected.");
             }
 
-            var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
+            var report = await support.GetAsync(snapshot, await limits.GetAsync(token).ConfigureAwait(false), token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, PlatformViews.GetList(snapshot, report, platform, use, support.FindLowestRelease(id, snapshot)), report.GetProblems(id)));
         });
-        group.MapGet("/support-line", async (HubReader reader, SupportReader support, ExceptionReader exceptions, string product, string? line, string? version, CancellationToken token) =>
+        group.MapGet("/support-line", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, string product, string? line, string? version, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
-            var report = await support.GetAsync(snapshot, token).ConfigureAwait(false);
+            var report = await support.GetAsync(snapshot, await limits.GetAsync(token).ConfigureAwait(false), token).ConfigureAwait(false);
             if (SupportViews.GetDetail(snapshot, report, new SupportKey(product, line, line == null ? version ?? "" : null)) is not { } detail)
             {
                 return FailNotFound(snapshot.Problems.Concat(report.Problems));

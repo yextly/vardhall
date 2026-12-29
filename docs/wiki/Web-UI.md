@@ -3,7 +3,7 @@
 The pages show which environments and bundles are affected, what is in use, and what could **not** be checked. They are the only pages people use. Dependency-Track stays behind
 them, as a [plugin](Hub.md). Its settings are still made there, by administrators.
 
-This is a first version. The pages only read, apart from accounts, keys, [exceptions](#exceptions-for-products-without-support), [decisions](#decisions-about-vulnerabilities) and rules. The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
+This is a first version. The pages only read, apart from accounts, keys, [exceptions](#exceptions-for-products-without-support), [decisions](#decisions-about-vulnerabilities), rules and [limits](Limits.md). The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
 
 ## The pages
 
@@ -15,6 +15,7 @@ This is a first version. The pages only read, apart from accounts, keys, [except
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
 | Rules | What the [rule for low risk](#the-rule-for-low-risk) sets aside, and who turned it on. Also what [rules of your own](#rules-of-your-own) would do |
+| Limits | The [numbers](Limits.md) at which Vardhall changes what it says, such as when data are old. Only administrators change them |
 | Kubernetes | The APIs that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page, and without its plugin there is no entry in the menu |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Applications, Containers | Each one with its newest build and what is in use |
@@ -42,13 +43,13 @@ Vardhall.
 | Urgent | Attackers use it, also when a source says so only under a linked number, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. [A rule of your own](#rules-of-your-own) can mark others as urgent, and then the page names it. The urgent ones come first. One without a likelihood can be urgent too, so the filter says how many there are |
 | In use | The build, or a container that ships it, has a tag `env:<name>` from `vardhall mark` |
 | Newest build | The build uploaded with `--latest` |
-| This SBOM can be incomplete | It has at least 50 % fewer components than the build of the same product that was uploaded before it. When the build has a version line, the one before in that line counts, if there is one. An earlier build that is short itself is left out, among the last 5. What creates the SBOM can be broken. The page of the build warns, and the upload is accepted. No warning is no proof that an SBOM is complete. Bundles never get it. It ends when the last 5 earlier builds are all short too. A build is compared only with other versions that are in the hub and were not uploaded again later, so an SBOM that replaces the one of the same version is not compared with that one |
+| This SBOM can be incomplete | It has at least 50 % fewer components ([by default](Limits.md)) than the build of the same product that was uploaded before it. When the build has a version line, the one before in that line counts, if there is one. An earlier build that is short itself is left out, among the last 5. What creates the SBOM can be broken. The page of the build warns, and the upload is accepted. No warning is no proof that an SBOM is complete. Bundles never get it. It ends when the last 5 earlier builds are all short too. A build is compared only with other versions that are in the hub and were not uploaded again later, so an SBOM that replaces the one of the same version is not compared with that one |
 | Not found, still there, in some | Whether the newest builds of the same products still have it. "Not known" when a source did not check one of them. In the comparison of two builds, what is gone is not known when a source did not check the new one, and what is new when it did not check the old one. None is never shown as 0 when a source did not check one of the two |
 | No SBOM | A bundle lists it, but the hub has no SBOM for it. It can contain anything |
 | Not checked | A policy of the recommended settings reports the component, its type has no vulnerability data, or the hub never looked at the build |
 | Not identified | Nothing says which package the component is, so no source can find it |
 | Not in any public source | A project of your own, the name of an operating system, or the lowest .NET runtime that an application accepts. Nobody outside can know it, so it does not count as missing |
-| Ended, ends soon | The last day with security fixes has passed, or is in the next 90 days |
+| Ended, ends soon | The last day with security fixes has passed, or is in the next 90 days, [by default](Limits.md) |
 | To fix | Ended, or ends soon |
 | Tolerated | It has ended or ends soon, and an exception says why it has to stay. It is never shown as supported |
 | Discontinued | It has ended, and its source publishes no last day. That can be only the opinion of the source, so the page names it |

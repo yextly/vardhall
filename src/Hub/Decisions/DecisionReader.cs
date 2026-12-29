@@ -1,6 +1,7 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Yextly.Vardhall.Hub.FalseAlarms;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
@@ -9,7 +10,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.Decisions;
 
 /// <summary>Reads what the plugins said, together with the false alarms, the decisions and the exceptions as they are now. They count at once, although the reading is kept.</summary>
-internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader falseAlarms, ExceptionReader exceptions, SupportReader support, RuleCache cache, RuleDirectory directory, TimeProvider clock, IServiceProvider services, ILogger<DecisionReader> logger)
+internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader falseAlarms, ExceptionReader exceptions, SupportReader support, RuleCache cache, RuleDirectory directory, RequestLimits limits, TimeProvider clock, IServiceProvider services, ILogger<DecisionReader> logger)
 {
     // Without a sign-in there is no database, and nobody who could decide
     private readonly VardhallDbContext? _database = services.GetService<VardhallDbContext>();
@@ -210,7 +211,7 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
             return snapshot;
         }
 
-        var report = await support.GetAsync(snapshot.WithoutDecisions, SupportReader.ShortWait, cancellationToken).ConfigureAwait(false);
+        var report = await support.GetAsync(snapshot.WithoutDecisions, await limits.GetAsync(cancellationToken).ConfigureAwait(false), SupportReader.ShortWait, cancellationToken).ConfigureAwait(false);
         var isMissing = (snapshot.AllFindings ?? []).Select(x => x.Project).Distinct().Any(x => !report.Builds.ContainsKey(x) && snapshot.Find(x) is { } project && (project.IsActive || snapshot.IsInUse(project)));
         return snapshot.With(CoverSet.Create(snapshot, report, active), isMissing ? [new("It is not known yet which products are in some of the builds, so the exceptions do not cover their vulnerabilities. Until then they are in the lists.")] : []);
     }

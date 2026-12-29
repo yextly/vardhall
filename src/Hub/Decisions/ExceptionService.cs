@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
@@ -10,7 +11,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.Decisions;
 
 /// <summary>Makes, reviews and ends exceptions for products without support.</summary>
-internal sealed class ExceptionService(HubReader reader, SupportReader support, VardhallDbContext database, AuditLog audit, TimeProvider clock)
+internal sealed class ExceptionService(HubReader reader, SupportReader support, RequestLimits limits, VardhallDbContext database, AuditLog audit, TimeProvider clock)
 {
     private const string Changed = "There is no such exception, or it does not count any more.";
 
@@ -29,7 +30,7 @@ internal sealed class ExceptionService(HubReader reader, SupportReader support, 
         }
 
         var snapshot = await reader.GetAsync(cancellationToken).ConfigureAwait(false);
-        var report = await support.GetAsync(snapshot, cancellationToken).ConfigureAwait(false);
+        var report = await support.GetAsync(snapshot, await limits.GetAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         if (SupportViews.GetDetail(snapshot, report, new SupportKey(request.Product ?? "", request.Line, null)) is not { } detail || (request.Line == null))
         {
             return (StatusCodes.Status404NotFound, "The hub had no such release line when it was read.");

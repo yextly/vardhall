@@ -7,6 +7,7 @@ public enum IconName
     EndOfLife,
     Exceptions,
     Rules,
+    Limits,
     Kubernetes,
     Platform,
     Clusters,

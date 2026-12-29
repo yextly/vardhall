@@ -1,4 +1,5 @@
 @page "/"
+@inherits LimitsComponent
 
 <Loaded T="Overview" Address="overview" Title="Overview" Heading="GetHeading">
     <Lead Context="x">
@@ -28,7 +29,7 @@
                         }
                         @if (x.OldEnvironments.Count > 0)
                         {
-                            <p class="notice">The data of <a href="environments">@Text.Count(x.OldEnvironments.Count, "environment")</a> are from @Text.Number(DataAge.MaximumDays) days ago or more, so something else can run there now: @Text.List(x.OldEnvironments, 5)</p>
+                            <p class="notice">The data of <a href="environments">@Text.Count(x.OldEnvironments.Count, "environment")</a> are from @Limits.Days(LimitNames.EnvironmentAge) ago or more, so something else can run there now: @Text.List(x.OldEnvironments, 5)</p>
                         }
                         @if (x.NeedNewLookInUse > 0)
                         {

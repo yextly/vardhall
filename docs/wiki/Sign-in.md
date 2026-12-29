@@ -18,7 +18,7 @@ Vardhall shows the weak points of every environment, so nobody reads anything wi
 | --- | --- |
 | Viewer | Read everything |
 | Editor | Also [decide about vulnerabilities](Web-UI.md#decisions-about-vulnerabilities), make [exceptions for products without support](Web-UI.md#exceptions-for-products-without-support), let the [rule for low risk](Web-UI.md#the-rule-for-low-risk) count, and write [rules of their own](Web-UI.md#rules-of-your-own) that only count |
-| Administrator | Also turn the [rule for low risk](Web-UI.md#the-rule-for-low-risk) and the [rules of your own](Web-UI.md#rules-of-your-own) on, change them while they are on, manage accounts and keys, and read the audit log |
+| Administrator | Also turn the [rule for low risk](Web-UI.md#the-rule-for-low-risk) and the [rules of your own](Web-UI.md#rules-of-your-own) on, change them while they are on, change the [limits](Limits.md), manage accounts and keys, and read the audit log |
 
 There are no limits for single environments yet. **Everybody who can sign in sees all of them.**
 
@@ -106,7 +106,7 @@ A key is shown once, ends after a year at most, and can be revoked. No key can m
 
 ## What is recorded
 
-Sign-ins, refused ones included, every change of an account or key, every decision about a vulnerability, every exception, every change of a rule, and what keys did, for 90 days by default:
+Sign-ins, refused ones included, every change of an account or key, every decision about a vulnerability, every exception, every change of a rule or a [limit](Limits.md), and what keys did, for 90 days by default:
 
 - Each SBOM that was accepted, with the build
 - Each rule that somebody, or a [file](Web-UI.md#rules-in-files), wrote, changed, turned on or off, or deleted, with the whole rule before and after

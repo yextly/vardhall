@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Views;
 using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -27,13 +28,14 @@ internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, Supp
 /// <param name="Platforms">Those that something is known about.</param>
 /// <param name="Builds">The builds that were compared.</param>
 /// <param name="Today">What the states are calculated for.</param>
+/// <param name="SoonDays">So many days before its last day, the support of something ends soon.</param>
 /// <param name="NotCovered">How many different components nobody publishes dates for.</param>
 /// <param name="FromDistribution">How many different packages their operating system looks after.</param>
 /// <param name="ConfirmedAt">When the oldest published dates were confirmed.</param>
 /// <param name="Problems">What is missing or old in the support dates and in the builds, in words for the reader of a page.</param>
 /// <param name="BuildProblems">Those that every page has, also the one of a platform.</param>
 /// <param name="PlatformProblems">Those of the platforms, with their ids.</param>
-internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platforms, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems, IReadOnlyList<Problem> BuildProblems, IReadOnlyList<(string Platform, Problem Problem)> PlatformProblems)
+internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platforms, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, int SoonDays, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems, IReadOnlyList<Problem> BuildProblems, IReadOnlyList<(string Platform, Problem Problem)> PlatformProblems)
 {
     public IEnumerable<Problem> GetProblems(string platform) => PlatformProblems.Where(x => x.Platform == platform).Select(x => x.Problem).Concat(BuildProblems);
 }
@@ -47,9 +49,6 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
     /// <summary>The page of one build has more to show than the dates.</summary>
     public static readonly TimeSpan ShortWait = TimeSpan.FromSeconds(1);
 
-    /// <summary>Older dates get a warning, also when no plugin reports a problem.</summary>
-    public static readonly TimeSpan OldAge = TimeSpan.FromDays(30);
-
     // More would slow down Dependency-Track for everybody else
     private const int MaximumReads = 4;
 
@@ -61,17 +60,19 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
 
     /// <summary>Only the dates, for the page of one build.</summary>
     /// <returns>Null when there are none. With what is missing or old in them.</returns>
-    public async Task<(SupportCalendar? Calendar, IReadOnlyList<Problem> Problems)> GetCalendarAsync(Snapshot snapshot, CancellationToken cancellationToken)
+    public async Task<(SupportCalendar? Calendar, IReadOnlyList<Problem> Problems)> GetCalendarAsync(Snapshot snapshot, InstanceLimits limits, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(limits);
+
         var work = GetWork(snapshot);
         try
         {
             var comparison = await work.Comparison.WaitAsync(ShortWait, cancellationToken).ConfigureAwait(false);
-            return (comparison?.Calendar, CreateAllProblems(work));
+            return (comparison?.Calendar, CreateAllProblems(work, limits));
         }
         catch (TimeoutException)
         {
-            return (null, CreateAllProblems(work));
+            return (null, CreateAllProblems(work, limits));
         }
     }
 
@@ -128,14 +129,16 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         return new BuildMatches(matches, notCovered, fromDistribution, [.. retirements.Distinct()], otherParts);
     }
 
-    public Task<SupportReport> GetAsync(Snapshot snapshot, CancellationToken cancellationToken) => GetAsync(snapshot, LongestWait, cancellationToken);
+    public Task<SupportReport> GetAsync(Snapshot snapshot, InstanceLimits limits, CancellationToken cancellationToken) => GetAsync(snapshot, limits, LongestWait, cancellationToken);
 
     /// <param name="snapshot">The reading.</param>
+    /// <param name="limits">From when on something is old, or ends soon.</param>
     /// <param name="longestWait">After this time, the answer is what is there.</param>
     /// <param name="cancellationToken">Ends the request.</param>
-    public async Task<SupportReport> GetAsync(Snapshot snapshot, TimeSpan longestWait, CancellationToken cancellationToken)
+    public async Task<SupportReport> GetAsync(Snapshot snapshot, InstanceLimits limits, TimeSpan longestWait, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(limits);
 
         var work = GetWork(snapshot);
         Task reading;
@@ -159,7 +162,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
             // It goes on, and the page says what is missing
         }
 
-        return CreateReport(work);
+        return CreateReport(work, limits);
     }
 
     private Work GetWork(Snapshot snapshot)
@@ -247,7 +250,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         work.EndedAt = clock.GetUtcNow();
     }
 
-    private SupportReport CreateReport(Work work)
+    private SupportReport CreateReport(Work work, InstanceLimits limits)
     {
         // It can end while this runs
         var isCompared = work.Comparison.IsCompletedSuccessfully;
@@ -286,16 +289,16 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         // Nothing was compared, and that is not the same as nothing was found
         var isKnown = (comparison != null) && ((builds.Count > 0) || (work.Builds.Count == 0));
         var (notCovered, fromDistribution) = work.Count(builds);
-        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, notCovered, fromDistribution, Today, GetReading(work)?.ConfirmedAt, [.. CreateDateProblems(work), .. problems], problems, CreatePlatformProblems(work));
+        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, notCovered, fromDistribution, Today, limits.SupportEndsSoonDays, GetReading(work)?.ConfirmedAt, [.. CreateDateProblems(work, limits), .. problems], problems, CreatePlatformProblems(work, limits));
     }
 
     private static SupportReading? GetReading(Work work) => work.Snapshot.Support.IsCompletedSuccessfully ? work.Snapshot.Support.Result : null;
 
     // For the page of one build, which shows the dates and the platforms
-    private List<Problem> CreateAllProblems(Work work) =>
-        work.Comparison.IsCompletedSuccessfully ? [.. CreateDateProblems(work), .. CreatePlatformProblems(work).Select(x => x.Problem)] : [new(StillReading)];
+    private List<Problem> CreateAllProblems(Work work, InstanceLimits limits) =>
+        work.Comparison.IsCompletedSuccessfully ? [.. CreateDateProblems(work, limits), .. CreatePlatformProblems(work, limits).Select(x => x.Problem)] : [new(StillReading)];
 
-    private List<Problem> CreateDateProblems(Work work)
+    private List<Problem> CreateDateProblems(Work work, InstanceLimits limits)
     {
         if (GetReading(work) is not { } reading || !work.Comparison.IsCompletedSuccessfully)
         {
@@ -303,7 +306,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         }
 
         var problems = reading.Problems.ToList();
-        if (problems.TrueForAll(x => x.IsLeftOut) && (reading.ConfirmedAt is { } time) && (clock.GetUtcNow() - time > OldAge))
+        if (problems.TrueForAll(x => x.IsLeftOut) && (reading.ConfirmedAt is { } time) && (clock.GetUtcNow() - time > limits.SupportDataAge))
         {
             problems.Add(new($"The support dates are from {time.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing."));
         }
@@ -316,11 +319,11 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         return problems;
     }
 
-    private List<(string Platform, Problem Problem)> CreatePlatformProblems(Work work) => GetReading(work) is not { } reading ? [] :
+    private List<(string Platform, Problem Problem)> CreatePlatformProblems(Work work, InstanceLimits limits) => GetReading(work) is not { } reading ? [] :
     [
         .. reading.PlatformProblems,
         .. reading.Platforms
-            .Where(x => (clock.GetUtcNow() - x.ConfirmedAt > OldAge) && !reading.PlatformProblems.Any(p => (p.Platform == x.Id) && !p.Problem.IsLeftOut))
+            .Where(x => (clock.GetUtcNow() - x.ConfirmedAt > limits.SupportDataAge) && !reading.PlatformProblems.Any(p => (p.Platform == x.Id) && !p.Problem.IsLeftOut))
             .Select(x => (x.Id, new Problem($"The entries of {x.Name} are from {x.ConfirmedAt!.Value.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}, so newer ones are missing."))),
     ];
 

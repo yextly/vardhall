@@ -5,7 +5,7 @@ public enum SupportState
 {
     Ended,
 
-    /// <summary>Within 90 days.</summary>
+    /// <summary>Within the days of <see cref="LimitNames.SupportEndsSoon"/>.</summary>
     EndsSoon,
 
     /// <summary>The product has published dates, but not for this version.</summary>

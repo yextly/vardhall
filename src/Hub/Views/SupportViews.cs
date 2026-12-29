@@ -84,7 +84,7 @@ internal static class SupportViews
             IsOwn = release?.IsOwn == true,
             LatestVersion = release is { LatestVersion.Length: > 0 } ? release.LatestVersion : null,
             NotesLink = release?.NotesLink,
-            Successor = FindSuccessor(entries[0].Match, report.Today),
+            Successor = FindSuccessor(entries[0].Match, report),
             Components = [.. entries.Select(x => x.Component).Distinct().OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Version, StringComparer.Ordinal).Select(x => new SupportComponent(x.Name, x.Version, x.Purl))],
             Containers = snapshot.CreateLinks(projects.Where(x => x.IsContainer).Concat(projects.Where(x => x.IsApplication).SelectMany(snapshot.GetContainers))),
             Applications = snapshot.CreateLinks(projects.Where(x => x.IsApplication)),
@@ -122,7 +122,8 @@ internal static class SupportViews
     /// <param name="matches">Its components with support dates.</param>
     /// <param name="exceptions">The ones that count now.</param>
     /// <param name="today">In UTC.</param>
-    public static BuildSupport CreateForBuild(Snapshot snapshot, HubProject project, BuildMatches matches, IReadOnlyList<SupportException> exceptions, DateOnly today)
+    /// <param name="soonDays">So many days before its last day, the support of something ends soon.</param>
+    public static BuildSupport CreateForBuild(Snapshot snapshot, HubProject project, BuildMatches matches, IReadOnlyList<SupportException> exceptions, DateOnly today, int soonDays)
     {
         ArgumentNullException.ThrowIfNull(matches);
 
@@ -136,7 +137,7 @@ internal static class SupportViews
                     Line = x.Match.Release?.Version,
                     Name = GetName(x.Match),
                     Version = x.Component.Version,
-                    State = GetState(x.Match, today),
+                    State = GetState(x.Match, today, soonDays),
                     LastDay = x.Match.Release?.Security.LastDay,
                     PolicyLink = x.Match.Product.PolicyLink,
                     SourceLink = x.Match.Product.SourceLink,
@@ -227,7 +228,7 @@ internal static class SupportViews
     private static IEnumerable<SupportSummary> Split(Snapshot snapshot, SupportReport report, SupportKey key, List<(HubProject Project, ComponentName Component, SupportMatch Match)> entries, IReadOnlyList<SupportException> exceptions)
     {
         var active = exceptions.Where(x => (x.Product == key.Product) && (x.Line == key.Line)).ToList();
-        if ((active.Count == 0) || (GetState(entries[0].Match, report.Today) is not (SupportState.Ended or SupportState.EndsSoon)))
+        if ((active.Count == 0) || (GetState(entries[0].Match, report) is not (SupportState.Ended or SupportState.EndsSoon)))
         {
             yield return Summarize(snapshot, report, key, entries);
             yield break;
@@ -268,7 +269,7 @@ internal static class SupportViews
             Line = key.Line,
             Name = GetName(match),
             Versions = [.. entries.Select(x => x.Component.Version).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
-            State = GetState(match, report.Today),
+            State = GetState(match, report),
             LastDay = match.Release?.Security.LastDay,
             Source = match.Release?.Source,
             ExtendedLastDay = match.Release?.Extended?.LastDay,
@@ -297,15 +298,22 @@ internal static class SupportViews
             };
         });
 
-    private static SupportSuccessor? FindSuccessor(SupportMatch match, DateOnly today) =>
-        (GetState(match, today) != SupportState.Supported)
-        && (match.Product.Releases.Where(x => x.GetState(today) == SupportState.Supported).MaxBy(x => x.Security.LastDay ?? DateOnly.MaxValue) is { } release)
+    private static SupportSuccessor? FindSuccessor(SupportMatch match, SupportReport report) =>
+        (GetState(match, report) != SupportState.Supported)
+        && (match.Product.Releases.Where(x => x.GetState(report.Today, report.SoonDays) == SupportState.Supported).MaxBy(x => x.Security.LastDay ?? DateOnly.MaxValue) is { } release)
             ? new SupportSuccessor(GetName(match with { Release = release }), release.Security.LastDay)
             : null;
 
     private static SupportPeriod? CreatePeriod(SupportEnd? end) => end is { } value ? new SupportPeriod(value.LastDay, value.HasEnded) : null;
 
-    public static SupportState GetState(SupportMatch match, DateOnly today) => match.Release?.GetState(today) ?? SupportState.NotKnown;
+    public static SupportState GetState(SupportMatch match, SupportReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        return GetState(match, report.Today, report.SoonDays);
+    }
+
+    private static SupportState GetState(SupportMatch match, DateOnly today, int soonDays) => match.Release?.GetState(today, soonDays) ?? SupportState.NotKnown;
 
     // The name of a line often repeats the one of the product
     private static string GetName(SupportMatch match) =>
