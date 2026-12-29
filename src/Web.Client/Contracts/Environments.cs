@@ -46,11 +46,8 @@ public sealed record EnvironmentDetail
 }
 
 /// <param name="From">From when everything is that is shown for the environment: the time of its last trusted file, or of the one of its cluster when that is older. Null when that is not known.</param>
-/// <param name="IsOld">Whether that is at least <see cref="MaximumDays"/> days ago, so something else can run there now.</param>
-public sealed record DataAge(DateTimeOffset? From, bool IsOld)
-{
-    public const int MaximumDays = 30;
-}
+/// <param name="IsOld">Whether that is longer ago than <see cref="LimitNames.EnvironmentAge"/> allows, so something else can run there now.</param>
+public sealed record DataAge(DateTimeOffset? From, bool IsOld);
 
 public sealed record EnvironmentBuild
 {

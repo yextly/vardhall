@@ -45,7 +45,7 @@ internal sealed class CoverSet
             var environments = snapshot.GetEnvironments(project);
             var components = matches.Matches
                 // Until the end, the maker still fixes them
-                .Where(x => (x.Match.Release != null) && (SupportViews.GetState(x.Match, report.Today) == SupportState.Ended))
+                .Where(x => (x.Match.Release != null) && (SupportViews.GetState(x.Match, report) == SupportState.Ended))
                 .SelectMany(x => byLine[(x.Match.Product.Id, x.Match.Release!.Version)].Select(e => (x.Component.Key, Exception: e)))
                 .Where(x => x.Exception.IsEverywhere || environments.Any(e => ExceptionRules.Includes(x.Exception, e)))
                 .ToLookup(x => x.Key, x => x.Exception);

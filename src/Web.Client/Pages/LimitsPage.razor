@@ -1,0 +1,169 @@
+@page "/limits"
+@inject LimitTexts Limits
+@inject SessionState State
+
+<Loaded @ref="_loaded" T="LimitList" Address="limits" Title="Limits" Intro="The numbers at which Vardhall changes what it says, such as when it calls something old." Help="They count for everybody who uses this instance, from the moment somebody saves them. A page that was open before can show an old number until it is loaded again. What attackers use always stays open, with every value.">
+    <ChildContent Context="x">
+        @{ ForgetOld(x); }
+        @if (_failure != null)
+        {
+            <p class="notice" role="alert">@_failure</p>
+        }
+        @if (_done != null)
+        {
+            <p role="status">@_done</p>
+        }
+        <form @onsubmit="() => SaveAsync(x)" novalidate>
+            <Card Title="@Text.Count(x.Limits.Count, "limit")" Note="@(IsAdministrator ? null : State.Session?.IsSignInOn == false ? "Without the sign-in, the defaults count and nobody can change them." : "Only an administrator can change them.")" IsFlush="true">
+                <LongTable Items="x.Limits" Label="Limits" Empty="This version has no limits.">
+                    <Header><th scope="col" class="w45">Limit</th><th scope="col">Value</th><th scope="col">Default</th><th scope="col">Can be</th><th scope="col">Last change</th></Header>
+                    <Row Context="limit">
+                        <th scope="row">
+                            <b>@Describe(limit).Title</b>
+                            <small>@Describe(limit).Note</small>
+                            <small><code>@limit.Name</code></small>
+                        </th>
+                        <td>
+                            @if (IsAdministrator)
+                            {
+                                <div class="form">
+                                    <label>
+                                        <span class="value"><input inputmode="decimal" autocomplete="off" aria-label="@($"{Describe(limit).Title}, in {Text.Unit(limit.Unit)}")" value="@GetText(limit)" @oninput="e => Write(x, limit, e.Value?.ToString())" disabled="@_isBusy" /> @Text.Unit(limit.Unit)</span>
+                                    </label>
+                                </div>
+                            }
+                            else
+                            {
+                                <b>@Text.Limit(limit, limit.Value)</b>
+                            }
+                            @if (limit.IsLessStrict(limit.Value))
+                            {
+                                <span class="badge medium">Less strict than the default</span>
+                            }
+                            @if (limit.IsIgnored)
+                            {
+                                <small>Another value is stored, but this version does not accept it. The next change removes it.</small>
+                            }
+                        </td>
+                        <td class="range">@Text.Limit(limit, limit.Default)</td>
+                        <td class="range">@Text.LimitValue(limit.Minimum) to @Text.Limit(limit, limit.Maximum)</td>
+                        <td>
+                            @if (limit is { ChangedBy: { } person, ChangedAt: { } time })
+                            {
+                                <text>@person, <Moment Value="time" /></text>
+                            }
+                            else
+                            {
+                                <text>Never, or set back</text>
+                            }
+                        </td>
+                    </Row>
+                </LongTable>
+                @if (IsAdministrator)
+                {
+                    <div class="card-foot">
+                        @if (FindLessStrict(x) is { Count: > 0 } less)
+                        {
+                            <p class="notice" role="status">Less strict than the default, so Vardhall warns later: @string.Join(", ", less).</p>
+                        }
+                        <button type="submit" class="button primary" disabled="@_isBusy">Save</button>
+                        <button type="button" class="button" disabled="@_isBusy" @onclick="() => UseDefaults(x)">Fill in the defaults</button>
+                    </div>
+                }
+            </Card>
+        </form>
+    </ChildContent>
+</Loaded>
+
+@code {
+    private readonly Dictionary<string, string> _texts = [];
+    private string? _version;
+    private Loaded<LimitList>? _loaded;
+    private string? _failure;
+    private string? _done;
+    private bool _isBusy;
+
+    private bool IsAdministrator => State.Session?.Role == Role.Administrator;
+
+    // Somebody else changed them. What was typed for the old ones would hide the new ones, and the next click would overwrite them
+    private void ForgetOld(LimitList list)
+    {
+        if (_version != list.Version)
+        {
+            _texts.Clear();
+        }
+    }
+
+    private void Write(LimitList list, LimitInfo limit, string? text)
+    {
+        _version = list.Version;
+        _texts[limit.Name] = text ?? "";
+    }
+
+    // What somebody typed, and otherwise what counts now
+    private string GetText(LimitInfo limit) => _texts.GetValueOrDefault(limit.Name) ?? Text.LimitValue(limit.Value);
+
+    // Many people write a comma. With three digits behind it, it can be a sign for thousands, and 1,000 must not become 1
+    private decimal? Read(LimitInfo limit)
+    {
+        var text = GetText(limit).Trim().Replace(',', '.');
+        return (text.IndexOf('.') is var point) && (point >= 0) && (text.Length - point > 3) ? null
+            : decimal.TryParse(text, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value) ? value : null;
+    }
+
+    private List<string> FindLessStrict(LimitList list) =>
+        [.. list.Limits.Where(x => (Read(x) is { } value) && (value != x.Value) && x.IsLessStrict(value)).Select(x => $"{Describe(x).Title} ({Text.Limit(x, Read(x)!.Value)}, default {Text.Limit(x, x.Default)})")];
+
+    private void UseDefaults(LimitList list)
+    {
+        foreach (var limit in list.Limits)
+        {
+            Write(list, limit, Text.LimitValue(limit.Default));
+        }
+    }
+
+    private async Task SaveAsync(LimitList list)
+    {
+        (_failure, _done) = (null, null);
+        if (list.Limits.FirstOrDefault(x => Read(x) == null) is { } wrong)
+        {
+            _failure = $"{Describe(wrong).Title}: \"{GetText(wrong).Trim()}\" is no number that can be used here. Write it without a sign for thousands.";
+            return;
+        }
+
+        var changed = list.Limits.Where(x => (Read(x) != x.Value) || x.IsIgnored).ToDictionary(x => x.Name, x => Read(x)!.Value);
+        if (changed.Count == 0)
+        {
+            _done = "Nothing was changed.";
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            (_, _failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Put, "limits", new LimitChange(list.Version, changed)).ConfigureAwait(true);
+            if (_failure == null)
+            {
+                _done = "Saved. The new limits count from now on.";
+                _texts.Clear();
+            }
+
+            // Also after a failure, because somebody else can have changed them
+            await _loaded!.ReloadAsync().ConfigureAwait(true);
+            await Limits.ReloadAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    private static (string Title, string Note) Describe(LimitInfo limit) => limit.Name switch
+    {
+        LimitNames.EnvironmentAge => ("Old data of an environment", "After this time without a new file for \"vardhall mark\", the pages warn that something else can run there."),
+        LimitNames.SupportDataAge => ("Old support dates", "The pages warn when no source confirmed its dates for longer than this."),
+        LimitNames.SupportEndsSoon => ("Support ends soon", "So long before its last day with security fixes, a product is in the list to fix, and can get an exception."),
+        LimitNames.ShortSbom => ("Short SBOM", "A build with this many fewer components than the one before gets a warning, because its SBOM can be incomplete."),
+        _ => (limit.Name, ""),
+    };
+}

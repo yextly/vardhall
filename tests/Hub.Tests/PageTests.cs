@@ -6,6 +6,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Client.Layout;
@@ -29,6 +30,13 @@ public sealed class PageTests : BunitContext
         // The browser keeps the choices of the reader
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(TimeProvider.System);
+        Answer("limits", new LimitList("", InstanceLimits.Default.All));
+        var limits = new LimitTexts(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") });
+        // The layout does it in a browser. Nothing here has to wait for the network
+        _ = limits.LoadAsync();
+        Assert.True(limits.IsKnown);
+        _host.Paths.Clear();
+        Services.AddSingleton(limits);
         Services.AddSingleton<DisplaySettings>();
         Services.AddSingleton<PagePlace>();
         Services.AddSingleton(new PlatformMenu(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") }));
@@ -1146,7 +1154,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         layout.WaitForAssertion(() => Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent));
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Rules", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Rules", "Limits", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -1461,6 +1469,167 @@ public sealed class PageTests : BunitContext
         var page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
 
         page.WaitForAssertion(() => Assert.Contains(expected, page.Find(".notice").TextContent, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ThePagesNameTheLimitsOfThisInstance()
+    {
+        UseLimits((LimitNames.EnvironmentAge, 60), (LimitNames.SupportEndsSoon, 1));
+        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 0, NotIdentifiedComponents = 0, Age = new(_readAt, true) });
+        Answer("overview", CreateOverview() with { OldEnvironments = ["north"] });
+        Answer("environments", (IReadOnlyList<EnvironmentSummary>)[new EnvironmentSummary { Name = "test", Applications = [], Containers = 1, Findings = 0, Missing = 0, UncheckedComponents = 0 }]);
+        Answer("support?use=InUse&toFix=true&take=50", new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 0), Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 });
+
+        var overview = Render<OverviewPage>();
+        overview.WaitForAssertion(() => Assert.Contains("are from 60 days ago or more", overview.Markup, StringComparison.Ordinal));
+        var environments = Render<EnvironmentsPage>();
+        environments.WaitForAssertion(() => Assert.Contains("After 60 days without a new one", environments.Markup, StringComparison.Ordinal));
+        var support = Render<SupportPage>();
+        support.WaitForAssertion(() => Assert.Contains("in the next 1 day.", support.Markup, StringComparison.Ordinal));
+        Assert.Contains("Ends in 1 day:", support.Markup, StringComparison.Ordinal);
+        Answer("support-line?product=quill&line=1%2B", CreateLine() with { Summary = CreateLine().Summary with { State = SupportState.EndsSoon } });
+        Go("support-line?product=quill&line=1%2B");
+        var line = Render<SupportLinePage>();
+        line.WaitForAssertion(() => Assert.Contains("Security fixes end within 1 day.", line.Markup, StringComparison.Ordinal));
+        Go("environment?name=test");
+        var environment = Render<EnvironmentPage>();
+        environment.WaitForAssertion(() => Assert.Contains("is from 60 days ago or more", environment.Markup, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task APageNeverShowsADefaultInsteadOfALimitThatItCouldNotRead()
+    {
+        var limits = new LimitTexts(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") });
+        _host.Answers.Remove("limits");
+        await limits.LoadAsync();
+
+        Assert.True(limits.IsAnswered);
+        Assert.Equal("some days (the limit could not be read)", limits.Days(LimitNames.EnvironmentAge));
+
+        // The next page asks again
+        UseLimits();
+        await limits.LoadAsync();
+        Assert.Equal("30 days", limits.Days(LimitNames.EnvironmentAge));
+    }
+
+    [Fact]
+    public void APageNamesALimitThatBecomesKnownLater()
+    {
+        _host.Answers.Remove("limits");
+        var limits = new LimitTexts(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") });
+        _ = limits.LoadAsync();
+        Services.AddSingleton(limits);
+        Answer("overview", CreateOverview() with { OldEnvironments = ["north"] });
+        var page = Render<OverviewPage>();
+        page.WaitForAssertion(() => Assert.Contains("are from some days (the limit could not be read) ago", page.Markup, StringComparison.Ordinal));
+
+        Answer("limits", new LimitList("", InstanceLimits.Default.All));
+        _ = limits.LoadAsync();
+
+        page.WaitForAssertion(() => Assert.Contains("are from 30 days ago", page.Markup, StringComparison.Ordinal));
+    }
+
+    /// <summary>The first page gets the focus on its heading only when the heading is there at once.</summary>
+    [Fact]
+    public void ThePagesWaitForTheLimits()
+    {
+        var limits = new LimitTexts(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") });
+        Services.AddSingleton(limits);
+        _host.Gate = new TaskCompletionSource();
+        var page = Render<LimitsFirst>(x => x.AddChildContent("<h1>Overview</h1>"));
+        Assert.Empty(page.FindAll("h1"));
+
+        _host.Gate.SetResult();
+
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("h1")));
+    }
+
+    /// <summary>Otherwise the next click would overwrite what somebody else did.</summary>
+    [Fact]
+    public async Task WhatSomebodyElseSavedReplacesWhatWasTyped()
+    {
+        await SignInAsync(Role.Administrator);
+        var page = Render<LimitsPage>();
+        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("input").Count));
+        page.FindAll("button").Single(x => x.TextContent == "Fill in the defaults").Click();
+        page.FindAll("input")[0].Input("60");
+        _host.Answers["PUT limits"] = (HttpStatusCode.Conflict, """{"reason":"Somebody else changed the limits."}""");
+        Answer("limits", CreateLimits("b", (LimitNames.EnvironmentAge, 90), (LimitNames.SupportEndsSoon, 180)));
+
+        await page.Find("form").SubmitAsync();
+
+        page.WaitForAssertion(() => Assert.Equal(["90", "30", "180", "50"], page.FindAll("input").Select(x => x.GetAttribute("value"))));
+        Assert.Contains("Somebody else changed the limits.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("3000000000")]
+    [InlineData("-3000000000")]
+    [InlineData("60.5")]
+    public async Task AStrangeNumberDoesNotStopThePage(string text)
+    {
+        await SignInAsync(Role.Administrator);
+        var page = Render<LimitsPage>();
+        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("input").Count));
+
+        page.FindAll("input")[text.StartsWith('-') ? 2 : 0].Input(text);
+
+        Assert.Contains($"({text} days, default", page.Find(".card-foot .notice").TextContent, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("1,000")]
+    [InlineData("1.000")]
+    public async Task ASignForThousandsIsNotAPoint(string text)
+    {
+        await SignInAsync(Role.Administrator);
+        var page = Render<LimitsPage>();
+        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("input").Count));
+
+        page.FindAll("input")[0].Input(text);
+        await page.Find("form").SubmitAsync();
+
+        Assert.Contains("without a sign for thousands", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+        Assert.Empty(_host.Bodies);
+    }
+
+    [Theory]
+    [InlineData(Role.Viewer)]
+    [InlineData(Role.Editor)]
+    [InlineData(Role.Administrator)]
+    public async Task ThePageOfTheLimitsMarksWhatIsLessStrict(Role role)
+    {
+        await SignInAsync(role);
+        UseLimits((LimitNames.EnvironmentAge, 200), (LimitNames.SupportEndsSoon, 180));
+
+        var page = Render<LimitsPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("tbody tr").Count));
+        Assert.Equal([true, false, false, false], page.FindAll("tbody tr").Select(x => x.TextContent.Contains("Less strict", StringComparison.Ordinal)));
+        Assert.Equal((role == Role.Administrator ? 4 : 0, role == Role.Administrator ? 2 : 0), (page.FindAll("input").Count, page.FindAll("form button.button").Count));
+        Assert.Contains("1 to 365 days", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnAdministratorReadsWhatIsLessStrictBeforeSaving()
+    {
+        await SignInAsync(Role.Administrator);
+        var page = Render<LimitsPage>();
+        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("input").Count));
+
+        page.FindAll("input")[0].Input("60");
+        page.FindAll("input")[2].Input("180");
+        Assert.Contains("Old data of an environment (60 days, default 30 days).", page.Find(".card-foot .notice").TextContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("Support ends soon", page.Find(".card-foot .notice").TextContent, StringComparison.Ordinal);
+
+        page.FindAll("input")[3].Input("many");
+        await page.Find("form").SubmitAsync();
+        Assert.Contains("\"many\" is no number", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+        Assert.Empty(_host.Bodies);
+
+        page.FindAll("input")[3].Input("50");
+        await page.Find("form").SubmitAsync();
+        Assert.Equal("""{"version":"","limits":{"environment-age-days":60,"support-ends-soon-days":180}}""", Assert.Single(_host.Bodies));
     }
 
     [Fact]
@@ -2356,6 +2525,15 @@ public sealed class PageTests : BunitContext
     private void Answer<T>(string address, T content, params string[] problems) =>
         _host.Answers[address] = (HttpStatusCode.OK, JsonSerializer.Serialize(new Answer<T> { ReadAt = _readAt, Problems = problems, Content = content }, ApiJsonContext.Default.GetTypeInfo(typeof(Answer<T>))!));
 
+    private void UseLimits(params (string Name, decimal Value)[] changed)
+    {
+        Answer("limits", CreateLimits("", changed));
+        _ = Services.GetRequiredService<LimitTexts>().ReloadAsync();
+    }
+
+    private static LimitList CreateLimits(string version, params (string Name, decimal Value)[] changed) =>
+        new(version, [.. InstanceLimits.Default.All.Select(x => changed.FirstOrDefault(c => c.Name == x.Name) is { Name: not null } other ? x with { Value = other.Value, ChangedBy = "ada", ChangedAt = _readAt } : x)]);
+
     private static Overview CreateOverview() => new()
     {
         FindingsInUse = 0,
@@ -2413,7 +2591,7 @@ public sealed class PageTests : BunitContext
 
     private sealed class AnswerHandler : HttpMessageHandler
     {
-        /// <summary>By what follows "/api/".</summary>
+        /// <summary>By what follows "/api/", with or without the method in front of it.</summary>
         public Dictionary<string, (HttpStatusCode Status, string Body)> Answers { get; } = [];
 
         public List<string> Paths { get; } = [];
@@ -2437,7 +2615,7 @@ public sealed class PageTests : BunitContext
                 await Gate.Task.WaitAsync(cancellationToken);
             }
 
-            var (status, body) = Answers.TryGetValue(path, out var answer) ? answer : (HttpStatusCode.NotFound, $$"""{"reason":"No answer for {{path}}"}""");
+            var (status, body) = Answers.TryGetValue($"{request.Method} {path}", out var answer) || Answers.TryGetValue(path, out answer) ? answer : (HttpStatusCode.NotFound, $$"""{"reason":"No answer for {{path}}"}""");
             return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, body.StartsWith('<') ? "text/html" : "application/json") };
         }
     }

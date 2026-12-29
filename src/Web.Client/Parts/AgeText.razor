@@ -12,7 +12,11 @@ else
 }
 
 @code {
-    public const string Explanation = "The time that the last file for \"vardhall mark\" has, or the one of its cluster when that is older. After 30 days without a new one, something else can run there. It stays as it was, or is not known, while the file of the cluster is missing or does not count, and while none of the containers in the file has an SBOM here but older builds are still marked. It is also not known when no file counted since Vardhall keeps the time, and while the builds shown here are from before the last run. A file that is too old, older than the last one, from the future, empty or incomplete does not count, and neither does a run that could not change everything.";
+    public static string Explain(LimitTexts limits)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        return $"The time that the last file for \"vardhall mark\" has, or the one of its cluster when that is older. After {limits.Days(LimitNames.EnvironmentAge)} without a new one, something else can run there. It stays as it was, or is not known, while the file of the cluster is missing or does not count, and while none of the containers in the file has an SBOM here but older builds are still marked. It is also not known when no file counted since Vardhall keeps the time, and while the builds shown here are from before the last run. A file that is too old, older than the last one, from the future, empty or incomplete does not count, and neither does a run that could not change everything.";
+    }
 
     [Parameter, EditorRequired]
     public DataAge Value { get; set; } = null!;

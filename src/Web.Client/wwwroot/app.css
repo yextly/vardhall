@@ -281,6 +281,9 @@ main > .segments { align-self: flex-start; }
 .form .problem { color: light-dark(#A4161A, #FF9C9C); font-size: 14px; font-weight: 600; }
 td pre { max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 td summary { cursor: pointer; }
+td .value { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+td .value input { width: 90px; }
+td.range { white-space: nowrap; }
 .form .check { flex-direction: row; align-items: center; gap: 8px; }
 .form .check input { flex: none; min-height: 0; padding: 0; }
 .qr { display: block; width: 200px; height: 200px; margin: 12px 0; }

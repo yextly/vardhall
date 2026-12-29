@@ -1,6 +1,7 @@
 using Yextly.Vardhall.Collector.Clusters;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -15,8 +16,10 @@ internal static class BuildView
     private static readonly TimeSpan _wait = TimeSpan.FromSeconds(10);
 
     /// <returns>Null when the hub has no such build. With what is missing in the support dates.</returns>
-    public static async Task<(BuildDetail? Build, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, SupportReader support, TimeProvider clock, IReadOnlyList<SupportException> exceptions, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
+    public static async Task<(BuildDetail? Build, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, SupportReader support, InstanceLimits limits, TimeProvider clock, IReadOnlyList<SupportException> exceptions, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(limits);
+
         if (snapshot.Find(id) is not { } project)
         {
             return (null, []);
@@ -24,12 +27,12 @@ internal static class BuildView
 
         var components = project.IsBundle ? [] : await reader.GetComponentsAsync(snapshot, project, cancellationToken).ConfigureAwait(false);
         var other = project.IsBundle ? null : FindMostUsed(snapshot, project);
-        var (calendar, problems) = project.IsBundle ? (null, []) : await support.GetCalendarAsync(snapshot.WithoutDecisions, cancellationToken).ConfigureAwait(false);
+        var (calendar, problems) = project.IsBundle ? (null, []) : await support.GetCalendarAsync(snapshot.WithoutDecisions, limits, cancellationToken).ConfigureAwait(false);
         var matches = calendar == null ? null : SupportReader.Compare(calendar, components);
         var bundle = snapshot.Bundles.FirstOrDefault(x => x.Project.Uuid == id);
         // At the same time, because each of them can wait
         var comparing = other == null ? null : ReadOtherAsync(reader, clock, snapshot, other, "The build that most environments use", "the differences to it are not shown", cancellationToken);
-        var (shorter, notRead) = project.IsBundle ? (null, null) : await FindShorterAsync(reader, clock, snapshot, project, components, cancellationToken).ConfigureAwait(false);
+        var (shorter, notRead) = project.IsBundle ? (null, null) : await FindShorterAsync(reader, limits.ShortSbomPercent, clock, snapshot, project, components, cancellationToken).ConfigureAwait(false);
         var (compared, notCompared) = comparing == null ? (null, null) : await comparing.ConfigureAwait(false);
 
         return (new BuildDetail
@@ -52,28 +55,28 @@ internal static class BuildView
                 : snapshot.CreateLinks(snapshot.GetContainers(project)),
             Components = CreateRows(snapshot, project, components),
             OpenFindings = project.IsBundle ? null : snapshot.CountFindings(project),
-            Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(snapshot, project, matches!, exceptions, support.Today) : null,
+            Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(snapshot, project, matches!, exceptions, support.Today, limits.SupportEndsSoonDays) : null,
             Platforms = matches == null ? [] : PlatformViews.CreateForBuild(matches, calendar!.Platforms, x => support.FindLowestRelease(x, snapshot), support.Today),
             Comparison = compared == null ? null : Compare(snapshot, other!, compared, project, components),
             Shorter = shorter,
         }, [.. problems, .. new[] { notRead, notCompared }.OfType<Problem>()]);
     }
 
-    private static async Task<(ShorterSbom? Shorter, Problem? Problem)> FindShorterAsync(HubReader reader, TimeProvider clock, Snapshot snapshot, HubProject project, IReadOnlyList<BuildComponent> components, CancellationToken cancellationToken)
+    private static async Task<(ShorterSbom? Shorter, Problem? Problem)> FindShorterAsync(HubReader reader, int percent, TimeProvider clock, Snapshot snapshot, HubProject project, IReadOnlyList<BuildComponent> components, CancellationToken cancellationToken)
     {
         var answers = await Task.WhenAll(FindBefore(snapshot, project).Select(ReadAsync)).ConfigureAwait(false);
         // One that is short itself says nothing about the next one. Otherwise the warning would go away with the next upload, and what creates the SBOM can still be broken
         (HubProject Project, int Count)? usual = null;
         foreach (var (before, count, _) in answers)
         {
-            if ((count is { } known) && (usual is not { } last || !IsShorter(last.Count, known)))
+            if ((count is { } known) && (usual is not { } last || !IsShorter(last.Count, known, percent)))
             {
                 usual = (before, known);
             }
         }
 
         var current = CountComponents(components);
-        if (usual is { } found && IsShorter(found.Count, current))
+        if (usual is { } found && IsShorter(found.Count, current, percent))
         {
             return (new ShorterSbom(snapshot.CreateLink(found.Project), found.Count, current), null);
         }
@@ -107,7 +110,7 @@ internal static class BuildView
         }
     }
 
-    private static bool IsShorter(int before, int after) => (before > 0) && ((before - after) * 100L >= before * (long)ShorterSbom.Fewer);
+    private static bool IsShorter(int before, int after, int percent) => (before > 0) && ((before - after) * 100L >= before * (long)percent);
 
     /// <summary>The last ones that were uploaded before, the oldest first. A build of a version line follows those of the same line, because a correction of an old version can come after a new one.</summary>
     private static IEnumerable<HubProject> FindBefore(Snapshot snapshot, HubProject project)

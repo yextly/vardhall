@@ -1,4 +1,5 @@
 @page "/support-line/{TabId?}"
+@inherits LimitsComponent
 
 <Loaded @ref="_loaded" T="SupportDetail" Address="@GetAddress("")" Title="@(Product ?? "End of life")" Heading="@(x => x.Summary.Name)" IsBelow="true" Tabs="GetTabs" TabId="@TabId">
     <Lead Context="x">
@@ -6,7 +7,7 @@
         {
             SupportState.Ended when Text.DiscontinuedBy(x.Summary) is { } source => $"Discontinued, {source}. No last day is published.",
             SupportState.Ended => "It gets no more security fixes, unless you have extended support.",
-            SupportState.EndsSoon => "Security fixes end within 90 days.",
+            SupportState.EndsSoon => $"Security fixes end within {Limits.Days(LimitNames.SupportEndsSoon)}.",
             SupportState.Supported => x.Summary.LastDay == null ? "It gets security fixes, and no end is announced." : "It gets security fixes.",
             _ => "The product has published support dates, but none for this version.",
         })

@@ -1,4 +1,5 @@
 @page "/support"
+@inherits LimitsComponent
 @inject NavigationManager Navigation
 @inject TimeProvider Clock
 
@@ -30,7 +31,7 @@
                 <p class="summary" role="status">
                     @Text.Count(x.Total, "release line") @(x.Total == 1 ? "matches" : "match") these filters
                     <span class="count">Ended: <b>@Text.Number(x.Counts[SupportState.Ended])</b></span>
-                    <span class="count">Ends in 90 days: <b>@Text.Number(x.Counts[SupportState.EndsSoon])</b></span>
+                    <span class="count">Ends in @Limits.Days(LimitNames.SupportEndsSoon): <b>@Text.Number(x.Counts[SupportState.EndsSoon])</b></span>
                     <span class="count">Not known: <b>@Text.Number(x.Counts[SupportState.NotKnown])</b></span>
                     <span class="count">Supported: <b>@Text.Number(x.Counts[SupportState.Supported])</b></span>
                     @if (x.Tolerated > 0)
@@ -47,7 +48,7 @@
                         }
                         else
                         {
-                            <text>Nothing here is known to have ended, or to end in the next 90 days.</text>
+                            <text>Nothing here is known to have ended, or to end in the next @Limits.Days(LimitNames.SupportEndsSoon).</text>
                         }
                         @if (x.Counts[SupportState.NotKnown] is > 0 and var unknown)
                         {

@@ -82,11 +82,7 @@ public sealed record BuildDetail
 /// <param name="Before">The last build of the same product before it that was not short itself.</param>
 /// <param name="ComponentsBefore">How many different components that one has.</param>
 /// <param name="Components">How many this one has.</param>
-public sealed record ShorterSbom(BuildLink Before, int ComponentsBefore, int Components)
-{
-    /// <summary>In percent. With this many fewer, somebody should look.</summary>
-    public const int Fewer = 50;
-}
+public sealed record ShorterSbom(BuildLink Before, int ComponentsBefore, int Components);
 
 public sealed record BundleContent
 {

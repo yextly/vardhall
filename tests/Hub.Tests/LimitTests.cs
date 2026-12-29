@@ -1,17 +1,20 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
+using Timestamp = Google.Protobuf.WellKnownTypes.Timestamp;
 
 namespace Yextly.Vardhall.Hub.Tests;
 
-/// <summary>Who can change the limits of an instance, and to what.</summary>
+/// <summary>Who can change the limits of an instance, to what, and what then changes.</summary>
 public sealed class LimitTests : IAsyncLifetime
 {
+    private readonly string _folder = Directory.CreateTempSubdirectory("vardhall-").FullName;
     private SignInHost _host = null!;
     private Visitor _administrator = null!;
 
@@ -19,12 +22,16 @@ public sealed class LimitTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _host = await SignInHost.StartAsync();
+        _host = await SignInHost.StartAsync("--support-dates", await WriteDatesAsync());
         (_administrator, _) = await _host.SignInFirstAsync();
     }
 
-    // Null when there is no database, and the test was skipped
-    public ValueTask DisposeAsync() => _host?.DisposeAsync() ?? ValueTask.CompletedTask;
+    public async ValueTask DisposeAsync()
+    {
+        // Null when there is no database, and the test was skipped
+        await (_host?.DisposeAsync() ?? ValueTask.CompletedTask);
+        Directory.Delete(_folder, recursive: true);
+    }
 
     [Fact]
     public async Task NobodyHasToSetAny()
@@ -35,19 +42,63 @@ public sealed class LimitTests : IAsyncLifetime
         Assert.All(list.Limits, x => Assert.Equal((false, null, null), (x.IsLessStrict(x.Value) || x.IsIgnored, x.ChangedBy, x.ChangedAt)));
     }
 
-    [Fact]
-    public async Task AChangeStaysAfterARestartAndIsInTheLog()
+    [Theory]
+    [InlineData(59, true)]
+    [InlineData(60, true)]
+    [InlineData(61, false)]
+    public async Task AnEnvironmentIsOldFromTheChosenDayOn(int days, bool isOld)
     {
-        await SetAsync((LimitNames.EnvironmentAge, 200), (LimitNames.SupportEndsSoon, 180));
+        _host.Hub.AddBuild("CONTAINER", "registry.example/shop", "1.0", tags: "env:test");
+        await _host.UseAsync(async x =>
+        {
+            var database = x.GetRequiredService<VardhallDbContext>();
+            database.EnvironmentFiles.Add(new EnvironmentFile { Environment = "test", Timestamp = _host.Time.Now.AddDays(-60), DataFrom = _host.Time.Now.AddDays(-60), SavedAt = _host.Time.Now.AddDays(-60) });
+            await database.SaveChangesAsync(Token).ConfigureAwait(false);
+        });
 
-        await RestartAsync();
+        await SetAsync((LimitNames.EnvironmentAge, days));
 
-        var limits = (await GetAsync()).Limits.ToDictionary(x => x.Name);
-        Assert.Equal((200, true, "admin"), (limits[LimitNames.EnvironmentAge].Value, limits[LimitNames.EnvironmentAge].IsLessStrict(200), limits[LimitNames.EnvironmentAge].ChangedBy));
-        Assert.Equal((180, false), (limits[LimitNames.SupportEndsSoon].Value, limits[LimitNames.SupportEndsSoon].IsLessStrict(180)));
-        Assert.Equal(_host.Time.Now, limits[LimitNames.SupportEndsSoon].ChangedAt);
-        Assert.Contains(_host.Lines, x => x.Contains("The limit environment-age-days is 200. Its default is 30.", StringComparison.Ordinal));
-        Assert.DoesNotContain(_host.Lines, x => x.Contains("The limit short-sbom-percent", StringComparison.Ordinal));
+        Assert.Equal(isOld, (await ReadAsync<EnvironmentDetail>("environment?name=test")).Age.IsOld);
+        Assert.Equal(isOld, Assert.Single(await ReadAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Age.IsOld);
+        Assert.Equal(isOld ? ["test"] : [], (await ReadAsync<Overview>("overview")).OldEnvironments);
+    }
+
+    [Theory]
+    [InlineData(44, SupportState.Supported)]
+    [InlineData(45, SupportState.EndsSoon)]
+    public async Task SupportEndsSoonFromTheChosenDayOn(int days, SupportState expected)
+    {
+        var build = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");
+        _host.Hub.AddComponent(build, "Quill", "3.0", "pkg:nuget/Quill@3.0");
+        Assert.Equal(SupportState.EndsSoon, Assert.Single((await ReadAsync<SupportList>("support")).Items).State);
+
+        await SetAsync((LimitNames.SupportEndsSoon, days));
+
+        Assert.Equal(expected, Assert.Single((await ReadAsync<SupportList>("support")).Items).State);
+        Assert.Equal(expected, (await ReadAsync<SupportDetail>("support-line?product=quill&line=3")).Summary.State);
+        Assert.Equal(expected, Assert.Single((await ReadAsync<BuildDetail>($"builds/{FakeHub.GetId(build)}")).Support!.Rows).State);
+        // Only what ends soon needs an exception
+        var (status, _) = await _administrator.SendAsync("POST", "api/exceptions", new ExceptionRequest("quill", "3", ["test"], false, ExceptionCause.Obligation, null, "Ada", "Not reachable", Today.AddYears(1), Today.AddDays(5)));
+        Assert.Equal(expected == SupportState.EndsSoon, status == HttpStatusCode.NoContent);
+    }
+
+    [Theory]
+    [InlineData(19, true)]
+    [InlineData(20, false)]
+    public async Task SupportDatesAreOldAfterTheChosenDays(int days, bool isOld)
+    {
+        await using var dates = new SupportPlugin();
+        await using var cloud = new PlatformPlugin("invented-cloud", "Invented Cloud", "pkg:generic/invented-cloud/");
+        dates.Validity.ConfirmedAt = cloud.Validity.ConfirmedAt = Timestamp.FromDateTimeOffset(_host.Time.Now.AddDays(-20));
+        dates.Add("Quill", "pkg:nuget/Quill", ("1", ""));
+        await dates.StartAsync();
+        await cloud.StartAsync();
+        await RestartAsync("--plugins", $"{_host.PluginAddress},{dates.Address},{cloud.Address}");
+
+        await SetAsync((LimitNames.SupportDataAge, days));
+
+        Assert.Equal(isOld, (await _administrator.GetAsync<Answer<SupportList>>("GET", "api/support")).Problems.Any(x => x.Contains("so newer ones are missing", StringComparison.Ordinal)));
+        Assert.Equal(isOld, (await _administrator.GetAsync<Answer<RetirementList>>("GET", "api/platforms/invented-cloud")).Problems.Any(x => x.Contains("so newer ones are missing", StringComparison.Ordinal)));
     }
 
     /// <summary>Such as another copy of Vardhall, or a change whose connection broke before its end.</summary>
@@ -77,6 +128,46 @@ public sealed class LimitTests : IAsyncLifetime
             await _host.UseAsync(async x => days = (await x.GetRequiredService<LimitCache>().GetAsync(Token).ConfigureAwait(false)).EnvironmentAge.Days);
             return days;
         }
+    }
+
+    [Theory]
+    [InlineData(40, true)]
+    [InlineData(41, false)]
+    public async Task AnSbomIsShortFromTheChosenPercentageOn(int percent, bool isShort)
+    {
+        AddBuild("1.0", 1, 10);
+        var current = AddBuild("1.1", 2, 6);
+
+        await SetAsync((LimitNames.ShortSbom, percent));
+
+        Assert.Equal(isShort, (await ReadAsync<BuildDetail>($"builds/{FakeHub.GetId(current)}")).Shorter != null);
+
+        JsonObject AddBuild(string version, int day, int components)
+        {
+            var build = _host.Hub.AddBuild("APPLICATION", "Orders", version);
+            build["lastBomImport"] = new DateTimeOffset(2025, 12, day, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+            foreach (var number in Enumerable.Range(0, components))
+            {
+                _host.Hub.AddComponent(build, $"Part{number}", "1.0", $"pkg:nuget/Part{number}@1.0");
+            }
+
+            return build;
+        }
+    }
+
+    [Fact]
+    public async Task AChangeStaysAfterARestartAndIsInTheLog()
+    {
+        await SetAsync((LimitNames.EnvironmentAge, 200), (LimitNames.SupportEndsSoon, 180));
+
+        await RestartAsync();
+
+        var limits = (await GetAsync()).Limits.ToDictionary(x => x.Name);
+        Assert.Equal((200, true, "admin"), (limits[LimitNames.EnvironmentAge].Value, limits[LimitNames.EnvironmentAge].IsLessStrict(200), limits[LimitNames.EnvironmentAge].ChangedBy));
+        Assert.Equal((180, false), (limits[LimitNames.SupportEndsSoon].Value, limits[LimitNames.SupportEndsSoon].IsLessStrict(180)));
+        Assert.Equal(_host.Time.Now, limits[LimitNames.SupportEndsSoon].ChangedAt);
+        Assert.Contains(_host.Lines, x => x.Contains("The limit environment-age-days is 200. Its default is 30.", StringComparison.Ordinal));
+        Assert.DoesNotContain(_host.Lines, x => x.Contains("The limit short-sbom-percent", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -201,10 +292,27 @@ public sealed class LimitTests : IAsyncLifetime
         Assert.Equal("from-a-later-version", await _host.Database.ReadAsync<string>("SELECT \"Name\" FROM limits"));
     }
 
-    /// <summary>The browser stays signed in.</summary>
-    private async Task RestartAsync()
+    /// <summary>The wiki repeats the numbers, and nobody would notice when only one of the two changes.</summary>
+    [Fact]
+    public async Task TheWikiHasTheSameNumbers()
     {
-        await _host.RestartAsync().ConfigureAwait(false);
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(folder!.FullName, "Vardhall.slnx")))
+        {
+            folder = folder.Parent;
+        }
+
+        var lines = await File.ReadAllLinesAsync(Path.Combine(folder.FullName, "docs", "wiki", "Limits.md"), Token);
+
+        Assert.Equal(
+            LimitCatalog.All.Select(x => $"| `{x.Name}` | {LimitDefinition.Write(x.Default)} | {LimitDefinition.Write(x.Minimum)} to {LimitDefinition.Write(x.Maximum)} | {(x.IsLowerLessStrict ? "Lower" : "Higher")} |"),
+            lines.Where(x => x.StartsWith("| `", StringComparison.Ordinal)).Select(x => string.Join('|', x.Split('|')[..5]) + "|"));
+    }
+
+    /// <summary>The browser stays signed in.</summary>
+    private async Task RestartAsync(params string[] options)
+    {
+        await _host.RestartAsync(options).ConfigureAwait(false);
         var cookie = _administrator.Cookie;
         _administrator = _host.CreateVisitor();
         _administrator.Cookie = cookie;
@@ -213,6 +321,8 @@ public sealed class LimitTests : IAsyncLifetime
     private DateOnly Today => DateOnly.FromDateTime(_host.Time.Now.UtcDateTime);
 
     private async Task<LimitList> GetAsync() => (await _administrator.GetAsync<Answer<LimitList>>("GET", "api/limits").ConfigureAwait(false)).Content;
+
+    private async Task<T> ReadAsync<T>(string address) => (await _administrator.GetAsync<Answer<T>>("GET", $"api/{address}").ConfigureAwait(false)).Content;
 
     private async Task SetAsync(params (string Name, decimal Value)[] limits)
     {
@@ -233,5 +343,15 @@ public sealed class LimitTests : IAsyncLifetime
         await _host.UseAsync(async x => entries = [.. (await x.GetRequiredService<VardhallDbContext>().AuditEntries.AsNoTracking().Where(e => e.Action.Contains("limit")).OrderBy(e => e.Id).ToListAsync(Token).ConfigureAwait(false))
             .Select(e => (e.Actor, e.Action, e.Subject, e.Before, e.After))]).ConfigureAwait(false);
         return entries;
+    }
+
+    private async Task<string> WriteDatesAsync()
+    {
+        var file = Path.Combine(_folder, "own.json");
+        await File.WriteAllTextAsync(file, """
+            { "result": [{ "name": "quill", "label": "Quill", "identifiers": [{ "type": "purl", "id": "pkg:nuget/Quill" }], "releases": [
+              { "name": "3", "isEol": false, "eolFrom": "2026-02-15" }] }] }
+            """, Token).ConfigureAwait(false);
+        return file;
     }
 }

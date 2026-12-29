@@ -11,6 +11,7 @@ builder.Services.AddScoped(_ => new HttpClient { BaseAddress = new Uri(builder.H
 builder.Services.AddScoped<DisplaySettings>();
 builder.Services.AddScoped<PagePlace>();
 builder.Services.AddScoped<PlatformMenu>();
+builder.Services.AddScoped<LimitTexts>();
 builder.Services.AddScoped<SessionState>();
 builder.Services.AddScoped(x => new HubApi(x.GetRequiredService<HttpClient>(), x.GetRequiredService<SessionState>().Forget));
 

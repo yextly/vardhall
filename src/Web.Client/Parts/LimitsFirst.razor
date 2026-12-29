@@ -1,0 +1,18 @@
+@inject LimitTexts Limits
+
+@* Before the first page, because its texts name the limits. The host has them in memory, so nobody waits long *@
+@if (Limits.IsAnswered)
+{
+    @ChildContent
+}
+else
+{
+    <Waiting Text="Loading the pages…" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public RenderFragment? ChildContent { get; set; }
+
+    protected override Task OnInitializedAsync() => Limits.LoadAsync();
+}
