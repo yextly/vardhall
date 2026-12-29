@@ -128,6 +128,51 @@ public static partial class Text
         _ => rule.ToString(),
     };
 
+    /// <summary>As people write it, so without an exponent.</summary>
+    public static string Percent(double value) => RuleChecks.ToDecimal(value).ToString("0.############################", CultureInfo.InvariantCulture);
+
+    public static string Product(ProductName product) => $"{product.Name} ({Kind(product.Kind).ToLowerInvariant()})";
+
+    /// <summary>What a rule asks, one sentence for each condition. All of them have to be true.</summary>
+    public static IEnumerable<string> RuleConditions(RuleScope scope)
+    {
+        if (scope.HighestSeverity is { } highest)
+        {
+            yield return $"Severity: at most {highest.ToString().ToLowerInvariant()}";
+        }
+
+        if (scope.LowestSeverity is { } lowest)
+        {
+            yield return $"Severity: at least {lowest.ToString().ToLowerInvariant()}";
+        }
+
+        if (scope.LikelihoodBelowPercent is { } below)
+        {
+            yield return $"Likelihood: below {Percent(below)} %";
+        }
+
+        if (scope.LikelihoodFromPercent is { } from)
+        {
+            yield return $"Likelihood: {Percent(from)} % or more";
+        }
+
+        if (scope.ComponentTypes is { } types)
+        {
+            yield return $"Kind of component: {string.Join(" or ", types)}";
+        }
+
+        if (scope.ComponentNames is { } names)
+        {
+            yield return $"Name of component: {string.Join(" or ", names)}";
+        }
+
+        yield return scope.Products is { } products ? $"Only in: {string.Join(", ", products.Select(Product))}" : "Everywhere, also in later products";
+        if (scope.LastDay is { } day)
+        {
+            yield return $"Last day: {Day(day)}, in UTC";
+        }
+    }
+
     public static string RuleMode(CheckMode mode) => mode switch
     {
         CheckMode.On => "On",

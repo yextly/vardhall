@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
+using Yextly.Vardhall.Web.Client;
 
 namespace Yextly.Vardhall.Hub.Storage;
 
@@ -37,6 +38,8 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public DbSet<SupportException> SupportExceptions => Set<SupportException>();
 
     public DbSet<Rule> Rules => Set<Rule>();
+
+    public DbSet<StoredRule> OwnRules => Set<StoredRule>();
 
     public DbSet<Attack> Attacks => Set<Attack>();
 
@@ -84,7 +87,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public Task LockRunningContainersAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({RunningContainersLock})", cancellationToken);
 
-    /// <summary>Lets one transaction at a time add a decision or an exception, or change a rule. Two of them could otherwise add the same twice.</summary>
+    /// <summary>Lets one transaction at a time add a decision or an exception, or add or change a rule. Two of them could otherwise add the same twice.</summary>
     public Task LockDecisionsAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({DecisionsLock})", cancellationToken);
 
@@ -189,6 +192,18 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(r => r.Kind).HasConversion<string>().HasMaxLength(50);
             x.Property(r => r.Mode).HasConversion<string>().HasMaxLength(20);
             x.Property(r => r.ChangedBy).HasMaxLength(300);
+        });
+        builder.Entity<StoredRule>(x =>
+        {
+            x.ToTable("own_rules");
+            x.Property(r => r.Id).ValueGeneratedNever();
+            x.Property(r => r.Name).HasMaxLength(RuleChecks.MaximumName);
+            x.Property(r => r.Reason).HasMaxLength(RuleChecks.MaximumReason);
+            x.Property(r => r.Mode).HasMaxLength(20);
+            x.Property(r => r.Scope).HasColumnType("jsonb");
+            x.Property(r => r.ChangedBy).HasMaxLength(300);
+            x.Property(r => r.Version).IsRowVersion();
+            x.Ignore(r => r.IsOn);
         });
         builder.Entity<Attack>(x =>
         {

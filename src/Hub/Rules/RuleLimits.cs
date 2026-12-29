@@ -22,6 +22,7 @@ internal sealed class RuleLimits
     private readonly LinkedNumbers _remembered;
     // Only for a rule that asks
     private readonly Lazy<LinkedNumbers> _unknown;
+    private readonly Lazy<LinkedNumbers> _exploited;
     private readonly Lazy<HashSet<string>> _rated;
     private readonly Lazy<LinkedNumbers> _likely;
     private readonly Lazy<LinkedNumbers> _likelyWhenSevere;
@@ -32,6 +33,7 @@ internal sealed class RuleLimits
         (_attacked, _builds) = (attacked, builds);
         _remembered = Find(WasAttacked);
         _unknown = new(() => Find(IsUnknownOrExploited));
+        _exploited = new(() => Find(x => x.IsExploited == true));
         _rated = new(() => CoverSet.FindRated(findings));
         // One source can know the severity and another one the likelihood
         _likely = new(() => Find(x => x.Likelihood >= Likely));
@@ -52,6 +54,9 @@ internal sealed class RuleLimits
         var vulnerability = finding.Vulnerability;
         return _builds.Contains(finding.Project) && !WasAttacked(finding) && _rated.Value.Contains(vulnerability.Id) && !_unknown.Value.Include(vulnerability) && !IsUrgent(vulnerability);
     }
+
+    /// <summary>Whether only a value that nobody knows, or a source that did not look at the build, keeps a rule from it.</summary>
+    public bool IsMissingValues(Finding finding) => !Allow(finding) && !WasAttacked(finding) && !_exploited.Value.Include(finding.Vulnerability) && !IsUrgent(finding.Vulnerability);
 
     /// <summary>Whether attackers used it once, also under a linked number.</summary>
     public bool WasAttacked(Finding finding) => WasAttacked(finding.Vulnerability) || _remembered.Include(finding.Vulnerability);

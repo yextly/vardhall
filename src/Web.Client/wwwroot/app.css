@@ -278,6 +278,9 @@ main > .segments { align-self: flex-start; }
 .form textarea { padding: 10px 12px; resize: vertical; }
 .form fieldset { margin: 0; padding: 8px 16px; border: 1px solid var(--line-strong); border-radius: 4px; }
 .form legend { padding: 0 4px; font-weight: 600; }
+.form .problem { color: light-dark(#A4161A, #FF9C9C); font-size: 14px; font-weight: 600; }
+td pre { max-width: 80ch; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+td summary { cursor: pointer; }
 .form .check { flex-direction: row; align-items: center; gap: 8px; }
 .form .check input { flex: none; min-height: 0; padding: 0; }
 .qr { display: block; width: 200px; height: 200px; margin: 12px 0; }

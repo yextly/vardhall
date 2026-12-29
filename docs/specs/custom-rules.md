@@ -11,7 +11,7 @@ supersedes: []
 
 Lets a team write its own rules that set vulnerabilities aside as "not urgent" or mark them as urgent, without a rule ever being able to hide what is urgent, used by attackers or not known.
 
-This is a proposal. Only Slice 1 of section 18 is built: the limits, for the rule for low risk.
+Slices 1 and 2 of section 18 are built: the limits, and rules that only count. Nobody can turn a rule of their own on yet.
 
 ## 1. Metadata
 
@@ -195,7 +195,7 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 
 #### FR-007: End a rule
 - **Behavior:** A rule can have a last day, in UTC as for decisions. From the next day on it matches nothing, and the page says that it ended.
-- **Expected outcome:** Before somebody changes, ends, turns off or deletes a rule that marks as urgent, the page says how many lines other rules would then set aside.
+- **Expected outcome:** Before somebody changes, ends, turns off or deletes a rule that marks as urgent, the page says how many lines other rules would then set aside. This comes with Slice 3, because a rule that only counts protects nothing.
 
 #### FR-008: Say why a line is set aside
 - **Behavior:** The page of the vulnerability and the list name every rule that is on and holds it, with the reason of that rule.
@@ -233,7 +233,8 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 
 #### NFR-001: Speed
 - **Requirement:** The rules must not make the pages noticeably slower.
-- **Target:** UNRESOLVED. Measure one reading with 0, 10 and 100 rules on invented data in Slice 2, and set the target with the numbers.
+- **Measured in Slice 2:** 100,000 findings in 500 builds, with 3,000 components and 4,000 vulnerabilities, all invented, on a normal PC. Without rules the limits took under 0.1 seconds, 10 rules 0.3 to 0.4 seconds, 100 rules 0.4 to 0.7, and 200 rules 0.5 to 1.0. The higher numbers are for rules that each have another likelihood. Only the page of the rules and the preview pay for it while rules only count.
+- **Target:** PROPOSED: at most 1 second for 100 rules on such data.
 
 #### NFR-002: Same result every time
 - **Requirement:** The same data, rules and day always give the same result. The order of the rules does not matter.
@@ -522,6 +523,7 @@ Each slice is one pull request, in this order.
 - **Exit conditions:** The same findings are set aside as before, while every source answers.
 
 ### Slice 2: Rules that only count
+- **Status:** Built. A rule was written, counted and saved in a browser with the keyboard only (Microsoft Edge). A screen reader was not tried.
 - **Deliverables:** Table, matching for both effects, form, preview, last day, audit log, hourly look. Nobody can turn a rule on yet.
 - **Dependencies:** Slice 1.
 - **Requirements covered:** FR-001, FR-002, FR-003, FR-005, FR-006, FR-007, FR-009, FR-010, FR-011, FR-012, FR-013, NFR-001 to NFR-005
@@ -713,6 +715,13 @@ OQ-001 to OQ-004 and OQ-007 were answered by the owner on 2026-12-29. Nothing bl
 - **Sections affected:** introduction, 10, 15, 18, 21, 27
 - **IDs added/modified/superseded:** OQ-007 is answered.
 - **Impact:** Limit 4 says which failed contacts count: those for the builds and the vulnerabilities. Nothing else in the design changes.
+
+### 2026-12-29 — Slice 2
+- **Trigger:** The rules that only count were built and measured.
+- **Evidence/decision received:** The measurement in NFR-001.
+- **Sections affected:** introduction, 11, 12, 18
+- **IDs added/modified/superseded:** NFR-001 has numbers and a proposed target.
+- **Impact:** The effect of a stored rule cannot be changed already now. Names of components are compared without upper and lower case. The rest is as designed.
 
 ## 30. Source-request traceability
 

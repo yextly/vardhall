@@ -127,6 +127,12 @@ public sealed record AuditLine
 
     public required string? Subject { get; init; }
 
+    /// <summary>The whole rule before a change. Null when there was none.</summary>
+    public string? Before { get; init; }
+
+    /// <summary>The same after it.</summary>
+    public string? After { get; init; }
+
     public required string? Provider { get; init; }
 
     /// <summary>Only for a refused sign-in.</summary>
