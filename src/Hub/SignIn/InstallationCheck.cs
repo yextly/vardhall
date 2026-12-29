@@ -1,9 +1,10 @@
 using System.Data.Common;
+using Yextly.Vardhall.Hub.Limits;
 
 namespace Yextly.Vardhall.Hub.SignIn;
 
 /// <summary>Stops the start with a reason, instead of failing at the first sign-in.</summary>
-internal sealed class InstallationCheck(IServiceScopeFactory scopes) : IHostedLifecycleService
+internal sealed class InstallationCheck(IServiceScopeFactory scopes, LimitCache limits) : IHostedLifecycleService
 {
     public async Task StartingAsync(CancellationToken cancellationToken)
     {
@@ -14,6 +15,11 @@ internal sealed class InstallationCheck(IServiceScopeFactory scopes) : IHostedLi
             try
             {
                 problem = await scope.ServiceProvider.GetRequiredService<InstallationService>().CheckAsync(cancellationToken).ConfigureAwait(false);
+                if (problem == null)
+                {
+                    // Now, so the log says at every start which limits are not the default
+                    await limits.GetAsync(cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (ex is DbException or InvalidOperationException)
             {

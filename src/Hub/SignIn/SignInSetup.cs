@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
 
@@ -41,6 +42,7 @@ internal static class SignInSetup
         services.AddScoped<RuleService>();
         services.AddScoped<OwnRuleService>();
         services.AddScoped<RuleFileService>();
+        services.AddScoped<LimitService>();
         services.AddHostedService<InstallationCheck>();
         services.AddSingleton<Maintenance>();
         services.AddHostedService(x => x.GetRequiredService<Maintenance>());

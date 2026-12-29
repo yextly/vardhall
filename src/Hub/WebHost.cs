@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.FalseAlarms;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.SignIn;
@@ -63,6 +64,8 @@ internal static class WebHost
         builder.Services.AddSingleton(typeof(IAnswerStore), signIn.IsOn ? typeof(DatabaseAnswerStore) : typeof(MemoryAnswerStore));
         builder.Services.AddSingleton(typeof(IRunningContainers), signIn.IsOn ? typeof(DatabaseRunningContainers) : typeof(MemoryRunningContainers));
         builder.Services.AddSingleton(typeof(IEnvironmentFiles), signIn.IsOn ? typeof(DatabaseEnvironmentFiles) : typeof(MemoryEnvironmentFiles));
+        builder.Services.AddSingleton<LimitCache>();
+        builder.Services.AddScoped<RequestLimits>();
         builder.Services.AddSingleton<AnswerCache>();
         builder.Services.AddSingleton<HubReader>();
         builder.Services.AddSingleton(FalseAlarmSettings.Read(builder.Configuration));
@@ -116,6 +119,7 @@ internal static class WebHost
         DecisionApi.Map(group, signIn);
         ExceptionApi.Map(group, signIn);
         RuleApi.Map(group, signIn);
+        LimitApi.Map(group, signIn);
         Api.Map(group, signIn);
         app.MapGet("/health", GetHealthAsync).AllowAnonymous();
         // Before the session is looked up, so it never needs the database

@@ -18,6 +18,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     private const int NamesLock = 7_305_813;
     private const long RunningContainersLock = 7_305_814;
     private const long DecisionsLock = 7_305_815;
+    private const long LimitsLock = 7_305_816;
 
     private static readonly TimeSpan _longestUpdate = TimeSpan.FromMinutes(10);
 
@@ -40,6 +41,8 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public DbSet<Rule> Rules => Set<Rule>();
 
     public DbSet<StoredRule> OwnRules => Set<StoredRule>();
+
+    public DbSet<StoredLimit> Limits => Set<StoredLimit>();
 
     public DbSet<Attack> Attacks => Set<Attack>();
 
@@ -90,6 +93,10 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     /// <summary>Lets one transaction at a time add a decision or an exception, or add or change a rule. Two of them could otherwise add the same twice.</summary>
     public Task LockDecisionsAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({DecisionsLock})", cancellationToken);
+
+    /// <summary>Lets one transaction at a time change the limits. Two of them could otherwise both think that they are the first.</summary>
+    public Task LockLimitsAsync(CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({LimitsLock})", cancellationToken);
 
     /// <summary>Two readers can do it at the same time.</summary>
     public Task KeepAttacksAsync(string[] numbers, DateTimeOffset now, CancellationToken cancellationToken) =>
@@ -205,6 +212,14 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(r => r.ChangedBy).HasMaxLength(300);
             x.Property(r => r.Version).IsRowVersion();
             x.Ignore(r => r.IsOn);
+        });
+        builder.Entity<StoredLimit>(x =>
+        {
+            x.ToTable("limits");
+            x.HasKey(l => l.Name);
+            x.Property(l => l.Name).HasMaxLength(50);
+            x.Property(l => l.Value).HasPrecision(9, 2);
+            x.Property(l => l.ChangedBy).HasMaxLength(300);
         });
         builder.Entity<Attack>(x =>
         {
