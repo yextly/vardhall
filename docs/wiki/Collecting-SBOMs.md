@@ -1,59 +1,36 @@
 # Collecting SBOMs
 
-The hub can only find problems in components it knows about, so the collectors come before the hub.
+Vardhall can only find problems in components that an SBOM names. Each build makes its SBOM and [uploads](Commands.md#upload) it.
 
-## Decisions
+| Build | Use | Then |
+| --- | --- | --- |
+| Container or server | [Syft](https://github.com/anchore/syft) | [`vardhall complete`](Commands.md#a-container) |
+| .NET application | [`vardhall collect`](Commands.md#collect) | |
+| Python application | [CycloneDX Python](https://github.com/CycloneDX/cyclonedx-python), see [below](#python) | |
+| npm application | Any tool that writes CycloneDX and passes the [check](#is-it-complete) below | |
+| Kubernetes cluster | [Trivy](https://github.com/aquasecurity/trivy) | [`vardhall complete`](Commands.md#a-kubernetes-cluster) |
+| Helm chart | [`vardhall apis`](Commands.md#apis) | |
 
-- **Each build creates its SBOMs** and uploads them to the hub.
-- **Existing tools first.** Where a tool works as expected, the pipeline runs it directly, with nothing of ours around it.
-- **Our own collector only where they fail.** It is a command-line tool for several operating systems. It becomes a
-  container only if that proves necessary.
-- **The choice is made for each type:** .NET, npm, Python and containers. One weak result does not mean writing
-  everything ourselves.
-- **SBOMs are collected after the build.** Files that were good enough to build with are good enough to collect from.
-- **[Syft](https://github.com/anchore/syft) reads containers,** the images of operating systems and build runners included. Our collector then adds the
-  nuget.org name of a .NET runtime built by a Linux distribution, because vulnerabilities are published under that name.
-  It also adds the source packages of Ubuntu and Debian, for the same reason.
-- **Syft lists packages, not single files.** By default it lists every file of the system too. That is most of the SBOM, and nothing is found in
-  it. So files that belong to no package are not visible in the SBOM of a container.
-- **[CycloneDX Python](https://github.com/CycloneDX/cyclonedx-python) reads Python applications,** from an environment
-  where their packages are installed. See [Python](#python).
-- **The format is [CycloneDX](https://cyclonedx.org).**
-- **Tool versions are fixed.** The tests are repeated before moving to a new version.
-- **Kubernetes, Ubuntu and Azure are described with SBOMs too,** so the hub has one kind of input.
-- **[Trivy](https://github.com/aquasecurity/trivy) describes a cluster.** Our collector then adds the published names of Kubernetes and containerd, in the same way as for the .NET runtime.
-  Vardhall never connects to a cluster itself.
-- **A Kubernetes API is a component too,** because a new release of Kubernetes can remove it. Our collector lists the APIs of a rendered Helm chart. Their versions are names and not
-  numbers, so they are only compared for being the same.
+**Look first whether Dependency-Track [compares the kind of package](Hub.md#which-packages-are-compared).** With the recommended settings, it does so only for NuGet, npm and Ubuntu. For all others, such as Python or Debian, little or nothing is found, and no page says so.
 
-## What a complete SBOM contains
+Make the SBOM after the build, from what is delivered. Use fixed versions of the tools, and compare the result before you move to a new one.
 
-A tool works as expected when its SBOM of a real product has:
+## Is it complete?
 
-- **Everything that is delivered,** including packages brought in by other packages
-- **The exact package name and version,** as a package URL. The version of a file is not the version of its package
-- **Files nobody can identify,** listed as unidentified instead of left out
-- **Build tools, left out or marked,** so they do not count as delivered. Development packages of npm are always marked
-  and never dropped, because web applications often deliver code from them
-- **The .NET runtime,** both when the application includes it and when it is shared
+Compare the SBOM of a real product with what the build recorded, such as `deps.json`, `package-lock.json` or the list of pip. It should have:
 
-The result is compared with what the build itself recorded: `deps.json`, `runtimeconfig.json` and `package-lock.json`.
-For Python it is compared with what pip installed.
+- **Everything that is delivered,** also packages that other packages brought in
+- **The exact name and version of each package,** as a package URL. The version of a file is not the version of its package
+- **Files that nobody can identify,** listed as unidentified and not left out
+- **The .NET runtime,** included or shared
+- **No build tools,** or marked ones. Mark development packages of npm and do not drop them, because web applications often deliver code from them
+
+The SBOM of a container lists packages. A file that belongs to no package is not visible in it.
 
 ## Python
 
-A requirements file is not enough. It often names only the direct packages, and it can name packages for another
-operating system. So the pipeline installs the requirements in a new environment, without the development packages, and
-the tool lists what is there. The commands are in the
-[collector tests](https://github.com/yextly/vardhall/blob/main/tests/collectors/README.md#python).
+A requirements file is not enough: it often names only the direct packages. Install the requirements in a new environment, without the development packages, and let the tool list what is there. The
+[tests](../../tests/collectors/README.md#python) have the commands.
 
-**The limit:** many applications are shipped as source with a requirements file, and their packages are installed on the
-target. The SBOM then describes what the build installed. The target can get something else when:
-
-- a requirement has no fixed version, or an indirect package is not in the file. A newer version can come out after the
-  build
-- the target has another operating system or another version of Python
-
-The SBOM is exact only when the target installs from a file with the version of every package, indirect ones included,
-on the same system and the same Python. Hashes in that file, with `pip install --require-hashes`, also prove that the
-packages are the same files. Otherwise, make the SBOM again on the target.
+**The SBOM is exact only when the target installs the same.** When the packages are installed on the target, the file has to have the version of every package, indirect ones included, for the same system and the same Python. With
+`pip install --require-hashes`, they are also the same files. Otherwise, make the SBOM on the target.

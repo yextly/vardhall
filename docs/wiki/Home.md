@@ -1,22 +1,23 @@
 # Vardhall wiki
 
-Documentation of this repository. It holds only what has been decided.
-
 | Page | Content |
 | --- | --- |
-| [Collecting SBOMs](Collecting-SBOMs.md) | How each build describes what it delivers, and what makes an SBOM complete |
-| [Environment SBOMs](Environment-SBOMs.md) | How an organization tells Vardhall what each environment runs |
-| [Bundle SBOMs](Bundle-SBOMs.md) | How an organization tells Vardhall which applications each container ships |
-| [Web UI](Web-UI.md) | What the web pages show, what they leave out, and why |
-| [False alarms](False-alarms.md) | Which vulnerabilities leave the list because the maker proves them wrong |
-| [Sign-in](Sign-in.md) | Who gets in, how, and how to add another way to sign in |
-| [Plugins](Plugins.md) | What Vardhall asks its plugins, and how to write one |
-| [Try it](Try-it.md) | How to run everything on your own computer, with invented examples |
-| [Hub](Hub.md) | What Vardhall does itself, what its plugins do, and the choices behind both |
+| [Try it](Try-it.md) | Everything on your own computer, with invented examples |
+| [Install](Install.md) | How to run Vardhall for real |
+| **Give it data** | |
+| [Commands](Commands.md) | Every command of `vardhall` |
+| [Collecting SBOMs](Collecting-SBOMs.md) | Which tool to use for which build, and what makes an SBOM complete |
+| [Bundle SBOMs](Bundle-SBOMs.md) | Which applications each container ships |
+| [Environment SBOMs](Environment-SBOMs.md) | What each environment runs |
+| **Use the pages** | |
+| [Web UI](Web-UI.md) | The pages, and what their words mean |
+| [Decisions and exceptions](Decisions.md) | What people decide about vulnerabilities and about products without support |
+| [Rules](Rules.md) | How to set aside, or mark as urgent, many vulnerabilities at once |
+| [False alarms](False-alarms.md) | Vulnerabilities that the maker proves wrong |
+| [Limits](Limits.md) | The numbers that an administrator can change |
+| **Run and extend it** | |
+| [Sign-in](Sign-in.md) | Accounts, roles and keys |
+| [Plugins](Plugins.md) | Where the data comes from, and how to write a plugin |
+| [Hub](Hub.md) | The settings of Dependency-Track, and how to upload without the command |
 
-To use the tools or build the code, start from the [README](../../README.md).
-
-## Changing a page
-
-Change the wiki in the pull request that changes the behavior it describes. Names of customers, internal systems and
-results from real products never go here, as in the rest of the repository.
+Change a page in the pull request that changes what it describes. Never write names of customers or internal systems here, or results from real products.
