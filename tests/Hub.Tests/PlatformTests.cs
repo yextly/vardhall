@@ -54,7 +54,7 @@ public sealed class PlatformTests : IAsyncLifetime
         Assert.Equal(("policy/v1beta1 PodDisruptionBudget", state, new MilestoneEntry("1.25", false), "policy/v1"), (item.Entry.Name, item.Entry.State, item.Entry.Retired, item.Entry.Replacement));
         Assert.Equal(("PodDisruptionBudget", "https://guide.example.com/#v1-25"), (item.Entry.Search, item.Entry.Link));
         Assert.Equal(1, list.Counts![state]);
-        Assert.Equal(lowest != null, list.IsGoneKnown);
+        Assert.Equal((lowest != null, PlatformUse.Found), (list.IsGoneKnown, list.Use));
     }
 
     [Fact]
@@ -182,7 +182,8 @@ public sealed class PlatformTests : IAsyncLifetime
         _host!.Hub.AddComponent(_host.Hub.AddBuild("APPLICATION", "shop", "1.0", latest: true), "quill", "1", "pkg:generic/invented-cloud/quill@1");
 
         Assert.Equal(1, (await _host.GetAsync<SupportList>("support?use=Newest")).Content.Counts![SupportState.Ended]);
-        Assert.Equal(0, (await _host.GetAsync<RetirementList>("platforms/invented-cloud")).Content.NotListed);
+        var list = (await _host.GetAsync<RetirementList>("platforms/invented-cloud")).Content;
+        Assert.Equal((PlatformUse.Found, 0), (list.Use, list.NotListed));
     }
 
     [Fact]
@@ -276,6 +277,49 @@ public sealed class PlatformTests : IAsyncLifetime
         Assert.Equal(1, all.NotListed);
         Assert.Equal("example.k8s.io/v1beta1 Later", Assert.Single((await GetKubernetesAsync("?use=Newest")).Items).Entry.Name);
         Assert.Empty((await GetKubernetesAsync("?use=InUse")).Items);
+    }
+
+    [Fact]
+    public async Task TheListSaysWhetherTheBuildsHaveAnyChart()
+    {
+        await StartAsync("1.33");
+        _host!.Hub.AddComponent(_host.Hub.AddBuild("APPLICATION", "shop", "1.0", latest: true), "Quill", "1", "pkg:nuget/Quill@1");
+
+        Assert.Equal(PlatformUse.Nowhere, (await GetKubernetesAsync()).Use);
+        Assert.Equal(PlatformUse.Nowhere, (await GetKubernetesAsync("?use=InUse")).Use);
+
+        // Nothing of it goes away, and it was still checked
+        AddChart("1.0", false, new KubernetesApi("apps", "v1", "Deployment"));
+        AddChart("2.0", true, new KubernetesApi("apps", "v1", "Deployment"));
+        _host.Time.Now += Reading.HubReader.Lifetime + TimeSpan.FromSeconds(1);
+
+        Assert.Equal(PlatformUse.Found, (await GetKubernetesAsync()).Use);
+        Assert.Equal(PlatformUse.Found, (await GetKubernetesAsync("?use=Newest")).Use);
+        Assert.Equal(PlatformUse.OnlyInOthers, (await GetKubernetesAsync("?use=InUse")).Use);
+        // The API counts only for the newest build, but the older one is a chart too
+        var other = await GetKubernetesAsync("?use=Other");
+        Assert.Equal((PlatformUse.Found, 0), (other.Use, other.NotListed));
+        Assert.Equal(PlatformUse.Nowhere, (await _host.GetAsync<RetirementList>("platforms/invented-cloud")).Content.Use);
+    }
+
+    [Fact]
+    public async Task ABuildThatCannotBeReadCouldBeAChart()
+    {
+        await StartAsync("1.33");
+        var broken = _host!.Hub.AddBuild("APPLICATION", "shop", "1.0", latest: true);
+        _host.Hub.AddComponent(_host.Hub.AddBuild("APPLICATION", "tools", "1.0", latest: true), "Quill", "1", "pkg:nuget/Quill@1");
+        _host.Hub.Override = x => x.RequestUri!.AbsoluteUri.Contains($"component/project/{FakeHub.GetId(broken)}", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.InternalServerError) : null;
+
+        var answer = await _host.GetAsync<RetirementList>("platforms/kubernetes");
+
+        Assert.Equal(PlatformUse.NotKnown, answer.Content.Use);
+        Assert.Contains(answer.Problems, x => x.Contains("shop 1.0 could not be read", StringComparison.Ordinal));
+
+        // A chart was found, so the page must not say that there is none
+        AddChart("1.0", true, new KubernetesApi("apps", "v1", "Deployment"));
+        _host.Time.Now += Reading.HubReader.Lifetime + TimeSpan.FromSeconds(1);
+        Assert.Equal(PlatformUse.Found, (await GetKubernetesAsync()).Use);
+        Assert.Equal(PlatformUse.OnlyInOthers, (await GetKubernetesAsync("?use=InUse")).Use);
     }
 
     [Fact]

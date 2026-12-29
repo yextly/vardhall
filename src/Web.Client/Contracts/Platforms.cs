@@ -13,6 +13,21 @@ public enum RetirementState
     Deprecated,
 }
 
+/// <summary>Whether the chosen builds name anything of a platform, also what stays.</summary>
+public enum PlatformUse
+{
+    /// <summary>Nothing was found in any build, and not every build could be read.</summary>
+    NotKnown,
+
+    /// <summary>No build does.</summary>
+    Nowhere,
+
+    /// <summary>Only builds that were not chosen do. One of the chosen builds can still be unread.</summary>
+    OnlyInOthers,
+
+    Found,
+}
+
 /// <summary>A platform whose plugin is connected, also when the plugin does not answer.</summary>
 /// <param name="Id">A part of the address of its page.</param>
 /// <param name="Name">For people.</param>
@@ -74,6 +89,9 @@ public sealed record RetirementList
     public required IReadOnlyDictionary<RetirementState, int>? Counts { get; init; }
 
     public required IReadOnlyList<RetirementSummary> Items { get; init; }
+
+    /// <summary>Without it, an empty list would look as if everything had been checked.</summary>
+    public required PlatformUse Use { get; init; }
 
     /// <summary>The different parts of the platform in these builds that its plugin says nothing about.</summary>
     public required int NotListed { get; init; }

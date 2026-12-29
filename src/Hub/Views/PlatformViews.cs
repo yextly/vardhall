@@ -19,7 +19,7 @@ internal static class PlatformViews
 
         if (report.Platforms.FirstOrDefault(x => x.Id == link.Id) is not { } platform)
         {
-            return new RetirementList { Platform = link.Name, Counts = null, Items = [], NotListed = 0, LowestRelease = lowest?.ToString(), IsGoneKnown = false };
+            return new RetirementList { Platform = link.Name, Counts = null, Items = [], Use = PlatformUse.NotKnown, NotListed = 0, LowestRelease = lowest?.ToString(), IsGoneKnown = false };
         }
 
         List<(RetirementSummary Summary, Milestone? Retired)> items = [.. report.Builds
@@ -39,6 +39,7 @@ internal static class PlatformViews
             Platform = platform.Name,
             Counts = Enum.GetValues<RetirementState>().ToDictionary(x => x, x => items.Count(i => i.Summary.Entry.State == x)),
             Items = [.. items.Select(x => x.Summary)],
+            Use = FindUse(snapshot, report, platform, use),
             NotListed = use is { } one ? notListed.GetValueOrDefault(one) : notListed.Values.Sum(),
             LowestRelease = lowest?.ToString(),
             IsGoneKnown = (lowest != null) || platform.Retirements.All(x => x.Retired?.Release == null),
@@ -57,6 +58,22 @@ internal static class PlatformViews
             .Select(p => new BuildPlatform(p.Name, [.. matches.Retirements.Where(x => x.Platform == p.Id).Select(x => CreateEntry(x, findLowest(p.Id), today)).OrderBy(x => x.State).ThenBy(x => x.Name, StringComparer.Ordinal)]))
             .Where(x => x.Entries.Count > 0)];
     }
+
+    // Not from the counts: they have a part that several builds use only once, where it matters most
+    private static PlatformUse FindUse(Snapshot snapshot, SupportReport report, Platform platform, FindingUse? use)
+    {
+        List<HubProject> builds = [.. report.Builds.Where(x => HasPart(x.Value, platform)).Select(x => snapshot.Find(x.Key)!)];
+        return builds.Exists(x => (use == null) || (FindingViews.GetUse(snapshot, [x]) == use)) ? PlatformUse.Found
+            : builds.Count > 0 ? PlatformUse.OnlyInOthers
+            : report.IsComplete ? PlatformUse.Nowhere
+            : PlatformUse.NotKnown;
+    }
+
+    // A part that is also a product with dates is only in the matches
+    private static bool HasPart(BuildMatches matches, Platform platform) =>
+        matches.Retirements.Any(x => x.Platform == platform.Id)
+        || matches.OtherParts.Any(x => x.StartsWith(platform.Prefix, StringComparison.OrdinalIgnoreCase))
+        || matches.Matches.Any(x => x.Component.Key.StartsWith(platform.Prefix, StringComparison.OrdinalIgnoreCase));
 
     private static RetirementSummary Summarize(Snapshot snapshot, SupportReport report, Retirement retirement, List<HubProject> projects, Version? lowest) => new()
     {

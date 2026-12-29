@@ -1190,12 +1190,37 @@ public sealed class PageTests : BunitContext
     public void WhatEndedOnADayIsShownWithoutAKnownRelease(int gone, bool isShown)
     {
         var counts = Enum.GetValues<RetirementState>().ToDictionary(x => x, x => x == RetirementState.Gone ? gone : 0);
-        Answer("platforms/mixed", new RetirementList { Platform = "Mixed", Counts = counts, Items = [], NotListed = 0, LowestRelease = null, IsGoneKnown = false });
+        Answer("platforms/mixed", new RetirementList { Platform = "Mixed", Counts = counts, Items = [], Use = PlatformUse.Found, NotListed = 0, LowestRelease = null, IsGoneKnown = false });
 
         var page = Render<PlatformPage>(x => x.Add(p => p.Id, "mixed"));
 
         page.WaitForAssertion(() => Assert.Contains("No end announced", page.Markup, StringComparison.Ordinal));
         Assert.Equal(isShown, page.FindAll(".summary button").Any(x => x.TextContent.StartsWith("Gone", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("kubernetes", PlatformUse.Nowhere, "", "No active build has the SBOM of a chart, so nothing was checked. This does not mean that your charts can stay as they are. To add a chart, render it with helm template, make its SBOM with vardhall apis, and send it with vardhall upload.", "vardhall apis")]
+    [InlineData("kubernetes", PlatformUse.OnlyInOthers, "InUse", "No chart was found in these builds, so nothing was checked here. vardhall mark finds containers and not charts, so a chart is in use only when somebody marked its build. Show all builds", "vardhall mark")]
+    [InlineData("kubernetes", PlatformUse.OnlyInOthers, "Newest", "No chart was found in these builds, so nothing was checked here. Show all builds", null)]
+    [InlineData("kubernetes", PlatformUse.NotKnown, "", "No chart was found in the builds that could be read. The others are not known yet.", null)]
+    [InlineData("invented-cloud", PlatformUse.Nowhere, "", "No SBOM of an active build names anything of Invented. This does not mean that nothing you use goes away.", null)]
+    [InlineData("invented-cloud", PlatformUse.OnlyInOthers, "InUse", "Nothing of Invented was found in these builds. Show all builds", null)]
+    [InlineData("invented-cloud", PlatformUse.NotKnown, "", "Nothing of Invented was found in the builds that could be read. The others are not known yet.", null)]
+    public void WhereNothingWasCheckedThePageShowsNoZeros(string platform, PlatformUse found, string use, string expected, string? command)
+    {
+        var counts = Enum.GetValues<RetirementState>().ToDictionary(x => x, _ => 0);
+        Answer($"platforms/{platform}{(use.Length == 0 ? "" : $"?use={use}")}", new RetirementList { Platform = "Invented", Counts = counts, Items = [], Use = found, NotListed = 0, LowestRelease = "1.33", IsGoneKnown = false });
+        Go($"platform/{platform}?use={use}");
+
+        var page = Render<PlatformPage>(x => x.Add(p => p.Id, platform));
+
+        page.WaitForAssertion(() => Assert.Equal(expected, string.Join(' ', page.Find(".empty").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))));
+        Assert.Empty(page.FindAll(".summary"));
+        Assert.Equal(["Your lowest release: 1.33"], page.FindAll(".note").Select(x => x.TextContent));
+        Assert.Equal(command != null, page.FindAll(".empty code").Any(x => x.TextContent == command));
+        Assert.Equal(platform != "kubernetes", !page.Find(".empty").TextContent.Contains("chart", StringComparison.Ordinal));
+        Assert.Equal(found == PlatformUse.OnlyInOthers ? [$"platform/{platform}"] : [], page.FindAll(".empty a").Select(x => x.GetAttribute("href")));
+        Assert.Equal(4, page.FindAll(".filters button").Count);
     }
 
     [Fact]
@@ -1241,6 +1266,7 @@ public sealed class PageTests : BunitContext
             Platform = "Kubernetes",
             Counts = new Dictionary<RetirementState, int> { [RetirementState.Gone] = 1, [RetirementState.Leaving] = 0, [RetirementState.Deprecated] = 0 },
             Items = [new RetirementSummary { Entry = entry, Environments = 0, Products = [new ProductLink("shop-chart", Guid.NewGuid(), "1.0")], Use = FindingUse.Newest, Newest = NewestState.Affected }],
+            Use = PlatformUse.Found,
             NotListed = 2,
             LowestRelease = "1.33",
             IsGoneKnown = true,
