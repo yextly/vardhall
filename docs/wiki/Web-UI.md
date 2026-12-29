@@ -6,7 +6,7 @@ The pages show what is affected, what is in use, and what could **not** be check
 
 | Page | Shows |
 | --- | --- |
-| Overview | What to look at first, and how much could not be checked |
+| Overview | How much is urgent, what could not be checked, what to look at first, and how many products lose their support |
 | Search | Where a package, a vulnerability, a container, an application or a bundle is used |
 | Vulnerabilities | One line for each vulnerability in each version of a component. Filters choose what is in use, urgent, in one environment, or set aside. "By component" groups them |
 | Vulnerability | What each source says, where it runs, whether the newest builds still have it, and what was decided |

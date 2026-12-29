@@ -5,6 +5,12 @@ public sealed record Overview
     /// <summary>The open findings in builds that an environment uses. Null when the findings could not be read.</summary>
     public required int? FindingsInUse { get; init; }
 
+    /// <summary>How many of them are urgent. Null when the findings could not be read.</summary>
+    public int? UrgentInUse { get; init; }
+
+    /// <summary>How many of the others have no likelihood. They can be urgent, and nobody knows it. Null when the findings could not be read.</summary>
+    public int? WithoutLikelihoodInUse { get; init; }
+
     /// <summary>Whether something in use was not looked at by every source, so there can be more than this. False when nothing is known at all.</summary>
     public bool CanBeMore { get; init; }
 

@@ -772,15 +772,156 @@ public sealed class PageTests : BunitContext
 
     [Theory]
     [InlineData(true, 0, true, "The data of 2 environments are from 30 days ago or more")]
-    [InlineData(false, 1, false, "1 without a known day of the last file")]
-    public void TheOverviewSaysWhichEnvironmentsHaveOldData(bool isOld, int unknown, bool isNotice, string expected)
+    [InlineData(false, 1, false, "For 1 environment, nobody knows how old the data are")]
+    public void TheOverviewSaysWhichEnvironmentsHaveOldData(bool isOld, int unknown, bool isNamed, string expected)
     {
         Answer("overview", CreateOverview() with { OldEnvironments = isOld ? ["north", "south"] : [], EnvironmentsOfUnknownAge = unknown });
 
         var page = Render<OverviewPage>();
 
-        page.WaitForAssertion(() => Assert.Contains(expected, string.Join(' ', page.Find("section, .columns").Parent!.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal));
-        Assert.Equal(isNotice, page.Markup.Contains("north, south", StringComparison.Ordinal));
+        page.WaitForAssertion(() => Assert.Contains(expected, Normalize(page.Find(".notice").TextContent), StringComparison.Ordinal));
+        Assert.Equal(isNamed, page.Markup.Contains("north, south", StringComparison.Ordinal));
+        Assert.Single(page.FindAll(".notice"));
+    }
+
+    [Fact]
+    public void TheOverviewSaysHowMuchIsUrgent()
+    {
+        Answer("overview", CreateOverview() with { FindingsInUse = 1200, UrgentInUse = 24, WithoutLikelihoodInUse = 3, CanBeMore = true, NotCheckedComponents = 7, NotIdentifiedComponents = null });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("24 are urgent. For 3 others, that is not known. Counted only in builds that an environment uses. Not everything in use was looked at by every source, so there can be more.", Normalize(page.Find(".head p").TextContent)));
+        Assert.Equal("vulnerabilities?use=InUse&urgent=true", page.Find(".head a").GetAttribute("href"));
+        // Only a number with something behind it is a link
+        Assert.Equal(["0", "0", "7", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
+        Assert.Empty(page.FindAll(".tiles a"));
+    }
+
+    [Fact]
+    public void AnUnknownNumberOfUrgentOnesIsNotZero()
+    {
+        Answer("overview", CreateOverview() with { FindingsInUse = null, UrgentInUse = null });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("The vulnerabilities are not known", page.Find("h1").TextContent));
+        Assert.DoesNotContain("urgent", page.Find(".head").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheNumbersOfTheOverviewLeadToTheirLists()
+    {
+        Answer("overview", CreateOverview() with { EmptyEntries = ["shop 1.0"], MissingTotal = 1, Missing = [new MissingBuild { Build = _orders with { Id = null }, Bundles = [], Environments = [] }] });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["#missing", "#failed"], page.FindAll(".tiles a").Select(x => x.GetAttribute("href"))));
+        Assert.Contains("shop 1.0", page.Find("#failed").TextContent, StringComparison.Ordinal);
+        Assert.Single(page.FindAll("#missing tbody tr"));
+
+        // The next Tab goes on from there
+        foreach (var (link, target) in new[] { (0, "#missing"), (1, "#failed") })
+        {
+            page.FindAll(".tiles a")[link].Click();
+            var focused = Assert.IsType<ElementReference>(JSInterop.Invocations["Blazor._internal.domWrapper.focus"][link].Arguments[0]);
+            Assert.Equal(page.Find(target).GetAttribute("blazor:elementReference"), focused.Id);
+        }
+
+        Assert.All(page.FindAll("#missing, #failed"), x => Assert.Equal("-1", x.GetAttribute("tabindex")));
+    }
+
+    [Fact]
+    public void TheOverviewShowsWhatLosesItsSupport()
+    {
+        Answer("overview", CreateOverview());
+        Answer("support?use=InUse&toFix=true&take=1", new SupportList { Counts = new Dictionary<SupportState, int> { [SupportState.Ended] = 0, [SupportState.EndsSoon] = 3, [SupportState.NotKnown] = 5, [SupportState.Supported] = 9 }, Items = [], Total = 5, NotCovered = 40, FromDistribution = 0, Tolerated = 4 }, "A plugin has not answered.");
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["Ended0", "Ends in 90 days3", "Not known5", "Tolerated4"], page.FindAll(".side-column .facts")[0].QuerySelectorAll(".fact").Select(x => Normalize(x.TextContent))));
+        // Behind a zero there is nothing to look at
+        Assert.Equal(["EndsSoon", "NotKnown", "Tolerated"], page.FindAll(".side-column .facts")[0].QuerySelectorAll("a").Select(x => x.GetAttribute("href")!.Split("state=")[1]));
+        var text = page.Find(".side-column section").TextContent;
+        Assert.Contains("40 other components have no published dates", text, StringComparison.Ordinal);
+        Assert.Contains("Something is missing or old", text, StringComparison.Ordinal);
+        // A small part of the page must not interrupt a screen reader
+        Assert.Empty(page.FindAll("[role=alert]"));
+    }
+
+    [Theory]
+    [InlineData(null, "There are no support dates.")]
+    [InlineData("The support dates are still being read.", "The support dates are still being read.")]
+    public void UnknownSupportSaysWhy(string? problem, string expected)
+    {
+        Answer("overview", CreateOverview());
+        Answer("support?use=InUse&toFix=true&take=1", new SupportList { Counts = null, Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 }, problem == null ? [] : [problem]);
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["Not known. This does not mean that everything is supported.", expected], page.FindAll(".side-column section")[0].QuerySelectorAll("p:not(.note)").Select(x => Normalize(x.TextContent)).Where(x => !x.StartsWith("Products in use", StringComparison.Ordinal))));
+
+        Answer("support?use=InUse&toFix=true&take=1", new SupportList { Counts = new Dictionary<SupportState, int> { [SupportState.Ended] = 2, [SupportState.EndsSoon] = 0, [SupportState.NotKnown] = 0, [SupportState.Supported] = 0 }, Items = [], Total = 2, NotCovered = 0, FromDistribution = 0 });
+        page.Find(".side-column button").Click();
+        page.WaitForAssertion(() => Assert.Equal("2", page.Find(".side-column .facts a").TextContent));
+    }
+
+    [Theory]
+    [InlineData(0, 0, "Not known. No build is marked as in use.")]
+    [InlineData(1, 0, "Not known. No build in use has an SBOM.")]
+    public void WithoutABuildInUseThereAreNoCountsOfSupport(int environments, int builds, string expected)
+    {
+        Answer("overview", CreateOverview() with { Environments = environments, BuildsInUse = builds });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, Normalize(page.Find(".side-column section").TextContent), StringComparison.Ordinal));
+        Assert.Empty(page.Find(".side-column section").QuerySelectorAll(".fact"));
+        Assert.DoesNotContain(_host.Paths, x => x.Contains("support?", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WhatRunsWithoutAnSbomCanLoseItsSupportToo()
+    {
+        Answer("overview", CreateOverview() with { MissingTotal = 1, Missing = [new MissingBuild { Build = _orders with { Id = null }, Bundles = [], Environments = ["test"] }] });
+        Answer("support?use=InUse&toFix=true&take=1", new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 0), Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Something in use has no SBOM, so there can be more.", Normalize(page.Find(".side-column section").TextContent), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheOverviewDoesNotWaitForTheSupportDates()
+    {
+        Answer("overview", CreateOverview());
+        _host.Gate = new TaskCompletionSource();
+        _host.GatedPath = "support?";
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("Reading the dates…", page.Find(".side-column [role=status]").TextContent));
+        Assert.Equal("0 vulnerabilities in use", page.Find("h1").TextContent);
+
+        // Leaving meanwhile stops the request, and is no error
+        await DisposeComponentsAsync();
+        Assert.True(_host.LastToken.IsCancellationRequested);
+        _host.Gate.SetResult();
+        Assert.False(Renderer.UnhandledException.IsCompleted);
+    }
+
+    [Fact]
+    public void UnknownSupportOnTheOverviewIsNotZero()
+    {
+        Answer("overview", CreateOverview());
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Not known.", page.Find(".side-column section").TextContent, StringComparison.Ordinal));
+        Assert.Empty(page.Find(".side-column section").QuerySelectorAll(".fact"));
+        // The rest of the page does not depend on it
+        Assert.Equal("0 vulnerabilities in use", page.Find("h1").TextContent);
+        Assert.Empty(page.FindAll("[role=alert]"));
     }
 
     [Fact]
@@ -845,7 +986,7 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Equal("Orders 4.2.96", page.Find("h1").TextContent));
         Assert.Contains("The hub never checked this build.", page.Markup, StringComparison.Ordinal);
         Assert.Equal(["Line 4.2", "Line closed"], page.FindAll(".head .badge").Select(x => x.TextContent));
-        Assert.Equal(["Not known", "Not known", "0", "1"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+        Assert.Equal(["Not known", "Not known", "0", "1"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
         Assert.Equal($"build/{_orders.Id}/components?show=NotChecked", page.Find(".tiles a").GetAttribute("href"));
         Assert.Equal("applications", Services.GetRequiredService<PagePlace>().Menu);
 
@@ -900,7 +1041,7 @@ public sealed class PageTests : BunitContext
         var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
 
         page.WaitForAssertion(() => Assert.Equal(["Summary", "Components 1", "End of life 1", "Where it is used 1"], GetTabs(page)));
-        Assert.Equal(["1", "1", "1", "0"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+        Assert.Equal(["1", "1", "1", "0"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
 
         page.Render(x => x.Add(p => p.TabId, "end-of-life"));
         Assert.Equal("https://quill.example.com/support", page.Find("tbody .outside").GetAttribute("href"));
@@ -919,7 +1060,7 @@ public sealed class PageTests : BunitContext
 
         var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
 
-        page.WaitForAssertion(() => Assert.Equal(["Not known", "Not known", "0", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent)));
+        page.WaitForAssertion(() => Assert.Equal(["Not known", "Not known", "0", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim())));
         Assert.Contains("It can contain anything.", page.Markup, StringComparison.Ordinal);
     }
 
@@ -1104,7 +1245,7 @@ public sealed class PageTests : BunitContext
         Assert.Equal("1 of 3", page.Find("tbody td").TextContent);
 
         page.Render(x => x.Add(p => p.TabId, "not-checked"));
-        Assert.Equal(["1", "4", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+        Assert.Equal(["1", "4", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
     }
 
     [Fact]
@@ -2740,6 +2881,12 @@ public sealed class PageTests : BunitContext
         /// <summary>The answers wait for it.</summary>
         public TaskCompletionSource? Gate { get; set; }
 
+        /// <summary>Only the answers for paths that start with it wait.</summary>
+        public string GatedPath { get; set; } = "";
+
+        /// <summary>Of the last request that had to wait.</summary>
+        public CancellationToken LastToken { get; private set; }
+
         public List<string> Bodies { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -2751,8 +2898,9 @@ public sealed class PageTests : BunitContext
                 Bodies.Add(await request.Content.ReadAsStringAsync(cancellationToken));
             }
 
-            if (Gate != null)
+            if ((Gate != null) && path.StartsWith(GatedPath, StringComparison.Ordinal))
             {
+                LastToken = cancellationToken;
                 await Gate.Task.WaitAsync(cancellationToken);
             }
 
