@@ -10,7 +10,7 @@ internal static class OwnRuleView
 {
     private const int MaximumExamples = 5;
 
-    public static IReadOnlyList<OwnRuleInfo> Create(RuleReading reading)
+    public static IReadOnlyList<OwnRuleInfo> Create(RuleReading reading, RuleDirectory directory)
     {
         var snapshot = reading.Snapshot;
         var count = CreateCounter(reading);
@@ -27,6 +27,7 @@ internal static class OwnRuleView
                 Scope = scope,
                 Mode = rule.KnownMode,
                 IsOn = rule.IsOn,
+                File = directory.FindFile(rule.Source),
                 Protects = (rule.KnownMode == CheckMode.On) && (scope?.Effect == RuleEffect.Urgent) && !hasEnded && (snapshot.Findings != null) && snapshot.IsEnoughForRules
                     ? RuleView.CountLines(snapshot, snapshot.Findings.Where(x => snapshot.IsOpenOnlyBecauseOf(rule, x))).All
                     : null,

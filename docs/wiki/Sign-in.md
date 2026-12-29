@@ -109,7 +109,7 @@ A key is shown once, ends after a year at most, and can be revoked. No key can m
 Sign-ins, refused ones included, every change of an account or key, every decision about a vulnerability, every exception, every change of a rule, and what keys did, for 90 days by default:
 
 - Each SBOM that was accepted, with the build
-- Each rule that somebody wrote, changed, turned on or off, or deleted, with the whole rule before and after
+- Each rule that somebody, or a [file](Web-UI.md#rules-in-files), wrote, changed, turned on or off, or deleted, with the whole rule before and after
 - Each `vardhall mark` that had something to change, with the environments and the number of builds. The builds themselves are in its answer
 
 The name that somebody typed is recorded only when there is such an account, because people type passwords into that field by mistake.

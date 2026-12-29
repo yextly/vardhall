@@ -25,6 +25,9 @@ internal sealed class StoredRule
     /// <summary>JSON with everything that says what the rule does, so an older version sees when it does not know something.</summary>
     public required string Scope { get; set; }
 
+    /// <summary>The name of the file that it came from. Null when a person wrote it on the page.</summary>
+    public string? Source { get; set; }
+
     public required string ChangedBy { get; set; }
 
     public required DateTimeOffset ChangedAt { get; set; }

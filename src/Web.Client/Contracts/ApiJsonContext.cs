@@ -42,6 +42,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 [JsonSerializable(typeof(Answer<IReadOnlyList<RuleStatus>>))]
 [JsonSerializable(typeof(RuleChange))]
 [JsonSerializable(typeof(OwnRuleChange))]
+[JsonSerializable(typeof(RuleImport))]
 [JsonSerializable(typeof(Answer<IReadOnlyList<OwnRuleInfo>>))]
 [JsonSerializable(typeof(OwnRuleRequest))]
 [JsonSerializable(typeof(RuleScope))]

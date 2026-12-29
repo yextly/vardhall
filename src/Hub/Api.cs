@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Views;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -94,10 +95,10 @@ internal static class Api
             var rules = await reader.GetRulesAsync(token).ConfigureAwait(false);
             return await AnswerAsync(reader, x => RuleView.Create(x, rules), token).ConfigureAwait(false);
         });
-        group.MapGet("/rules/own", async (DecisionReader reader, CancellationToken token) =>
+        group.MapGet("/rules/own", async (DecisionReader reader, RuleDirectory directory, CancellationToken token) =>
         {
             var reading = await reader.GetForRulesAsync(token).ConfigureAwait(false);
-            return Results.Ok(CreateAnswer(reading.Snapshot, OwnRuleView.Create(reading)));
+            return Results.Ok(CreateAnswer(reading.Snapshot, OwnRuleView.Create(reading, directory)));
         });
         group.MapGet("/plugins", async (HubReader reader, ClaimsPrincipal user, TimeProvider clock, CancellationToken token) =>
         {

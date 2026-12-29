@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
@@ -36,6 +37,21 @@ internal static class RuleApi
             Answer(await rules.ChangeAsync(user, id, change, token).ConfigureAwait(false)));
         group.MapDelete("/{id:guid}", async (Guid id, uint? version, ClaimsPrincipal user, OwnRuleService rules, CancellationToken token) =>
             Answer(await rules.DeleteAsync(user, id, version, token).ConfigureAwait(false)));
+        group.MapPost("/file", async (HttpRequest request, ClaimsPrincipal user, RuleFileService files, CancellationToken token) =>
+        {
+            try
+            {
+                var (done, refusal) = await files.ImportAsync(user, request.Body, token).ConfigureAwait(false);
+                return refusal == null ? Results.Ok(done) : SignInApi.Fail(StatusCodes.Status400BadRequest, refusal);
+            }
+            catch (RuleFileException ex)
+            {
+                return SignInApi.Fail(StatusCodes.Status400BadRequest, ex.Message);
+            }
+        }).WithMetadata(new RequestSizeLimitAttribute(RuleFileReader.MaximumSize));
+        // Whoever can read the rules can have them as a file
+        api.MapGet("/rules/own/file", async (RuleFileService files, CancellationToken token) =>
+            Results.File(await files.ExportAsync(token).ConfigureAwait(false), "application/json", "vardhall-rules.json"));
         group.MapPost("/preview", async (HttpRequest request, ClaimsPrincipal user, DecisionReader reader, CancellationToken token) =>
         {
             if (await RuleJson.ReadScopeAsync(request, token).ConfigureAwait(false) is not { } scope)

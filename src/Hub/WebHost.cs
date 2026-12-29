@@ -68,6 +68,7 @@ internal static class WebHost
         builder.Services.AddSingleton(FalseAlarmSettings.Read(builder.Configuration));
         builder.Services.AddSingleton<FalseAlarmReader>();
         builder.Services.AddSingleton<RuleCache>();
+        builder.Services.AddSingleton(RuleDirectory.Read(builder.Configuration, signIn.IsOn));
         builder.Services.AddScoped<DecisionReader>();
         builder.Services.AddScoped<ExceptionReader>();
         builder.Services.AddSingleton(SupportSettings.Read(builder.Configuration));

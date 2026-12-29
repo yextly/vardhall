@@ -9,7 +9,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.Decisions;
 
 /// <summary>Reads what the plugins said, together with the false alarms, the decisions and the exceptions as they are now. They count at once, although the reading is kept.</summary>
-internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader falseAlarms, ExceptionReader exceptions, SupportReader support, RuleCache cache, TimeProvider clock, IServiceProvider services, ILogger<DecisionReader> logger)
+internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader falseAlarms, ExceptionReader exceptions, SupportReader support, RuleCache cache, RuleDirectory directory, TimeProvider clock, IServiceProvider services, ILogger<DecisionReader> logger)
 {
     // Without a sign-in there is no database, and nobody who could decide
     private readonly VardhallDbContext? _database = services.GetService<VardhallDbContext>();
@@ -19,7 +19,19 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
     public async Task<Snapshot> GetAsync(CancellationToken cancellationToken)
     {
         var (snapshot, _) = await ReadAsync(withAllRules: false, cancellationToken).ConfigureAwait(false);
-        return AddHeldBack(snapshot);
+        return AddNotices(snapshot);
+    }
+
+    private Snapshot AddNotices(Snapshot snapshot)
+    {
+        snapshot = AddHeldBack(snapshot);
+        // What a file does not set aside any more can still be set aside
+        if (directory.FindFailure(clock.GetUtcNow()) is { } reason)
+        {
+            snapshot = snapshot.With([new("The rules could not be read from their files. Those of the last time still count.", reason)]);
+        }
+
+        return snapshot;
     }
 
     private static Snapshot AddHeldBack(Snapshot snapshot) =>
@@ -70,7 +82,7 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
         List<Problem> problems = [];
         if (foreign.Count > 0)
         {
-            problems.Add(new($"This version of Vardhall cannot use every rule that is on: {string.Join(", ", foreign)}. No rule sets anything aside until Vardhall is updated, or an administrator deletes {(foreign.Count == 1 ? "it" : "them")}."));
+            problems.Add(new($"This version of Vardhall cannot use every rule that is on: {string.Join(", ", foreign)}. No rule sets anything aside until Vardhall is updated, an administrator deletes {(foreign.Count == 1 ? "it" : "them")}, or the file that {(foreign.Count == 1 ? "it comes" : "they come")} from is changed."));
         }
         // Otherwise there would be more open ones from one day to the next, and nobody would know why. When a source never answered, the pages say that already
         else if (((mode == CheckMode.On) || set.CanSetAside) && snapshot.IsComplete && !snapshot.IsEnoughForRules)
@@ -85,7 +97,7 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
     public async Task<RuleReading> GetForRulesAsync(CancellationToken cancellationToken)
     {
         var (snapshot, rules) = await ReadAsync(withAllRules: true, cancellationToken).ConfigureAwait(false);
-        snapshot = AddHeldBack(snapshot);
+        snapshot = AddNotices(snapshot);
         if (_database == null)
         {
             return new RuleReading(snapshot, RuleLimits.Create([], new HashSet<string>(), new HashSet<Guid>()), [], Today);

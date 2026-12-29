@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -1776,6 +1777,55 @@ public sealed class PageTests : BunitContext
         Assert.Equal(note.Length > 0, page.Markup.Contains("Only an administrator", StringComparison.Ordinal));
         Assert.Contains(note, page.Markup, StringComparison.Ordinal);
         Assert.Contains(mode == CheckMode.On ? "Sets aside" : "Would set aside", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARuleFromAFileIsChangedThere(bool isUsable)
+    {
+        await SignInAsync(Role.Administrator);
+        Answer<IReadOnlyList<RuleStatus>>("rules", []);
+        var rule = CreateOwnRule() with { File = "kernel.json" };
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [isUsable ? rule : rule with { Scope = null }]);
+
+        var page = Render<RulesPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("It comes from the file kernel.json, which also says whether it is on.", page.Markup, StringComparison.Ordinal));
+        Assert.Equal(!isUsable, page.Markup.Contains("or change its file", StringComparison.Ordinal));
+        Assert.Empty(page.FindAll("[aria-label='What Kernel headers does'] button, button[aria-label='Change Kernel headers'], button[aria-label='Delete Kernel headers']"));
+    }
+
+    [Theory]
+    [InlineData(2, 0, "2 rules were added, and only count.")]
+    [InlineData(0, 1, "No rule was added. 1 was there already.")]
+    [InlineData(1, 3, "1 rule was added, and only counts. 3 were there already.")]
+    public async Task AFileWithRulesIsSentAsItIs(int added, int existing, string expected)
+    {
+        await SignInAsync(Role.Editor);
+        Answer<IReadOnlyList<RuleStatus>>("rules", []);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [CreateOwnRule()]);
+        _host.Answers["rules/own/file"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new RuleImport(added, existing), ApiJsonContext.Default.RuleImport));
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("a[download]")));
+
+        page.FindComponent<InputFile>().UploadFiles(InputFileContent.CreateFromText("{ \"unknown\": 1 }", "rules.json"));
+
+        page.WaitForAssertion(() => Assert.Contains(expected, page.Markup, StringComparison.Ordinal));
+        Assert.Contains("{ \"unknown\": 1 }", _host.Bodies);
+    }
+
+    [Fact]
+    public async Task AViewerSavesTheRulesAndAddsNone()
+    {
+        await SignInAsync(Role.Viewer);
+        Answer<IReadOnlyList<RuleStatus>>("rules", []);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [CreateOwnRule()]);
+
+        var page = Render<RulesPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("api/rules/own/file", page.Find("a[download]").GetAttribute("href")));
+        Assert.Empty(page.FindAll("input[type=file]"));
     }
 
     [Fact]

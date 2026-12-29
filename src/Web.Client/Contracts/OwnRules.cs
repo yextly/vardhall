@@ -83,6 +83,9 @@ public sealed record OwnRuleInfo
     /// <summary>It is on, or can be, when only a newer version knows what it does. Only an administrator changes or deletes it.</summary>
     public bool IsOn { get; init; }
 
+    /// <summary>The file that decides about it, so nobody can change it on the page. Null when a person wrote it.</summary>
+    public string? File { get; init; }
+
     /// <summary>How many other rules would set aside without this one, which is on and marks them as urgent. Null when nobody can say it.</summary>
     public int? Protects { get; init; }
 
@@ -111,3 +114,8 @@ public sealed record RuleCounts(int? Matching, int? MatchingInUse, int MissingVa
 /// <param name="Vulnerability">Its number.</param>
 /// <param name="Component">The key of the component.</param>
 public sealed record RuleExample(string Vulnerability, string Component);
+
+/// <summary>What the import of a file did.</summary>
+/// <param name="Added">How many are new.</param>
+/// <param name="Existing">How many were there already, the same in everything.</param>
+public sealed record RuleImport(int Added, int Existing);
