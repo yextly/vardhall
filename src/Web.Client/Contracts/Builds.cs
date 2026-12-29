@@ -124,7 +124,11 @@ public sealed record ComponentRow
 
 /// <param name="Vulnerability">Its number.</param>
 /// <param name="Component">Together with the number it identifies the finding.</param>
-public sealed record ComponentFinding(string Vulnerability, string Component);
+public sealed record ComponentFinding(string Vulnerability, string Component)
+{
+    /// <summary>The names of the rules that set it aside, or mark it as urgent when it is open.</summary>
+    public IReadOnlyList<string> Rules { get; init; } = [];
+}
 
 /// <summary>What changes for the environments that move from the version most of them use to this one.</summary>
 public sealed record Comparison

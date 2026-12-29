@@ -64,6 +64,9 @@ internal enum FindingGroup
 
     /// <summary>A rule says that it is not urgent.</summary>
     SetAside,
+
+    /// <summary>Only to ask for a list. The rule for low risk only counts and would set it aside, so it is open.</summary>
+    WouldSetAside,
 }
 
 /// <param name="IsChecked">The plugin looked for vulnerabilities in this build.</param>

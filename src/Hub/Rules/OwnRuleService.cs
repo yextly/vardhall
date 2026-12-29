@@ -7,9 +7,11 @@ using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Rules;
 
-/// <summary>Creates, changes and deletes the rules that people write. In this version they only count.</summary>
+/// <summary>Creates, changes, turns on and deletes the rules that people write.</summary>
 internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit, TimeProvider clock)
 {
+    private static readonly (int, string) _notUsable = (StatusCodes.Status409Conflict, "This version of Vardhall cannot use this rule, so it cannot change it either. It can only delete it.");
+
     private DateOnly Today => DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
 
     /// <returns>Null when it is done, and otherwise why not.</returns>
@@ -51,9 +53,9 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
                 return refusal;
             }
 
-            if (rule.IsOn || (RuleJson.Read(rule.Scope) is not { } old))
+            if (ReadUsable(rule) is not { } old)
             {
-                return (StatusCodes.Status409Conflict, "This version of Vardhall cannot use this rule, so it cannot change it either. It can only delete it.");
+                return _notUsable;
             }
 
             if (FindProblem(request) is { } problem)
@@ -67,8 +69,56 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
             }
 
             var before = RuleJson.Describe(rule);
+            // Nobody looked at what it sets aside now. One that marks as urgent stays on, because without it something would be set aside
+            if (rule.IsOn && (old.Effect == RuleEffect.SetAside) && (RuleJson.Write(old) != RuleJson.Write(request.Scope)))
+            {
+                rule.Mode = StoredRule.OnlyCounts;
+            }
+
             (rule.Name, rule.Reason, rule.Scope, rule.ChangedBy, rule.ChangedAt) = (request.Name.Trim(), request.Reason.Trim(), RuleJson.Write(request.Scope), actor.Identity!.Name!, clock.GetUtcNow());
             audit.AddChange(actor, "Changed a rule", rule.Name, before, RuleJson.Describe(rule));
+            return null;
+        }, cancellationToken);
+
+    /// <returns>Null when it is done, and otherwise why not.</returns>
+    public Task<(int Status, string Reason)?> ChangeAsync(ClaimsPrincipal actor, Guid id, OwnRuleChange change, CancellationToken cancellationToken) =>
+        ChangeAsync(async () =>
+        {
+            // Without a mode, nobody knows what was meant
+            if ((change.Mode is not { } mode) || !Enum.IsDefined(mode))
+            {
+                return (StatusCodes.Status400BadRequest, "A rule cannot be set to this.");
+            }
+
+            var (rule, refusal) = await FindAsync(actor, id, change.Version, cancellationToken).ConfigureAwait(false);
+            if (rule == null)
+            {
+                return refusal;
+            }
+
+            if ((mode == CheckMode.On) && !actor.IsInRole(nameof(Role.Administrator)))
+            {
+                return (StatusCodes.Status403Forbidden, "Only an administrator can turn a rule on.");
+            }
+
+            if (ReadUsable(rule) is not { } scope)
+            {
+                return _notUsable;
+            }
+
+            if ((mode == CheckMode.On) && RuleMatcher.HasEnded(scope, Today))
+            {
+                return (StatusCodes.Status400BadRequest, "The last day of this rule is over, so it would do nothing. Change the day first.");
+            }
+
+            if (mode == rule.KnownMode)
+            {
+                return null;
+            }
+
+            var before = RuleJson.Describe(rule);
+            (rule.Mode, rule.ChangedBy, rule.ChangedAt) = (StoredRule.GetMode(mode), actor.Identity!.Name!, clock.GetUtcNow());
+            audit.AddChange(actor, mode switch { CheckMode.On => "Turned on a rule", CheckMode.Count => "Set a rule to only count", _ => "Turned off a rule" }, rule.Name, before, RuleJson.Describe(rule));
             return null;
         }, cancellationToken);
 
@@ -119,9 +169,11 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
         }
 
         return rule.IsOn && !actor.IsInRole(nameof(Role.Administrator))
-            ? (null, (StatusCodes.Status403Forbidden, "Only an administrator can change or delete a rule that is on."))
+            ? (null, (StatusCodes.Status403Forbidden, "Only an administrator can change, turn off or delete a rule that is on."))
             : (rule, null);
     }
+
+    private static RuleScope? ReadUsable(StoredRule rule) => rule.KnownMode == null ? null : RuleJson.Read(rule.Scope);
 
     private (int Status, string Reason)? FindProblem(OwnRuleRequest request) =>
         RuleChecks.Find(request, Today) is [var problem, ..] ? (StatusCodes.Status400BadRequest, problem.Reason) : null;

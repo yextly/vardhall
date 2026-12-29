@@ -53,7 +53,8 @@ public sealed class RuleTests : IAsyncLifetime
         var overview = await GetAsync<Overview>("overview");
         Assert.Equal((1, 1), (overview.FindingsInUse, overview.SetAsideInUse));
         var detail = await GetFindingAsync();
-        Assert.Equal((true, true), (detail.Summary.MatchesRule, Assert.Single(detail.Builds).IsSetAside));
+        Assert.Equal(("Low risk", RuleEffect.SetAside, false), (Assert.Single(detail.Summary.Rules).Name, detail.Summary.Rules[0].Effect, detail.Summary.Rules[0].OnlyCounts));
+        Assert.True(Assert.Single(detail.Builds).IsSetAside);
         var page = await GetAsync<BuildDetail>($"builds/{FakeHub.GetId(build)}");
         var component = Assert.Single(page.Components);
         Assert.Equal((CheckResult.Found, 1, 1), (component.Result, component.SetAside.Count, page.OpenFindings));
@@ -72,10 +73,10 @@ public sealed class RuleTests : IAsyncLifetime
         await SetAsync(CheckMode.Count);
 
         var list = await GetListAsync("");
-        Assert.Equal((2, 1, true), (list.Total, list.SetAside, list.IsRuleOnlyCounting));
-        Assert.Equal(1, (await GetListAsync("&setAside=true")).Total);
+        Assert.Equal((2, 0, 1), (list.Total, list.SetAside, list.WouldSetAside));
+        Assert.Equal((0, 1), ((await GetListAsync("&setAside=true")).Total, (await GetListAsync("&wouldSetAside=true")).Total));
         Assert.Equal((2, 0), ((await GetAsync<Overview>("overview")).FindingsInUse, (await GetAsync<Overview>("overview")).SetAsideInUse));
-        Assert.Equal((true, false), ((await GetFindingAsync()).Summary.MatchesRule, Assert.Single((await GetFindingAsync()).Builds).IsSetAside));
+        Assert.Equal((true, false), (Assert.Single((await GetFindingAsync()).Summary.Rules).OnlyCounts, Assert.Single((await GetFindingAsync()).Builds).IsSetAside));
         Assert.Equal((CheckMode.Count, 1), ((await GetRuleAsync()).Mode, (await GetRuleAsync()).Matching));
     }
 
@@ -177,7 +178,8 @@ public sealed class RuleTests : IAsyncLifetime
         await GoToAsync(start + RuleLimits.MaximumAge, app);
         Assert.Equal(expected, await CountAsync());
         Assert.Equal(1, (await GetRuleAsync()).Matching);
-        Assert.NotNull((await GetListAsync("&setAside=true")).Counts);
+        var filter = mode == CheckMode.On ? "&setAside=true" : "&wouldSetAside=true";
+        Assert.NotNull((await GetListAsync(filter)).Counts);
         Assert.DoesNotContain(await GetProblemsAsync(), x => x.StartsWith("No rule", StringComparison.Ordinal));
 
         await GoToAsync(start + RuleLimits.MaximumAge + HubReader.Lifetime, app);
@@ -185,7 +187,7 @@ public sealed class RuleTests : IAsyncLifetime
         var rule = await GetRuleAsync();
         Assert.Equal((null, null, 1), (rule.Matching, rule.MatchingInUse, rule.MissingValues));
         // None would say that the rule matches nothing
-        Assert.Null((await GetListAsync("&setAside=true")).Counts);
+        Assert.Null((await GetListAsync(filter)).Counts);
         Assert.Equal(mode == CheckMode.On, (await GetProblemsAsync()).Any(x => x.StartsWith("No rule sets anything aside now", StringComparison.Ordinal)));
     }
 
@@ -447,7 +449,7 @@ public sealed class RuleTests : IAsyncLifetime
             Assert.Equal((1, 0), await CountAsync());
         }
 
-        Assert.False((await GetFindingAsync()).Summary.MatchesRule);
+        Assert.Empty((await GetFindingAsync()).Summary.Rules);
     }
 
     [Fact]
@@ -540,7 +542,7 @@ public sealed class RuleTests : IAsyncLifetime
     private async Task<(int Open, int SetAside)> CountAsync()
     {
         var list = await GetListAsync("");
-        return (list.Total, list.SetAside);
+        return (list.Total, list.WouldSetAside ?? list.SetAside);
     }
 
     private Task<FindingDetail> GetFindingAsync(string number = Number) => GetAsync<FindingDetail>($"vulnerability?vulnerability={number}&component={Uri.EscapeDataString(Quill)}");

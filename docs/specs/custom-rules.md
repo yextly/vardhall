@@ -11,7 +11,7 @@ supersedes: []
 
 Lets a team write its own rules that set vulnerabilities aside as "not urgent" or mark them as urgent, without a rule ever being able to hide what is urgent, used by attackers or not known.
 
-Slices 1 and 2 of section 18 are built: the limits, and rules that only count. Nobody can turn a rule of their own on yet.
+All three slices of section 18 are built: the limits, rules that only count, and turning a rule on.
 
 ## 1. Metadata
 
@@ -234,7 +234,8 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 #### NFR-001: Speed
 - **Requirement:** The rules must not make the pages noticeably slower.
 - **Measured in Slice 2:** 100,000 findings in 500 builds, with 3,000 components and 4,000 vulnerabilities, all invented, on a normal PC. Without rules the limits took under 0.1 seconds, 10 rules 0.3 to 0.4 seconds, 100 rules 0.4 to 0.7, and 200 rules 0.5 to 1.0. The higher numbers are for rules that each have another likelihood. Only the page of the rules and the preview pay for it while rules only count.
-- **Target:** PROPOSED: at most 1 second for 100 rules on such data.
+- **Measured in Slice 3:** The same amount of data and as many rules, all on, a quarter of them for urgent ones, each with another likelihood. The first page after a new reading or a change of a rule takes longer once: 0.4 to 0.5 seconds without own rules, 0.5 to 0.6 with 10, 0.9 to 1.0 with 100, and 1.3 to 1.4 with 200. So 100 rules add about 0.5 seconds. Every other page takes less than 0.05 seconds for the rules.
+- **Target:** At most 1 second for 100 rules on such data. [USER-CONFIRMED: the owner, 2026-12-29]
 
 #### NFR-002: Same result every time
 - **Requirement:** The same data, rules and day always give the same result. The order of the rules does not matter.
@@ -532,6 +533,7 @@ Each slice is one pull request, in this order.
 - **Rollback/containment:** Its own rules change nothing. A stored rule that is on, because somebody went back from Slice 3, is treated as one that cannot be read, so no rule sets anything aside, the built-in one included.
 
 ### Slice 3: Turn a rule on
+- **Status:** Built. Rules of both kinds were turned on in a browser with the keyboard only (Microsoft Edge), and the list, the filters and the page of a vulnerability were read afterwards. A screen reader was not tried.
 - **Deliverables:** The mode "on", and the name and reason of the rule wherever a line is set aside or marked as urgent.
 - **Dependencies:** Slice 2.
 - **Requirements covered:** FR-001, FR-003, FR-004, FR-008, FR-009, FR-010, FR-011, FR-012, FR-013, FR-014, NFR-001, NFR-005
@@ -722,6 +724,13 @@ OQ-001 to OQ-004 and OQ-007 were answered by the owner on 2026-12-29. Nothing bl
 - **Sections affected:** introduction, 11, 12, 18
 - **IDs added/modified/superseded:** NFR-001 has numbers and a proposed target.
 - **Impact:** The effect of a stored rule cannot be changed already now. Names of components are compared without upper and lower case. The rest is as designed.
+
+### 2026-12-29 — Slice 3
+- **Trigger:** Turning rules on was built.
+- **Evidence/decision received:** USER-CONFIRMED: at most 1 second for 100 rules, and build it. The measurement in NFR-001.
+- **Sections affected:** introduction, 12, 18
+- **IDs added/modified/superseded:** The target of NFR-001 is confirmed.
+- **Impact:** The rules are asked once for each reading, and again when a rule, the day or the list of known attacks changes, so a page does not wait for them. "Would be set aside" has a filter of its own beside "set aside". The rest is as designed.
 
 ## 30. Source-request traceability
 

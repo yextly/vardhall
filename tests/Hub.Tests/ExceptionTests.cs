@@ -382,6 +382,24 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.Equal(1, detail.Summary.Environments);
     }
 
+    /// <summary>It is held in one environment and open in the other. The list of what an exception holds says nothing about a rule.</summary>
+    [Fact]
+    public async Task ItComesBeforeARuleWhereItCounts()
+    {
+        AddFinding(AddBuild("Orders", "1", tags: ["env:east", "env:west"]), "CVE-2026-1");
+        await MakeAsync(Good);
+        var rule = new OwnRuleRequest { Name = "Mine", Reason = "x", Scope = new() { Effect = RuleEffect.Urgent, ComponentNames = ["quill"], IsEverywhere = true } };
+        Assert.Equal(HttpStatusCode.NoContent, await SendAsync("api/rules/own", rule));
+        var stored = Assert.Single((await _administrator.GetAsync<Answer<IReadOnlyList<OwnRuleInfo>>>("GET", "api/rules/own")).Content);
+        Assert.Equal(1, stored.Counts!.Matching);
+        Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("PUT", $"api/rules/own/{stored.Id}/mode", new OwnRuleChange(CheckMode.On, stored.Version))).Status);
+
+        var open = Assert.Single((await GetFindingsAsync("")).Items);
+        Assert.Equal((true, 1), (open.IsUrgent, open.Rules.Count));
+        var covered = await GetFindingsAsync("&covered=true");
+        Assert.Equal((false, 0, 0), (Assert.Single(covered.Items).IsUrgent, covered.Items[0].Rules.Count, covered.Urgent));
+    }
+
     [Fact]
     public async Task AReviewKeepsItAndItsHistory()
     {
@@ -574,10 +592,10 @@ public sealed class ExceptionTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(CheckMode.Off, 1, 0)]
-    [InlineData(CheckMode.Count, 1, 1)]
-    [InlineData(CheckMode.On, 0, 1)]
-    public async Task ARuleOnlyCountsWhereTheExceptionDoesNot(CheckMode mode, int openInWest, int setAsideInWest)
+    [InlineData(CheckMode.Off, 1, 0, null)]
+    [InlineData(CheckMode.Count, 1, 0, 1)]
+    [InlineData(CheckMode.On, 0, 1, null)]
+    public async Task ARuleOnlyCountsWhereTheExceptionDoesNot(CheckMode mode, int openInWest, int setAsideInWest, int? wouldSetAsideInWest)
     {
         AddFinding(AddBuild("Orders", "1", tags: ["env:east", "env:west"]), "CVE-2026-1", "LOW");
         await MakeAsync(Good);
@@ -589,9 +607,9 @@ public sealed class ExceptionTests : IAsyncLifetime
 
         // The exception comes first, whatever the rule does
         var east = await GetFindingsAsync("&environment=east");
-        Assert.Equal((0, 1, 0), (east.Total, east.Covered, east.SetAside));
+        Assert.Equal((0, 1, 0, 0), (east.Total, east.Covered, east.SetAside, east.WouldSetAside ?? 0));
         var west = await GetFindingsAsync("&environment=west");
-        Assert.Equal((openInWest, 0, setAsideInWest), (west.Total, west.Covered, west.SetAside));
+        Assert.Equal((openInWest, 0, setAsideInWest, wouldSetAsideInWest), (west.Total, west.Covered, west.SetAside, west.WouldSetAside));
         Assert.Equal(1, (await GetFindingsAsync("")).Covered);
     }
 

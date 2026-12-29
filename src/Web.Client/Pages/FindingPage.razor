@@ -42,10 +42,16 @@
                         </ul>
                     </Card>
                 }
-                @if (x.Summary.MatchesRule)
+                @foreach (var group in x.Summary.Rules.GroupBy(r => (r.Effect, r.OnlyCounts)))
                 {
-                    <Card Title="@(x.Builds.Any(b => b.IsSetAside) ? "Set aside by a rule" : "A rule is about it")" Note="@GetRuleNote(x)">
-                        <p>It is of low or medium severity, its likelihood is below 1 %, and attackers are not known to use it. This does not mean that nothing is affected. <a href="rules">Rules</a></p>
+                    <Card Title="@(group.Key.Effect == RuleEffect.Urgent ? "Marked as urgent by a rule" : group.Key.OnlyCounts ? "A rule would set it aside" : "Set aside by a rule")" Note="@GetRuleNote(x, group.Key.Effect, group.Key.OnlyCounts)">
+                        <ul class="plain">
+                            @foreach (var rule in group)
+                            {
+                                <li><b>@rule.Name</b><small>@rule.Reason</small></li>
+                            }
+                        </ul>
+                        <p><a href="rules">Rules</a></p>
                     </Card>
                 }
                 @if (x.Evidence.Count > 0)
@@ -156,11 +162,11 @@
 
     private static bool IsClosed(FindingDetail finding) => finding.Builds.All(x => x.IsDecided || x.IsFalseAlarm || x.IsCovered || x.IsSetAside);
 
-    private static string GetRuleNote(FindingDetail finding) =>
-        IsClosed(finding) ? finding.Builds.Any(x => x.IsSetAside) ? "It is not in the list of the open ones. It comes back by itself when one of the values changes." : "It is not open in any build, for another reason."
-        : finding.IsRuleOnlyCounting ? "The rule only counts now, so this stays open."
-        : finding.Builds.Any(x => x.IsSetAside) ? "It is set aside in some of the builds. In the others it is open."
-        : "It is open in some of the builds, where the rule does not count.";
+    private static string GetRuleNote(FindingDetail finding, RuleEffect effect, bool onlyCounts) =>
+        effect == RuleEffect.Urgent ? "Somebody wrote that it matters here, however low its severity is."
+        : onlyCounts ? "The rule only counts now, so this stays open."
+        : IsClosed(finding) ? "It is not in the list of the open ones. It comes back by itself when one of the values changes. This does not mean that nothing is affected."
+        : "It is set aside in some of the builds. In the others it is open. This does not mean that nothing is affected.";
 
     private string GetAddress(string tab) => Text.FindingAddress(Number, Id, tab);
 }

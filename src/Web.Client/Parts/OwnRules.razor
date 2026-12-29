@@ -5,7 +5,7 @@
 @if (CanWrite || (_rules.Count > 0) || (_missing != null))
 {
     <h2>Rules of your own</h2>
-    <p class="note">In this version they only count, so they change nothing. They show what a rule would set aside or mark as urgent.</p>
+    <p class="note">A new rule only counts and changes nothing. It shows what it would set aside or mark as urgent, and then an administrator can turn it on.</p>
     @if (_failure != null)
     {
         <p class="notice" role="alert">@_failure</p>
@@ -40,13 +40,35 @@
         <Card @key="rule.Id" Title="@rule.Name" Note="@rule.Reason">
             @if (_edited == rule.Id)
             {
+                @if (rule.IsOn && (rule.Scope?.Effect == RuleEffect.SetAside))
+                {
+                    <p>When you change more than the name or the reason, it only counts again until an administrator turns it on.</p>
+                }
+                @ShowProtected(rule)
                 <RuleForm Rule="rule" Save="SaveAsync" Cancel="Close" IsBusy="_isBusy" />
             }
             else
             {
                 @if (rule.Scope is { } scope)
                 {
-                    <p><b>@(scope.Effect == RuleEffect.SetAside ? "Would set aside" : "Would mark as urgent")</b> what fits all of this:</p>
+                    @if (CanChange(rule) && (rule.Mode is { } current))
+                    {
+                        <div role="group" aria-label="@($"What {rule.Name} does")" class="segments">
+                            @foreach (var mode in IsAdministrator ? _modes : _modes.Where(m => m != CheckMode.On))
+                            {
+                                <button type="button" aria-pressed="@(current == mode ? "true" : "false")" disabled="@_isBusy" @onclick="() => SetAsync(rule, mode)">@Text.RuleMode(mode)</button>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <p>The rule: <b>@(rule.Mode is { } mode ? Text.RuleMode(mode) : "")</b></p>
+                    }
+                    @if (State.Session?.Role == Role.Editor)
+                    {
+                        <p><small>@(rule.IsOn ? "Only an administrator can change a rule that is on." : "Only an administrator can turn it on.")</small></p>
+                    }
+                    <p><b>@(scope.Effect == RuleEffect.SetAside ? rule.IsOn ? "Sets aside" : "Would set aside" : rule.IsOn ? "Marks as urgent" : "Would mark as urgent")</b> what fits all of this:</p>
                     <ul>
                         @foreach (var condition in Text.RuleConditions(scope))
                         {
@@ -59,7 +81,8 @@
                     }
                     else if (rule.Counts is { } counts)
                     {
-                        <RuleCountsText Counts="counts" Effect="scope.Effect" />
+                        <RuleCountsText Counts="counts" Effect="scope.Effect" IsOn="rule.IsOn" />
+                        @ShowProtected(rule)
                     }
                     else
                     {
@@ -71,7 +94,7 @@
                     <p class="notice">This version of Vardhall cannot use this rule, so it does nothing.@(rule.IsOn ? " It is on, so no other rule sets anything aside either." : "") Update Vardhall, or delete the rule.</p>
                 }
                 <p><small>Set by @rule.ChangedBy, <Moment Value="rule.ChangedAt" /></small></p>
-                @if (CanWrite && (!rule.IsOn || (State.Session?.Role == Role.Administrator)))
+                @if (CanChange(rule))
                 {
                     <div class="badges">
                         @if (_deleted == rule.Id)
@@ -95,6 +118,26 @@
 }
 
 @code {
+    private static readonly CheckMode[] _modes = [CheckMode.Off, CheckMode.Count, CheckMode.On];
+
+    // Before somebody changes, ends, turns off or deletes it
+    private RenderFragment ShowProtected(OwnRuleInfo rule) =>
+        @<text>
+            @if (rule is { Mode: CheckMode.On, HasEnded: false, Scope.Effect: RuleEffect.Urgent })
+            {
+                <p>
+                    @if (rule.Protects is { } protects)
+                    {
+                        <text>Without this rule, or after its last day, other rules would set aside @Text.Count(protects, "vulnerability", "vulnerabilities") of these.</text>
+                    }
+                    else
+                    {
+                        <text>Nobody can say now how many of these other rules would set aside without this rule, or after its last day.</text>
+                    }
+                </p>
+            }
+        </text>;
+
     private readonly CancellationTokenSource _stop = new();
     // Taken once, because the source has none any more when the reader left during a change
     private readonly CancellationToken _left;
@@ -123,6 +166,10 @@
     private bool IsRead => _wasRead && (_missing == null);
 
     private bool CanWrite => State.Session?.Role is Role.Editor or Role.Administrator;
+
+    private bool IsAdministrator => State.Session?.Role == Role.Administrator;
+
+    private bool CanChange(OwnRuleInfo rule) => CanWrite && (!rule.IsOn || IsAdministrator);
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
@@ -176,9 +223,15 @@
         ? ChangeAsync(HttpMethod.Put, $"rules/own/{id}", request, "The rule was changed.")
         : ChangeAsync(HttpMethod.Post, "rules/own", request, "The rule is saved, and only counts.");
 
+    private Task SetAsync(OwnRuleInfo rule, CheckMode mode)
+    {
+        Close();
+        return ChangeAsync(HttpMethod.Put, $"rules/own/{rule.Id}/mode", new OwnRuleChange(mode, rule.Version), mode switch { CheckMode.On => "The rule is on.", CheckMode.Count => "The rule only counts now.", _ => "The rule is off." });
+    }
+
     private Task DeleteAsync(OwnRuleInfo rule) => ChangeAsync(HttpMethod.Delete, $"rules/own/{rule.Id}?version={rule.Version.ToString(CultureInfo.InvariantCulture)}", null, "The rule is deleted.");
 
-    private async Task ChangeAsync(HttpMethod method, string address, OwnRuleRequest? request, string done)
+    private async Task ChangeAsync(HttpMethod method, string address, object? request, string done)
     {
         (_isBusy, _failure, _done) = (true, null, null);
         StateHasChanged();

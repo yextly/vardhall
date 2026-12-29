@@ -1,3 +1,5 @@
+using Yextly.Vardhall.Web.Client.Contracts;
+
 namespace Yextly.Vardhall.Hub.Storage;
 
 /// <summary>A rule that somebody wrote.</summary>
@@ -7,6 +9,9 @@ internal sealed class StoredRule
     public const string OnlyCounts = "Count";
 
     public const string Off = "Off";
+
+    /// <summary>It sets aside, or marks as urgent.</summary>
+    public const string On = "On";
 
     public required Guid Id { get; init; }
 
@@ -27,6 +32,11 @@ internal sealed class StoredRule
     /// <summary>PostgreSQL changes it with the row.</summary>
     public uint Version { get; init; }
 
-    /// <summary>Only a newer version turns a rule on. This one cannot know what else a mode does that it does not know.</summary>
+    /// <summary>Also with a mode that only a newer version knows, because nobody knows here what it does.</summary>
     public bool IsOn => Mode is not (OnlyCounts or Off);
+
+    /// <summary>Null when this version does not know it.</summary>
+    public CheckMode? KnownMode => Mode switch { On => CheckMode.On, OnlyCounts => CheckMode.Count, Off => CheckMode.Off, _ => null };
+
+    public static string GetMode(CheckMode mode) => mode switch { CheckMode.On => On, CheckMode.Count => OnlyCounts, _ => Off };
 }

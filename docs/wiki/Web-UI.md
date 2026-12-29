@@ -34,12 +34,12 @@ Vardhall.
 | --- | --- |
 | Open | Found, no decision or exception counts for it, no rule sets it aside, and it is no false alarm. All the numbers of vulnerabilities are open ones |
 | Covered by an exception | It is in a product without support that has to stay. It is never shown as safe |
-| Set aside by a rule | [The rule for low risk](#the-rule-for-low-risk) is on and matches it. It is not urgent. It never means "not affected" |
+| Set aside by a rule | [The rule for low risk](#the-rule-for-low-risk) or [one of your own](#rules-of-your-own) is on and matches it. The page and the list name the rule and its reason. It is not urgent. It never means "not affected" |
 | False alarm | The maker of the component proves that this version does not have it. See [False alarms](False-alarms.md) |
 | Probably a false alarm | The same proof, but it stays open, because attackers use it, the check only counts, or [the answer of a plugin is missing](False-alarms.md#what-is-never-a-false-alarm) |
 | Used by attackers | A source knows of attacks with it, such as the list of known exploited vulnerabilities of CISA |
 | Likelihood | How likely it is that somebody uses it in the next 30 days. This is the [EPSS](https://www.first.org/epss/) score. Without a value, nothing is shown |
-| Urgent | Attackers use it, also when a source says so only under a linked number, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. The urgent ones come first. One without a likelihood can be urgent too, so the filter says how many there are |
+| Urgent | Attackers use it, also when a source says so only under a linked number, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. [A rule of your own](#rules-of-your-own) can mark others as urgent, and then the page names it. The urgent ones come first. One without a likelihood can be urgent too, so the filter says how many there are |
 | In use | The build, or a container that ships it, has a tag `env:<name>` from `vardhall mark` |
 | Newest build | The build uploaded with `--latest` |
 | This SBOM can be incomplete | It has at least 50 % fewer components than the build of the same product that was uploaded before it. When the build has a version line, the one before in that line counts, if there is one. An earlier build that is short itself is left out, among the last 5. What creates the SBOM can be broken. The page of the build warns, and the upload is accepted. No warning is no proof that an SBOM is complete. Bundles never get it. It ends when the last 5 earlier builds are all short too. A build is compared only with other versions that are in the hub and were not uploaded again later, so an SBOM that replaces the one of the same version is not compared with that one |
@@ -146,33 +146,44 @@ A rule sets vulnerabilities aside without a person looking at each one. This one
 | Setting | What happens |
 | --- | --- |
 | Off | Nothing |
-| Only count | Everything stays open. The page and a filter show what the rule would set aside. Start with this |
+| Only count | Everything stays open. The page and the filter "The rule for low risk would set aside" show it. Start with this |
 | On | What it matches leaves the open ones and all the numbers. The filter "Set aside by a rule" shows it |
 
 - It matches a vulnerability when all of this is true: the severity is low or medium, the [likelihood](#what-the-words-mean) is below 1 %, and attackers are not known to use it
 - **Set aside means "not urgent". It never means "not affected".** The rule does not know whether the code is used
 - **Every source has to agree,** also under a linked number. One that says "high" keeps it open, and so does one that never answered or did not look at the build
-- **It stops when a source cannot be reached and its last answer is older than 7 days.** Until then, the last answer counts. After that nothing is set aside until the source answers again, and the pages say so
+- **It stops when a source cannot be used and its last answer is older than 7 days.** It cannot be reached, for example, or has another version of the contract. Until then, the last answer counts. After that nothing is set aside until the source answers again, and the pages say so
 - **A missing value never counts as low.** Without the EPSS scores, or without the list of known exploited vulnerabilities (KEV), nothing is set aside. The page says how many stay open because of that
 - **What attackers used once is never set aside,** also when the source says later that they do not. Vardhall keeps the number of each one it sees, and looks every hour while the rule counts or is on
 - It is looked at again with every reading. So a vulnerability is open again by itself on the day its severity or its likelihood rises, or attackers use it
 - A decision, a false alarm and an exception come first
+- What [a rule of your own](#rules-of-your-own) marks as urgent stays open
 - The search, the page of a build and `vardhall affected` still show it
 - The [audit log](Sign-in.md#what-is-recorded) says who changed it
 
 ## Rules of your own
 
-An editor writes them on the page "Rules". **In this version they only count.** They change no list and no number, and show what they would do. Turning them on comes later.
+An editor writes them on the page "Rules". **A new rule only counts.** It changes no list and no number, and shows what it would do. Then an administrator can turn it on.
+
+| Setting | What happens |
+| --- | --- |
+| Off | Nothing |
+| Only count | The page of the rules shows what the rule would do |
+| On | It sets aside or marks as urgent. The list, the page of the vulnerability and the page of the build name the rule |
 
 - A rule does one of two things: it **sets aside** what is not urgent, or it **marks as urgent** what matters to you, however low its severity is
 - It matches when every condition is true. The conditions are the severity, the [likelihood](#what-the-words-mean), the kind of component, such as `deb`, and its name, such as `linux-*`
 - It counts everywhere, or only for some products. An application and the container that ships it are two products. A container has its full name, with the registry
+- **Urgent always wins.** What one rule marks as urgent, no other rule sets aside, the one for low risk included. It is in the filter and the numbers of the urgent ones, and keeps its real severity and likelihood
+- The page of a rule that marks as urgent says how many vulnerabilities other rules would set aside without it. Look at this number before you turn it off, delete it, or let it end
+- **Only an administrator turns a rule on, and changes, turns off or deletes one that is on.** When the conditions of a rule that sets aside change, it only counts again, because nobody looked at what it sets aside now. A rule that marks as urgent stays on
+- A decision, a false alarm and an exception come before every rule. A rule that marks as urgent opens nothing that they closed
 - "Show what it matches" says how many it is about now, before anything is saved. New vulnerabilities will match too
 - **No rule sets aside what attackers use or used once, what is urgent, or what is not known.** This is not part of the rule, so nobody can turn it off. For the severity and the likelihood, the worst value of all sources decides
-- When a source never answered, or cannot be reached and its last answer is older than 7 days, the page gives no number. It never shows 0 instead
-- After its last day, in UTC, a rule matches nothing
+- When a source never answered, or cannot be used and its last answer is older than 7 days, no rule sets anything aside, and the page gives no number. It never shows 0 instead. What is marked as urgent stays urgent
+- After its last day, in UTC, a rule does nothing
 - When two people change the same rule, the second one is told, and sees what the first one did
-- **A rule that this version does not know completely matches nothing,** and the page says so. This happens after going back to an older version. When such a rule is on, no other rule sets anything aside, because it could say that something is urgent
+- **A rule that this version does not know completely matches nothing,** and the page says so. This happens after going back to an older version. When such a rule is on, no other rule sets anything aside, because it could say that something is urgent. **Before you go back to an older version, turn off every rule that sets aside, the one for low risk first**
 - Everybody who can sign in sees the rules and their reasons, so write no secrets there
 - There can be 200 rules
 
@@ -226,7 +237,6 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 | "Fixed in" | The hub does not send it with the vulnerabilities |
 | How much was checked without a vulnerability | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
-| Turning on a [rule of your own](#rules-of-your-own) | Not built yet. They only count |
 | Decisions about bundles and environments | Not built yet |
 
 ## How it works

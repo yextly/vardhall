@@ -30,7 +30,7 @@
                 <ul class="plain">
                     @foreach (var finding in component.Findings)
                     {
-                        <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> <EntryLink Number="@finding.Vulnerability" /></li>
+                        <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> @(finding.Rules.Count > 0 ? $"(urgent by a rule: {string.Join(", ", finding.Rules)}) " : "")<EntryLink Number="@finding.Vulnerability" /></li>
                     }
                     @foreach (var finding in component.Decided)
                     {
@@ -46,7 +46,7 @@
                     }
                     @foreach (var finding in component.SetAside)
                     {
-                        <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> (set aside) <EntryLink Number="@finding.Vulnerability" /></li>
+                        <li><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> @(finding.Rules.Count > 0 ? $"(set aside by a rule: {string.Join(", ", finding.Rules)})" : "(set aside)") <EntryLink Number="@finding.Vulnerability" /></li>
                     }
                 </ul>
             </td>
