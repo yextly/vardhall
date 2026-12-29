@@ -28,6 +28,13 @@ public sealed class LimitTexts(HttpClient client)
     /// <returns>Such as "10 %", or what to say while it is not known.</returns>
     public string Percent(string name) => Find(name) is { } limit ? $"{Text.LimitValue(limit.Value)} %" : "an unknown % (the limit could not be read)";
 
+    /// <returns>Such as "At most 3 months from now.", or nothing while it is not known. The host checks it in any case.</returns>
+    public string AtMost(string name) => GetValue(name) is { } months ? $"At most {Text.Months((int)months)} from now." : "";
+
+    /// <summary>The latest day for a form.</summary>
+    /// <returns>Null when the limit is not known.</returns>
+    public DateOnly? GetLatest(string name, DateOnly today) => GetValue(name) is { } months ? today.AddMonths((int)months) : null;
+
     /// <returns>Null when it is not known.</returns>
     public decimal? GetValue(string name) => Find(name)?.Value;
 

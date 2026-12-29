@@ -60,6 +60,12 @@ internal sealed class InstanceLimits
     /// <summary>The same in percent, as people write it.</summary>
     public decimal LowRiskPercent => Get(LimitNames.LowRiskLikelihood);
 
+    public int AcceptedRiskMonths => (int)Get(LimitNames.AcceptedRisk);
+
+    public int ExceptionReviewMonths => (int)Get(LimitNames.ExceptionReview);
+
+    public int KeyMonths => (int)Get(LimitNames.Key);
+
     /// <summary>Why a value that is stored does not count, for people.</summary>
     public string DescribeIgnored(LimitInfo limit)
     {

@@ -2,7 +2,7 @@
 @inject LimitTexts Limits
 @inject SessionState State
 
-<Loaded @ref="_loaded" T="LimitList" Address="limits" Title="Limits" Intro="The numbers at which Vardhall changes what it says, such as when it calls something old." Help="They count for everybody who uses this instance, from the moment somebody saves them. A page that was open before can show an old number until it is loaded again. What a source says attackers use always stays open, with every value. But the longer an old answer counts, the longer nobody knows about attacks that began after it.">
+<Loaded @ref="_loaded" T="LimitList" Address="limits" Title="Limits" Intro="The numbers at which Vardhall changes what it says or allows, such as when it calls something old." Help="They count for everybody who uses this instance, from the moment somebody saves them. A page that was open before can show an old number until it is loaded again. What a source says attackers use always stays open, with every value. But the longer an old answer counts, the longer nobody knows about attacks that began after it.">
     <ChildContent Context="x">
         @{ ForgetOld(x); }
         @if (_failure != null)
@@ -64,7 +64,7 @@
                     <div class="card-foot">
                         @if (FindLessStrict(x) is { Count: > 0 } less)
                         {
-                            <p class="notice" role="status">Less strict than the default, so Vardhall warns later or hides more: @string.Join(", ", less).</p>
+                            <p class="notice" role="status">Less strict than the default, so Vardhall warns later, hides more or allows more: @string.Join(", ", less).</p>
                         }
                         <button type="submit" class="button primary" disabled="@_isBusy">Save</button>
                         <button type="button" class="button" disabled="@_isBusy" @onclick="() => UseDefaults(x)">Fill in the defaults</button>
@@ -169,6 +169,9 @@
         LimitNames.UrgentLikelihood => ("Urgent", "What is at least this likely is urgent. No rule sets it aside, and no exception covers it."),
         LimitNames.SevereLikelihood => ("Urgent when it is high or critical", "The same for a high or critical severity. It cannot be higher than the likelihood of the other urgent ones."),
         LimitNames.LowRiskLikelihood => ("Low risk", "The rule \"low risk\" can only set aside what is less likely than this. It cannot be higher than the likelihood of the urgent ones."),
+        LimitNames.AcceptedRisk => ("Longest accepted risk", "Somebody who accepts a risk has to choose a last day, at most so far away. Decisions that are there keep their day."),
+        LimitNames.ExceptionReview => ("Next review of an exception", "Whoever makes or reviews an exception has to choose the day of the next review, at most so far away. Exceptions that are there keep their day."),
+        LimitNames.Key => ("Longest key", "A new key ends after this time at most. Keys that are there keep their day."),
         _ => (limit.Name, ""),
     };
 }

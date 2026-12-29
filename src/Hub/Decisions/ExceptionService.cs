@@ -6,6 +6,7 @@ using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Hub.Views;
+using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Decisions;
@@ -24,13 +25,14 @@ internal sealed class ExceptionService(HubReader reader, SupportReader support, 
         var today = DateOnly.FromDateTime(now.UtcDateTime);
         var (reference, responsible, measures) = (request.Reference?.Trim() ?? "", request.Responsible?.Trim() ?? "", request.Measures?.Trim() ?? "");
         List<string> environments = [.. (request.Environments ?? []).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
-        if (FindProblem(request, environments, reference, responsible, measures, today) is { } problem)
+        var current = await limits.GetAsync(cancellationToken).ConfigureAwait(false);
+        if (FindProblem(request, environments, reference, responsible, measures, today, current.ExceptionReviewMonths) is { } problem)
         {
             return (StatusCodes.Status400BadRequest, problem);
         }
 
         var snapshot = await reader.GetAsync(cancellationToken).ConfigureAwait(false);
-        var report = await support.GetAsync(snapshot, await limits.GetAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        var report = await support.GetAsync(snapshot, current, cancellationToken).ConfigureAwait(false);
         if (SupportViews.GetDetail(snapshot, report, new SupportKey(request.Product ?? "", request.Line, null)) is not { } detail || (request.Line == null))
         {
             return (StatusCodes.Status404NotFound, "The hub had no such release line when it was read.");
@@ -91,7 +93,7 @@ internal sealed class ExceptionService(HubReader reader, SupportReader support, 
         var now = clock.GetUtcNow();
         var today = DateOnly.FromDateTime(now.UtcDateTime);
         var note = review.Note?.Trim() ?? "";
-        if ((FindProblem("What the review found", note, SupportException.MaximumText) ?? FindProblem(review.ReviewOn, today)) is { } problem)
+        if ((FindProblem("What the review found", note, SupportException.MaximumText) ?? FindProblem(review.ReviewOn, today, (await limits.GetAsync(cancellationToken).ConfigureAwait(false)).ExceptionReviewMonths)) is { } problem)
         {
             return (StatusCodes.Status400BadRequest, problem);
         }
@@ -159,17 +161,17 @@ internal sealed class ExceptionService(HubReader reader, SupportReader support, 
         }
     }
 
-    private static string? FindProblem(ExceptionRequest request, List<string> environments, string reference, string responsible, string measures, DateOnly today) =>
+    private static string? FindProblem(ExceptionRequest request, List<string> environments, string reference, string responsible, string measures, DateOnly today, int months) =>
         !Enum.IsDefined(request.Cause) ? "Choose why it has to stay."
         : request.IsEverywhere == (environments.Count > 0) ? "Choose the environments, or everywhere."
         : FindProblem("The responsible person", responsible, SupportException.MaximumName)
             ?? FindProblem("What reduces the risk", measures, SupportException.MaximumText)
             ?? (reference.Length == 0 ? null : FindProblem("The reference", reference, SupportException.MaximumName))
             ?? (request.RequiredUntil is not { } end || (end < today) ? "Say until when it is required. The day cannot be in the past." : null)
-            ?? FindProblem(request.ReviewOn, today);
+            ?? FindProblem(request.ReviewOn, today, months);
 
-    private static string? FindProblem(DateOnly? reviewOn, DateOnly today) =>
-        reviewOn is not { } day || (day < today) || (day > today.AddYears(1)) ? "The next review is needed, at most a year from now." : null;
+    private static string? FindProblem(DateOnly? reviewOn, DateOnly today, int months) =>
+        reviewOn is not { } day || (day < today) || (day > today.AddMonths(months)) ? $"The next review is needed, at most {Text.Months(months)} from now." : null;
 
     private static string? FindProblem(string name, string text, int maximum) =>
         text.Length is 0 || (text.Length > maximum) ? $"{name} needs 1 to {maximum} characters."

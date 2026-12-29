@@ -19,6 +19,10 @@ internal static class LimitCatalog
         new() { Name = LimitNames.UrgentLikelihood, Unit = LimitUnit.Percent, HasDecimals = true, Default = 10, Minimum = 0.1m, Maximum = RuleChecks.HighestUrgentPercent },
         new() { Name = LimitNames.SevereLikelihood, Unit = LimitUnit.Percent, HasDecimals = true, Default = 1, Minimum = 0.1m, Maximum = 10 },
         new() { Name = LimitNames.LowRiskLikelihood, Unit = LimitUnit.Percent, HasDecimals = true, Default = 1, Minimum = 0.1m, Maximum = 10 },
+        new() { Name = LimitNames.AcceptedRisk, Unit = LimitUnit.Months, Default = 12, Minimum = 1, Maximum = 24 },
+        new() { Name = LimitNames.ExceptionReview, Unit = LimitUnit.Months, Default = 12, Minimum = 1, Maximum = 24 },
+        // Only shorter than before, so nobody can make a stolen key useful for longer
+        new() { Name = LimitNames.Key, Unit = LimitUnit.Months, Default = 12, Minimum = 1, Maximum = 12 },
     ];
 
     /// <summary>Those that cannot be higher than <see cref="LimitNames.UrgentLikelihood"/>. A rule could otherwise set aside something urgent.</summary>

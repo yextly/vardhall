@@ -2,16 +2,18 @@ using System.Globalization;
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
+using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Decisions;
 
 /// <summary>Makes and undoes decisions about findings.</summary>
-internal sealed class DecisionService(HubReader reader, VardhallDbContext database, AuditLog audit, TimeProvider clock)
+internal sealed class DecisionService(HubReader reader, RequestLimits limits, VardhallDbContext database, AuditLog audit, TimeProvider clock)
 {
     /// <returns>Why it was refused, and with which status. Null when it was not.</returns>
     public Task<(int Status, string Reason)?> MakeAsync(ClaimsPrincipal actor, DecisionRequest request, CancellationToken cancellationToken)
@@ -37,7 +39,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
         var now = clock.GetUtcNow();
         var today = DateOnly.FromDateTime(now.UtcDateTime);
         var reason = request.Reason?.Trim() ?? "";
-        if (FindProblem(request, reason, today) is { } problem)
+        if (FindProblem(request, reason, today, (await limits.GetAsync(cancellationToken).ConfigureAwait(false)).AcceptedRiskMonths) is { } problem)
         {
             return (StatusCodes.Status400BadRequest, problem);
         }
@@ -150,13 +152,13 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
         }
     }
 
-    private static string? FindProblem(DecisionRequest request, string reason, DateOnly today) =>
+    private static string? FindProblem(DecisionRequest request, string reason, DateOnly today, int months) =>
         !Enum.IsDefined(request.Kind) || !Enum.IsDefined(request.Scope) ? "Choose what you decide, and for what it counts."
         : reason.Length is 0 or > Decision.MaximumReason ? $"The reason needs 1 to {Decision.MaximumReason} characters."
         // PostgreSQL does not take every character
         : reason.Any(x => char.IsControl(x) && x is not ('\n' or '\r' or '\t')) ? "The reason has a character that cannot be kept."
         : request.EndsOn < today ? "The last day is in the past."
-        : (request.Kind == DecisionKind.RiskAccepted) && (request.EndsOn is not { } end || (end > today.AddYears(1))) ? "An accepted risk needs a last day, at most a year from now."
+        : (request.Kind == DecisionKind.RiskAccepted) && (request.EndsOn is not { } end || (end > today.AddMonths(months))) ? $"An accepted risk needs a last day, at most {Text.Months(months)} from now."
         : null;
 
     private static string Name(Finding finding, Decision decision) => $"{decision.Vulnerability} in {$"{finding.Component.Name} {finding.Component.Version}".TrimEnd()}, {DescribeScope(decision)}";

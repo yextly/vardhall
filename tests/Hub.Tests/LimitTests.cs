@@ -17,13 +17,14 @@ public sealed class LimitTests : IAsyncLifetime
     private readonly string _folder = Directory.CreateTempSubdirectory("vardhall-").FullName;
     private SignInHost _host = null!;
     private Visitor _administrator = null!;
+    private AuthenticatorApp _app = null!;
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     public async ValueTask InitializeAsync()
     {
         _host = await SignInHost.StartAsync("--support-dates", await WriteDatesAsync());
-        (_administrator, _) = await _host.SignInFirstAsync();
+        (_administrator, _app) = await _host.SignInFirstAsync();
     }
 
     public async ValueTask DisposeAsync()
@@ -333,6 +334,76 @@ public sealed class LimitTests : IAsyncLifetime
         Assert.Equal("from-a-later-version", await _host.Database.ReadAsync<string>("SELECT \"Name\" FROM limits"));
     }
 
+    /// <summary>What is there keeps its day.</summary>
+    [Fact]
+    public async Task NewDaysAreAtMostSoFarAwayAndOldOnesStay()
+    {
+        _host.Time.Now = new DateTimeOffset(2026, 1, 31, 12, 0, 0, TimeSpan.Zero);
+        _administrator = _host.CreateVisitor();
+        Assert.Equal(HttpStatusCode.OK, (await _administrator.SignInAsync("admin", SignInHost.Password, _app.GetCode())).Status);
+        var build = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");
+        var component = _host.Hub.AddComponent(build, "Quill", "3.0", "pkg:nuget/Quill@3.0");
+        _host.Hub.AddFinding(build, component, "CVE-2026-1", "LOW", likelihood: 0.001, isExploited: false);
+        _host.Hub.AddFinding(build, component, "CVE-2026-2", "LOW", likelihood: 0.001, isExploited: false);
+        var old = Today.AddMonths(10);
+        await MakeAllAsync("CVE-2026-1", [old, old, old], "old");
+
+        // A different one for each, so none can take the place of another
+        await SetAsync((LimitNames.AcceptedRisk, 1), (LimitNames.ExceptionReview, 2), (LimitNames.Key, 3));
+
+        // From the last day of January
+        DateOnly[] last = [new(2026, 2, 28), new(2026, 3, 31), new(2026, 4, 30)];
+        foreach (var (address, request, reason) in CreateAll("CVE-2026-2", [.. last.Select(x => x.AddDays(1))], "new"))
+        {
+            var (status, body) = await _administrator.SendAsync("POST", address, request);
+            Assert.Equal(HttpStatusCode.BadRequest, status);
+            Assert.Contains($"{reason} from now.", body, StringComparison.Ordinal);
+        }
+
+        var exception = Assert.Single((await ReadAsync<SupportDetail>("support-line?product=quill&line=3")).Exceptions);
+        Assert.Equal(old, exception.ReviewOn);
+        var review = $"api/exceptions/{exception.Id}/review";
+        Assert.Equal(HttpStatusCode.BadRequest, (await _administrator.SendAsync("POST", review, new ExceptionReview("Still true", last[1].AddDays(1)))).Status);
+        Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("POST", review, new ExceptionReview("Still true", last[1]))).Status);
+        var others = CreateAll("CVE-2026-2", last, "new").Where(x => x.Address != "api/exceptions").ToList();
+        Assert.All(await Task.WhenAll(others.Select(x => _administrator.SendAsync("POST", x.Address, x.Request))), x => Assert.True((int)x.Status < 300, x.Body));
+
+        var keys = await _administrator.GetAsync<IReadOnlyList<KeyInfo>>("GET", "api/keys");
+        Assert.Equal([old, last[2]], keys.OrderByDescending(x => x.Name).Select(x => DateOnly.FromDateTime(x.ExpiresAt.UtcDateTime)));
+        // The old decision still counts after the shorter time. The review of the exception was due the day before, so it covers nothing
+        _host.Time.Now = _host.Time.Now.AddMonths(2).AddDays(1);
+        _administrator = _host.CreateVisitor();
+        Assert.Equal(HttpStatusCode.OK, (await _administrator.SignInAsync("admin", SignInHost.Password, _app.GetCode())).Status);
+        Assert.Equal(["CVE-2026-2"], (await ReadAsync<FindingList>("vulnerabilities")).Items.Select(x => x.Vulnerability));
+
+        async Task MakeAllAsync(string number, DateOnly[] days, string name)
+        {
+            foreach (var (address, request, _) in CreateAll(number, days, name))
+            {
+                var (status, body) = await _administrator.SendAsync("POST", address, request);
+                Assert.True((int)status < 300, $"{address}: {status} {body}");
+            }
+        }
+
+        static (string Address, object Request, string Reason)[] CreateAll(string number, DateOnly[] days, string name) =>
+        [
+            ("api/decisions", new DecisionRequest(number, "pkg:nuget/Quill@3.0", DecisionKind.RiskAccepted, DecisionScope.Everywhere, null, "x", days[0]), "An accepted risk needs a last day, at most 1 month"),
+            ("api/exceptions", new ExceptionRequest("quill", "3", ["test"], false, ExceptionCause.Obligation, null, "Ada", "Not reachable", days[1].AddYears(3), days[1]), "The next review is needed, at most 2 months"),
+            ("api/keys", new KeyRequest(name, KeyPurpose.Read, days[2]), "and at most 3 months"),
+        ];
+    }
+
+    [Fact]
+    public async Task NoKeyLastsLongerThanAYearWhateverTheOtherLimitsAre()
+    {
+        await SetAsync((LimitNames.AcceptedRisk, 24), (LimitNames.ExceptionReview, 24));
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await CreateAsync(Today.AddYears(1).AddDays(1))).Status);
+        Assert.True((int)(await CreateAsync(Today.AddYears(1))).Status < 300);
+
+        Task<(HttpStatusCode Status, string Body)> CreateAsync(DateOnly day) => _administrator.SendAsync("POST", "api/keys", new KeyRequest("ci", KeyPurpose.Read, day));
+    }
+
     /// <summary>The wiki repeats the numbers, and nobody would notice when only one of the two changes.</summary>
     [Fact]
     public async Task TheWikiHasTheSameNumbers()
@@ -346,7 +417,7 @@ public sealed class LimitTests : IAsyncLifetime
         var lines = await File.ReadAllLinesAsync(Path.Combine(folder.FullName, "docs", "wiki", "Limits.md"), Token);
 
         Assert.Equal(
-            LimitCatalog.All.Select(x => $"| `{x.Name}` | {LimitDefinition.Write(x.Default)} | {LimitDefinition.Write(x.Minimum)} to {LimitDefinition.Write(x.Maximum)} | {(x.IsLowerLessStrict ? "Lower" : "Higher")} |"),
+            LimitCatalog.All.Select(x => $"| `{x.Name}` | {LimitDefinition.Write(x.Default)} | {LimitDefinition.Write(x.Minimum)} to {LimitDefinition.Write(x.Maximum)} | {(x.IsLowerLessStrict ? "Lower" : x.Maximum > x.Default ? "Higher" : "Never")} |"),
             lines.Where(x => x.StartsWith("| `", StringComparison.Ordinal)).Select(x => string.Join('|', x.Split('|')[..5]) + "|"));
     }
 

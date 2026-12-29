@@ -102,7 +102,7 @@ A restart does not help when the database is down, so never use `/health` for th
 
 Each opens only its own line. The commands take the key from `VARDHALL_HUB_KEY`. Other programs send it in the header `Authorization: Bearer <key>`.
 
-A key is shown once, ends after a year at most, and can be revoked. No key can manage accounts or keys.
+A key is shown once, ends after a year at most, or earlier when an administrator chose a shorter [limit](Limits.md), and can be revoked. No key can manage accounts or keys.
 
 ## What is recorded
 

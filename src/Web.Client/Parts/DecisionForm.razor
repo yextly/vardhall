@@ -1,3 +1,4 @@
+@inherits LimitsComponent
 @inject TimeProvider Clock
 
 <form class="form" @onsubmit="SaveAsync">
@@ -35,9 +36,9 @@
     <label>Reason <textarea @bind="_reason" required maxlength="1000" rows="3"></textarea></label>
     <label>
         Last day@(_kind == DecisionKind.NotAffected ? ", if it has one" : "")
-        <input type="date" @bind="_endsOn" required="@(_kind == DecisionKind.RiskAccepted)" min="@Write(Today)" max="@(_kind == DecisionKind.RiskAccepted ? Write(Today.AddYears(1)) : null)" aria-describedby="decision-end" />
+        <input type="date" @bind="_endsOn" required="@(_kind == DecisionKind.RiskAccepted)" min="@Write(Today)" max="@(_kind == DecisionKind.RiskAccepted ? Write(Limits.GetLatest(LimitNames.AcceptedRisk, Today)) : null)" aria-describedby="decision-end" />
         <small id="decision-end" aria-hidden="true">
-            After that day the vulnerability is open again.@(_kind == DecisionKind.RiskAccepted ? " At most a year from now." : "")
+            After that day the vulnerability is open again.@(_kind == DecisionKind.RiskAccepted ? $" {Limits.AtMost(LimitNames.AcceptedRisk)}" : "")
             @if ((_endsOn is { } day) && (day < DateOnly.MaxValue))
             {
                 <text>The day is over in UTC at <Moment Value="Text.StartOf(day.AddDays(1))" />.</text>
@@ -104,7 +105,7 @@
         }
     }
 
-    private static string Write(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    private static string? Write(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     public sealed record Choice(DecisionKind Kind, DecisionScope Scope, Guid? Build, string? Reason, DateOnly? EndsOn);
 }

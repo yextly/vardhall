@@ -1,11 +1,13 @@
 using System.Security.Claims;
 using Microsoft.EntityFrameworkCore;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Storage;
+using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.SignIn;
 
-internal sealed class KeyService(VardhallDbContext database, AuditLog audit, TimeProvider clock)
+internal sealed class KeyService(VardhallDbContext database, AuditLog audit, RequestLimits limits, TimeProvider clock)
 {
     /// <summary>Always the same, so tools that search code for leaked secrets can recognize a key.</summary>
     public const string Prefix = "vardhall_";
@@ -35,9 +37,10 @@ internal sealed class KeyService(VardhallDbContext database, AuditLog audit, Tim
             return (null, "Choose what the key is for.");
         }
 
-        if ((request.ExpiresOn <= today) || (request.ExpiresOn > today.AddYears(1)))
+        var months = (await limits.GetAsync(cancellationToken).ConfigureAwait(false)).KeyMonths;
+        if ((request.ExpiresOn <= today) || (request.ExpiresOn > today.AddMonths(months)))
         {
-            return (null, "A key ends on a day after today, and at most one year from now.");
+            return (null, $"A key ends on a day after today, and at most {Text.Months(months)} from now.");
         }
 
         var token = SecretToken.Create();

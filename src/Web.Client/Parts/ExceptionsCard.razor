@@ -22,7 +22,7 @@
                     {
                         <form class="form" @onsubmit="() => ReviewAsync(item)">
                             <label>What the review found <textarea @bind="_note" required maxlength="1000" rows="2"></textarea></label>
-                            <label>Next review <input type="date" @bind="_nextReview" required min="@Write(Today)" max="@Write(Today.AddYears(1))" /></label>
+                            <label>Next review <input type="date" @bind="_nextReview" required min="@Write(Today)" max="@Write(Limits.GetLatest(LimitNames.ExceptionReview, Today))" /><small>@Limits.AtMost(LimitNames.ExceptionReview)</small></label>
                             <button type="submit" class="button primary" disabled="@_isBusy">Keep it</button>
                         </form>
                     }
@@ -82,7 +82,7 @@
                     <p class="notice" role="alert">The extended support @(end < Today ? "ended" : "ends") on @Text.Day(end). After that day nobody makes fixes, also not for those who pay.</p>
                 }
             }
-            <label>Next review <input type="date" @bind="_reviewOn" required min="@Write(Today)" max="@Write(Today.AddYears(1))" /><small>At most a year from now. Without a review in time, everything is open again. Days end in UTC.</small></label>
+            <label>Next review <input type="date" @bind="_reviewOn" required min="@Write(Today)" max="@Write(Limits.GetLatest(LimitNames.ExceptionReview, Today))" /><small>@Limits.AtMost(LimitNames.ExceptionReview) Without a review in time, everything is open again. Days end in UTC.</small></label>
             <button type="submit" class="button primary" disabled="@_isBusy">Save</button>
         </form>
     }
@@ -184,5 +184,5 @@
         : line.ToleratedIn.Count == line.Usage.Count ? "Every environment that runs it has an exception."
         : $"{Text.Number(line.ToleratedIn.Count)} of {Text.Count(line.Usage.Count, "environment")} {(line.ToleratedIn.Count == 1 ? "has" : "have")} an exception. It is open in the others.";
 
-    private static string Write(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    private static string? Write(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }

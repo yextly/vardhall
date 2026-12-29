@@ -15,7 +15,7 @@ This is a first version. The pages only read, apart from accounts, keys, [except
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
 | Rules | What the [rule for low risk](#the-rule-for-low-risk) sets aside, and who turned it on. Also what [rules of your own](#rules-of-your-own) would do |
-| Limits | The [numbers](Limits.md) at which Vardhall changes what it says, such as when data are old. Only administrators change them |
+| Limits | The [numbers](Limits.md) at which Vardhall changes what it says or allows, such as when data are old. Only administrators change them |
 | Kubernetes | The APIs that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page, and without its plugin there is no entry in the menu |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Applications, Containers | Each one with its newest build and what is in use |
@@ -98,7 +98,7 @@ Some products have to stay although their support has ended, because of a contra
 - It is about a **release line**, so an update inside the line does not end it. It says why the product has to stay, who answers for it, what reduces the risk, and until when it is required
 - It counts for the chosen environments, and there the entry moves from "To fix" to "Tolerated". **Other environments with the same build stay open, and so does the newest build.** Otherwise the exception for
   one customer would let the old product into the next delivery. "Everywhere" includes both, and has to be chosen on purpose
-- It needs a review at least once a year. A review keeps it, with a sentence about what it found. Without one in time, or after the last day, everything is open again
+- It needs a review at least once a year, or as often as the [limit](Limits.md) of an administrator says. A review keeps it, with a sentence about what it found. Without one in time, or after the last day, everything is open again
 - Nothing is changed or deleted later, so the page keeps the history. The [audit log](Sign-in.md#what-is-recorded) says who made, reviewed and ended it
 - On the page of a build, a release line is "Tolerated" when every environment that runs the build has an exception. Otherwise it stays under "To fix first", with the environments where it is open. This is also true for the newest build. A note there says that it is still open for the next delivery, unless the exception is for everywhere, and the list "End of life" keeps it under "To fix"
 - With "Paid extended support covers it", the last day of that support is filled in when a source knows it, and a later day gets a warning
@@ -117,7 +117,7 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 | Decision | Means | Last day |
 | --- | --- | --- |
 | Not affected | The vulnerability cannot be used here | If it has one |
-| Risk accepted | It can be used, and somebody takes the risk for a time | Always, at most a year later |
+| Risk accepted | It can be used, and somebody takes the risk for a time | Always, at most a year later, or what the [limit](Limits.md) says |
 
 | Counts for | Later builds too |
 | --- | --- |

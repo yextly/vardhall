@@ -26,12 +26,22 @@ public static class LimitNames
 
     /// <summary>For the rule "low risk".</summary>
     public const string LowRiskLikelihood = "low-risk-likelihood-percent";
+
+    /// <summary>The last day of an accepted risk, from today.</summary>
+    public const string AcceptedRisk = "accepted-risk-months";
+
+    /// <summary>The next review of an exception, from today.</summary>
+    public const string ExceptionReview = "exception-review-months";
+
+    /// <summary>The end of a new key, from today.</summary>
+    public const string Key = "key-months";
 }
 
 public enum LimitUnit
 {
     Days,
     Percent,
+    Months,
 }
 
 /// <summary>A number at which Vardhall changes what it says or allows.</summary>
@@ -51,7 +61,7 @@ public sealed record LimitInfo
 
     public required decimal Maximum { get; init; }
 
-    /// <summary>A lower value warns later or hides more. For the others, a higher one does.</summary>
+    /// <summary>A lower value warns later, hides more or allows more. For the others, a higher one does.</summary>
     public bool IsLowerLessStrict { get; init; }
 
     /// <summary>A value is stored that this version does not accept, so the default counts.</summary>

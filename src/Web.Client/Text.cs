@@ -143,13 +143,16 @@ public static partial class Text
     /// <summary>Without the zeros that the database adds.</summary>
     public static string LimitValue(decimal value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 
-    public static string Unit(LimitUnit unit) => unit == LimitUnit.Percent ? "%" : "days";
+    public static string Unit(LimitUnit unit) => unit switch { LimitUnit.Percent => "%", LimitUnit.Months => "months", _ => "days" };
 
     public static string Limit(LimitInfo limit, decimal value)
     {
         ArgumentNullException.ThrowIfNull(limit);
-        return limit.Unit == LimitUnit.Percent ? $"{LimitValue(value)}\u00a0%" : value == 1 ? "1 day" : $"{LimitValue(value)} days";
+        return limit.Unit == LimitUnit.Percent ? $"{LimitValue(value)}\u00a0%" : value == 1 ? $"1 {Unit(limit.Unit)[..^1]}" : $"{LimitValue(value)} {Unit(limit.Unit)}";
     }
+
+    /// <summary>How long something can last, such as "3 months".</summary>
+    public static string Months(int value) => value == 12 ? "a year" : Count(value, "month");
 
     public static string Product(ProductName product) => $"{product.Name} ({Kind(product.Kind).ToLowerInvariant()})";
 
