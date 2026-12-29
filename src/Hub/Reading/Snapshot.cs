@@ -144,8 +144,11 @@ internal sealed class Snapshot
     /// <summary>Whether every plugin told its findings. Otherwise there can be more, so none is not zero.</summary>
     public bool IsComplete { get; }
 
+    /// <summary>Whether a source is silent for too long. Then nothing closes by itself, because attackers can use it since then.</summary>
+    public bool HasOldFindings => _answers.Any(x => x.IsTooOld);
+
     /// <summary>Whether a rule can say something. It needs every source, and none that is silent for too long.</summary>
-    public bool IsEnoughForRules => IsComplete && !_answers.Any(x => x.IsTooOldForRules);
+    public bool IsEnoughForRules => IsComplete && !HasOldFindings;
 
     /// <summary>What could not be read, in words for the reader of a page.</summary>
     public IReadOnlyList<Problem> Problems { get; }
@@ -183,6 +186,9 @@ internal sealed class Snapshot
     /// <param name="problems">Why it does nothing, in words for the reader of a page.</param>
     public Snapshot With(QuietSet quiet, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, _falseAlarmSet, _coverSet, quiet, [.. Problems, .. problems]);
 
+    /// <summary>The same reading with more to say about it.</summary>
+    public Snapshot With(IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, _falseAlarmSet, _coverSet, _quietSet, [.. Problems, .. problems]);
+
     /// <summary>A decision comes first, because a person looked at it. Without one, what attackers used once stays open.</summary>
     public FindingGroup GetGroup(Finding finding) =>
         GetDecisions(finding).Any() ? FindingGroup.Decided : RemembersAttacks(finding) ? FindingGroup.Open : _falseAlarmSet.IsClosed(finding) ? FindingGroup.FalseAlarm : IsCoveredCompletely(finding) ? FindingGroup.Covered : (RuleMode == CheckMode.On) && MatchesRule(finding) ? FindingGroup.SetAside : FindingGroup.Open;
@@ -198,6 +204,9 @@ internal sealed class Snapshot
 
     /// <summary>Why a finding is a false alarm, also when it stays open. Null when nothing says that it is one.</summary>
     public Evidence? GetEvidence(Finding finding) => _falseAlarmSet.Find(finding);
+
+    /// <summary>Whether it is a false alarm that is open only because a source is silent for too long.</summary>
+    public bool IsHeldBack(Finding finding) => _falseAlarmSet.IsHeldBack(finding) && (GetGroup(finding) == FindingGroup.Open) && !RemembersAttacks(finding);
 
     /// <summary>Whether the rule is about it, also while it only counts. What attackers used once is never set aside.</summary>
     public bool MatchesRule(Finding finding) => _quietSet.Matches(finding) && !RemembersAttacks(finding);

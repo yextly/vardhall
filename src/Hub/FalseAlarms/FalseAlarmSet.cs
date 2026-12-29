@@ -9,6 +9,7 @@ internal sealed class FalseAlarmSet
 {
     private readonly Dictionary<Finding, Evidence> _evidence = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<Finding> _closed = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<Finding> _heldBack = new(ReferenceEqualityComparer.Instance);
 
     private FalseAlarmSet()
     {
@@ -16,7 +17,11 @@ internal sealed class FalseAlarmSet
 
     public static FalseAlarmSet Empty { get; } = new();
 
-    public static FalseAlarmSet Create(IReadOnlyCollection<Finding> findings, FixCatalog fixes, FalseAlarmSettings settings)
+    /// <param name="findings">What the sources say.</param>
+    /// <param name="fixes">What the makers fixed.</param>
+    /// <param name="settings">What each check does.</param>
+    /// <param name="isTooOld">Whether a source is silent for so long that nobody knows what attackers use now. Then all of them stay open.</param>
+    public static FalseAlarmSet Create(IReadOnlyCollection<Finding> findings, FixCatalog fixes, FalseAlarmSettings settings, bool isTooOld = false)
     {
         ArgumentNullException.ThrowIfNull(findings);
         ArgumentNullException.ThrowIfNull(settings);
@@ -40,7 +45,7 @@ internal sealed class FalseAlarmSet
                 result._evidence.Add(finding, evidence!);
                 if (isClosed)
                 {
-                    result._closed.Add(finding);
+                    (isTooOld ? result._heldBack : result._closed).Add(finding);
                 }
             }
         }
@@ -53,4 +58,7 @@ internal sealed class FalseAlarmSet
 
     /// <summary>Whether it leaves the open ones.</summary>
     public bool IsClosed(Finding finding) => _closed.Contains(finding);
+
+    /// <summary>Whether it would leave them, and does not only because a source is silent for too long.</summary>
+    public bool IsHeldBack(Finding finding) => _heldBack.Contains(finding);
 }

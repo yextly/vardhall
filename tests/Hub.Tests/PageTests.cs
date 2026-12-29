@@ -226,12 +226,13 @@ public sealed class PageTests : BunitContext
     public void ThePageOfThePluginsShowsTheChecks()
     {
         Answer<IReadOnlyList<PluginStatus>>("plugins", [new() { Name = "Makers", Contents = [PluginContent.Fixes], State = PluginState.Working }]);
-        Answer<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", [new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 96, 0), new(FalseAlarmCheck.DotNetPreviews, CheckMode.Count, 0, 35)]);
+        Answer<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", [new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 96, 0), new(FalseAlarmCheck.DotNetPreviews, CheckMode.Count, 0, 35) { HeldBack = 3 }]);
 
         var page = Render<PluginsPage>();
 
         page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("tbody tr").Count));
         Assert.Matches("Ubuntu packages.*Takes them out of the list.*96", page.FindAll("tbody tr")[1].TextContent.ReplaceLineEndings(" "));
+        Assert.Contains("3 of the probable ones are open because a source of vulnerabilities cannot be reached", page.Markup, StringComparison.Ordinal);
         Assert.Matches("Final versions of .NET.*Only marks them.*35", page.FindAll("tbody tr")[2].TextContent.ReplaceLineEndings(" "));
         Assert.Single(page.FindAll("h1"));
     }
@@ -258,7 +259,7 @@ public sealed class PageTests : BunitContext
     [InlineData(false, false, false, "Probably a false alarm", "while the exception counts", true)]
     [InlineData(true, false, false, "Probably a false alarm", "attackers use")]
     [InlineData(true, false, true, "Probably a false alarm", "the decision counts")]
-    [InlineData(false, false, false, "Probably a false alarm", "until a person confirms")]
+    [InlineData(false, false, false, "Probably a false alarm", "A person can confirm it")]
     public void TheProofIsOnThePageOfTheVulnerability(bool isExploited, bool isFalseAlarm, bool isDecided, string title, string note, bool isCovered = false)
     {
         var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Container, Name = "shop", Version = "1", IsActive = true };
@@ -312,7 +313,7 @@ public sealed class PageTests : BunitContext
         var page = Render<FindingPage>();
 
         page.WaitForAssertion(() => Assert.Contains(note, page.Markup, StringComparison.Ordinal));
-        Assert.Equal(!isCovered, page.Markup.Contains("It stays open until a person confirms", StringComparison.Ordinal));
+        Assert.Equal(!isCovered, page.Markup.Contains("A person can confirm it", StringComparison.Ordinal));
     }
 
     [Fact]

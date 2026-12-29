@@ -147,7 +147,7 @@
         : IsClosed(finding) ? "It is not open in any build."
         : finding.Summary.IsExploited ? "It stays open, because attackers use this vulnerability. A person has to confirm it with a decision."
         : finding.Builds.Any(x => x.IsFalseAlarm) ? "This is proven for some of the builds. In the others it is open."
-        : "It stays open until a person confirms it with a decision.";
+        : "It stays open. A person can confirm it with a decision.";
 
     private static string GetCoverNote(FindingDetail finding) =>
         finding.Builds.All(x => x.IsCovered) ? "It is not in the list of the open ones while the exception counts."

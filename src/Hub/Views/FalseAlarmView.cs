@@ -15,6 +15,9 @@ internal static class FalseAlarmView
         int CountUnknown(FalseAlarmCheck check, CheckMode mode) =>
             (snapshot.Findings == null) || (mode != CheckMode.On) ? 0 : Find(FindingGroup.Open, check).Where(x => x.Vulnerability.IsExploited == null).DistinctBy(FindingKey.Create).Count();
 
-        return [.. settings.Modes.OrderBy(x => x.Key).Select(x => new FalseAlarmCheckStatus(x.Key, x.Value, Count(FindingGroup.FalseAlarm, x.Key), Count(FindingGroup.Open, x.Key), CountUnknown(x.Key, x.Value)))];
+        return [.. settings.Modes.OrderBy(x => x.Key).Select(x => new FalseAlarmCheckStatus(x.Key, x.Value, Count(FindingGroup.FalseAlarm, x.Key), Count(FindingGroup.Open, x.Key), CountUnknown(x.Key, x.Value))
+        {
+            HeldBack = snapshot.Findings == null ? 0 : Find(FindingGroup.Open, x.Key).Where(snapshot.IsHeldBack).DistinctBy(FindingKey.Create).Count(),
+        })];
     }
 }
