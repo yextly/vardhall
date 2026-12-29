@@ -25,6 +25,12 @@ public sealed class LimitTexts(HttpClient client)
     /// <returns>Such as "30 days". Never the default when the value is not known, because a page would then say something wrong.</returns>
     public string Days(string name) => Find(name) is { } limit ? Text.Limit(limit, limit.Value) : "some days (the limit could not be read)";
 
+    /// <returns>Such as "10 %", or what to say while it is not known.</returns>
+    public string Percent(string name) => Find(name) is { } limit ? $"{Text.LimitValue(limit.Value)} %" : "an unknown % (the limit could not be read)";
+
+    /// <returns>Null when it is not known.</returns>
+    public decimal? GetValue(string name) => Find(name)?.Value;
+
     private LimitInfo? Find(string name) => _limits.FirstOrDefault(x => x.Name == name);
 
     private async Task ReadAsync()

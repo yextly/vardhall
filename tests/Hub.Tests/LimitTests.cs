@@ -213,6 +213,11 @@ public sealed class LimitTests : IAsyncLifetime
             ("""{"environment-age-days":60,"support-data-age-days":1e400}""", "support-data-age-days has to be a whole number from 1 to 365."),
             ("""{"environment-age-days":60,"support-data-age-days":null}""", "support-data-age-days has to be a whole number from 1 to 365."),
             ("""{"environment-age-days":60,"environment-age-days":61}""", "says it twice"),
+            ("""{"environment-age-days":60,"urgent-likelihood-percent":0.09}""", "urgent-likelihood-percent has to be a number from 0.1 to 20, with two decimals at most."),
+            ("""{"environment-age-days":60,"urgent-likelihood-percent":20.01}""", "urgent-likelihood-percent has to be a number from 0.1 to 20, with two decimals at most."),
+            ("""{"environment-age-days":60,"urgent-likelihood-percent":5.125}""", "urgent-likelihood-percent has to be a number from 0.1 to 20, with two decimals at most."),
+            ("""{"environment-age-days":60,"urgent-likelihood-percent":0.5}""", "urgent-likelihood-severe-percent would be 1, and urgent-likelihood-percent 0.5."),
+            ("""{"environment-age-days":60,"urgent-likelihood-percent":5,"low-risk-likelihood-percent":5.01}""", "low-risk-likelihood-percent would be 5.01, and urgent-likelihood-percent 5."),
             ("null", "does not know"),
         })
         {
@@ -222,6 +227,42 @@ public sealed class LimitTests : IAsyncLifetime
             Assert.Contains(reason, body, StringComparison.Ordinal);
             Assert.All((await GetAsync()).Limits, x => Assert.Equal(x.Default, x.Value));
         }
+    }
+
+    /// <summary>Only the values after the change have to fit, whatever their order in it is.</summary>
+    [Fact]
+    public async Task TheLikelihoodsCanBeTheSameAndHaveDecimals()
+    {
+        await SetAsync((LimitNames.SevereLikelihood, 0.25m), (LimitNames.LowRiskLikelihood, 0.25m), (LimitNames.UrgentLikelihood, 0.25m));
+
+        var values = (await GetAsync()).Limits.ToDictionary(x => x.Name, x => x.Value);
+        Assert.Equal((0.25m, 0.25m, 0.25m), (values[LimitNames.UrgentLikelihood], values[LimitNames.SevereLikelihood], values[LimitNames.LowRiskLikelihood]));
+        // The stored value of the other one counts too
+        var (status, body) = await SignInHost.SendLimitsAsync(_administrator, (LimitNames.SevereLikelihood, 0.26m));
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("urgent-likelihood-severe-percent would be 0.26, and urgent-likelihood-percent 0.25.", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>Such as after somebody changed the table by hand. Nobody knows which one is wrong.</summary>
+    [Fact]
+    public async Task StoredLikelihoodsThatDoNotFitHaveTheirDefaults()
+    {
+        await _host.Database.ReadAsync<int>("INSERT INTO limits VALUES ('urgent-likelihood-percent', 2, 'ada', now()), ('low-risk-likelihood-percent', 5, 'ada', now()), ('environment-age-days', 60, 'ada', now()); SELECT 1");
+        await RestartAsync();
+
+        var limits = (await GetAsync()).Limits.ToDictionary(x => x.Name);
+        Assert.Equal((10m, 1m, 1m, 60m), (limits[LimitNames.UrgentLikelihood].Value, limits[LimitNames.SevereLikelihood].Value, limits[LimitNames.LowRiskLikelihood].Value, limits[LimitNames.EnvironmentAge].Value));
+        Assert.Equal((true, true), (limits[LimitNames.UrgentLikelihood].IsIgnored, limits[LimitNames.LowRiskLikelihood].IsIgnored));
+
+        Assert.Contains("The stored value of the limit low-risk-likelihood-percent does not count, because the likelihoods do not fit together, so its default of 1 counts.", (await _administrator.GetAsync<Answer<LimitList>>("GET", "api/limits")).Problems);
+
+        await SetAsync((LimitNames.LowRiskLikelihood, 2));
+
+        limits = (await GetAsync()).Limits.ToDictionary(x => x.Name);
+        Assert.Equal((2m, 2m), (limits[LimitNames.UrgentLikelihood].Value, limits[LimitNames.LowRiskLikelihood].Value));
+        // The other one counts again too, although nobody named it
+        const string Unused = " (not used, because the likelihoods did not fit together)";
+        Assert.Equal([("urgent-likelihood-percent", $"2{Unused}", "2"), ("low-risk-likelihood-percent", $"5{Unused}", "2")], (await GetEntriesAsync()).Select(x => (x.Item3, x.Item4, x.Item5)));
     }
 
     [Fact]
@@ -324,12 +365,7 @@ public sealed class LimitTests : IAsyncLifetime
 
     private async Task<T> ReadAsync<T>(string address) => (await _administrator.GetAsync<Answer<T>>("GET", $"api/{address}").ConfigureAwait(false)).Content;
 
-    private async Task SetAsync(params (string Name, decimal Value)[] limits)
-    {
-        var version = (await GetAsync().ConfigureAwait(false)).Version;
-        var (status, body) = await _administrator.SendAsync("PUT", "api/limits", new LimitChange(version, limits.ToDictionary(x => x.Name, x => x.Value))).ConfigureAwait(false);
-        Assert.True(status == HttpStatusCode.NoContent, body);
-    }
+    private Task SetAsync(params (string Name, decimal Value)[] limits) => SignInHost.SetLimitsAsync(_administrator, limits);
 
     private static async Task<(HttpStatusCode Status, string Body)> SendAsync(Visitor visitor, string version, string limits)
     {

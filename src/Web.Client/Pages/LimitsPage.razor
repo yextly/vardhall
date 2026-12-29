@@ -2,7 +2,7 @@
 @inject LimitTexts Limits
 @inject SessionState State
 
-<Loaded @ref="_loaded" T="LimitList" Address="limits" Title="Limits" Intro="The numbers at which Vardhall changes what it says, such as when it calls something old." Help="They count for everybody who uses this instance, from the moment somebody saves them. A page that was open before can show an old number until it is loaded again. What attackers use always stays open, with every value.">
+<Loaded @ref="_loaded" T="LimitList" Address="limits" Title="Limits" Intro="The numbers at which Vardhall changes what it says, such as when it calls something old." Help="They count for everybody who uses this instance, from the moment somebody saves them. A page that was open before can show an old number until it is loaded again. What a source says attackers use always stays open, with every value. But the longer an old answer counts, the longer nobody knows about attacks that began after it.">
     <ChildContent Context="x">
         @{ ForgetOld(x); }
         @if (_failure != null)
@@ -42,7 +42,7 @@
                             }
                             @if (limit.IsIgnored)
                             {
-                                <small>Another value is stored, but this version does not accept it. The next change removes it.</small>
+                                <small>Another value is stored, but it does not count. This version does not accept it, or it does not fit to the other limits. The next change removes it.</small>
                             }
                         </td>
                         <td class="range">@Text.Limit(limit, limit.Default)</td>
@@ -64,7 +64,7 @@
                     <div class="card-foot">
                         @if (FindLessStrict(x) is { Count: > 0 } less)
                         {
-                            <p class="notice" role="status">Less strict than the default, so Vardhall warns later: @string.Join(", ", less).</p>
+                            <p class="notice" role="status">Less strict than the default, so Vardhall warns later or hides more: @string.Join(", ", less).</p>
                         }
                         <button type="submit" class="button primary" disabled="@_isBusy">Save</button>
                         <button type="button" class="button" disabled="@_isBusy" @onclick="() => UseDefaults(x)">Fill in the defaults</button>
@@ -164,6 +164,11 @@
         LimitNames.SupportDataAge => ("Old support dates", "The pages warn when no source confirmed its dates for longer than this."),
         LimitNames.SupportEndsSoon => ("Support ends soon", "So long before its last day with security fixes, a product is in the list to fix, and can get an exception."),
         LimitNames.ShortSbom => ("Short SBOM", "A build with this many fewer components than the one before gets a warning, because its SBOM can be incomplete."),
+        LimitNames.FixesAge => ("Old fixes", "For so long, a fix that no maker confirmed again still proves a false alarm. After that, the vulnerability is open again."),
+        LimitNames.RuleSourceAge => ("Old answer of a source", "For so long, the last answer of a source that cannot be used still counts for rules and false alarms. After that, nothing closes by itself. An old answer does not know about attacks that began after it."),
+        LimitNames.UrgentLikelihood => ("Urgent", "What is at least this likely is urgent. No rule sets it aside, and no exception covers it."),
+        LimitNames.SevereLikelihood => ("Urgent when it is high or critical", "The same for a high or critical severity. It cannot be higher than the likelihood of the other urgent ones."),
+        LimitNames.LowRiskLikelihood => ("Low risk", "The rule \"low risk\" can only set aside what is less likely than this. It cannot be higher than the likelihood of the urgent ones."),
         _ => (limit.Name, ""),
     };
 }

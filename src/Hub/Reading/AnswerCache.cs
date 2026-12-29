@@ -12,6 +12,15 @@ internal sealed record Question<TPart, T>
 {
     public required AnswerKey Key { get; init; }
 
+    /// <summary>What else was in the question. Only who asks the same waits for the same answer, but the last answer is kept for all of them.</summary>
+    public string Details { get; init; } = "";
+
+    /// <summary>The last answer was for other details. So it only counts when the plugin fails.</summary>
+    public bool IsChanged { get; init; }
+
+    /// <summary>The time of an answer does not say which one is newer.</summary>
+    public bool ReplacesNewer { get; init; }
+
     public required MessageParser<TPart> Parser { get; init; }
 
     /// <summary>Turns a complete answer into what the pages are made of. Fails when it makes no sense.</summary>
@@ -45,7 +54,7 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
     private static readonly TimeSpan _clockDifference = TimeSpan.FromMinutes(5);
 
     private readonly Lock _lock = new();
-    private readonly Dictionary<AnswerKey, Task> _running = [];
+    private readonly Dictionary<(AnswerKey Key, string Details), Task> _running = [];
 
     /// <summary>Who asks the same at the same time waits for the same answer.</summary>
     /// <param name="question">What to ask.</param>
@@ -58,10 +67,10 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
 
         lock (_lock)
         {
-            if (!_running.TryGetValue(question.Key, out var running))
+            if (!_running.TryGetValue((question.Key, question.Details), out var running))
             {
                 running = Task.Run(() => RunAsync(question, refusal, lifetime.ApplicationStopping), CancellationToken.None);
-                _running.Add(question.Key, running);
+                _running.Add((question.Key, question.Details), running);
             }
 
             return ((Task<CachedAnswer<T>>)running).WaitAsync(cancellationToken);
@@ -74,7 +83,7 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
         try
         {
             var stored = await FindAsync(question.Key, cancellationToken).ConfigureAwait(false);
-            if (IsValid(stored) && (Read(question, stored) is { } valid))
+            if (!question.IsChanged && IsValid(stored) && (Read(question, stored) is { } valid))
             {
                 return new CachedAnswer<T>(valid, null);
             }
@@ -89,7 +98,7 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
                 // What changes while the plugin answers can be missing in the answer
                 var askedAt = clock.GetUtcNow();
                 var reply = await question.AskAsync(cancellationToken).ConfigureAwait(false);
-                return new CachedAnswer<T>(await SaveAsync(question.Key, reply, askedAt, cancellationToken).ConfigureAwait(false), null);
+                return new CachedAnswer<T>(await SaveAsync(question, reply, askedAt, cancellationToken).ConfigureAwait(false), null);
             }
             catch (PluginFailureException ex)
             {
@@ -100,7 +109,7 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
         {
             lock (_lock)
             {
-                _running.Remove(question.Key);
+                _running.Remove((question.Key, question.Details));
             }
         }
     }
@@ -147,7 +156,7 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
         }
     }
 
-    private async Task<Dated<T>> SaveAsync<TPart, T>(AnswerKey key, PluginReply<TPart, T> reply, DateTimeOffset askedAt, CancellationToken cancellationToken)
+    private async Task<Dated<T>> SaveAsync<TPart, T>(Question<TPart, T> question, PluginReply<TPart, T> reply, DateTimeOffset askedAt, CancellationToken cancellationToken)
         where TPart : IMessage<TPart>
     {
         var now = clock.GetUtcNow();
@@ -157,7 +166,7 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
 
         try
         {
-            await store.SaveAsync(key, new StoredAnswer(confirmedAt, now + validFor, Pack(reply.Parts)), now, cancellationToken).ConfigureAwait(false);
+            await store.SaveAsync(question.Key, new StoredAnswer(confirmedAt, now + validFor, Pack(reply.Parts)), now, question.ReplacesNewer, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
         {

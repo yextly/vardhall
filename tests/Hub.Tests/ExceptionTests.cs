@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -311,6 +312,69 @@ public sealed class ExceptionTests : IAsyncLifetime
 
         // Only the second one has a record with a likelihood of its own
         Assert.Equal(["CVE-2026-1"], (await GetFindingsAsync("")).Items.Select(x => x.Vulnerability));
+    }
+
+    /// <summary>The reason for the ranges. Whatever an administrator chooses, neither an exception nor a rule hides it.</summary>
+    [Fact]
+    public async Task NoLimitHidesWhatAttackersUseOrWhatNobodyRated()
+    {
+        var build = AddBuild("Orders", "1", tags: "env:east");
+        var quill = _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0");
+        // Without support, and without anything about support
+        foreach (var component in new[] { quill, _host.Hub.AddComponent(build, "Ink", "1.0", "pkg:nuget/Ink@1.0") })
+        {
+            _host.Hub.AddFinding(build, component, "CVE-2026-1", "LOW", likelihood: 0.001, isExploited: true);
+            _host.Hub.AddFinding(build, component, "CVE-2026-2", "LOW", likelihood: null);
+            _host.Hub.AddFinding(build, component, "CVE-2026-3", "LOW", likelihood: 0.001)["vulnerability"]!["isKev"] = null;
+            _host.Hub.AddFinding(build, component, "CVE-2026-4", "LOW", likelihood: 0.2);
+            _host.Hub.AddFinding(build, component, "CVE-2026-5", "LOW", likelihood: 0.0009);
+        }
+
+        await MakeAsync(Good);
+        Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("PUT", $"api/rules/{RuleKind.LowRisk}", new RuleChange(CheckMode.On))).Status);
+        var everything = new RuleScope { Effect = RuleEffect.SetAside, HighestSeverity = Severity.Critical, ComponentNames = ["Quill", "Ink"], IsEverywhere = true };
+        Assert.Equal(HttpStatusCode.NoContent, await SendAsync("api/rules/own", new OwnRuleRequest { Name = "Everything", Reason = "x", Scope = everything }));
+        var rule = Assert.Single(await GetAsync<IReadOnlyList<OwnRuleInfo>>("rules/own"));
+        Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("PUT", $"api/rules/own/{rule.Id}/mode", new OwnRuleChange(CheckMode.On, rule.Version))).Status);
+
+        string[] likelihoods = [LimitNames.UrgentLikelihood, LimitNames.SevereLikelihood, LimitNames.LowRiskLikelihood];
+        var allowed = 0;
+        for (var choice = 0; choice < 8; choice++)
+        {
+            var limits = LimitCatalog.All.Select(x => (x.Name, Array.IndexOf(likelihoods, x.Name) is var i && (i >= 0) && ((choice >> i) % 2 == 0) ? x.Minimum : x.Maximum)).ToArray();
+            var (status, body) = await SignInHost.SendLimitsAsync(_administrator, limits);
+            if ((choice % 2 == 0) && (choice != 0))
+            {
+                Assert.True(status == HttpStatusCode.BadRequest, $"{choice}: {status} {body}");
+                continue;
+            }
+
+            Assert.True(status == HttpStatusCode.NoContent, $"{choice}: {status} {body}");
+            allowed++;
+            var open = (await GetFindingsAsync("")).Items.Select(x => $"{x.ComponentName} {x.Vulnerability}").Order(StringComparer.Ordinal);
+            Assert.Equal(["Ink CVE-2026-1", "Ink CVE-2026-2", "Ink CVE-2026-3", "Ink CVE-2026-4", "Quill CVE-2026-1", "Quill CVE-2026-2", "Quill CVE-2026-3", "Quill CVE-2026-4"], open);
+        }
+
+        Assert.Equal(5, allowed);
+    }
+
+    /// <summary>The clock stands still, so a change counts at once.</summary>
+    [Fact]
+    public async Task WhatIsUrgentFollowsItsLimit()
+    {
+        AddFinding(AddBuild("Orders", "1", tags: "env:east"), "CVE-2026-1", "LOW", likelihood: 0.06);
+        await MakeAsync(Good);
+        var list = await GetFindingsAsync("");
+        Assert.Equal((0, 1), (list.Total, list.Covered));
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.UrgentLikelihood, 6));
+        list = await GetFindingsAsync("");
+        Assert.Equal((1, 0, 1), (list.Total, list.Covered, list.Urgent));
+        Assert.True(Assert.Single(list.Items).IsUrgent);
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.UrgentLikelihood, 6.01m));
+        list = await GetFindingsAsync("");
+        Assert.Equal((0, 1), (list.Total, list.Covered));
     }
 
     [Fact]

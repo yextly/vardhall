@@ -19,13 +19,16 @@ internal sealed record LimitDefinition
 
     public bool IsLowerLessStrict { get; init; }
 
-    public bool Accepts(decimal value) => (value >= Minimum) && (value <= Maximum) && decimal.IsInteger(value);
+    /// <summary>Two at most, as the database keeps them. Without them, only whole numbers are accepted.</summary>
+    public bool HasDecimals { get; init; }
+
+    public bool Accepts(decimal value) => (value >= Minimum) && (value <= Maximum) && decimal.IsInteger(HasDecimals ? value * 100 : value);
 
     /// <returns>Null when it is no number, or none that is accepted.</returns>
     public decimal? Read(JsonElement value) => (value.ValueKind == JsonValueKind.Number) && value.TryGetDecimal(out var number) && Accepts(number) ? number : null;
 
     /// <summary>What to tell somebody who sent another value.</summary>
-    public string DescribeRange() => $"{Name} has to be a whole number from {Write(Minimum)} to {Write(Maximum)}.";
+    public string DescribeRange() => $"{Name} has to be a {(HasDecimals ? "number" : "whole number")} from {Write(Minimum)} to {Write(Maximum)}{(HasDecimals ? ", with two decimals at most" : "")}.";
 
     /// <summary>For the audit log.</summary>
     public string Describe(decimal value) => value == Default ? $"{Write(value)} (default)" : Accepts(value) ? Write(value) : $"{Write(value)} (not used, because it is not accepted)";

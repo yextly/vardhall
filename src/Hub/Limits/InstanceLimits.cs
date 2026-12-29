@@ -12,6 +12,13 @@ internal sealed class InstanceLimits
     {
         var stored = rows.ToDictionary(x => x.Name, StringComparer.Ordinal);
         All = [.. LimitCatalog.All.Select(x => Create(x, stored.GetValueOrDefault(x.Name)))];
+        // The defaults of all of them, because nobody knows which one is wrong
+        HasConflict = LimitCatalog.FindConflict(name => All.First(x => x.Name == name).Value) != null;
+        if (HasConflict)
+        {
+            All = [.. All.Select(x => LimitCatalog.IsLikelihood(x.Name) ? x with { Value = x.Default, IsIgnored = stored.ContainsKey(x.Name) } : x)];
+        }
+
         _limits = All.ToDictionary(x => x.Name, StringComparer.Ordinal);
         Version = GetVersion(rows);
     }
@@ -19,6 +26,9 @@ internal sealed class InstanceLimits
     public static InstanceLimits Default { get; } = new([]);
 
     public IReadOnlyList<LimitInfo> All { get; }
+
+    /// <summary>The stored likelihoods do not fit together, so all of them have their defaults.</summary>
+    public bool HasConflict { get; }
 
     /// <summary>The same for the same values.</summary>
     public string Version { get; }
@@ -31,6 +41,34 @@ internal sealed class InstanceLimits
 
     public int ShortSbomPercent => (int)Get(LimitNames.ShortSbom);
 
+    public TimeSpan FixesAge => GetDays(LimitNames.FixesAge);
+
+    public TimeSpan RuleSourceAge => GetDays(LimitNames.RuleSourceAge);
+
+    /// <summary>From 0 to 1, as the sources say it.</summary>
+    public double UrgentLikelihood => GetShare(LimitNames.UrgentLikelihood);
+
+    /// <summary>The same in percent, as people write it.</summary>
+    public decimal UrgentPercent => Get(LimitNames.UrgentLikelihood);
+
+    /// <summary>The same for what is high or critical.</summary>
+    public double SevereLikelihood => GetShare(LimitNames.SevereLikelihood);
+
+    /// <summary>What is at least this likely is not of low risk.</summary>
+    public double LowRiskLikelihood => GetShare(LimitNames.LowRiskLikelihood);
+
+    /// <summary>The same in percent, as people write it.</summary>
+    public decimal LowRiskPercent => Get(LimitNames.LowRiskLikelihood);
+
+    /// <summary>Why a value that is stored does not count, for people.</summary>
+    public string DescribeIgnored(LimitInfo limit)
+    {
+        ArgumentNullException.ThrowIfNull(limit);
+
+        var reason = HasConflict && LimitCatalog.IsLikelihood(limit.Name) ? $"The stored value of the limit {limit.Name} does not count, because the likelihoods do not fit together" : $"The stored value of the limit {limit.Name} is not accepted by this version of Vardhall";
+        return $"{reason}, so its default of {LimitDefinition.Write(limit.Default)} counts.";
+    }
+
     /// <param name="rows">Everything that is stored, also what this version does not know.</param>
     public static InstanceLimits Create(IReadOnlyCollection<StoredLimit> rows) => rows.Count == 0 ? Default : new(rows);
 
@@ -40,6 +78,9 @@ internal sealed class InstanceLimits
     private decimal Get(string name) => _limits[name].Value;
 
     private TimeSpan GetDays(string name) => TimeSpan.FromDays((int)Get(name));
+
+    // First divided and then rounded, so 0.7 % is the same number as 0.007 from a source
+    private double GetShare(string name) => (double)(Get(name) / 100);
 
     // Another version can have accepted more. The page is the only place to correct it, so the hub has to start
     private static LimitInfo Create(LimitDefinition definition, StoredLimit? row)

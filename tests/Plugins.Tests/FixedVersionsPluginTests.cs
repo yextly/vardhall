@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using ICSharpCode.SharpZipLib.BZip2;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,8 +32,8 @@ public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
         _source.BlockAsync,
         "internal.example.com");
 
-    private static Task<List<FixesPart>> ReadAsync(TestedPlugin plugin, string id = "ubuntu-security") =>
-        TestedPlugin.ReadAsync(plugin.Fixes.GetFixes(new FixesRequest { PluginId = id }, TestedPlugin.Headers()));
+    private static Task<List<FixesPart>> ReadAsync(TestedPlugin plugin, string id = "ubuntu-security", int? days = null) =>
+        TestedPlugin.ReadAsync(plugin.Fixes.GetFixes(new FixesRequest { PluginId = id, MaximumAge = days is { } age ? Duration.FromTimeSpan(TimeSpan.FromDays(age)) : null }, TestedPlugin.Headers()));
 
     [Fact]
     public async Task ItGivesOnlyWhatIsFixedForEverybody()
@@ -115,7 +116,7 @@ public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
         await using var plugin = await StartAsync();
         await ReadAsync(plugin);
         _source.Failing = "noble";
-        _clock.Now += FixesAge.Maximum - TimeSpan.FromMinutes(5);
+        _clock.Now += FixesAge.Default - TimeSpan.FromMinutes(5);
         var last = await ReadAsync(plugin);
         Assert.Equal(2, last.Count(x => x.Package != null));
         // Later the hub would leave out both releases, because it knows only one age
@@ -130,8 +131,31 @@ public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
         Assert.Contains("too old", parts[1].Problem, StringComparison.Ordinal);
 
         _source.Failing = "oval";
-        _clock.Now += FixesAge.Maximum + DailySource.Lifetime;
+        _clock.Now += FixesAge.Default + DailySource.Lifetime;
         Assert.Equal(StatusCode.Unavailable, (await Assert.ThrowsAsync<RpcException>(() => ReadAsync(plugin))).StatusCode);
+    }
+
+    [Theory]
+    // One release was confirmed 1 day ago, and the other one 4 days ago
+    [InlineData(4, 3, false)]
+    [InlineData(4, 5, true)]
+    [InlineData(4, null, true)]
+    [InlineData(8, null, false)]
+    [InlineData(8, 14, true)]
+    public async Task TheQuestionSaysHowOldFixesCanBe(int age, int? days, bool isUsed)
+    {
+        await using var plugin = await StartAsync();
+        await ReadAsync(plugin);
+        _source.Failing = "noble";
+        _clock.Now += TimeSpan.FromDays(age - 1);
+        await ReadAsync(plugin, days: 30);
+        _source.Failing = "oval";
+        _clock.Now += TimeSpan.FromDays(1);
+
+        var parts = await ReadAsync(plugin, days: days);
+
+        Assert.Equal(isUsed ? ["ubuntu-24.04", "ubuntu-26.04"] : ["ubuntu-26.04"], parts.Where(x => x.Package != null).Select(x => x.Package.Release).Distinct());
+        Assert.Equal(!isUsed, parts.Any(x => x.HasProblem && x.Problem.Contains("noble", StringComparison.Ordinal) && x.Problem.Contains("too old", StringComparison.Ordinal)));
     }
 
     [Fact]

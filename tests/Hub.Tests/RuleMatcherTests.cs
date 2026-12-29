@@ -1,4 +1,5 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -197,7 +198,7 @@ public sealed class RuleMatcherTests
 
     private static RuleMatcher CreateMatcher(Finding[] findings, string? attacked = null, bool isChecked = true)
     {
-        var limits = RuleLimits.Create(findings, attacked == null ? [] : new HashSet<string> { attacked }, isChecked ? new HashSet<Guid> { _build } : []);
+        var limits = RuleLimits.Create(findings, attacked == null ? [] : new HashSet<string> { attacked }, isChecked ? new HashSet<Guid> { _build } : [], InstanceLimits.Default);
         return new RuleMatcher(findings, findings, limits, _ => new() { Kind = BuildKind.Container, Name = "registry.example/shop" }, _today);
     }
 

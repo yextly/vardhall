@@ -40,7 +40,7 @@ Vardhall.
 | Probably a false alarm | The same proof, but it stays open, because attackers use it, the check only counts, or [the answer of a plugin is missing](False-alarms.md#what-is-never-a-false-alarm) |
 | Used by attackers | A source knows of attacks with it, such as the list of known exploited vulnerabilities of CISA |
 | Likelihood | How likely it is that somebody uses it in the next 30 days. This is the [EPSS](https://www.first.org/epss/) score. Without a value, nothing is shown |
-| Urgent | Attackers use it, also when a source says so only under a linked number, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. [A rule of your own](#rules-of-your-own) can mark others as urgent, and then the page names it. The urgent ones come first. One without a likelihood can be urgent too, so the filter says how many there are |
+| Urgent | Attackers use it, also when a source says so only under a linked number, or the likelihood is 10 % or more, or 1 % or more when it is high or critical. An administrator can [change both numbers](Limits.md). [A rule of your own](#rules-of-your-own) can mark others as urgent, and then the page names it. The urgent ones come first. One without a likelihood can be urgent too, so the filter says how many there are |
 | In use | The build, or a container that ships it, has a tag `env:<name>` from `vardhall mark` |
 | Newest build | The build uploaded with `--latest` |
 | This SBOM can be incomplete | It has at least 50 % fewer components ([by default](Limits.md)) than the build of the same product that was uploaded before it. When the build has a version line, the one before in that line counts, if there is one. An earlier build that is short itself is left out, among the last 5. What creates the SBOM can be broken. The page of the build warns, and the upload is accepted. No warning is no proof that an SBOM is complete. Bundles never get it. It ends when the last 5 earlier builds are all short too. A build is compared only with other versions that are in the hub and were not uploaded again later, so an SBOM that replaces the one of the same version is not compared with that one |
@@ -106,7 +106,7 @@ Some products have to stay although their support has ended, because of a contra
 - It can be ended on the page of the release line, and in the list "Exceptions" also when no build has the line any more. Until then it still counts, and would tolerate the product when it comes back
 - **When the support has ended, it covers the vulnerabilities of the product too, later ones included,** in the same environments. The covered ones leave the open ones and all the numbers, and the filter "Covered by an exception" shows them. While the support only ends soon, none is covered, because the maker still fixes them.
   Other components of the same build are not covered
-- **What attackers use, or what has a likelihood of 10 % or more, always stays open.** So does everything where one of the two is not known. When no source ever gives a likelihood, for example because Dependency-Track has not loaded the EPSS scores, an exception covers no vulnerability. A vulnerability that is covered comes back by itself when one of these becomes true
+- **What attackers use, or what has a likelihood of 10 % or more, always stays open.** The number is a [limit](Limits.md) that an administrator can change. So does everything where one of the two is not known. When no source ever gives a likelihood, for example because Dependency-Track has not loaded the EPSS scores, an exception covers no vulnerability. A vulnerability that is covered comes back by itself when one of these becomes true
 - A covered vulnerability can be critical. A [decision](#decisions-about-vulnerabilities) about it still counts, and comes first
 - **An exception documents a risk, and does not make it smaller or legal.** After the end of support, the maker often publishes no more vulnerabilities, so "nothing found" means little
 
@@ -150,10 +150,10 @@ A rule sets vulnerabilities aside without a person looking at each one. This one
 | Only count | Everything stays open. The page and the filter "The rule for low risk would set aside" show it. Start with this |
 | On | What it matches leaves the open ones and all the numbers. The filter "Set aside by a rule" shows it |
 
-- It matches a vulnerability when all of this is true: the severity is low or medium, the [likelihood](#what-the-words-mean) is below 1 %, and attackers are not known to use it
+- It matches a vulnerability when all of this is true: the severity is low or medium, the [likelihood](#what-the-words-mean) is below 1 %, or below the [limit](Limits.md) that an administrator chose, and attackers are not known to use it
 - **Set aside means "not urgent". It never means "not affected".** The rule does not know whether the code is used
 - **Every source has to agree,** also under a linked number. One that says "high" keeps it open, and so does one that never answered or did not look at the build
-- **It stops when a source cannot be used and its last answer is older than 7 days.** It cannot be reached, for example, or has another version of the contract. Until then, the last answer counts. After that nothing is set aside until the source answers again, and the pages say so
+- **It stops when a source cannot be used and its last answer is older than 7 days.** An administrator can change this [limit](Limits.md). It cannot be reached, for example, or has another version of the contract. Until then, the last answer counts. After that nothing is set aside until the source answers again, and the pages say so
 - **A missing value never counts as low.** Without the EPSS scores, or without the list of known exploited vulnerabilities (KEV), nothing is set aside. The page says how many stay open because of that
 - **What attackers used once is never set aside,** also when the source says later that they do not. Vardhall keeps the number of each one it sees, and looks every hour while the rule counts or is on
 - It is looked at again with every reading. So a vulnerability is open again by itself on the day its severity or its likelihood rises, or attackers use it
@@ -181,7 +181,7 @@ An editor writes them on the page "Rules". **A new rule only counts.** It change
 - A decision, a false alarm and an exception come before every rule. A rule that marks as urgent opens nothing that they closed
 - "Show what it matches" says how many it is about now, before anything is saved. New vulnerabilities will match too
 - **No rule sets aside what attackers use or used once, what is urgent, or what is not known.** This is not part of the rule, so nobody can turn it off. For the severity and the likelihood, the worst value of all sources decides
-- When a source never answered, or cannot be used and its last answer is older than 7 days, no rule sets anything aside, and the page gives no number. It never shows 0 instead. What is marked as urgent stays urgent
+- When a source never answered, or cannot be used and its last answer is older than 7 days (a [limit](Limits.md)), no rule sets anything aside, and the page gives no number. It never shows 0 instead. What is marked as urgent stays urgent
 - After its last day, in UTC, a rule does nothing
 - When two people change the same rule, the second one is told, and sees what the first one did
 - **A rule that this version does not know completely matches nothing,** and the page says so. This happens after going back to an older version. When such a rule is on, no other rule sets anything aside, because it could say that something is urgent. **Before you go back to an older version, turn off every rule that sets aside, the one for low risk first**
@@ -219,14 +219,15 @@ Vardhall can also follow a directory by itself, so the rules can be deployed as 
 - Without `--rules-directory`, the rules from files stay, and people change them on the page. A rule whose name, reason or conditions somebody changed there belongs to the page from then on, also when the option is back. The file still adds its own rule beside it when the option is back, so change it in the file too. One that was only turned on or off still belongs to its file, and the file decides about it again
 - Hubs that use the same database need the same files, or each one undoes what the other one did
 - It needs a sign-in, because the rules are kept in its database
+- A version without the page "Limits" refuses files with a likelihood of 10 % or more. Change them before you go back to one
 
 | Field of `rule` | Values |
 | --- | --- |
 | `effect` | `SetAside` or `Urgent` |
 | `highestSeverity` | Only to set aside, and required there: `Low`, `Medium`, `High` or `Critical` |
 | `lowestSeverity` | Only to mark as urgent |
-| `likelihoodBelowPercent` | Only to set aside, such as `0.5` |
-| `likelihoodFromPercent` | Only to mark as urgent |
+| `likelihoodBelowPercent` | Only to set aside, such as `0.5`. Less than 20, whatever the [limit](Limits.md) for urgent ones is. What is urgent stays open anyway |
+| `likelihoodFromPercent` | Only to mark as urgent. Less than 20 |
 | `componentTypes`, `componentNames` | Lists, such as `["deb"]` and `["linux-*"]` |
 | `isEverywhere` | `true`, or `false` together with `products` |
 | `products` | Such as `[{ "kind": "Container", "name": "registry.example/shop" }]`. The kinds are `Application`, `Container` and `Cluster` |

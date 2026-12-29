@@ -2,6 +2,7 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.FalseAlarms;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -38,10 +39,12 @@ internal sealed class Snapshot
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
     /// <param name="fixes">What the makers fixed, which no page waits long for. Null when nobody asks for it.</param>
     /// <param name="times">From when the data of the environments are.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null, IReadOnlyDictionary<string, DateTimeOffset?>? times = null)
+    /// <param name="limits">The limits that it was made with. Null for the defaults.</param>
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null, IReadOnlyDictionary<string, DateTimeOffset?>? times = null, InstanceLimits? limits = null)
     {
         var (projects, bundles) = inventory;
         ReadAt = readAt;
+        Limits = limits ?? InstanceLimits.Default;
         Inventory = inventory;
         IsComplete = isComplete;
         Problems = problems;
@@ -92,6 +95,7 @@ internal sealed class Snapshot
             (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
         (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
+        Limits = reading.Limits;
         (AllFindings, _allFindings, _exploited, _shared) = (reading.AllFindings, reading._allFindings, reading._exploited, reading._shared);
 
         _times = reading._times;
@@ -110,6 +114,9 @@ internal sealed class Snapshot
     public DateTimeOffset ReadAt { get; }
 
     public InventoryAnswer Inventory { get; }
+
+    /// <summary>What is urgent or too old in it. After a change there is another reading, so whatever is kept for this one stays right.</summary>
+    public InstanceLimits Limits { get; }
 
     /// <summary>Everything in the hub, obsolete builds included.</summary>
     public IReadOnlyList<HubProject> Projects => Inventory.Projects;

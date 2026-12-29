@@ -1,5 +1,6 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -8,15 +9,6 @@ namespace Yextly.Vardhall.Hub.Rules;
 /// <summary>What no rule sets aside, whatever the rule says.</summary>
 internal sealed class RuleLimits
 {
-    /// <summary>What is at least this likely is urgent.</summary>
-    public const double Likely = CoverSet.Likely;
-
-    /// <summary>The same for what is high or critical.</summary>
-    public const double LikelyWhenSevere = 0.01;
-
-    /// <summary>Since a source that cannot be reached confirmed its last answer. An older one can miss what attackers use since then.</summary>
-    public static readonly TimeSpan MaximumAge = TimeSpan.FromDays(7);
-
     private readonly IReadOnlySet<Guid> _builds;
     private readonly IReadOnlySet<string> _attacked;
     private readonly LinkedNumbers _remembered;
@@ -28,7 +20,7 @@ internal sealed class RuleLimits
     private readonly Lazy<LinkedNumbers> _likelyWhenSevere;
     private readonly Lazy<LinkedNumbers> _severe;
 
-    private RuleLimits(IReadOnlyCollection<Finding> findings, IReadOnlySet<string> attacked, IReadOnlySet<Guid> builds)
+    private RuleLimits(IReadOnlyCollection<Finding> findings, IReadOnlySet<string> attacked, IReadOnlySet<Guid> builds, InstanceLimits limits)
     {
         (_attacked, _builds) = (attacked, builds);
         _remembered = Find(WasAttacked);
@@ -36,8 +28,8 @@ internal sealed class RuleLimits
         _exploited = new(() => Find(x => x.IsExploited == true));
         _rated = new(() => CoverSet.FindRated(findings));
         // One source can know the severity and another one the likelihood
-        _likely = new(() => Find(x => x.Likelihood >= Likely));
-        _likelyWhenSevere = new(() => Find(x => x.Likelihood >= LikelyWhenSevere));
+        _likely = new(() => Find(x => x.Likelihood >= limits.UrgentLikelihood));
+        _likelyWhenSevere = new(() => Find(x => x.Likelihood >= limits.SevereLikelihood));
         _severe = new(() => Find(x => x.GetRating().Severity >= Severity.High));
 
         LinkedNumbers Find(Func<Vulnerability, bool> isTrue) => LinkedNumbers.Find(findings, isTrue, isExplained: false);
@@ -46,7 +38,8 @@ internal sealed class RuleLimits
     /// <param name="findings">What the sources say.</param>
     /// <param name="attacked">The numbers of what attackers used once. It stays open, also when no source says it any more.</param>
     /// <param name="builds">The builds that every source looked at. Empty while a source is missing.</param>
-    public static RuleLimits Create(IReadOnlyCollection<Finding> findings, IReadOnlySet<string> attacked, IReadOnlySet<Guid> builds) => new(findings, attacked, builds);
+    /// <param name="limits">What is urgent in this instance.</param>
+    public static RuleLimits Create(IReadOnlyCollection<Finding> findings, IReadOnlySet<string> attacked, IReadOnlySet<Guid> builds, InstanceLimits limits) => new(findings, attacked, builds, limits);
 
     /// <summary>Whether a rule can set it aside.</summary>
     public bool Allow(Finding finding)

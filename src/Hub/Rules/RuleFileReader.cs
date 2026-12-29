@@ -66,8 +66,9 @@ internal static class RuleFileReader
         List<RuleInFile> rules = [];
         foreach (var (rule, index) in file.Rules.Select((x, i) => (x, i)))
         {
+            // The limit of the instance is not asked. When somebody lowers it, the hub would not start any more, and a saved file could not be added again. What is urgent stays open anyway.
             // One that has ended does nothing. Refusing it would stop all the others on the day after
-            if (RuleChecks.Find(new OwnRuleRequest { Name = rule.Name, Reason = rule.Reason, Scope = rule.Rule }, DateOnly.MinValue) is [var problem, ..])
+            if (RuleChecks.Find(new OwnRuleRequest { Name = rule.Name, Reason = rule.Reason, Scope = rule.Rule }, DateOnly.MinValue, RuleChecks.HighestUrgentPercent) is [var problem, ..])
             {
                 throw new RuleFileException($"Rule {index + 1} in {name} cannot be used. {problem.Reason}");
             }

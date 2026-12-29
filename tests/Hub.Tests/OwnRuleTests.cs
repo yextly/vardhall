@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
@@ -126,7 +127,7 @@ public sealed class OwnRuleTests : IAsyncLifetime
         Assert.Equal(1, Assert.Single(await GetRulesAsync()).Counts!.Matching);
 
         await _host.StopPluginAsync();
-        await GoToAsync(_host.Time.Now + RuleLimits.MaximumAge + HubReader.Lifetime);
+        await GoToAsync(_host.Time.Now + InstanceLimits.Default.RuleSourceAge + HubReader.Lifetime);
         await _administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
 
         var rule = Assert.Single(await GetRulesAsync());
@@ -450,7 +451,7 @@ public sealed class OwnRuleTests : IAsyncLifetime
         Assert.Equal((1, 1), await CountAsync());
 
         await _host.StopPluginAsync();
-        await GoToAsync(_host.Time.Now + RuleLimits.MaximumAge + HubReader.Lifetime);
+        await GoToAsync(_host.Time.Now + InstanceLimits.Default.RuleSourceAge + HubReader.Lifetime);
         await _administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
 
         var list = await _administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities");
@@ -576,6 +577,42 @@ public sealed class OwnRuleTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, await DeleteAsync(viewer, rule));
         Assert.Equal(HttpStatusCode.Unauthorized, (await _host.CreateVisitor().SendAsync("GET", "api/rules/own")).Status);
         Assert.Equivalent(rule, Assert.Single(await GetRulesAsync()), strict: true);
+    }
+
+    [Fact]
+    public async Task ARuleSetsAsideWhatIsHighOnlyBelowTheLimit()
+    {
+        AddFinding(AddBuild(), severity: "HIGH", likelihood: 0.02);
+        await TurnOnAsync(_kernel with { HighestSeverity = Severity.Critical });
+        Assert.Equal((1, 0), await CountAsync());
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.SevereLikelihood, 2.01m));
+        Assert.Equal((0, 1), await CountAsync());
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.SevereLikelihood, 2));
+        Assert.Equal((1, 0), await CountAsync());
+    }
+
+    /// <summary>A rule stays usable when the limit goes below it. It would otherwise stop every rule.</summary>
+    [Fact]
+    public async Task ARuleCanAskForLessThanTheLimitOfTheInstance()
+    {
+        var build = AddBuild();
+        AddFinding(build, likelihood: 0.12);
+        AddFinding(build, "CVE-2026-2", likelihood: 0.05);
+        var scope = _kernel with { LikelihoodBelowPercent = 15 };
+        Assert.Equal(HttpStatusCode.BadRequest, (await _administrator.SendAsync("POST", "api/rules/own", CreateRequest(scope))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _administrator.SendAsync("POST", "api/rules/own/preview", scope)).Status);
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.UrgentLikelihood, 16));
+        var rule = await TurnOnAsync(scope);
+        Assert.Equal((0, 2), await CountAsync());
+
+        await SignInHost.SetLimitsAsync(_administrator, (LimitNames.UrgentLikelihood, 10));
+        Assert.Equal((1, 1), await CountAsync());
+        Assert.Equal(1, Assert.Single(await GetRulesAsync()).Counts!.Matching);
+        Assert.Equal(HttpStatusCode.BadRequest, await ChangeAsync(_administrator, rule, scope, "Other"));
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeAsync(_administrator, rule, scope with { LikelihoodBelowPercent = 9 }, "Other"));
     }
 
     private JsonObject AddBuild() => _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");

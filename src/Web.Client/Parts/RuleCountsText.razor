@@ -1,6 +1,8 @@
+@inherits LimitsComponent
+
 @if (Counts.Matching is not { } matching)
 {
-    <p>Nobody can say how many it matches now. The answer of a plugin that can know vulnerabilities is missing, one cannot be used now and its last answer is older than 7 days, none is connected, or a rule that is on cannot be used.@(IsOn && (Effect == RuleEffect.SetAside) ? " Until then, nothing is set aside." : "")</p>
+    <p>Nobody can say how many it matches now. The answer of a plugin that can know vulnerabilities is missing, one cannot be used now and its last answer is older than @Limits.Days(LimitNames.RuleSourceAge), none is connected, or a rule that is on cannot be used.@(IsOn && (Effect == RuleEffect.SetAside) ? " Until then, nothing is set aside." : "")</p>
 }
 else
 {

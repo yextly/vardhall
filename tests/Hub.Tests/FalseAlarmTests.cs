@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Hub.FalseAlarms;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -291,6 +292,122 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Host.Time.Now += TimeSpan.FromMinutes(10);
         await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((0, 1), await CountAsync());
+    }
+
+    /// <summary>The plugin does not know the age in the question, as an older one, and gives all it has.</summary>
+    [Theory]
+    [InlineData(3, 2, true)]
+    [InlineData(3, 4, false)]
+    [InlineData(14, 13, true)]
+    [InlineData(14, 15, false)]
+    public async Task FixesCountForTheChosenDays(int limit, int days, bool isUsed)
+    {
+        await using var host = await SignInHost.StartAsync();
+        await host.RestartAsync("--plugins", $"{host.PluginAddress},{_fixes.Address}");
+        var (administrator, _) = await host.SignInFirstAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        _fixes.ConfirmedAt = host.Time.Now.AddDays(-days);
+        var project = host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
+        host.Hub.AddFinding(project, host.Hub.AddComponent(project, "quill", "2.0-1ubuntu3.8", Ubuntu), Number);
+        Assert.Equal(days < 7 ? 1 : 0, (await GetAsync()).Content.FalseAlarms);
+
+        // The clock stands still, so the change counts at once
+        await SignInHost.SetLimitsAsync(administrator, (LimitNames.FixesAge, limit));
+
+        var answer = await GetAsync();
+        Assert.Equal(isUsed ? (0, 1) : (1, 0), (answer.Content.Total, answer.Content.FalseAlarms));
+        Assert.Equal(!isUsed, answer.Details.Any(x => x.Contains($"older than {limit} days", StringComparison.Ordinal)));
+        Assert.Equal([TimeSpan.FromDays(7), TimeSpan.FromDays(limit)], _fixes.Ages.Distinct());
+
+        Task<Answer<FindingList>> GetAsync() => administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities");
+    }
+
+    [Fact]
+    public async Task TheLastFixesCountForTheNewLimitWhenTheirSourceIsSilent()
+    {
+        await using var host = await SignInHost.StartAsync();
+        await host.RestartAsync("--plugins", $"{host.PluginAddress},{_fixes.Address}");
+        var (administrator, _) = await host.SignInFirstAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        _fixes.ConfirmedAt = host.Time.Now.AddDays(-2);
+        var project = host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
+        host.Hub.AddFinding(project, host.Hub.AddComponent(project, "quill", "2.0-1ubuntu3.8", Ubuntu), Number);
+        Assert.Equal(1, await CountAsync());
+
+        // Nobody knows yet what the plugin says to the new question, so what it said before does not count
+        var gate = new TaskCompletionSource();
+        _fixes.Gate = gate.Task;
+        await SignInHost.SetLimitsAsync(administrator, (LimitNames.FixesAge, 14));
+        Assert.Equal(0, await CountAsync());
+        _fixes.IsFailing = true;
+        gate.SetResult();
+        await administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
+        Assert.Equal(1, await CountAsync());
+
+        await SignInHost.SetLimitsAsync(administrator, (LimitNames.FixesAge, 3));
+        Assert.Equal(1, await CountAsync());
+
+        await SignInHost.SetLimitsAsync(administrator, (LimitNames.FixesAge, 1));
+        Assert.Equal(0, await CountAsync());
+
+        async Task<int> CountAsync() => (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content.FalseAlarms;
+    }
+
+    /// <summary>A higher limit brings back a release that nobody confirmed for longer, so the time of the whole answer goes back.</summary>
+    [Fact]
+    public async Task OlderFixesOfAHigherLimitAreKept()
+    {
+        await using var host = await SignInHost.StartAsync();
+        await host.RestartAsync("--plugins", $"{host.PluginAddress},{_fixes.Address}");
+        var (administrator, _) = await host.SignInFirstAsync();
+        var project = host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
+        host.Hub.AddFinding(project, host.Hub.AddComponent(project, "quill", "2.0-1ubuntu3.8", Ubuntu), Number);
+        Assert.Equal(0, await CountAsync());
+
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        _fixes.ConfirmedAt = host.Time.Now.AddDays(-10);
+        await SignInHost.SetLimitsAsync(administrator, (LimitNames.FixesAge, 14));
+        Assert.Equal(1, await CountAsync());
+
+        _fixes.IsFailing = true;
+        host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
+        Assert.Equal(1, await CountAsync());
+
+        async Task<int> CountAsync()
+        {
+            await administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
+            return (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content.FalseAlarms;
+        }
+    }
+
+    [Theory]
+    [InlineData(3, 2, 1)]
+    [InlineData(3, 4, 0)]
+    [InlineData(14, 13, 1)]
+    [InlineData(14, 15, 0)]
+    public async Task ASilentSourceOfVulnerabilitiesCountsForTheChosenDays(int limit, int days, int expected)
+    {
+        await using var host = await SignInHost.StartAsync();
+        await using var scanner = new InventedPlugin();
+        await scanner.StartAsync();
+        await host.RestartAsync("--plugins", $"{host.PluginAddress},{_fixes.Address},{scanner.Address}");
+        var (administrator, app) = await host.SignInFirstAsync();
+        _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
+        var project = host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
+        host.Hub.AddFinding(project, host.Hub.AddComponent(project, "quill", "2.0-1ubuntu3.8", Ubuntu), Number);
+        scanner.AddBuild(FakeHub.GetId(project));
+        await SignInHost.SetLimitsAsync(administrator, (LimitNames.RuleSourceAge, limit));
+        Assert.Equal(1, await CountAsync());
+
+        await scanner.DisposeAsync();
+        host.Time.Now += TimeSpan.FromDays(days);
+        administrator = host.CreateVisitor();
+        await administrator.SignInAsync("admin", SignInHost.Password, app.GetCode());
+        await administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
+
+        Assert.Equal(expected, await CountAsync());
+
+        async Task<int> CountAsync() => (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content.FalseAlarms;
     }
 
     /// <summary>The fixes are new, but nobody knows whether attackers use it since the last answer about vulnerabilities.</summary>

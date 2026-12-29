@@ -95,8 +95,8 @@ public sealed class RuleChecksTests
         Assert.Equal([RuleField.Products], GetFields(scope with { IsEverywhere = false, Products = Products(1, 201) }));
 
         var request = new OwnRuleRequest { Name = new string('a', 200), Reason = new string('a', 2000), Scope = scope };
-        Assert.Empty(RuleChecks.Find(request, _today));
-        Assert.Equal([RuleField.Name, RuleField.Reason], RuleChecks.Find(request with { Name = request.Name + "a", Reason = request.Reason + "a" }, _today).Select(x => x.Field));
+        Assert.Empty(RuleChecks.Find(request, _today, 10));
+        Assert.Equal([RuleField.Name, RuleField.Reason], RuleChecks.Find(request with { Name = request.Name + "a", Reason = request.Reason + "a" }, _today, 10).Select(x => x.Field));
 
         static string[] Repeat(string text, int count) => [.. Enumerable.Repeat(text, count)];
         static ProductName[] Products(int count, int length) => [.. Enumerable.Repeat(new ProductName { Kind = BuildKind.Container, Name = new string('a', length) }, count)];
@@ -112,7 +112,7 @@ public sealed class RuleChecksTests
     {
         var request = new OwnRuleRequest { Name = name, Reason = "x\ny", Scope = RuleJson.Read(Valid)! };
 
-        Assert.Equal(expected, RuleChecks.Find(request, _today).Count == 0);
+        Assert.Equal(expected, RuleChecks.Find(request, _today, 10).Count == 0);
     }
 
     [Fact]
@@ -120,9 +120,9 @@ public sealed class RuleChecksTests
     {
         var scope = RuleJson.Read(Valid)! with { LastDay = _today.AddDays(-1) };
 
-        Assert.Empty(RuleChecks.Find(scope));
-        Assert.Equal([RuleField.LastDay], RuleChecks.Find(new OwnRuleRequest { Name = "x", Reason = "x", Scope = scope }, _today).Select(x => x.Field));
+        Assert.Empty(RuleChecks.Find(scope, 10));
+        Assert.Equal([RuleField.LastDay], RuleChecks.Find(new OwnRuleRequest { Name = "x", Reason = "x", Scope = scope }, _today, 10).Select(x => x.Field));
     }
 
-    private static IEnumerable<RuleField> GetFields(RuleScope scope) => RuleChecks.Find(scope).Select(x => x.Field);
+    private static IEnumerable<RuleField> GetFields(RuleScope scope) => RuleChecks.Find(scope, 10).Select(x => x.Field);
 }

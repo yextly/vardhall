@@ -1513,6 +1513,34 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public async Task ThePagesAboutVulnerabilitiesNameTheLimitsOfThisInstance()
+    {
+        await SignInAsync(Role.Editor);
+        UseLimits((LimitNames.UrgentLikelihood, 12.5m), (LimitNames.SevereLikelihood, 3), (LimitNames.LowRiskLikelihood, 2.25m), (LimitNames.RuleSourceAge, 1));
+        ShowOwnRules();
+        Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, CheckMode.On, null, null, null, null)]);
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = CreateCounts(), Items = [], Total = 0 });
+
+        var rules = Render<RulesPage>();
+        rules.WaitForAssertion(() => Assert.Contains("a likelihood below 2.25 %", Plain(rules.Markup), StringComparison.Ordinal));
+        Assert.Contains("its last answer is older than 1 day,", rules.Markup, StringComparison.Ordinal);
+        await rules.FindAll("button").Single(x => x.TextContent == "New rule").ClickAsync(new());
+        Assert.Contains("Less than 12.5, such as 0.5.", rules.Find("form").TextContent, StringComparison.Ordinal);
+        UseLimits((LimitNames.UrgentLikelihood, 0.5m), (LimitNames.LowRiskLikelihood, 0.5m), (LimitNames.SevereLikelihood, 0.5m));
+        rules.WaitForAssertion(() => Assert.Contains("Less than 0.5, such as 0.25.", rules.Find("form").TextContent, StringComparison.Ordinal));
+        UseLimits((LimitNames.UrgentLikelihood, 12.5m), (LimitNames.SevereLikelihood, 3));
+
+        var findings = Render<FindingsPage>();
+        findings.WaitForAssertion(() => Assert.Contains(findings.FindComponents<Loaded<FindingList>>(), x => x.Instance.Help != null));
+        var help = Plain(findings.FindComponent<Loaded<FindingList>>().Instance.Help!);
+        Assert.Contains("12.5 % or more, or 3 % or more when it is high or critical", help, StringComparison.Ordinal);
+        Assert.Contains("have a likelihood of 12.5 % or more", help, StringComparison.Ordinal);
+        Assert.Contains("\"Look again\"", help, StringComparison.Ordinal);
+
+        static string Plain(string text) => text.Replace("&nbsp;", " ", StringComparison.Ordinal).Replace('\u00a0', ' ');
+    }
+
+    [Fact]
     public void APageNamesALimitThatBecomesKnownLater()
     {
         _host.Answers.Remove("limits");
@@ -1550,7 +1578,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("input").Count));
         page.FindAll("button").Single(x => x.TextContent == "Fill in the defaults").Click();
         page.FindAll("input")[0].Input("60");
         _host.Answers["PUT limits"] = (HttpStatusCode.Conflict, """{"reason":"Somebody else changed the limits."}""");
@@ -1558,7 +1586,7 @@ public sealed class PageTests : BunitContext
 
         await page.Find("form").SubmitAsync();
 
-        page.WaitForAssertion(() => Assert.Equal(["90", "30", "180", "50"], page.FindAll("input").Select(x => x.GetAttribute("value"))));
+        page.WaitForAssertion(() => Assert.Equal(["90", "30", "180", "50"], page.FindAll("input").Take(4).Select(x => x.GetAttribute("value"))));
         Assert.Contains("Somebody else changed the limits.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
     }
 
@@ -1570,7 +1598,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("input").Count));
 
         page.FindAll("input")[text.StartsWith('-') ? 2 : 0].Input(text);
 
@@ -1584,7 +1612,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("input").Count));
 
         page.FindAll("input")[0].Input(text);
         await page.Find("form").SubmitAsync();
@@ -1604,9 +1632,9 @@ public sealed class PageTests : BunitContext
 
         var page = Render<LimitsPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("tbody tr").Count));
-        Assert.Equal([true, false, false, false], page.FindAll("tbody tr").Select(x => x.TextContent.Contains("Less strict", StringComparison.Ordinal)));
-        Assert.Equal((role == Role.Administrator ? 4 : 0, role == Role.Administrator ? 2 : 0), (page.FindAll("input").Count, page.FindAll("form button.button").Count));
+        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("tbody tr").Count));
+        Assert.Equal([LimitNames.EnvironmentAge], page.FindAll("tbody tr").Where(x => x.TextContent.Contains("Less strict", StringComparison.Ordinal)).Select(x => x.QuerySelector("code")!.TextContent));
+        Assert.Equal((role == Role.Administrator ? 9 : 0, role == Role.Administrator ? 2 : 0), (page.FindAll("input").Count, page.FindAll("form button.button").Count));
         Assert.Contains("1 to 365 days", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
     }
 
@@ -1615,7 +1643,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("input").Count));
 
         page.FindAll("input")[0].Input("60");
         page.FindAll("input")[2].Input("180");

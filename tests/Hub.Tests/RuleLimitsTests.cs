@@ -1,4 +1,5 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Rules;
 
 namespace Yextly.Vardhall.Hub.Tests;
@@ -48,8 +49,8 @@ public sealed class RuleLimitsTests
     {
         var finding = Create("LOW", 0.001);
 
-        Assert.True(RuleLimits.Create([finding], new HashSet<string>(), new HashSet<Guid> { _build }).Allow(finding));
-        Assert.False(RuleLimits.Create([finding], new HashSet<string>(), new HashSet<Guid> { Guid.NewGuid() }).Allow(finding));
+        Assert.True(RuleLimits.Create([finding], new HashSet<string>(), new HashSet<Guid> { _build }, InstanceLimits.Default).Allow(finding));
+        Assert.False(RuleLimits.Create([finding], new HashSet<string>(), new HashSet<Guid> { Guid.NewGuid() }, InstanceLimits.Default).Allow(finding));
     }
 
     [Theory]
@@ -58,7 +59,7 @@ public sealed class RuleLimitsTests
     public void WhatAttackersUsedOnceIsNotAllowed(string attacked)
     {
         Finding[] findings = [Create("LOW", 0.001, names: [Number, Advisory]), Create("LOW", 0.001, names: [Advisory]), Create("LOW", 0.001, names: ["CVE-2026-2"])];
-        var limits = RuleLimits.Create(findings, new HashSet<string> { attacked }, new HashSet<Guid> { _build });
+        var limits = RuleLimits.Create(findings, new HashSet<string> { attacked }, new HashSet<Guid> { _build }, InstanceLimits.Default);
 
         Assert.Equal([false, false, true], findings.Select(limits.Allow));
         Assert.Equal([true, true, false], findings.Select(limits.WasAttacked));
@@ -67,7 +68,7 @@ public sealed class RuleLimitsTests
     /// <summary>Whether all of them are allowed. They are never allowed one by one.</summary>
     private static bool Allows(IReadOnlyList<Finding> findings)
     {
-        var limits = RuleLimits.Create(findings, new HashSet<string>(), new HashSet<Guid> { _build });
+        var limits = RuleLimits.Create(findings, new HashSet<string>(), new HashSet<Guid> { _build }, InstanceLimits.Default);
         return Assert.Single(findings.Select(limits.Allow).Distinct());
     }
 

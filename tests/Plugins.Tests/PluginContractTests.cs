@@ -417,10 +417,10 @@ public abstract class PluginContractTests
 
     /// <summary>Otherwise such a plugin would learn what somebody uses.</summary>
     [Fact]
-    public void AQuestionAboutFixesNamesOnlyThePlugin()
+    public void AQuestionAboutFixesSaysNothingAboutWhatSomebodyUses()
     {
         Assert.Equal(nameof(Fixes.FixesClient.GetFixes), Assert.Single(Fixes.Descriptor.Methods).Name);
-        Assert.Equal("plugin_id", Assert.Single(FixesRequest.Descriptor.Fields.InDeclarationOrder()).Name);
+        Assert.Equal(["plugin_id", "maximum_age"], FixesRequest.Descriptor.Fields.InDeclarationOrder().Select(x => x.Name));
     }
 
     // A plugin that somebody else wrote can leave it out. Ours never do
