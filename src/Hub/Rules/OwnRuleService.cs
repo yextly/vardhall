@@ -8,7 +8,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.Rules;
 
 /// <summary>Creates, changes, turns on and deletes the rules that people write.</summary>
-internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit, TimeProvider clock)
+internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit, RuleDirectory directory, TimeProvider clock)
 {
     private static readonly (int, string) _notUsable = (StatusCodes.Status409Conflict, "This version of Vardhall cannot use this rule, so it cannot change it either. It can only delete it.");
 
@@ -53,6 +53,8 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
                 return refusal;
             }
 
+            // Without the directory it belongs to people, and stays theirs when the directory is back
+            rule.Source = null;
             if (ReadUsable(rule) is not { } old)
             {
                 return _notUsable;
@@ -166,6 +168,12 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
         if (rule.Version != version)
         {
             return (null, (StatusCodes.Status409Conflict, "Somebody else changed this rule. Look at it as it is now, and try again."));
+        }
+
+        // It would be back within a minute
+        if (directory.FindFile(rule.Source) is { } file)
+        {
+            return (null, (StatusCodes.Status409Conflict, $"This rule comes from the file {file}. Change it there."));
         }
 
         return rule.IsOn && !actor.IsInRole(nameof(Role.Administrator))

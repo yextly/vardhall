@@ -19,8 +19,10 @@ internal sealed partial class AuditLog(VardhallDbContext database, TimeProvider 
         database.AuditEntries.Add(new AuditEntry { Time = clock.GetUtcNow(), Actor = actor, Action = action, Subject = subject == null ? null : Clean(subject), Provider = provider });
 
     /// <summary>Records a change with everything before and after it.</summary>
-    public void AddChange(ClaimsPrincipal actor, string action, string subject, string? before, string? after) =>
-        database.AuditEntries.Add(new AuditEntry { Time = clock.GetUtcNow(), Actor = actor.Identity?.Name ?? Unknown, Action = action, Subject = Clean(subject), Before = before, After = after });
+    public void AddChange(ClaimsPrincipal actor, string action, string subject, string? before, string? after) => AddChange(actor.Identity?.Name ?? Unknown, action, subject, before, after);
+
+    public void AddChange(string actor, string action, string subject, string? before, string? after) =>
+        database.AuditEntries.Add(new AuditEntry { Time = clock.GetUtcNow(), Actor = actor, Action = action, Subject = Clean(subject), Before = before, After = after });
 
     /// <summary>Records what a key did in another system. That is done already, so a failure here must not look like one there.</summary>
     /// <remarks>Without the token of the request, because the entry counts also when the sender is gone.</remarks>

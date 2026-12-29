@@ -40,11 +40,14 @@ internal static class SignInSetup
         services.AddScoped<ExceptionService>();
         services.AddScoped<RuleService>();
         services.AddScoped<OwnRuleService>();
+        services.AddScoped<RuleFileService>();
         services.AddHostedService<InstallationCheck>();
         services.AddSingleton<Maintenance>();
         services.AddHostedService(x => x.GetRequiredService<Maintenance>());
         services.AddSingleton<AttackWatch>();
         services.AddHostedService(x => x.GetRequiredService<AttackWatch>());
+        services.AddSingleton<RuleFileWatch>();
+        services.AddHostedService(x => x.GetRequiredService<RuleFileWatch>());
     }
 
     /// <summary>Also for the commands, which have no pages.</summary>

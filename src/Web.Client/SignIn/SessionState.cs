@@ -75,7 +75,7 @@ public sealed class SessionState(HttpClient client)
             request.Headers.Add(RequestHeader, "1");
             if (body != null)
             {
-                request.Content = JsonContent.Create(body, ApiJsonContext.Default.GetTypeInfo(body.GetType())!);
+                request.Content = body as HttpContent ?? JsonContent.Create(body, ApiJsonContext.Default.GetTypeInfo(body.GetType())!);
             }
 
             using var response = await client.SendAsync(request).ConfigureAwait(true);

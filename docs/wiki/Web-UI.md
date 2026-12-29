@@ -163,7 +163,7 @@ A rule sets vulnerabilities aside without a person looking at each one. This one
 
 ## Rules of your own
 
-An editor writes them on the page "Rules". **A new rule only counts.** It changes no list and no number, and shows what it would do. Then an administrator can turn it on.
+An editor writes them on the page "Rules". **A new rule only counts.** It changes no list and no number, and shows what it would do. Then an administrator can turn it on. Rules can also come [from files](#rules-in-files), and then the file says whether they are on.
 
 | Setting | What happens |
 | --- | --- |
@@ -176,7 +176,7 @@ An editor writes them on the page "Rules". **A new rule only counts.** It change
 - It counts everywhere, or only for some products. An application and the container that ships it are two products. A container has its full name, with the registry
 - **Urgent always wins.** What one rule marks as urgent, no other rule sets aside, the one for low risk included. It is in the filter and the numbers of the urgent ones, and keeps its real severity and likelihood
 - The page of a rule that marks as urgent says how many vulnerabilities other rules would set aside without it. Look at this number before you turn it off, delete it, or let it end
-- **Only an administrator turns a rule on, and changes, turns off or deletes one that is on.** When the conditions of a rule that sets aside change, it only counts again, because nobody looked at what it sets aside now. A rule that marks as urgent stays on
+- **Only an administrator turns a rule on, and changes, turns off or deletes one that is on.** Only the [files of a directory](#rules-in-files) can do it too. When the conditions of a rule that sets aside change, it only counts again, because nobody looked at what it sets aside now. A rule that marks as urgent stays on
 - A decision, a false alarm and an exception come before every rule. A rule that marks as urgent opens nothing that they closed
 - "Show what it matches" says how many it is about now, before anything is saved. New vulnerabilities will match too
 - **No rule sets aside what attackers use or used once, what is urgent, or what is not known.** This is not part of the rule, so nobody can turn it off. For the severity and the likelihood, the worst value of all sources decides
@@ -186,6 +186,50 @@ An editor writes them on the page "Rules". **A new rule only counts.** It change
 - **A rule that this version does not know completely matches nothing,** and the page says so. This happens after going back to an older version. When such a rule is on, no other rule sets anything aside, because it could say that something is urgent. **Before you go back to an older version, turn off every rule that sets aside, the one for low risk first**
 - Everybody who can sign in sees the rules and their reasons, so write no secrets there
 - There can be 200 rules
+
+### Rules in files
+
+"Save all rules of your own as a file" on the page "Rules" gives a file with every rule. "Add rules from a file" adds those that are not there yet. **They only count, whatever the file says.** One mistake in the file, and nothing is added.
+
+Vardhall can also follow a directory by itself, so the rules can be deployed as everything else. Start the hub with `--rules-directory <directory>`:
+
+```json
+{
+  "format": 1,
+  "rules": [
+    {
+      "name": "Kernel headers",
+      "reason": "No kernel runs in a container",
+      "mode": "Count",
+      "rule": { "effect": "SetAside", "highestSeverity": "Medium", "componentTypes": ["deb"], "componentNames": ["linux-*"], "isEverywhere": true }
+    }
+  ]
+}
+```
+
+- Vardhall reads every file there that ends with `.json`, when it starts and then every minute. It leaves out files that start with a dot, and directories below it. It adds, changes and **deletes** rules until they are the same as in the files
+- It deletes a rule only when it is missing two times in a row, because files can be copied one after the other
+- It finds a rule again by its name, so each name can be there only once. A new name is a new rule
+- It never touches a rule that somebody wrote on the page. So when you move rules from the page into a file, delete them on the page, or they are there twice
+- A rule from a file cannot be changed or deleted on the page
+- **Everything or nothing.** When one file has a mistake, the directory cannot be read or has no `.json` file, all rules stay as they are, and every page with vulnerabilities says so. All files together can have 10 MB. For no rules at all, write a file with an empty list
+- **The file also says whether a rule is on**, with the `mode` `On`, `Count` or `Off`. Without a `mode`, a rule only counts. So whoever can change the files can set vulnerabilities aside, without being an administrator in Vardhall, and nobody looks at the numbers before. Mount the directory read-only, and look at a new rule with `Count` first. What no rule sets aside, as above, holds here too
+- The [audit log](Sign-in.md#what-is-recorded) names "Vardhall" for these changes, with the whole rule before and after
+- Without `--rules-directory`, the rules from files stay, and people change them on the page. A rule whose name, reason or conditions somebody changed there belongs to the page from then on, also when the option is back. The file still adds its own rule beside it when the option is back, so change it in the file too. One that was only turned on or off still belongs to its file, and the file decides about it again
+- Hubs that use the same database need the same files, or each one undoes what the other one did
+- It needs a sign-in, because the rules are kept in its database
+
+| Field of `rule` | Values |
+| --- | --- |
+| `effect` | `SetAside` or `Urgent` |
+| `highestSeverity` | Only to set aside, and required there: `Low`, `Medium`, `High` or `Critical` |
+| `lowestSeverity` | Only to mark as urgent |
+| `likelihoodBelowPercent` | Only to set aside, such as `0.5` |
+| `likelihoodFromPercent` | Only to mark as urgent |
+| `componentTypes`, `componentNames` | Lists, such as `["deb"]` and `["linux-*"]` |
+| `isEverywhere` | `true`, or `false` together with `products` |
+| `products` | Such as `[{ "kind": "Container", "name": "registry.example/shop" }]`. The kinds are `Application`, `Container` and `Cluster` |
+| `lastDay` | Such as `"2027-01-31"`, in UTC |
 
 ## End of life
 

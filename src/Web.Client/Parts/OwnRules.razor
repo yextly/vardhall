@@ -1,3 +1,5 @@
+@using System.Text
+@using Microsoft.AspNetCore.Components.Forms
 @implements IDisposable
 @inject HubApi Api
 @inject SessionState State
@@ -5,7 +7,7 @@
 @if (CanWrite || (_rules.Count > 0) || (_missing != null))
 {
     <h2>Rules of your own</h2>
-    <p class="note">A new rule only counts and changes nothing. It shows what it would set aside or mark as urgent, and then an administrator can turn it on.</p>
+    <p class="note">A rule that you write here only counts at first, and changes nothing. It shows what it would set aside or mark as urgent, and then an administrator can turn it on.</p>
     @if (_failure != null)
     {
         <p class="notice" role="alert">@_failure</p>
@@ -32,7 +34,15 @@
         else
         {
             <p><button type="button" class="button" disabled="@_isBusy" @onclick="StartNew">New rule</button></p>
+            <p>
+                <label>Add rules from a file <InputFile accept=".json,application/json" disabled="@_isBusy" OnChange="ImportAsync" /></label>
+                <small>They only count, whatever the file says.</small>
+            </p>
         }
+    }
+    @if (IsRead && (_rules.Count > 0))
+    {
+        <p><a href="api/rules/own/file" download="vardhall-rules.json">Save all rules of your own as a file</a></p>
     }
     @* While they cannot be read, only what somebody types stays *@
     @foreach (var rule in _rules.Where(x => IsRead || (x.Id == _edited)))
@@ -64,7 +74,7 @@
                     {
                         <p>The rule: <b>@(rule.Mode is { } mode ? Text.RuleMode(mode) : "")</b></p>
                     }
-                    @if (State.Session?.Role == Role.Editor)
+                    @if ((State.Session?.Role == Role.Editor) && (rule.File == null))
                     {
                         <p><small>@(rule.IsOn ? "Only an administrator can change a rule that is on." : "Only an administrator can turn it on.")</small></p>
                     }
@@ -91,7 +101,11 @@
                 }
                 else
                 {
-                    <p class="notice">This version of Vardhall cannot use this rule, so it does nothing.@(rule.IsOn ? " It is on, so no other rule sets anything aside either." : "") Update Vardhall, or delete the rule.</p>
+                    <p class="notice">This version of Vardhall cannot use this rule, so it does nothing.@(rule.IsOn ? " It is on, so no other rule sets anything aside either." : "") Update Vardhall, or @(rule.File == null ? "delete the rule" : "change its file").</p>
+                }
+                @if (rule.File is { } file)
+                {
+                    <p>It comes from the file @file, which also says whether it is on. Change or delete it there.</p>
                 }
                 <p><small>Set by @rule.ChangedBy, <Moment Value="rule.ChangedAt" /></small></p>
                 @if (CanChange(rule))
@@ -118,6 +132,8 @@
 }
 
 @code {
+    private const long MaximumFile = 10_000_000;
+
     private static readonly CheckMode[] _modes = [CheckMode.Off, CheckMode.Count, CheckMode.On];
 
     // Before somebody changes, ends, turns off or deletes it
@@ -169,7 +185,8 @@
 
     private bool IsAdministrator => State.Session?.Role == Role.Administrator;
 
-    private bool CanChange(OwnRuleInfo rule) => CanWrite && (!rule.IsOn || IsAdministrator);
+    // What its file says would be back within a minute
+    private bool CanChange(OwnRuleInfo rule) => CanWrite && (rule.File == null) && (!rule.IsOn || IsAdministrator);
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
@@ -231,13 +248,51 @@
 
     private Task DeleteAsync(OwnRuleInfo rule) => ChangeAsync(HttpMethod.Delete, $"rules/own/{rule.Id}?version={rule.Version.ToString(CultureInfo.InvariantCulture)}", null, "The rule is deleted.");
 
-    private async Task ChangeAsync(HttpMethod method, string address, object? request, string done)
+    private async Task ImportAsync(InputFileChangeEventArgs args)
+    {
+        Close();
+        string text;
+        try
+        {
+            using var reader = new StreamReader(args.File.OpenReadStream(MaximumFile, _left));
+            text = await reader.ReadToEndAsync(_left).ConfigureAwait(true);
+        }
+        catch (IOException)
+        {
+            _failure = "The file could not be read, or is larger than 10 MB.";
+            return;
+        }
+
+        using var content = new StringContent(text, Encoding.UTF8, "application/json");
+        await ChangeAsync<RuleImport>(HttpMethod.Post, "rules/own/file", content, Describe).ConfigureAwait(true);
+    }
+
+    private static string Describe(RuleImport? done)
+    {
+        var added = done!.Added switch
+        {
+            0 => "No rule was added.",
+            1 => "1 rule was added, and only counts.",
+            _ => $"{Text.Count(done.Added, "rule", "rules")} were added, and only count.",
+        };
+        return done.Existing switch
+        {
+            0 => added,
+            1 => $"{added} 1 was there already.",
+            _ => $"{added} {Text.Number(done.Existing)} were there already.",
+        };
+    }
+
+    private Task ChangeAsync(HttpMethod method, string address, object? request, string done) => ChangeAsync<SignInAnswer>(method, address, request, _ => done);
+
+    private async Task ChangeAsync<T>(HttpMethod method, string address, object? request, Func<T?, string> describe)
+        where T : class
     {
         (_isBusy, _failure, _done) = (true, null, null);
         StateHasChanged();
         try
         {
-            var (_, failure) = await State.AskAsync<SignInAnswer>(method, address, request).ConfigureAwait(true);
+            var (answer, failure) = await State.AskAsync<T>(method, address, request).ConfigureAwait(true);
             // After a failure, what was typed stays
             if ((failure == null) || (_deleted != null))
             {
@@ -246,7 +301,7 @@
 
             // Also after a failure, because somebody else can have changed it
             await LoadAsync().ConfigureAwait(true);
-            (_failure, _done) = (failure, failure == null ? done : null);
+            (_failure, _done) = (failure, failure == null ? describe(answer) : null);
             if ((failure == null) && !_left.IsCancellationRequested)
             {
                 await Changed.InvokeAsync().ConfigureAwait(true);

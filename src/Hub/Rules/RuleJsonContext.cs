@@ -10,7 +10,8 @@ namespace Yextly.Vardhall.Hub.Rules;
     AllowDuplicateProperties = false,
     RespectNullableAnnotations = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    Converters = [typeof(NamesOnly<RuleEffect>), typeof(NamesOnly<Severity>), typeof(NamesOnly<BuildKind>)])]
+    Converters = [typeof(NamesOnly<RuleEffect>), typeof(NamesOnly<Severity>), typeof(NamesOnly<BuildKind>), typeof(NamesOnly<CheckMode>)])]
 [JsonSerializable(typeof(RuleScope))]
 [JsonSerializable(typeof(OwnRuleRequest))]
+[JsonSerializable(typeof(RuleFile))]
 internal sealed partial class RuleJsonContext : JsonSerializerContext;

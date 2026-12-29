@@ -38,7 +38,11 @@ internal static class RuleJson
     /// <summary>The whole rule for the audit log, also when nobody can read it.</summary>
     /// <remarks>PostgreSQL sorts the fields. What can be read is written again, so before and after have the same order.</remarks>
     public static string Describe(StoredRule rule) =>
-        new JsonObject { ["name"] = rule.Name, ["reason"] = rule.Reason, ["mode"] = rule.Mode, ["rule"] = JsonNode.Parse(Read(rule.Scope) is { } scope ? Write(scope) : rule.Scope) }.ToJsonString(_readable);
+        CreateNode(rule).ToJsonString(_readable);
+
+    /// <summary>The same as a part of a file.</summary>
+    public static JsonNode CreateNode(StoredRule rule) =>
+        new JsonObject { ["name"] = rule.Name, ["reason"] = rule.Reason, ["mode"] = rule.Mode, ["rule"] = JsonNode.Parse(Read(rule.Scope) is { } scope ? Write(scope) : rule.Scope) };
 
     private static async Task<T?> ReadAsync<T>(HttpRequest request, JsonTypeInfo<T> type, CancellationToken cancellationToken)
         where T : class

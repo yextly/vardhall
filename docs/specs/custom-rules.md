@@ -11,7 +11,7 @@ supersedes: []
 
 Lets a team write its own rules that set vulnerabilities aside as "not urgent" or mark them as urgent, without a rule ever being able to hide what is urgent, used by attackers or not known.
 
-All three slices of section 18 are built: the limits, rules that only count, and turning a rule on.
+All four slices of section 18 are built: the limits, rules that only count, turning a rule on, and rules in files.
 
 ## 1. Metadata
 
@@ -66,6 +66,7 @@ With this feature an editor fills in a form: which vulnerabilities, for which pr
 
 - A team can say "not urgent" or "urgent" for a whole group of vulnerabilities, with a reason.
 - Everybody can see what a rule does before it counts.
+- Rules can be deployed as files, in the same way as the rest of an installation.
 - No rule can hide what is urgent, used by attackers or not known.
 
 ## 6. Non-goals
@@ -75,7 +76,7 @@ With this feature an editor fills in a form: which vulnerabilities, for which pr
 - No rule that changes a severity, sends a message or stops a delivery.
 - No scripts, and no language that somebody has to learn.
 - No download of rules from the internet.
-- Not in the first version: files with rules to export and import, copying a rule, CVE numbers as a condition (a decision does that already), and single environments.
+- Not in the first version: copying a rule, CVE numbers as a condition (a decision does that already), and single environments.
 
 ## 7. Scope and boundaries
 
@@ -180,7 +181,7 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 #### FR-004: Count first
 - **Behavior:** A new rule only counts. Each change of a rule that sets aside, except the one of the name or the reason, sets it back to only count. A rule that is on and marks as urgent stays on when an administrator changes it, because going back would hide what it protects. The effect of a stored rule cannot be changed. Who wants the other one makes a new rule.
 - **Actor/trigger:** Saving a rule.
-- **Expected outcome:** Only a separate click of an administrator turns a rule on.
+- **Expected outcome:** Only a separate click of an administrator turns a rule on. A rule from a file is the exception, see FR-017.
 - **Provenance:** PROPOSED.
 
 #### FR-005: Show the effect before saving
@@ -223,11 +224,31 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 - **Provenance:** USER-CONFIRMED: the owner, 2026-12-29.
 
 #### FR-014: Only an administrator turns rules on
-- **Behavior:** Only an administrator turns a rule on, and only an administrator changes, turns off or deletes one that is on. This is true for the built-in rule too. An editor does everything else.
+- **Behavior:** Only an administrator turns a rule on, and only an administrator changes, turns off or deletes one that is on. This is true for the built-in rule too. An editor does everything else. The exception is a rule from a file, see FR-017.
 - **Actor/trigger:** Each request to change a rule.
 - **Expected outcome:** An update of the hub leaves a rule on that is on already.
 - **Error behavior:** The page tells an editor that an administrator has to do it, instead of showing a button that fails.
 - **Provenance:** USER-CONFIRMED for turning on: the owner, 2026-12-29. PROPOSED for the rest, because turning off a rule for urgent ones makes them less visible.
+
+#### FR-015: Save and add rules as a file
+- **Behavior:** Whoever can read the rules can save all of them as one JSON file. An editor adds the rules of a file that are not there yet, which means that no rule has the same name, reason and conditions.
+- **Actor/trigger:** A person on the page of the rules.
+- **Expected outcome:** Added rules only count, as every new rule (FR-004). A rule that this version cannot use is in the saved file as it is stored.
+- **Error behavior:** One mistake, or more rules than NFR-004 allows, refuses the whole file, and the answer names the rule.
+- **Provenance:** USER-CONFIRMED: the owner asked for it, 2026-12-29. PROPOSED: the details.
+
+#### FR-016: Follow a directory
+- **Behavior:** With the option `--rules-directory`, the hub makes the rules that came from files the same as the files: it adds, changes and deletes them. It looks when it starts and every minute. A rule is found again by its name. It deletes a rule only when it is missing in two looks in a row, because files can be copied one after the other.
+- **Actor/trigger:** The hub, without a person.
+- **Expected outcome:** A rule that a person wrote is never touched. The page names the file of a rule, and refuses to change, turn on or delete it. A rule whose name, reason or conditions somebody changed while the hub had no directory belongs to the page from then on. The file then adds its own rule beside it. One that was only turned on or off still belongs to its file. The audit log has each change, by "Vardhall".
+- **Error behavior:** Everything or nothing. While one file cannot be used, or the directory is missing or has no `.json` file, or reading does not end within two minutes, no rule changes, and every page with vulnerabilities says so. The files are read twice and used only when both are the same. An empty directory is refused, because a volume that is missing looks the same.
+- **Provenance:** USER-CONFIRMED: the owner asked for it, 2026-12-29. PROPOSED: the details.
+
+#### FR-017: A file says whether its rule is on
+- **Behavior:** The `mode` of a rule in the directory counts at once: on, only counting or off. Without one, the rule only counts. The page does not change it. This is an exception from FR-004 and FR-014 for these rules only. An imported file (FR-015) turns nothing on.
+- **Actor/trigger:** Whoever deploys the hub and its files.
+- **Expected outcome:** Rules can be deployed without anybody on a page. The limits of FR-003 hold for them too.
+- **Provenance:** USER-CONFIRMED: the owner, 2026-12-29. The directory comes with the deployment of the container, so whoever fills it is trusted.
 
 ## 12. Non-functional requirements
 
@@ -343,6 +364,22 @@ Given a rule that only counts would mark a line as urgent, then the page of the 
 #### AC-023: A source that does not say the severity
 Traces to: FR-002, FR-013
 Given one source says high and a linked record has no severity, then a rule for "at least high" marks the line as urgent, and no rule sets it aside.
+
+#### AC-024: From one hub to another
+Traces to: FR-015
+The saved file of one hub adds the same rules to another one, all only counting. Adding it again adds nothing. A file with one mistake adds nothing, and a viewer adds nothing.
+
+#### AC-025: The files decide
+Traces to: FR-016
+Given two files with three rules and one rule from the page, when one file is deleted and the other one gets an empty list, then after two looks only the rule from the page is left. A rule that moves to another file stays on. Reading the same files again changes nothing and writes nothing into the audit log.
+
+#### AC-026: Files that cannot be used
+Traces to: FR-016
+Given a rule from a file is on, when the directory is missing or empty, or a file is not complete, has an unknown field, another format, or a name that is there twice, then every rule stays as it is, and each page with vulnerabilities has a notice. After the files are right again, the notice is gone.
+
+#### AC-027: The file turns it on
+Traces to: FR-017
+Given a file says "On", then the rule is on after the next look, and an administrator cannot turn it off on the page. When the file says no mode, the rule only counts.
 
 ## 14. Options considered
 
@@ -541,6 +578,15 @@ Each slice is one pull request, in this order.
 - **Tests/validation:** The tests of the limits run again with rules that are on.
 - **Rollback/containment:** Turn off every rule that sets aside, **the built-in one first.** Then everything is open at the next reading. Do the same before going back to a hub from before Slice 2, because that one does not know the rules and the built-in one would set aside what they mark as urgent.
 
+### Slice 4: Rules in files
+- **Status:** Built.
+- **Deliverables:** Saving and adding a file on the page, and the directory with its option. A column for the file of a rule.
+- **Dependencies:** Slice 3.
+- **Requirements covered:** FR-015, FR-016, FR-017, FR-010, FR-012, NFR-004
+- **Acceptance criteria covered:** AC-024 to AC-027
+- **Tests/validation:** Against a real database and a real directory.
+- **Rollback/containment:** Start the hub without the option. Then the rules stay, and people change them on the page. A hub from before this slice ignores the new column. A rule from a file that somebody changes there goes back to what the file says when the newer hub is back with its directory.
+
 ## 19. Test and validation plan
 
 - **Matching:** tests without a host, one for each condition with yes, no and a missing value, and one with the rules in another order (NFR-002).
@@ -564,7 +610,7 @@ Each slice is one pull request, in this order.
 - **Condition:** The database has a condition that this version does not know, for example after going back to an older version.
 - **Detection:** The strict reader.
 - **Required behavior:** The rule matches nothing, and the pages say so. If it is on, no rule sets anything aside.
-- **Operator action:** Update the hub, or delete the rule. Deleting works also when the rule cannot be read.
+- **Operator action:** Update the hub, or delete the rule. Deleting works also when the rule cannot be read. For a rule from a file, change the file.
 
 #### FM-003: The rules cannot be read at all
 - **Condition:** The database does not answer.
@@ -633,7 +679,7 @@ The page of the rules shows for each rule the mode, the counts, what stays open 
 
 ## 27. Open questions and decisions required
 
-OQ-001 to OQ-004 and OQ-007 were answered by the owner on 2026-12-29. Nothing blocks any more.
+OQ-001 to OQ-004, OQ-007 and OQ-008 were answered by the owner on 2026-12-29. Nothing blocks any more.
 
 #### OQ-001
 - **Answer:** No rule sets aside what is urgent. A rule can mark something as urgent (FR-013).
@@ -674,6 +720,13 @@ OQ-001 to OQ-004 and OQ-007 were answered by the owner on 2026-12-29. Nothing bl
 - **Blocks:** nothing (answered)
 - **Answer:** Yes, it holds. The person knew the case, and the rule does not. USER-CONFIRMED: the owner, 2026-12-29
 
+#### OQ-008
+- **Question:** May a file turn a rule on without an administrator on the page?
+- **Why it matters:** An administrator has to turn rules on (FR-014). Whoever changes the files is not always one, but a deployment without anybody on a page is the reason for the files.
+- **Affects:** FR-017
+- **Blocks:** nothing (answered)
+- **Answer:** Yes. The directory comes with the deployment of the container, so it is safe. USER-CONFIRMED: the owner, 2026-12-29
+
 ## 28. Traceability matrix
 
 | Requirement | AC | Decision | Slice | Test |
@@ -692,6 +745,9 @@ OQ-001 to OQ-004 and OQ-007 were answered by the owner on 2026-12-29. Nothing bl
 | FR-012 | AC-015 | DEC-004 | 2, 3 | Database |
 | FR-013 | AC-019, AC-020, AC-022, AC-023 | DEC-006 | 2, 3 | Matching, hub, pages |
 | FR-014 | AC-021 | DEC-007 | 1, 3 | Hub |
+| FR-015 | AC-024 | | 4 | Database, pages |
+| FR-016 | AC-025, AC-026 | | 4 | Database |
+| FR-017 | AC-027 | DEC-007 | 4 | Database, pages |
 | NFR-001 | AC-017 | | 2, 3 | Measurement |
 | NFR-002 | AC-002 | DEC-001 | 2 | Matching |
 | NFR-003 | AC-016 | DEC-001, DEC-005 | 2 | Input |
@@ -731,6 +787,13 @@ OQ-001 to OQ-004 and OQ-007 were answered by the owner on 2026-12-29. Nothing bl
 - **Sections affected:** introduction, 12, 18
 - **IDs added/modified/superseded:** The target of NFR-001 is confirmed.
 - **Impact:** The rules are asked once for each reading, and again when a rule, the day or the list of known attacks changes, so a page does not wait for them. "Would be set aside" has a filter of its own beside "set aside". The rest is as designed.
+
+### 2026-12-29 — Slice 4
+- **Trigger:** The owner asked for export and import, and for a directory that adds and deletes rules, so they can be deployed.
+- **Evidence/decision received:** USER-CONFIRMED: build it after Slice 3.
+- **Sections affected:** introduction, 5, 6, 11, 13, 18, 25, 28
+- **IDs added/modified/superseded:** FR-015 to FR-017, AC-024 to AC-027 and OQ-008 are new. Files are not a non-goal any more.
+- **Impact:** A rule can have a file that decides about it. The limits stay as they are.
 
 ## 30. Source-request traceability
 

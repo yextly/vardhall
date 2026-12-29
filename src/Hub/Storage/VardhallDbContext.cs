@@ -201,6 +201,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(r => r.Reason).HasMaxLength(RuleChecks.MaximumReason);
             x.Property(r => r.Mode).HasMaxLength(20);
             x.Property(r => r.Scope).HasColumnType("jsonb");
+            x.Property(r => r.Source).HasMaxLength(300);
             x.Property(r => r.ChangedBy).HasMaxLength(300);
             x.Property(r => r.Version).IsRowVersion();
             x.Ignore(r => r.IsOn);
