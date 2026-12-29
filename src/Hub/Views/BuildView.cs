@@ -15,7 +15,7 @@ internal static class BuildView
     private static readonly TimeSpan _wait = TimeSpan.FromSeconds(10);
 
     /// <returns>Null when the hub has no such build. With what is missing in the support dates.</returns>
-    public static async Task<(BuildDetail? Build, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, SupportReader support, IReadOnlyList<SupportException> exceptions, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
+    public static async Task<(BuildDetail? Build, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, SupportReader support, TimeProvider clock, IReadOnlyList<SupportException> exceptions, Snapshot snapshot, Guid id, CancellationToken cancellationToken)
     {
         if (snapshot.Find(id) is not { } project)
         {
@@ -27,7 +27,10 @@ internal static class BuildView
         var (calendar, problems) = project.IsBundle ? (null, []) : await support.GetCalendarAsync(snapshot.WithoutDecisions, cancellationToken).ConfigureAwait(false);
         var matches = calendar == null ? null : SupportReader.Compare(calendar, components);
         var bundle = snapshot.Bundles.FirstOrDefault(x => x.Project.Uuid == id);
-        var (shorter, notRead) = project.IsBundle ? (null, null) : await FindShorterAsync(reader, snapshot, project, components, cancellationToken).ConfigureAwait(false);
+        // At the same time, because each of them can wait
+        var comparing = other == null ? null : ReadOtherAsync(reader, clock, snapshot, other, "The build that most environments use", "the differences to it are not shown", cancellationToken);
+        var (shorter, notRead) = project.IsBundle ? (null, null) : await FindShorterAsync(reader, clock, snapshot, project, components, cancellationToken).ConfigureAwait(false);
+        var (compared, notCompared) = comparing == null ? (null, null) : await comparing.ConfigureAwait(false);
 
         return (new BuildDetail
         {
@@ -51,12 +54,12 @@ internal static class BuildView
             OpenFindings = project.IsBundle ? null : snapshot.CountFindings(project),
             Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(snapshot, project, matches!, exceptions, support.Today) : null,
             Platforms = matches == null ? [] : PlatformViews.CreateForBuild(matches, calendar!.Platforms, x => support.FindLowestRelease(x, snapshot), support.Today),
-            Comparison = other == null ? null : Compare(snapshot, other, await reader.GetComponentsAsync(snapshot, other, cancellationToken).ConfigureAwait(false), project, components),
+            Comparison = compared == null ? null : Compare(snapshot, other!, compared, project, components),
             Shorter = shorter,
-        }, notRead == null ? problems : [.. problems, notRead]);
+        }, [.. problems, .. new[] { notRead, notCompared }.OfType<Problem>()]);
     }
 
-    private static async Task<(ShorterSbom? Shorter, Problem? Problem)> FindShorterAsync(HubReader reader, Snapshot snapshot, HubProject project, IReadOnlyList<BuildComponent> components, CancellationToken cancellationToken)
+    private static async Task<(ShorterSbom? Shorter, Problem? Problem)> FindShorterAsync(HubReader reader, TimeProvider clock, Snapshot snapshot, HubProject project, IReadOnlyList<BuildComponent> components, CancellationToken cancellationToken)
     {
         var answers = await Task.WhenAll(FindBefore(snapshot, project).Select(ReadAsync)).ConfigureAwait(false);
         // One that is short itself says nothing about the next one. Otherwise the warning would go away with the next upload, and what creates the SBOM can still be broken
@@ -75,21 +78,32 @@ internal static class BuildView
             return (new ShorterSbom(snapshot.CreateLink(found.Project), found.Count, current), null);
         }
 
-        return answers.FirstOrDefault(x => x.Failure != null) is { Failure: { } failure } failed
-            ? (null, new Problem($"An earlier build{(string.IsNullOrEmpty(failed.Before.Version) ? "" : $", {failed.Before.Version},")} could not be read, so nobody knows whether this SBOM is much shorter.", failure))
-            : (null, null);
+        return (null, answers.Select(x => x.Problem).FirstOrDefault(x => x != null));
 
-        // The rest of the page does not need it, so it waits only a short time. A slow answer is kept for the next time
-        async Task<(HubProject Before, int? Count, string? Failure)> ReadAsync(HubProject before)
+        async Task<(HubProject Before, int? Count, Problem? Problem)> ReadAsync(HubProject before)
         {
-            try
-            {
-                return (before, CountComponents(await reader.GetComponentsAsync(snapshot, before, cancellationToken).WaitAsync(_wait, cancellationToken).ConfigureAwait(false)), null);
-            }
-            catch (Exception ex) when (ex is PluginFailureException or TimeoutException)
-            {
-                return (before, null, ex.Message);
-            }
+            var (known, problem) = await ReadOtherAsync(reader, clock, snapshot, before, "An earlier build", "nobody knows whether this SBOM is much shorter", cancellationToken).ConfigureAwait(false);
+            return (before, known == null ? null : CountComponents(known), problem);
+        }
+    }
+
+    /// <summary>The components of another build. The rest of the page does not need them, so it waits only a short time. A slow answer is kept for the next time.</summary>
+    /// <param name="what">Which build it is, at the start of a sentence.</param>
+    /// <param name="missing">What the page cannot say without it.</param>
+    private static async Task<(IReadOnlyList<BuildComponent>? Components, Problem? Problem)> ReadOtherAsync(HubReader reader, TimeProvider clock, Snapshot snapshot, HubProject other, string what, string missing, CancellationToken cancellationToken)
+    {
+        var name = string.IsNullOrEmpty(other.Version) ? what : $"{what}, {other.Version},";
+        try
+        {
+            return (await reader.GetComponentsAsync(snapshot, other, cancellationToken).WaitAsync(_wait, clock, cancellationToken).ConfigureAwait(false), null);
+        }
+        catch (PluginFailureException ex)
+        {
+            return (null, new Problem($"{name} could not be read, so {missing}.", ex.Message));
+        }
+        catch (TimeoutException)
+        {
+            return (null, new Problem($"{name} is still being read, so {missing}. Open this page again in a moment."));
         }
     }
 
