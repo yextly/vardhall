@@ -27,6 +27,7 @@ internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, Supp
 /// <param name="IsKnown">Whether there are any support dates.</param>
 /// <param name="Platforms">Those that something is known about.</param>
 /// <param name="Builds">The builds that were compared.</param>
+/// <param name="IsComplete">Whether that is every build with an SBOM.</param>
 /// <param name="Today">What the states are calculated for.</param>
 /// <param name="SoonDays">So many days before its last day, the support of something ends soon.</param>
 /// <param name="NotCovered">How many different components nobody publishes dates for.</param>
@@ -35,7 +36,7 @@ internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, Supp
 /// <param name="Problems">What is missing or old in the support dates and in the builds, in words for the reader of a page.</param>
 /// <param name="BuildProblems">Those that every page has, also the one of a platform.</param>
 /// <param name="PlatformProblems">Those of the platforms, with their ids.</param>
-internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platforms, IReadOnlyDictionary<Guid, BuildMatches> Builds, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, int SoonDays, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems, IReadOnlyList<Problem> BuildProblems, IReadOnlyList<(string Platform, Problem Problem)> PlatformProblems)
+internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platforms, IReadOnlyDictionary<Guid, BuildMatches> Builds, bool IsComplete, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, int SoonDays, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems, IReadOnlyList<Problem> BuildProblems, IReadOnlyList<(string Platform, Problem Problem)> PlatformProblems)
 {
     public IEnumerable<Problem> GetProblems(string platform) => PlatformProblems.Where(x => x.Platform == platform).Select(x => x.Problem).Concat(BuildProblems);
 }
@@ -289,7 +290,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         // Nothing was compared, and that is not the same as nothing was found
         var isKnown = (comparison != null) && ((builds.Count > 0) || (work.Builds.Count == 0));
         var (notCovered, fromDistribution) = work.Count(builds);
-        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, notCovered, fromDistribution, Today, limits.SupportEndsSoonDays, GetReading(work)?.ConfirmedAt, [.. CreateDateProblems(work, limits), .. problems], problems, CreatePlatformProblems(work, limits));
+        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, builds.Count == work.Builds.Count, notCovered, fromDistribution, Today, limits.SupportEndsSoonDays, GetReading(work)?.ConfirmedAt, [.. CreateDateProblems(work, limits), .. problems], problems, CreatePlatformProblems(work, limits));
     }
 
     private static SupportReading? GetReading(Work work) => work.Snapshot.Support.IsCompletedSuccessfully ? work.Snapshot.Support.Result : null;

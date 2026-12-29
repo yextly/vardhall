@@ -264,7 +264,8 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 - `--kubernetes-version 1.33` of the hub names it for clusters without an SBOM. When both are known, the lower one counts. A change needs a restart
 - When neither is known, nothing is called gone. The same is true when the version of one cluster cannot be read, or the upload of its newest SBOM failed, because that cluster can run the lowest release. With `--kubernetes-version`, the lowest release that can be read still counts, also the one of the SBOM before a failed upload. A cluster whose very first upload failed is not noticed, so name the release for it
 - The list comes from a [plugin](Plugins.md#the-plugin-for-kubernetes)
-- It needs an SBOM of each chart, from `vardhall apis`, in the inventory
+- It needs [an SBOM of each chart](../../README.md#list-the-kubernetes-apis-of-a-helm-chart), from `vardhall apis`, in the inventory. Without any, the page says that nothing was checked, and shows no numbers. When only builds outside of the chosen filter are charts, it says that no chart was found in these builds
+- When no chart was found and a build could not be read, the page says that the other builds are not known yet
 - It has only the APIs of Kubernetes itself. Those of other programs, such as cert-manager, are counted as "not in the list"
 - `vardhall mark` finds containers and not charts. So a chart is in use only when somebody marked its build, and the page starts with all builds
 

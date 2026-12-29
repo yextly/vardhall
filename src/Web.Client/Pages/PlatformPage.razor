@@ -21,6 +21,34 @@
             {
                 <p class="empty">What @x.Platform removes is not known. This does not mean that everything stays.</p>
             }
+            else if (x.Use == PlatformUse.NotKnown)
+            {
+                <p class="empty">@(IsKubernetes ? "No chart was found in the builds that could be read." : $"Nothing of {x.Platform} was found in the builds that could be read.") The others are not known yet.</p>
+            }
+            else if (x.Use == PlatformUse.OnlyInOthers)
+            {
+                <p class="empty">
+                    @(IsKubernetes ? "No chart was found in these builds, so nothing was checked here. " : $"Nothing of {x.Platform} was found in these builds. ")
+                    @if (IsKubernetes && (CurrentUse == FindingUse.InUse))
+                    {
+                        <text><code>vardhall mark</code> finds containers and not charts, so a chart is in use only when somebody marked its build. </text>
+                    }
+                    <a href="platform/@Uri.EscapeDataString(Platform)">Show all builds</a>
+                </p>
+            }
+            else if (x.Use == PlatformUse.Nowhere)
+            {
+                <p class="empty">
+                    @if (IsKubernetes)
+                    {
+                        <text>No active build has the SBOM of a chart, so nothing was checked. This does not mean that your charts can stay as they are. To add a chart, render it with <code>helm template</code>, make its SBOM with <code>vardhall apis</code>, and send it with <code>vardhall upload</code>.</text>
+                    }
+                    else
+                    {
+                        <text>No SBOM of an active build names anything of @x.Platform. This does not mean that nothing you use goes away.</text>
+                    }
+                </p>
+            }
             else
             {
                 <div class="summary">
@@ -54,7 +82,11 @@
                 </LongTable>
             }
         </section>
-        @if (x.Counts != null)
+        @if ((x.Counts != null) && (x.Use != PlatformUse.Found) && (x.LowestRelease != null))
+        {
+            <p class="note">Your lowest release: <b>@x.LowestRelease</b></p>
+        }
+        @if ((x.Counts != null) && (x.Use == PlatformUse.Found))
         {
             <p class="note">
                 @if (!x.IsGoneKnown)
