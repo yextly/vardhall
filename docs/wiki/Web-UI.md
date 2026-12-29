@@ -7,6 +7,7 @@ The pages show what is affected, what is in use, and what could **not** be check
 | Page | Shows |
 | --- | --- |
 | Overview | What to look at first, and how much could not be checked |
+| Search | Where a package, a vulnerability, a container, an application or a bundle is used |
 | Vulnerabilities | One line for each vulnerability in each version of a component. Filters choose what is in use, urgent, in one environment, or set aside. "By component" groups them |
 | Vulnerability | What each source says, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | Products in the builds that get no more security fixes, now or soon |
@@ -14,7 +15,6 @@ The pages show what is affected, what is in use, and what could **not** be check
 | Rules | [Rules](Rules.md) that set vulnerabilities aside or mark them as urgent |
 | Limits | [Numbers](Limits.md) that an administrator can change |
 | Kubernetes | [APIs](#kubernetes) that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page |
-| Components | "Where is it used?" for a package, a vulnerability, a container, an application or a bundle |
 | Applications, Containers, Bundles, Clusters | Each one with its newest build and what is in use |
 | Environments | What runs there, what is newer, and what was not checked |
 | Plugins | Whether each source of data works, and how old its data is |

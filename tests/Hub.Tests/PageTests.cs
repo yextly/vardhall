@@ -63,6 +63,8 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal("1 vulnerability in use", page.Find("h1").TextContent));
         Assert.Equal("Newtonsoft.Json 12.0.1", page.Find(".findings a").TextContent);
+        // The search has a page of its own
+        Assert.Empty(page.FindAll("input, [role=search]"));
         Assert.Equal("High 7.5", page.Find(".findings .badge").TextContent);
         Assert.Equal("Not found", page.Find(".findings .next .badge").TextContent);
         Assert.Equal("https://www.cve.org/CVERecord?id=CVE-2026-1234", page.Find(".findings .outside").GetAttribute("href"));
@@ -452,27 +454,51 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void AnEmptySearchAsksNothing()
     {
-        Go("components");
+        Go("search");
 
-        var page = Render<ComponentsPage>();
+        var page = Render<SearchPage>();
+        Assert.False(page.Find("input").HasAttribute("aria-invalid"));
+        Assert.False(page.Find("input").HasAttribute("aria-describedby"));
         page.Find("input").Input("ab");
         page.Find("form").Submit();
 
         Assert.Empty(_host.Paths);
-        Assert.Contains("at least 3", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+        var problem = page.Find("[role=alert]");
+        Assert.Contains("at least 3", problem.TextContent, StringComparison.Ordinal);
+        Assert.Equal(problem.Id, page.Find("input").GetAttribute("aria-describedby"));
+        Assert.Equal("true", page.Find("input").GetAttribute("aria-invalid"));
+
+        // The message is about the text that was there
+        Answer("search?q=quill", new SearchResult { Query = "quill", Components = [], Builds = [] });
+        Go("search?q=quill");
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll("[role=alert]")));
+        Assert.False(page.Find("input").HasAttribute("aria-invalid"));
+    }
+
+    [Fact]
+    public void AnOldAddressOfTheSearchStillWorks()
+    {
+        Assert.Equal(["/components", "/search"], typeof(SearchPage).GetCustomAttributes(typeof(RouteAttribute), inherit: false).Cast<RouteAttribute>().Select(x => x.Template).Order(StringComparer.Ordinal));
+        Go("components?q=quill");
+
+        var layout = Render<MainLayout>();
+
+        layout.WaitForAssertion(() => Assert.Equal(["Overview", "Search"], layout.FindAll(".crumbs li").Select(x => x.TextContent.Trim())));
+        // A link would lose what was searched
+        Assert.Equal([""], layout.FindAll(".crumbs a").Select(x => x.GetAttribute("href")));
     }
 
     [Fact]
     public void ASearchGoesToItsOwnAddress()
     {
         Answer("search?q=a%26b%20c", new SearchResult { Query = "a&b c", Components = [], Builds = [] });
-        Go("components");
-        var page = Render<ComponentsPage>();
+        Go("search");
+        var page = Render<SearchPage>();
 
         page.Find("input").Input(" a&b c ");
         page.Find("form").Submit();
 
-        Assert.EndsWith("components?q=a%26b%20c", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        Assert.EndsWith("search?q=a%26b%20c", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
         page.WaitForAssertion(() => Assert.Contains("No active build lists a component with \"a&b c\"", page.Find(".empty").TextContent, StringComparison.Ordinal));
     }
 
@@ -497,8 +523,8 @@ public sealed class PageTests : BunitContext
                 },
             ],
         });
-        Go("components?q=quill");
-        var page = Render<ComponentsPage>();
+        Go("search?q=quill");
+        var page = Render<SearchPage>();
         page.WaitForAssertion(() => Assert.Contains("1 environment", page.Find(".summary").TextContent, StringComparison.Ordinal));
 
         page.FindAll(".segments button")[1].Click();
@@ -511,9 +537,9 @@ public sealed class PageTests : BunitContext
     public void AnUnknownVulnerabilityIsNotCalledSafe()
     {
         Answer("search?q=CVE-2026-404", new SearchResult { Query = "CVE-2026-404", Components = [], Builds = [], Vulnerability = new VulnerabilityHit { IsKnown = false, Names = [], Usage = [], Unused = [], ObsoleteBuilds = 0 } });
-        Go("components?q=CVE-2026-404");
+        Go("search?q=CVE-2026-404");
 
-        var page = Render<ComponentsPage>();
+        var page = Render<SearchPage>();
 
         page.WaitForAssertion(() => Assert.Contains("does not mean that nothing is affected", page.Markup, StringComparison.Ordinal));
     }
@@ -1140,6 +1166,8 @@ public sealed class PageTests : BunitContext
     [InlineData("", "Overview")]
     [InlineData("vulnerability?vulnerability=a", "Vulnerabilities")]
     [InlineData("environment/bundles?name=a", "Environments")]
+    [InlineData("search?q=quill", "Search")]
+    [InlineData("components?q=quill", "Search")]
     [InlineData("products", "Applications")]
     [InlineData("kubernetes-apis", "Kubernetes")]
     [InlineData("platform/kubernetes?use=InUse", "Kubernetes")]
@@ -1154,7 +1182,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         layout.WaitForAssertion(() => Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent));
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Rules", "Limits", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Search", "Vulnerabilities", "End of life", "Exceptions", "Rules", "Limits", "Kubernetes", "Invented Cloud", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -1277,6 +1305,7 @@ public sealed class PageTests : BunitContext
         var page = Render<PlatformPage>();
 
         page.WaitForAssertion(() => Assert.Equal(["All 1", "Gone 1", "Goes away 0", "No end announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
+        Assert.Equal("search?q=PodDisruptionBudget", page.Find("tbody th a").GetAttribute("href"));
         Assert.Equal("https://guide.example.com/#v1-25", page.Find("tbody .outside").GetAttribute("href"));
         Assert.Equal("Gone since 1.25", page.Find("tbody .badge").TextContent);
         Assert.Contains("policy/v1, since 1.21", page.Find("tbody").TextContent, StringComparison.Ordinal);
