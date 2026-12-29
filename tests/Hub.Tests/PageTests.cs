@@ -1578,7 +1578,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("input").Count));
         page.FindAll("button").Single(x => x.TextContent == "Fill in the defaults").Click();
         page.FindAll("input")[0].Input("60");
         _host.Answers["PUT limits"] = (HttpStatusCode.Conflict, """{"reason":"Somebody else changed the limits."}""");
@@ -1598,7 +1598,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("input").Count));
 
         page.FindAll("input")[text.StartsWith('-') ? 2 : 0].Input(text);
 
@@ -1612,7 +1612,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("input").Count));
 
         page.FindAll("input")[0].Input(text);
         await page.Find("form").SubmitAsync();
@@ -1632,9 +1632,9 @@ public sealed class PageTests : BunitContext
 
         var page = Render<LimitsPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("tbody tr").Count));
+        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("tbody tr").Count));
         Assert.Equal([LimitNames.EnvironmentAge], page.FindAll("tbody tr").Where(x => x.TextContent.Contains("Less strict", StringComparison.Ordinal)).Select(x => x.QuerySelector("code")!.TextContent));
-        Assert.Equal((role == Role.Administrator ? 9 : 0, role == Role.Administrator ? 2 : 0), (page.FindAll("input").Count, page.FindAll("form button.button").Count));
+        Assert.Equal((role == Role.Administrator ? 12 : 0, role == Role.Administrator ? 2 : 0), (page.FindAll("input").Count, page.FindAll("form button.button").Count));
         Assert.Contains("1 to 365 days", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
     }
 
@@ -1643,7 +1643,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(9, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("input").Count));
 
         page.FindAll("input")[0].Input("60");
         page.FindAll("input")[2].Input("180");
@@ -2331,6 +2331,64 @@ public sealed class PageTests : BunitContext
     [InlineData(345, "+05:45")]
     public void AZoneSaysItsDifference(int minutes, string expected) =>
         Assert.Equal($"Invented, now UTC{expected}", Text.Zone(_readAt, TimeZoneInfo.CreateCustomTimeZone("Invented", TimeSpan.FromMinutes(minutes), null, null)));
+
+    /// <summary>The host refuses a later day, so nobody should be able to choose one.</summary>
+    [Theory]
+    [InlineData(5, 4, 3, 3)]
+    [InlineData(24, 18, 12, 6)]
+    [InlineData(null, null, null, 6)]
+    public async Task TheFormsOfferNoLaterDayThanTheLimits(int? risk, int? review, int? key, int offeredForAKey)
+    {
+        // Without values the limits are not known. Then no form can name one, and the host still checks the day
+        if (risk == null)
+        {
+            Answer("limits", new LimitList("", []));
+            await Services.GetRequiredService<LimitTexts>().ReloadAsync();
+        }
+        else
+        {
+            UseLimits((LimitNames.AcceptedRisk, risk.Value), (LimitNames.ExceptionReview, review!.Value), (LimitNames.Key, key!.Value));
+        }
+
+        await SignInAsync(Role.Administrator);
+        var today = DateOnly.FromDateTime(Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime);
+
+        ShowFinding(CreateDetail());
+        var decision = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
+        decision.WaitForAssertion(() => Assert.Single(decision.FindAll("form")));
+        await decision.Find("form select").ChangeAsync(new ChangeEventArgs { Value = nameof(DecisionKind.RiskAccepted) });
+        Assert.Equal(Write(risk), decision.Find("form input[type=date]").GetAttribute("max"));
+        AssertSays(risk, decision.Find("#decision-end").TextContent);
+        await decision.Find("form select").ChangeAsync(new ChangeEventArgs { Value = nameof(DecisionKind.NotAffected) });
+        Assert.Null(decision.Find("form input[type=date]").GetAttribute("max"));
+
+        Answer("support-line?product=quill&line=1%2B", CreateLine() with { Usage = [CreateUsage("east"), CreateUsage("west")], ToleratedIn = ["east"], Exceptions = [CreateException()] });
+        Go("support-line?product=quill&line=1%2B");
+        var line = Render<SupportLinePage>(x => x.Add(p => p.TabId, "exceptions"));
+        line.WaitForAssertion(() => Assert.Contains(line.FindAll("button"), x => x.TextContent == "Review"));
+        await line.FindAll("button").Single(x => x.TextContent == "Review").ClickAsync(new());
+        Assert.Equal([Write(review), null, Write(review)], line.FindAll("form input[type=date]").Select(x => x.GetAttribute("max")));
+        Assert.All(line.FindAll("form"), x => AssertSays(review, x.TextContent));
+
+        _host.Answers["keys"] = (HttpStatusCode.OK, "[]");
+        var keys = Render<KeysPage>();
+        Assert.Equal((Write(offeredForAKey), Write(key)), (keys.Find("input[type=date]").GetAttribute("value"), keys.Find("input[type=date]").GetAttribute("max")));
+        AssertSays(key, keys.Find("#key-end").TextContent);
+
+        string? Write(int? months) => months is { } value ? today.AddMonths(value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+
+        static void AssertSays(int? months, string text)
+        {
+            if (months == null)
+            {
+                Assert.DoesNotContain("At most", text, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Contains($"At most {(months == 12 ? "a year" : $"{months} months")} from now.", text, StringComparison.Ordinal);
+            }
+        }
+    }
 
     [Fact]
     public async Task ADecisionCanLastAsLongAsTheCalendar()

@@ -1,6 +1,6 @@
 # Limits
 
-At some numbers Vardhall changes what it says, such as the age at which data are called old. The page "Limits" shows them all, with who changed them last, and administrators change them there. A change
+At some numbers Vardhall changes what it says or allows, such as the age at which data are called old. The page "Limits" shows them all, with who changed them last, and administrators change them there. A change
 counts at once, for everybody and without a restart. Until somebody changes one, the defaults count.
 
 | Limit | Default | Can be | Less strict is | What it does |
@@ -14,14 +14,18 @@ counts at once, for everybody and without a restart. Until somebody changes one,
 | `urgent-likelihood-percent` | 10 | 0.1 to 20 | Higher | A vulnerability that is at least so likely is [urgent](Web-UI.md#what-the-words-mean). No rule and no exception hides it |
 | `urgent-likelihood-severe-percent` | 1 | 0.1 to 10 | Higher | The same when it is high or critical. An exception can still cover it |
 | `low-risk-likelihood-percent` | 1 | 0.1 to 10 | Higher | The [rule for low risk](Web-UI.md#the-rule-for-low-risk) sets aside only what is less likely |
+| `accepted-risk-months` | 12 | 1 to 24 | Higher | The last day of an [accepted risk](Web-UI.md#decisions-about-vulnerabilities) is at most so many months away |
+| `exception-review-months` | 12 | 1 to 24 | Higher | The next review of an [exception](Web-UI.md#exceptions-for-products-without-support) is at most so many months away |
+| `key-months` | 12 | 1 to 12 | Never | A new [key](Sign-in.md#keys) ends after so many months at most. It can only be shorter than the default |
 
 - **What a source says attackers use always stays open,** whatever the numbers are. No rule and no exception hides what has no known likelihood either
 - **A higher `fixes-age-days` or `rule-source-age-days` trusts old answers for longer.** An old answer does not know when a maker took a fix back, or when attackers began to use something. While a source is silent, such a vulnerability can be out of the list for as long as the limit says
 - With 1 day for `fixes-age-days`, false alarms can be open again for a short time each day, because the plugin for fixed versions asks the makers once a day
 - The two other likelihoods cannot be higher than `urgent-likelihood-percent`. The hub refuses a change after which they would be. When they are stored like that in some other way, all three have their defaults
 - When `urgent-likelihood-percent` gets lower than what a [rule of your own](Web-UI.md#rules-of-your-own) asks for, the rule stays as it is, and what is urgent stays open anyway. Only a change of the rule has to fit
-- **Less strict** means that Vardhall warns later or hides more than with the default. The page marks each such value for every reader
-- The days and the percentage of components are whole numbers. The likelihoods can have two decimals. The hub refuses everything else, and then changes none of the limits of the same change
+- **Less strict** means that Vardhall warns later, hides more or allows more than with the default. The page marks each such value for every reader
+- A change of the last three counts only for what is new. Decisions, exceptions and keys that are there keep their day
+- The days, the months and the percentage of components are whole numbers. The likelihoods can have two decimals. The hub refuses everything else, and then changes none of the limits of the same change
 - When somebody else changed a limit since the page was read, the change is refused, and the page shows the limits as they are now
 - The [audit log](Sign-in.md#what-is-recorded) has an entry for each changed limit, with the value before and after. The log of the hub names the limits that are not the default when it starts
 - A page that was open during a change can name the old number until it is loaded again
