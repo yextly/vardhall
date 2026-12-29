@@ -14,10 +14,10 @@
         @foreach (var rule in x)
         {
             <Card Title="@Text.Rule(rule.Rule)" Note="For a vulnerability of low or medium severity with a likelihood below 1 % that attackers are not known to use. Every source has to agree.">
-                @if (State.Session?.Role is Role.Editor or Role.Administrator)
+                @if (IsAdministrator || (IsEditor && (rule.Mode != CheckMode.On)))
                 {
                     <div role="group" aria-label="What the rule does" class="segments">
-                        @foreach (var mode in _modes)
+                        @foreach (var mode in IsAdministrator ? _modes : _modes.Where(m => m != CheckMode.On))
                         {
                             <button type="button" aria-pressed="@(rule.Mode == mode ? "true" : "false")" disabled="@_isBusy" @onclick="() => ChangeAsync(rule, mode)">@Text.RuleMode(mode)</button>
                         }
@@ -27,14 +27,18 @@
                 {
                     <p>The rule: <b>@Text.RuleMode(rule.Mode)</b></p>
                 }
+                @if (IsEditor)
+                {
+                    <p><small>@(rule.Mode == CheckMode.On ? "Only an administrator can change a rule that is on." : "Only an administrator can turn it on.")</small></p>
+                }
                 <p>
                     @if (rule.Mode == CheckMode.Off)
                     {
-                        <text>It changes nothing. "Only count" shows what it would set aside, before you turn it on.</text>
+                        <text>It changes nothing. "Only count" shows what it would set aside, before it is turned on.</text>
                     }
                     else if (rule.Matching == null)
                     {
-                        <text>Not all the vulnerabilities are known, because a source did not answer or none is connected. So nobody can say how many it matches, and nothing is set aside until then.</text>
+                        <text>Not all the vulnerabilities are known, because a source never answered, none is connected, or one cannot be reached and its last answer is older than 7 days. So nobody can say how many it matches, and nothing is set aside until then.</text>
                     }
                     else
                     {
@@ -42,7 +46,7 @@
                         @($" {(rule.Mode == CheckMode.On ? rule.MatchingInUse == 1 ? "is set aside" : "are set aside" : "would be set aside")}, and {Text.Number(rule.Matching.Value)} in all builds.{(rule.Mode == CheckMode.Count ? " They are still open." : "")}")
                     }
                 </p>
-                @if (rule.MissingValues > 0)
+                @if ((rule.Matching != null) && (rule.MissingValues > 0))
                 {
                     <p>@Text.Count(rule.MissingValues, "vulnerability", "vulnerabilities") of low or medium severity @(rule.MissingValues == 1 ? "stays" : "stay") open, because a source does not say enough about @(rule.MissingValues == 1 ? "it" : "them"), or did not look at the build. Dependency-Track needs the EPSS scores and the list of known exploited vulnerabilities (KEV) for that.</p>
                 }
@@ -62,6 +66,10 @@
     private string? _failure;
     private string? _done;
     private bool _isBusy;
+
+    private bool IsAdministrator => State.Session?.Role == Role.Administrator;
+
+    private bool IsEditor => State.Session?.Role == Role.Editor;
 
     private async Task ChangeAsync(RuleStatus rule, CheckMode mode)
     {

@@ -1,11 +1,14 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Google.Protobuf.WellKnownTypes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
+using V1 = Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.Hub.Tests;
 
@@ -136,6 +139,96 @@ public sealed class RuleTests : IAsyncLifetime
 
         var rule = await GetRuleAsync();
         Assert.Equal((null, null, 1), (rule.Matching, rule.MatchingInUse, rule.MissingValues));
+    }
+
+    [Theory]
+    [InlineData(CheckMode.On, true)]
+    [InlineData(CheckMode.Count, true)]
+    [InlineData(CheckMode.On, false)]
+    public async Task ASourceThatIsSilentForTooLongStopsIt(CheckMode mode, bool isStillValid)
+    {
+        await using var scanner = new InventedPlugin();
+        await scanner.StartAsync();
+        var app = await RestartWithAsync(scanner);
+        var build = AddBuild();
+        AddFinding(build);
+        scanner.AddBuild(FakeHub.GetId(build));
+        if (isStillValid)
+        {
+            // The answer says so itself, and nobody can ask whether it is still true
+            scanner.Parts.Add(new V1.FindingsPart { Validity = new V1.Validity { ValidFor = TimeSpan.FromDays(30).ToDuration() } });
+        }
+
+        await SetAsync(mode);
+        var expected = mode == CheckMode.On ? (0, 1) : (1, 1);
+        Assert.Equal(expected, await CountAsync());
+        var start = _host.Time.Now;
+
+        if (isStillValid)
+        {
+            await scanner.DisposeAsync();
+        }
+        else
+        {
+            // It still says what it is
+            scanner.FailsAfter = 0;
+        }
+
+        await GoToAsync(start + RuleLimits.MaximumAge, app);
+        Assert.Equal(expected, await CountAsync());
+        Assert.Equal(1, (await GetRuleAsync()).Matching);
+        Assert.NotNull((await GetListAsync("&setAside=true")).Counts);
+        Assert.DoesNotContain(await GetProblemsAsync(), x => x.StartsWith("No rule", StringComparison.Ordinal));
+
+        await GoToAsync(start + RuleLimits.MaximumAge + HubReader.Lifetime, app);
+        Assert.Equal((1, 0), await CountAsync());
+        var rule = await GetRuleAsync();
+        Assert.Equal((null, null, 1), (rule.Matching, rule.MatchingInUse, rule.MissingValues));
+        // None would say that the rule matches nothing
+        Assert.Null((await GetListAsync("&setAside=true")).Counts);
+        Assert.Equal(mode == CheckMode.On, (await GetProblemsAsync()).Any(x => x.StartsWith("No rule sets anything aside now", StringComparison.Ordinal)));
+    }
+
+    /// <summary>One plugin gives both, and what is behind it does not answer. Nobody asks for the vulnerabilities, because they are still valid.</summary>
+    [Fact]
+    public async Task ASourceThatCannotGiveTheBuildsIsSilentToo()
+    {
+        await using var scanner = new InventedPlugin { Description = { Kinds = { V1.PluginKind.Inventory } } };
+        await scanner.StartAsync();
+        var app = await RestartWithAsync(scanner, isAlone: true);
+        var build = Guid.NewGuid();
+        scanner.Builds.Add(new V1.Build { Id = build.ToString(), Kind = V1.BuildKind.Application, Name = "Orders", Version = "1", IsActive = true, SbomImportedAt = _host.Time.Now.AddDays(-1).ToTimestamp(), Environments = { "test" } });
+        scanner.AddBuild(build);
+        scanner.Parts.Add(new V1.FindingsPart { Vulnerability = new V1.Vulnerability { Id = Number, Number = Number, Source = "NVD", Severity = V1.Severity.Low, Likelihood = 0.001, IsExploited = false } });
+        scanner.AddFinding(build, Number, "Quill", "1.0", Quill);
+        scanner.Parts.Add(new V1.FindingsPart { Validity = new V1.Validity { ValidFor = TimeSpan.FromDays(30).ToDuration() } });
+        await SetAsync(CheckMode.On);
+        Assert.Equal((0, 1), await CountAsync());
+
+        scanner.IsWithoutBuilds = true;
+        await GoToAsync(_host.Time.Now + RuleLimits.MaximumAge + HubReader.Lifetime, app);
+
+        Assert.Equal((1, 0), await CountAsync());
+        Assert.Equal(1, scanner.Requests);
+    }
+
+    [Fact]
+    public async Task ASourceThatWorksCanHaveAnOldAnswer()
+    {
+        await using var scanner = new InventedPlugin();
+        await scanner.StartAsync();
+        var app = await RestartWithAsync(scanner);
+        var build = AddBuild();
+        AddFinding(build);
+        scanner.AddBuild(FakeHub.GetId(build));
+        scanner.Parts.Add(new V1.FindingsPart { Validity = new V1.Validity { ValidFor = TimeSpan.FromDays(30).ToDuration() } });
+        await SetAsync(CheckMode.On);
+        Assert.Equal((0, 1), await CountAsync());
+
+        await GoToAsync(_host.Time.Now + (2 * RuleLimits.MaximumAge), app);
+
+        Assert.Equal((0, 1), await CountAsync());
+        Assert.Equal(1, scanner.Requests);
     }
 
     [Fact]
@@ -369,7 +462,9 @@ public sealed class RuleTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, await ChangeAsync(program, CheckMode.On));
         Assert.Equal(HttpStatusCode.Unauthorized, await ChangeAsync(_host.CreateVisitor(), CheckMode.On));
         Assert.Equal(CheckMode.Off, (await GetRuleAsync()).Mode);
+        Assert.Equal(HttpStatusCode.Forbidden, await ChangeAsync(editor, CheckMode.On));
         Assert.Equal(HttpStatusCode.NoContent, await ChangeAsync(editor, CheckMode.Count));
+        Assert.Equal(HttpStatusCode.Forbidden, await ChangeAsync(editor, CheckMode.On));
         // Without a mode, nobody knows what was meant
         Assert.Equal(HttpStatusCode.BadRequest, (await editor.SendAsync("PUT", $"api/rules/{RuleKind.LowRisk}", new RuleChange(null))).Status);
         // The same again is no change
@@ -380,6 +475,41 @@ public sealed class RuleTests : IAsyncLifetime
         var entries = (await _administrator.GetAsync<AuditPage>("GET", "api/audit")).Lines.Where(x => x.Subject == "Low risk");
         Assert.Equal([("eddie", "Turned off a rule"), ("eddie", "Set a rule to only count")], entries.Select(x => (x.Actor, x.Action)));
         Assert.Equal("eddie", (await GetRuleAsync()).ChangedBy);
+    }
+
+    [Fact]
+    public async Task OnlyAnAdministratorChangesItWhileItIsOn()
+    {
+        var (editor, _, _) = await _host.AddAsync(_administrator, "eddie", Role.Editor);
+        await SetAsync(CheckMode.On);
+
+        foreach (var mode in new[] { CheckMode.Off, CheckMode.Count, CheckMode.On })
+        {
+            var (status, body) = await editor.SendAsync("PUT", $"api/rules/{RuleKind.LowRisk}", new RuleChange(mode));
+            Assert.Equal(HttpStatusCode.Forbidden, status);
+            Assert.Contains("Only an administrator", body, StringComparison.Ordinal);
+        }
+
+        Assert.Equal((CheckMode.On, "admin"), ((await GetRuleAsync()).Mode, (await GetRuleAsync()).ChangedBy));
+        await SetAsync(CheckMode.Count);
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeAsync(editor, CheckMode.Off));
+    }
+
+    private async Task<AuthenticatorApp> RestartWithAsync(InventedPlugin scanner, bool isAlone = false)
+    {
+        await _host.DisposeAsync();
+        _host = await SignInHost.StartAsync();
+        await _host.RestartAsync("--plugins", isAlone ? scanner.Address : $"{_host.PluginAddress},{scanner.Address}");
+        (_administrator, var app) = await _host.SignInFirstAsync();
+        return app;
+    }
+
+    // Nobody stays signed in for so long
+    private async Task GoToAsync(DateTimeOffset time, AuthenticatorApp app)
+    {
+        _host.Time.Now = time;
+        _administrator = _host.CreateVisitor();
+        Assert.Equal(HttpStatusCode.OK, (await _administrator.SignInAsync("admin", SignInHost.Password, app.GetCode())).Status);
     }
 
     private JsonObject AddBuild() => _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");
@@ -400,6 +530,8 @@ public sealed class RuleTests : IAsyncLifetime
 
     private async Task DecideAsync(DecisionKind kind, JsonObject? build = null) =>
         Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("POST", "api/decisions", new DecisionRequest(Number, Quill, kind, build == null ? DecisionScope.Everywhere : DecisionScope.Build, build == null ? null : FakeHub.GetId(build), "x", new DateOnly(2026, 1, 30)))).Status);
+
+    private async Task<IReadOnlyList<string>> GetProblemsAsync() => (await _administrator.GetAsync<Answer<Overview>>("GET", "api/overview")).Problems;
 
     private async Task<T> GetAsync<T>(string address) => (await _administrator.GetAsync<Answer<T>>("GET", $"api/{address}")).Content;
 

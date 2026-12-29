@@ -46,7 +46,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
         var chosen = vulnerabilities.ToHashSet(StringComparer.Ordinal);
         var all = (snapshot.AllFindings ?? []).Where(x => (x.Component.Key == request.Component) && chosen.Contains(x.Vulnerability.Id)).ToLookup(x => x.Vulnerability.Id, StringComparer.Ordinal);
         // What the sources forgot is not in this reading
-        var attacks = isOne ? QuietSet.Off : QuietSet.Create(snapshot.AllFindings ?? [], CheckMode.Off, await DecisionReader.GetAttackedAsync(database, await database.Decisions.AsNoTracking().Where(x => x.WasExploited || (x.AttackedAt != null)).ToListAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false));
+        var attacks = isOne ? null : RuleLimits.Create(snapshot.AllFindings ?? [], await DecisionReader.GetAttackedAsync(database, await database.Decisions.AsNoTracking().Where(x => x.WasExploited || (x.AttackedAt != null)).ToListAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false), new HashSet<Guid>());
         var decisions = new List<(Decision Decision, List<Finding> Findings)>();
         foreach (var vulnerability in vulnerabilities)
         {
@@ -59,7 +59,7 @@ internal sealed class DecisionService(HubReader reader, VardhallDbContext databa
             }
 
             var isExploited = findings.Exists(snapshot.IsExploited);
-            if (!isOne && (isExploited || findings.Exists(attacks.WasAttacked)))
+            if ((attacks != null) && (isExploited || findings.Exists(attacks.WasAttacked)))
             {
                 return (StatusCodes.Status409Conflict, $"{name}Attackers use this vulnerability, or used it before, so it needs a decision of its own. Nothing was decided.");
             }

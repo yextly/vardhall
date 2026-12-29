@@ -9,7 +9,7 @@ public enum RuleKind
 
 /// <param name="Rule">Which one.</param>
 /// <param name="Mode">What it does now.</param>
-/// <param name="Matching">How many it sets aside, or would set aside while it only counts. Null while it is off, and while a source does not answer.</param>
+/// <param name="Matching">How many it sets aside, or would set aside while it only counts. Null while it is off, while a source never answered, and while one cannot be reached and its last answer is too old.</param>
 /// <param name="MatchingInUse">Those of them that an environment uses.</param>
 /// <param name="ChangedBy">Who set it last. Null when nobody ever did.</param>
 /// <param name="ChangedAt">When that was.</param>

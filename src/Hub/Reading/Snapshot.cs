@@ -26,7 +26,6 @@ internal sealed class Snapshot
     private readonly FalseAlarmSet _falseAlarmSet = FalseAlarmSet.Empty;
     private readonly CoverSet _coverSet = CoverSet.Empty;
     private readonly QuietSet _quietSet = QuietSet.Off;
-    private readonly HashSet<Guid> _looked = [];
     private readonly IReadOnlyDictionary<string, DateTimeOffset?> _times;
 
     /// <param name="readAt">When the builds were read.</param>
@@ -96,8 +95,6 @@ internal sealed class Snapshot
 
         _times = reading._times;
         (_decisions, _falseAlarmSet, _coverSet, _quietSet) = (decisions, falseAlarms, covers, quiet);
-        // A source that did not look did not agree either
-        _looked = quiet.Mode == CheckMode.Off ? [] : [.. Projects.Where(KnowsAllFindings).Select(x => x.Uuid)];
         var sorted = AllFindings?.ToLookup(GetGroup);
         Findings = sorted == null ? null : [.. sorted[FindingGroup.Open]];
         Decided = sorted == null ? [] : [.. sorted[FindingGroup.Decided]];
@@ -147,6 +144,9 @@ internal sealed class Snapshot
     /// <summary>Whether every plugin told its findings. Otherwise there can be more, so none is not zero.</summary>
     public bool IsComplete { get; }
 
+    /// <summary>Whether a rule can say something. It needs every source, and none that is silent for too long.</summary>
+    public bool IsEnoughForRules => IsComplete && !_answers.Any(x => x.IsTooOldForRules);
+
     /// <summary>What could not be read, in words for the reader of a page.</summary>
     public IReadOnlyList<Problem> Problems { get; }
 
@@ -179,7 +179,9 @@ internal sealed class Snapshot
     public Snapshot With(CoverSet covers, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, _falseAlarmSet, covers, _quietSet, [.. Problems, .. problems]);
 
     /// <summary>The same reading, where what the rule sets aside is not open any more.</summary>
-    public Snapshot With(QuietSet quiet) => new(WithoutDecisions, _decisions, _falseAlarmSet, _coverSet, quiet, Problems);
+    /// <param name="quiet">What the rule matches.</param>
+    /// <param name="problems">Why it does nothing, in words for the reader of a page.</param>
+    public Snapshot With(QuietSet quiet, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, _falseAlarmSet, _coverSet, quiet, [.. Problems, .. problems]);
 
     /// <summary>A decision comes first, because a person looked at it. Without one, what attackers used once stays open.</summary>
     public FindingGroup GetGroup(Finding finding) =>
@@ -197,8 +199,8 @@ internal sealed class Snapshot
     /// <summary>Why a finding is a false alarm, also when it stays open. Null when nothing says that it is one.</summary>
     public Evidence? GetEvidence(Finding finding) => _falseAlarmSet.Find(finding);
 
-    /// <summary>Whether the rule is about it, also while it only counts. It needs every source, so nothing matches where one did not look. What attackers used once is never set aside.</summary>
-    public bool MatchesRule(Finding finding) => _looked.Contains(finding.Project) && _quietSet.Matches(finding) && !RemembersAttacks(finding);
+    /// <summary>Whether the rule is about it, also while it only counts. What attackers used once is never set aside.</summary>
+    public bool MatchesRule(Finding finding) => _quietSet.Matches(finding) && !RemembersAttacks(finding);
 
     /// <summary>Whether it is open because attackers used it once, although no source says it any more. Only a decision closes it.</summary>
     public bool IsKeptOpen(Finding finding) => IsForgotten(finding) && RemembersAttacks(finding);
@@ -207,8 +209,7 @@ internal sealed class Snapshot
     public bool IsKeptFromRule(Finding finding) => IsForgotten(finding) && !RemembersAttacks(finding) && _quietSet.IsKeptOpen(finding);
 
     /// <summary>Whether the rule could be about it, and a value is missing, or a source did not look at the build.</summary>
-    public bool IsMissingValues(Finding finding) =>
-        !RemembersAttacks(finding) && (_quietSet.IsMissingValues(finding) || (!_looked.Contains(finding.Project) && _quietSet.Matches(finding)));
+    public bool IsMissingValues(Finding finding) => !RemembersAttacks(finding) && _quietSet.IsMissingValues(finding);
 
     /// <summary>Whether a source says that attackers use it, also under a linked number.</summary>
     public bool IsExploited(Finding finding) => _exploited.Value.Include(finding.Vulnerability);
@@ -298,6 +299,9 @@ internal sealed class Snapshot
 
     /// <summary>Whether every source looked at a build, so what is not found is not there.</summary>
     public bool KnowsAllFindings(HubProject project) => KnowsFindings(project) && (GetNotLooking(project).Count == 0);
+
+    /// <summary>Where a rule can set something aside. A source that did not look at a build did not agree either.</summary>
+    public IReadOnlySet<Guid> GetBuildsForRules() => IsEnoughForRules ? Projects.Where(KnowsAllFindings).Select(x => x.Uuid).ToHashSet() : [];
 
     /// <summary>Whether there can be more in use than what was found, because a source did not look at something.</summary>
     /// <param name="environment">Null for all of them.</param>

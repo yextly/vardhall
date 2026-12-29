@@ -1462,9 +1462,9 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
-    public async Task AnEditorTurnsTheRuleOn()
+    public async Task AnAdministratorTurnsTheRuleOn()
     {
-        await SignInAsync(Role.Editor);
+        await SignInAsync(Role.Administrator);
         Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, CheckMode.Off, null, null, null, null)]);
         _host.Answers["rules/LowRisk"] = (HttpStatusCode.OK, """{"step":"Done"}""");
         var page = Render<RulesPage>();
@@ -1474,6 +1474,23 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Contains("The rule is on.", page.Markup, StringComparison.Ordinal));
         Assert.Contains("rules/LowRisk", _host.Paths);
+    }
+
+    [Theory]
+    [InlineData(CheckMode.Off, "Only an administrator can turn it on.", "Off", "Only count")]
+    [InlineData(CheckMode.Count, "Only an administrator can turn it on.", "Off", "Only count")]
+    [InlineData(CheckMode.On, "Only an administrator can change a rule that is on.")]
+    public async Task AnEditorGetsNoButtonThatFails(CheckMode mode, string expected, params string[] buttons)
+    {
+        await SignInAsync(Role.Editor);
+        Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, mode, null, null, "ada", _readAt) { MissingValues = 2 }]);
+
+        var page = Render<RulesPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, page.Markup, StringComparison.Ordinal));
+        Assert.Equal(buttons, page.FindAll("[aria-label='What the rule does'] button").Select(x => x.TextContent));
+        // Without a number of matches, the reason is the source and not the values
+        Assert.DoesNotContain("Dependency-Track needs the EPSS scores", page.Markup, StringComparison.Ordinal);
     }
 
     [Theory]

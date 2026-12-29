@@ -11,7 +11,7 @@ supersedes: []
 
 Lets a team write its own rules that set vulnerabilities aside as "not urgent" or mark them as urgent, without a rule ever being able to hide what is urgent, used by attackers or not known.
 
-This is a proposal. Nothing of it is built.
+This is a proposal. Only Slice 1 of section 18 is built: the limits, for the rule for low risk.
 
 ## 1. Metadata
 
@@ -138,8 +138,8 @@ The first four are about setting aside. Marking as urgent hides nothing, so it n
 1. No rule sets aside what attackers use, or used once. Vardhall looks for that every hour while any rule counts or is on.
 2. No rule sets aside what is urgent, also when only another rule that is on says so. [USER-CONFIRMED: the owner, 2026-12-29]
 3. No rule sets aside what is not known: the severity, the likelihood, or whether attackers use it.
-4. No rule sets aside anything in a build that a source did not look at, while a source never answered, or while it cannot be reached and its last answer is too old. Every failed contact counts as "cannot be reached", also the question whether the plugin works. The limit is **7 days** since the source last confirmed it. [USER-CONFIRMED: the owner, 2026-12-29]
-5. A decision and a false alarm come before every rule. So does an exception, in the environments where it counts. In the others the rule counts, as today. A rule that marks as urgent opens nothing that they hold. [PROPOSED]
+4. No rule sets aside anything in a build that a source did not look at, while a source never answered, or while it cannot be reached and its last answer is too old. Every failed contact for the builds or the vulnerabilities counts as "cannot be reached", also the question whether the plugin works. [PROPOSED: not one for support dates or fixes, because no rule needs them] The limit is **7 days** since the source last confirmed it. [USER-CONFIRMED: the owner, 2026-12-29]
+5. A decision and a false alarm come before every rule. So does an exception, in the environments where it counts. In the others the rule counts, as today. A rule that marks as urgent opens nothing that they hold. [USER-CONFIRMED: the owner, 2026-12-29]
 
 **What "urgent" is here.** The worst severity of all linked records and the highest likelihood of all linked records, each found on its own, and then combined with the same numbers as on the pages. One source can say "high, 0.5 %" and another "low, 5 %". Neither is urgent alone, and together they are. The pages combine only the records of one number, so the limit is stricter than the word on the pages. The pages do not change.
 
@@ -381,7 +381,7 @@ Given one source says high and a linked record has no severity, then a rule for 
 - **Selected option:** One check before all rules that set aside, used by the built-in rule too.
 - **Rationale:** There is no priority to get wrong, and one place to test.
 - **Consequences:** "Low risk" keeps its own stricter conditions. Everything that it matches is below "urgent", so nothing changes for it, except for the limit of 7 days and who may turn it on.
-- **Evidence:** REPOSITORY-CONFIRMED: today the checks are in two places, `QuietSet` and `Snapshot.MatchesRule`. A limit for "urgent" does not exist yet, only the word on the pages in `FindingViews`.
+- **Evidence:** REPOSITORY-CONFIRMED: before Slice 1 the checks were in two places, `QuietSet` and `Snapshot.MatchesRule`. There was no limit for "urgent", only the word on the pages in `FindingViews`.
 - **Revisit trigger:** None.
 
 #### DEC-003: One record with optional fields
@@ -513,6 +513,7 @@ internal sealed record RuleScope
 Each slice is one pull request, in this order.
 
 ### Slice 1: The limits in one place
+- **Status:** Built. Section 3 and the evidence of DEC-002 describe the time before it.
 - **Deliverables:** The class with the limits, used by the built-in rule. The limit of 7 days. Only administrators turn the built-in rule on.
 - **Dependencies:** None.
 - **Requirements covered:** FR-003 and FR-014, for the built-in rule
@@ -574,7 +575,7 @@ Each slice is one pull request, in this order.
 
 ## 21. Security, privacy, and permissions
 
-- Editors write rules, and administrators turn them on (FR-014). Today an editor can turn on the built-in one, so this becomes stricter. [REPOSITORY-CONFIRMED: `RuleApi` uses `Access.Decide`]
+- Editors write rules, and administrators turn them on (FR-014). An editor could turn on the built-in one before Slice 1. [REPOSITORY-CONFIRMED: `RuleService` asks for the role]
 - Everybody who can see the pages sees rules and reasons, so the form says that no secrets belong there.
 - An editor could hide work on purpose. The limits, the audit log and the filter "Set aside by a rule" make that visible. An administrator looks at a rule before it counts. One who also wrote it can turn it on alone.
 - Texts of rules are shown as text, never as HTML.
@@ -628,7 +629,7 @@ The page of the rules shows for each rule the mode, the counts, what stays open 
 
 ## 27. Open questions and decisions required
 
-OQ-001 to OQ-004 were answered by the owner on 2026-12-29. Nothing blocks any more.
+OQ-001 to OQ-004 and OQ-007 were answered by the owner on 2026-12-29. Nothing blocks any more.
 
 #### OQ-001
 - **Answer:** No rule sets aside what is urgent. A rule can mark something as urgent (FR-013).
@@ -666,9 +667,8 @@ OQ-001 to OQ-004 were answered by the owner on 2026-12-29. Nothing blocks any mo
 - **Question:** Does a decision, a false alarm or an exception hold against a rule that marks as urgent?
 - **Why it matters:** Somebody looked at the line and decided. The rule may be newer than that.
 - **Affects:** Limit 5, AC-020
-- **Blocks:** nothing (informational)
-- **Needed from:** The owner of the product.
-- **Provisional assumption:** PROPOSED: yes, it holds. The person knew the case, and the rule does not.
+- **Blocks:** nothing (answered)
+- **Answer:** Yes, it holds. The person knew the case, and the rule does not. USER-CONFIRMED: the owner, 2026-12-29
 
 ## 28. Traceability matrix
 
@@ -706,6 +706,13 @@ OQ-001 to OQ-004 were answered by the owner on 2026-12-29. Nothing blocks any mo
 - **Sections affected:** 2, 5, 6, 10 to 13, 15 to 18, 21, 24, 25, 27, 28
 - **IDs added/modified/superseded:** FR-013, FR-014, AC-019 to AC-023, DEC-006 and DEC-007 are new. "No rule raises something" is not a non-goal any more.
 - **Impact:** A rule has an effect, and the built-in rule needs an administrator too.
+
+### 2026-12-29 — Slice 1
+- **Trigger:** The limits were built, and OQ-007 was answered.
+- **Evidence/decision received:** USER-CONFIRMED: a decision, a false alarm and an exception hold against a rule that marks as urgent.
+- **Sections affected:** introduction, 10, 15, 18, 21, 27
+- **IDs added/modified/superseded:** OQ-007 is answered.
+- **Impact:** Limit 4 says which failed contacts count: those for the builds and the vulnerabilities. Nothing else in the design changes.
 
 ## 30. Source-request traceability
 

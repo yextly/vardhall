@@ -43,7 +43,15 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
 
         snapshot = await CoverAsync(decisions.Count == 0 ? snapshot : snapshot.With(new DecisionSet(decisions, today)), cancellationToken).ConfigureAwait(false);
         var mode = await GetModeAsync(cancellationToken).ConfigureAwait(false);
-        return (mode == CheckMode.Off) && (attacked.Count == 0) ? snapshot : snapshot.With(QuietSet.Create(snapshot.AllFindings ?? [], mode, attacked));
+        if ((mode == CheckMode.Off) && (attacked.Count == 0))
+        {
+            return snapshot;
+        }
+
+        var findings = snapshot.AllFindings ?? [];
+        return snapshot.With(QuietSet.Create(findings, mode, RuleLimits.Create(findings, attacked, mode == CheckMode.Off ? new HashSet<Guid>() : snapshot.GetBuildsForRules())),
+            // Otherwise there would be more open ones from one day to the next, and nobody would know why. When a source never answered, the pages say that already
+            (mode == CheckMode.On) && snapshot.IsComplete && !snapshot.IsEnoughForRules ? [new($"No rule sets anything aside now, because a source cannot be reached and its last answer is older than {RuleLimits.MaximumAge.Days} days.")] : []);
     }
 
     /// <summary>Remembers what attackers use now, without a page. It asks no plugin while no decision could change and no rule looks at it.</summary>

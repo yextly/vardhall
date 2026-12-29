@@ -3,6 +3,7 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Kubernetes;
 using Yextly.Vardhall.Hub.FalseAlarms;
+using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Web.Client;
@@ -248,6 +249,9 @@ internal sealed class HubReader : IDisposable
     private bool IsFresh(Task<Reading> reading) =>
         reading.IsCompletedSuccessfully && (_clock.GetUtcNow() - reading.Result.EndedAt < (reading.Result.Snapshot.Problems.Count == 0 ? Lifetime : IncompleteLifetime));
 
+    // Also when the answer says that it is valid for longer. A source that works can say that, but nobody knows what one that is silent would say now
+    private bool IsTooOldForRules(Source source) => ((source.Failure ?? source.FindingsFailure ?? source.BuildsFailure) != null) && (_clock.GetUtcNow() - source.Findings!.ReadAt > RuleLimits.MaximumAge);
+
     private async Task<Reading> ReadAsync(CancellationToken cancellationToken)
     {
         // Before the builds. The other way round, old builds could get the time of a file that came meanwhile
@@ -277,7 +281,7 @@ internal sealed class HubReader : IDisposable
         }
 
         var imports = builds.Content.Projects.ToDictionary(x => x.Uuid, x => x.LastImport);
-        var answers = sources.Where(x => x.Findings != null).Select(x => x.Findings!.Content.WithoutNewer(imports, x.Findings.ReadAt) with { Plugin = x.Plugin!.Name }).ToList();
+        var answers = sources.Where(x => x.Findings != null).Select(x => x.Findings!.Content.WithoutNewer(imports, x.Findings.ReadAt) with { Plugin = x.Plugin!.Name, IsTooOldForRules = IsTooOldForRules(x) }).ToList();
         // A container that never answered can hold anything. A second plugin with the same id would have vulnerabilities that nobody asks for
         var isComplete = sources.TrueForAll(x => (x.Plugin != null) && (!x.HasFindings || (x.Findings != null)) && !x.IsLeftOut(V1.PluginKind.CveFindings));
         var problems = sources.SelectMany(x => x.CreateProblems(sources.Count(s => s.HasFindings) == 1)).ToList();

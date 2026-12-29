@@ -10,12 +10,13 @@ namespace Yextly.Vardhall.Hub.Rules;
 /// <summary>Turns rules on and off.</summary>
 internal sealed class RuleService(VardhallDbContext database, AuditLog audit, TimeProvider clock)
 {
-    /// <returns>False when there is no such rule or mode.</returns>
-    public async Task<bool> ChangeAsync(ClaimsPrincipal actor, RuleKind kind, CheckMode mode, CancellationToken cancellationToken)
+    /// <returns>Null when it is done, and otherwise why not.</returns>
+    public async Task<(int Status, string Reason)?> ChangeAsync(ClaimsPrincipal actor, RuleKind kind, CheckMode? chosen, CancellationToken cancellationToken)
     {
-        if (!Enum.IsDefined(kind) || !Enum.IsDefined(mode))
+        // Without a mode, nobody knows what was meant
+        if (!Enum.IsDefined(kind) || (chosen is not { } mode) || !Enum.IsDefined(mode))
         {
-            return false;
+            return (StatusCodes.Status400BadRequest, "There is no such rule, or it cannot be set to this.");
         }
 
         var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -23,9 +24,16 @@ internal sealed class RuleService(VardhallDbContext database, AuditLog audit, Ti
         {
             await database.LockDecisionsAsync(cancellationToken).ConfigureAwait(false);
             var rule = await database.Rules.SingleOrDefaultAsync(x => x.Kind == kind, cancellationToken).ConfigureAwait(false);
-            if (mode == (rule?.Mode ?? CheckMode.Off))
+            var current = rule?.Mode ?? CheckMode.Off;
+            // Somebody else can have turned it on since the page was read
+            if (((mode == CheckMode.On) || (current == CheckMode.On)) && !actor.IsInRole(nameof(Role.Administrator)))
             {
-                return true;
+                return (StatusCodes.Status403Forbidden, "Only an administrator can turn a rule on, or change one that is on.");
+            }
+
+            if (mode == current)
+            {
+                return null;
             }
 
             var (name, now) = (actor.Identity!.Name!, clock.GetUtcNow());
@@ -41,7 +49,7 @@ internal sealed class RuleService(VardhallDbContext database, AuditLog audit, Ti
             audit.Add(actor, mode switch { CheckMode.On => "Turned on a rule", CheckMode.Count => "Set a rule to only count", _ => "Turned off a rule" }, Text.Rule(kind));
             await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            return true;
+            return null;
         }
     }
 }
