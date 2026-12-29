@@ -36,7 +36,13 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
 
     public DbSet<SupportException> SupportExceptions => Set<SupportException>();
 
+    public DbSet<Rule> Rules => Set<Rule>();
+
+    public DbSet<Attack> Attacks => Set<Attack>();
+
     public DbSet<RunningContainer> RunningContainers => Set<RunningContainer>();
+
+    public DbSet<EnvironmentFile> EnvironmentFiles => Set<EnvironmentFile>();
 
     /// <summary>Brings the tables up to date, one set-up at a time. The lock of the framework ends after each step, so two of them could do the next one twice.</summary>
     public async Task UpdateTablesAsync(CancellationToken cancellationToken)
@@ -74,13 +80,17 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public Task LockAccountsAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({AccountsLock})", cancellationToken);
 
-    /// <summary>Lets one transaction at a time change what runs without an SBOM. Two of them could otherwise add the same twice.</summary>
+    /// <summary>Lets one transaction at a time change what is known about the environments. Two of them could otherwise add the same twice.</summary>
     public Task LockRunningContainersAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({RunningContainersLock})", cancellationToken);
 
-    /// <summary>Lets one transaction at a time add a decision or an exception. Two of them could otherwise add the same twice.</summary>
+    /// <summary>Lets one transaction at a time add a decision or an exception, or change a rule. Two of them could otherwise add the same twice.</summary>
     public Task LockDecisionsAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({DecisionsLock})", cancellationToken);
+
+    /// <summary>Two readers can do it at the same time.</summary>
+    public Task KeepAttacksAsync(string[] numbers, DateTimeOffset now, CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"""INSERT INTO attacks ("Number", "SeenAt") SELECT number, {now} FROM unnest({numbers}) AS number ON CONFLICT DO NOTHING""", cancellationToken);
 
     /// <summary>Lets one transaction at a time try a password. Many at once could otherwise all count as the first wrong one.</summary>
     /// <remarks>The name is locked too, because attempts would answer faster for a name that has no account.</remarks>
@@ -172,10 +182,28 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(e => e.MadeBy).HasMaxLength(300);
             x.Property(e => e.EndedBy).HasMaxLength(300);
         });
+        builder.Entity<Rule>(x =>
+        {
+            x.ToTable("rules");
+            x.HasKey(r => r.Kind);
+            x.Property(r => r.Kind).HasConversion<string>().HasMaxLength(50);
+            x.Property(r => r.Mode).HasConversion<string>().HasMaxLength(20);
+            x.Property(r => r.ChangedBy).HasMaxLength(300);
+        });
+        builder.Entity<Attack>(x =>
+        {
+            x.ToTable("attacks");
+            x.HasKey(a => a.Number);
+        });
         builder.Entity<RunningContainer>(x =>
         {
             x.ToTable("running_containers");
             x.Property(c => c.Id).ValueGeneratedNever();
+        });
+        builder.Entity<EnvironmentFile>(x =>
+        {
+            x.ToTable("environment_files");
+            x.HasKey(f => f.Environment);
         });
     }
 }

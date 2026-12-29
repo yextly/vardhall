@@ -6,6 +6,7 @@ public enum IconName
     Vulnerabilities,
     EndOfLife,
     Exceptions,
+    Rules,
     Kubernetes,
     Platform,
     Clusters,

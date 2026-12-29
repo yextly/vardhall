@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261228210000_ExploitedDecisions";
+    public override string LastMigrationId => "20261228234500_EnvironmentFiles";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -220,6 +220,19 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("keys");
             });
 
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.Attack", b =>
+            {
+                b.Property<string>("Number")
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset>("SeenAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Number");
+
+                b.ToTable("attacks");
+            });
+
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.AuditEntry", b =>
             {
                 var id = b.Property<long>("Id")
@@ -329,6 +342,25 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("decisions");
             });
 
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.EnvironmentFile", b =>
+            {
+                b.Property<string>("Environment")
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset?>("DataFrom")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("SavedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("Timestamp")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Environment");
+
+                b.ToTable("environment_files");
+            });
+
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.Installation", b =>
             {
                 b.Property<int>("Id")
@@ -398,6 +430,30 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Source", "Plugin", "Question");
 
                 b.ToTable("plugin_answers");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.Rule", b =>
+            {
+                b.Property<string>("Kind")
+                    .HasMaxLength(50)
+                    .HasColumnType("character varying(50)");
+
+                b.Property<DateTimeOffset>("ChangedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ChangedBy")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)");
+
+                b.HasKey("Kind");
+
+                b.ToTable("rules");
             });
 
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.RunningContainer", b =>

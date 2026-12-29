@@ -22,7 +22,8 @@ internal static class UsagePlanner
     /// <param name="maximumAge">An older file is not trusted.</param>
     /// <param name="deactivateApplications">Whether unused applications and bundles become inactive. An application can also run where no bundle delivers it, and nothing here shows that.</param>
     /// <param name="remembered">What earlier runs found without an SBOM. One can have come since then.</param>
-    public static UsagePlan Create(IReadOnlyList<HubProject> projects, IReadOnlyList<Bundle> bundles, IReadOnlyList<EnvironmentSbom> environments, IReadOnlyList<string> removed, DateTimeOffset now, TimeSpan maximumAge, bool deactivateApplications, IReadOnlyList<UncheckedContainer>? remembered = null)
+    /// <param name="findLastFile">The time of the last file of an environment that was trusted. An older one is not news.</param>
+    public static UsagePlan Create(IReadOnlyList<HubProject> projects, IReadOnlyList<Bundle> bundles, IReadOnlyList<EnvironmentSbom> environments, IReadOnlyList<string> removed, DateTimeOffset now, TimeSpan maximumAge, bool deactivateApplications, IReadOnlyList<UncheckedContainer>? remembered = null, Func<string, DateTimeOffset?>? findLastFile = null)
     {
         ArgumentNullException.ThrowIfNull(projects);
         ArgumentNullException.ThrowIfNull(environments);
@@ -45,6 +46,8 @@ internal static class UsagePlanner
         var problems = new List<string>();
         var usage = new Dictionary<string, HashSet<Guid>>(StringComparer.Ordinal);
         var trusted = new HashSet<string>(StringComparer.Ordinal);
+        // Where the hub shows after this run what the file says
+        var shown = new HashSet<string>(StringComparer.Ordinal);
 
         var byReference = containers.ToLookup(x => BundleLinks.GetKey(x.Name, x.Version), x => x.Uuid);
         var rememberedBuilds = (remembered ?? []).ToLookup(x => GetTag(x.Environment), x => byReference[BundleLinks.GetKey(x.Container.Name, x.Container.Version)], StringComparer.Ordinal);
@@ -61,7 +64,7 @@ internal static class UsagePlanner
             // Without the builds that have the tag only because the cluster shares them
             var own = tagged[tag].Except(environment.Cluster == null ? [] : tagged[GetTag(environment.Cluster)]).ToList();
             var isLinked = environment.Containers.SelectMany(x => links.GetApplications(x.Name, x.Version)).SelectMany(links.GetProjects).Any();
-            var fileProblem = FindProblem(environment, now, maximumAge);
+            var fileProblem = FindProblem(environment, now, maximumAge) ?? FindOlder(environment, findLastFile?.Invoke(GetName(tag)));
             if (fileProblem == null)
             {
                 trusted.Add(tag);
@@ -74,6 +77,10 @@ internal static class UsagePlanner
             {
                 problems.Add($"{environment.Name}: {problem}");
                 used.UnionWith(tagged[tag]);
+            }
+            else
+            {
+                shown.Add(tag);
             }
 
             usage[tag] = used;
@@ -186,10 +193,22 @@ internal static class UsagePlanner
             Unknown = unknown,
             UnknownByEnvironment = unknownByEnvironment,
             FullyKnown = fullyKnown,
+            Files = trusted.ToDictionary(GetName, x => new TrustedFile(supplied[x].Timestamp, FindDataTime(x))),
+            Gone = [.. gone.Select(GetName)],
             UnknownApplications = unknownApplications,
             Unlinked = unlinked,
             Empty = empty,
         };
+
+        // What a cluster shares runs in the environment too, so the older of the two counts
+        DateTimeOffset? FindDataTime(string tag)
+        {
+            var own = supplied[tag];
+            var isShown = shown.Contains(tag);
+            return own.Cluster == null ? isShown ? own.Timestamp : null
+                : isShown && shown.Contains(GetTag(own.Cluster)) && supplied[GetTag(own.Cluster)].Timestamp is var shared ? own.Timestamp < shared ? own.Timestamp : shared
+                : null;
+        }
     }
 
     private static List<ProjectChange> FindChanges(List<HubProject> containers, BundleLinks links, IReadOnlyList<Bundle> bundles, List<ContainerReference> listed, ILookup<Guid, string> tags, bool canDeactivate, bool canDeactivateApplications)
@@ -278,6 +297,10 @@ internal static class UsagePlanner
 
         return environment.IsComplete ? null : "the file is incomplete. Its builds stay in use.";
     }
+
+    // For example when somebody runs yesterday's job again. The same one again is fine
+    private static string? FindOlder(EnvironmentSbom environment, DateTimeOffset? last) =>
+        environment.Timestamp < last ? $"the file is older than the last one, from {environment.Timestamp.UtcDateTime:yyyy-MM-dd HH:mm} UTC. Its builds stay in use." : null;
 
     private static ProjectChange? FindChange(HubProject project, IEnumerable<string> tags, bool isNeeded, bool canDeactivate)
     {

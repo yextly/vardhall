@@ -14,6 +14,9 @@ public enum CheckResult
 
     /// <summary>Found, and an exception covers at least one. The others are decided or false alarms.</summary>
     Covered,
+
+    /// <summary>Found, and a rule sets at least one aside. The others are covered, decided or false alarms.</summary>
+    SetAside,
     NotChecked,
     NotIdentified,
 
@@ -114,6 +117,9 @@ public sealed record ComponentRow
 
     /// <summary>What an exception covers everywhere the build is used.</summary>
     public IReadOnlyList<ComponentFinding> Covered { get; init; } = [];
+
+    /// <summary>What a rule sets aside.</summary>
+    public IReadOnlyList<ComponentFinding> SetAside { get; init; } = [];
 }
 
 /// <param name="Vulnerability">Its number.</param>

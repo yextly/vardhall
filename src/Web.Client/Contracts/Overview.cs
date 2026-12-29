@@ -20,10 +20,19 @@ public sealed record Overview
     /// <summary>The ones in use that an exception covers. They are not in the first number either.</summary>
     public int CoveredInUse { get; init; }
 
+    /// <summary>The ones in use that a rule sets aside. They are not in the first number either.</summary>
+    public int SetAsideInUse { get; init; }
+
     /// <summary>The ones in the most environments.</summary>
     public required IReadOnlyList<FindingSummary> Top { get; init; }
 
     public required int Environments { get; init; }
+
+    /// <summary>The ones whose data are so old that something else can run there now.</summary>
+    public IReadOnlyList<string> OldEnvironments { get; init; } = [];
+
+    /// <summary>For how many of them nobody knows how old the data are.</summary>
+    public int EnvironmentsOfUnknownAge { get; init; }
 
     public required int BuildsInUse { get; init; }
 

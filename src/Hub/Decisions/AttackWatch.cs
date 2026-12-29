@@ -1,6 +1,6 @@
 namespace Yextly.Vardhall.Hub.Decisions;
 
-/// <summary>Looks every hour whether attackers use something that somebody decided about, also when nobody opens a page.</summary>
+/// <summary>Looks every hour whether attackers use something that a decision or a rule is about, also when nobody opens a page.</summary>
 internal sealed partial class AttackWatch(IServiceScopeFactory scopes, ILogger<AttackWatch> logger) : BackgroundService
 {
     private static readonly TimeSpan _interval = TimeSpan.FromHours(1);
@@ -35,6 +35,6 @@ internal sealed partial class AttackWatch(IServiceScopeFactory scopes, ILogger<A
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "The hourly look for attacks on what somebody decided about did not finish. It is tried again in an hour.")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "The hourly look for attacks did not finish. It is tried again in an hour.")]
     private partial void LogFailure(Exception exception);
 }

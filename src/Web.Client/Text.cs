@@ -122,6 +122,20 @@ public static partial class Text
         _ => mode.ToString(),
     };
 
+    public static string Rule(RuleKind rule) => rule switch
+    {
+        RuleKind.LowRisk => "Low risk",
+        _ => rule.ToString(),
+    };
+
+    public static string RuleMode(CheckMode mode) => mode switch
+    {
+        CheckMode.On => "On",
+        CheckMode.Count => "Only count",
+        CheckMode.Off => "Off",
+        _ => mode.ToString(),
+    };
+
     public static string Content(PluginContent content) => content switch
     {
         PluginContent.Findings => "Vulnerabilities",
@@ -163,6 +177,7 @@ public static partial class Text
         CheckResult.Decided => "Only decided vulnerabilities",
         CheckResult.FalseAlarm => "Only false alarms or decided",
         CheckResult.Covered => "Only covered, false alarms or decided",
+        CheckResult.SetAside => "Only set aside, or not open",
         CheckResult.NotChecked => "Not checked",
         CheckResult.NotIdentified => "Not identified",
         CheckResult.NoPublicSource => "Not in any public source",

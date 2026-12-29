@@ -1,0 +1,81 @@
+@page "/rules"
+@inject SessionState State
+
+<Loaded @ref="_loaded" T="IReadOnlyList<RuleStatus>" Address="rules" Title="Rules" Intro="A rule sets vulnerabilities aside without a person looking at each one." Help="Set aside means that it is not urgent. It never means that nothing is affected. What a rule sets aside has its own filter in the list, and comes back by itself on the day one of its values changes. What attackers use is never set aside, and a value that no source gives never counts as low. A decision of a person comes first.">
+    <ChildContent Context="x">
+        @if (_failure != null)
+        {
+            <p class="notice" role="alert">@_failure</p>
+        }
+        @if (_done != null)
+        {
+            <p role="status">@_done</p>
+        }
+        @foreach (var rule in x)
+        {
+            <Card Title="@Text.Rule(rule.Rule)" Note="For a vulnerability of low or medium severity with a likelihood below 1 % that attackers are not known to use. Every source has to agree.">
+                @if (State.Session?.Role is Role.Editor or Role.Administrator)
+                {
+                    <div role="group" aria-label="What the rule does" class="segments">
+                        @foreach (var mode in _modes)
+                        {
+                            <button type="button" aria-pressed="@(rule.Mode == mode ? "true" : "false")" disabled="@_isBusy" @onclick="() => ChangeAsync(rule, mode)">@Text.RuleMode(mode)</button>
+                        }
+                    </div>
+                }
+                else
+                {
+                    <p>The rule: <b>@Text.RuleMode(rule.Mode)</b></p>
+                }
+                <p>
+                    @if (rule.Mode == CheckMode.Off)
+                    {
+                        <text>It changes nothing. "Only count" shows what it would set aside, before you turn it on.</text>
+                    }
+                    else if (rule.Matching == null)
+                    {
+                        <text>Not all the vulnerabilities are known, because a source did not answer or none is connected. So nobody can say how many it matches, and nothing is set aside until then.</text>
+                    }
+                    else
+                    {
+                        <a href="vulnerabilities?use=InUse&setAside=true">@Text.Count(rule.MatchingInUse!.Value, "vulnerability", "vulnerabilities") in use</a>
+                        @($" {(rule.Mode == CheckMode.On ? rule.MatchingInUse == 1 ? "is set aside" : "are set aside" : "would be set aside")}, and {Text.Number(rule.Matching.Value)} in all builds.{(rule.Mode == CheckMode.Count ? " They are still open." : "")}")
+                    }
+                </p>
+                @if (rule.MissingValues > 0)
+                {
+                    <p>@Text.Count(rule.MissingValues, "vulnerability", "vulnerabilities") of low or medium severity @(rule.MissingValues == 1 ? "stays" : "stay") open, because a source does not say enough about @(rule.MissingValues == 1 ? "it" : "them"), or did not look at the build. Dependency-Track needs the EPSS scores and the list of known exploited vulnerabilities (KEV) for that.</p>
+                }
+                @if (rule is { ChangedBy: { } person, ChangedAt: { } time })
+                {
+                    <p><small>Set by @person, <Moment Value="time" /></small></p>
+                }
+            </Card>
+        }
+    </ChildContent>
+</Loaded>
+
+@code {
+    private static readonly CheckMode[] _modes = [CheckMode.Off, CheckMode.Count, CheckMode.On];
+
+    private Loaded<IReadOnlyList<RuleStatus>>? _loaded;
+    private string? _failure;
+    private string? _done;
+    private bool _isBusy;
+
+    private async Task ChangeAsync(RuleStatus rule, CheckMode mode)
+    {
+        (_isBusy, _failure, _done) = (true, null, null);
+        try
+        {
+            (_, _failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Put, $"rules/{rule.Rule}", new RuleChange(mode)).ConfigureAwait(true);
+            _done = _failure == null ? mode switch { CheckMode.On => "The rule is on.", CheckMode.Count => "The rule only counts now.", _ => "The rule is off." } : null;
+            // Also after a failure, because somebody else can have changed it
+            await _loaded!.ReloadAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+}

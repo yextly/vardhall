@@ -19,18 +19,21 @@ internal static class DecisionApi
         }
 
         var group = api.MapGroup("/decisions").RequireAuthorization(Access.Decide);
-        group.MapPost("", async (DecisionRequest request, ClaimsPrincipal user, DecisionService decisions, CancellationToken token) =>
+        group.MapPost("", (DecisionRequest request, ClaimsPrincipal user, DecisionService decisions, CancellationToken token) => AnswerAsync(user, () => decisions.MakeAsync(user, request, token)));
+        group.MapPost("/several", (SeveralDecisionsRequest request, ClaimsPrincipal user, DecisionService decisions, CancellationToken token) => AnswerAsync(user, () => decisions.MakeAsync(user, request, token)));
+        group.MapDelete("/{id:guid}", async (Guid id, ClaimsPrincipal user, DecisionService decisions, CancellationToken token) =>
+            await decisions.UndoAsync(user, id, token).ConfigureAwait(false) ? Results.NoContent() : SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such decision, or somebody undid it already."));
+
+        async Task<IResult?> AnswerAsync(ClaimsPrincipal user, Func<Task<(int Status, string Reason)?>> make)
         {
             try
             {
-                return await decisions.MakeAsync(user, request, token).ConfigureAwait(false) is var (status, reason) ? SignInApi.Fail(status, reason) : Results.NoContent();
+                return await make().ConfigureAwait(false) is var (status, reason) ? SignInApi.Fail(status, reason) : Results.NoContent();
             }
             catch (PluginFailureException ex)
             {
                 return Api.Hide(Api.FailUnavailable(ex), user, settings) as IResult;
             }
-        });
-        group.MapDelete("/{id:guid}", async (Guid id, ClaimsPrincipal user, DecisionService decisions, CancellationToken token) =>
-            await decisions.UndoAsync(user, id, token).ConfigureAwait(false) ? Results.NoContent() : SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such decision, or somebody undid it already."));
+        }
     }
 }

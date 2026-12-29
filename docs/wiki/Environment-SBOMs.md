@@ -58,6 +58,19 @@ Without the digest, a container is found by its repository and tag. That is wron
 
 `vardhall mark` reads the files and marks the container builds in Dependency-Track. The [README](../../README.md) shows how to run it.
 
+The pages show for each environment the time that its last file has, or the one of its cluster when that is older. **After 30 days without a new file they warn,** because something else can run there now, for example when the nightly run stopped. A file that is too old, from the future, empty or incomplete does not count as
+a new one, and neither does a run that could not change everything. Vardhall does not know the time of files from before it kept this, so it says "Not known" until a file counts.
+
+The time stays as it was, or "Not known", also in these cases, because a part of what the page shows is then older:
+
+- The file of the cluster is missing or does not count
+- None of the containers in the file has an SBOM in the hub, and older builds are still marked
+- The builds on the page were read before the last run, for example because Dependency-Track does not answer
+
+The time says nothing about an application whose container is in no bundle. It stays in use as before, and `vardhall mark` names the container.
+
+**A file that is older than the last one is not trusted,** for example when somebody runs yesterday's job again. It can add builds in use, and it takes none away. The same file again is fine. Run only one `vardhall mark` at a time, because two with different files can mix their marks.
+
 - Each build gets the tag `env:<name>` for every environment that uses it. What a cluster shares gets the tag of each environment on that cluster too, and so does the
   SBOM of the cluster itself when it was uploaded under the same name
 - A container without an SBOM in the hub has no build that could get a tag. Vardhall remembers it by itself, and the pages show it as not checked where it runs, also when an

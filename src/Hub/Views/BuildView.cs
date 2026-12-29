@@ -125,10 +125,12 @@ internal static class BuildView
         var decided = snapshot.Decided.Where(x => x.Project == project.Uuid).ToLookup(x => x.Component.Key);
         var falseAlarms = snapshot.FalseAlarms.Where(x => x.Project == project.Uuid).ToLookup(x => x.Component.Key);
         var covered = snapshot.Covered.Where(x => (x.Project == project.Uuid) && (snapshot.GetGroup(x) == FindingGroup.Covered)).ToLookup(x => x.Component.Key);
+        var setAside = snapshot.SetAside.Where(x => (x.Project == project.Uuid) && (snapshot.GetGroup(x) == FindingGroup.SetAside)).ToLookup(x => x.Component.Key);
         var reported = snapshot.GetUnchecked(project)?.GroupBy(x => x.Component).ToDictionary(x => x.Key, GetReported);
 
-        CheckResult GetResult(BuildComponent component, bool isAffected, bool isDecided, bool isFalseAlarm, bool isCovered) =>
+        CheckResult GetResult(BuildComponent component, bool isAffected, bool isDecided, bool isFalseAlarm, bool isCovered, bool isSetAside) =>
             isAffected ? CheckResult.Found
+            : isSetAside ? CheckResult.SetAside
             : isCovered ? CheckResult.Covered
             : isFalseAlarm ? CheckResult.FalseAlarm
             : isDecided ? CheckResult.Decided
@@ -150,16 +152,17 @@ internal static class BuildView
                     Name = x.Name.Name,
                     Version = x.Name.Version,
                     Purl = x.Name.Purl,
-                    Result = GetResult(x, own.Count > 0, decided[x.Name.Key].Any(), falseAlarms[x.Name.Key].Any(), covered[x.Name.Key].Any()),
+                    Result = GetResult(x, own.Count > 0, decided[x.Name.Key].Any(), falseAlarms[x.Name.Key].Any(), covered[x.Name.Key].Any(), setAside[x.Name.Key].Any()),
                     Rating = own.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
                     Findings = CreateFindings(own),
                     Decided = CreateFindings(decided[x.Name.Key]),
                     FalseAlarms = CreateFindings(falseAlarms[x.Name.Key]),
                     Covered = CreateFindings(covered[x.Name.Key]),
+                    SetAside = CreateFindings(setAside[x.Name.Key]),
                 };
             })
             // What needs attention first
-            .OrderBy(x => x.Result switch { CheckResult.Found => 0, CheckResult.NotIdentified => 1, CheckResult.NotChecked => 2, CheckResult.Decided or CheckResult.FalseAlarm or CheckResult.Covered => 3, CheckResult.NoPublicSource => 4, _ => 5 })
+            .OrderBy(x => x.Result switch { CheckResult.Found => 0, CheckResult.NotIdentified => 1, CheckResult.NotChecked => 2, CheckResult.Decided or CheckResult.FalseAlarm or CheckResult.Covered or CheckResult.SetAside => 3, CheckResult.NoPublicSource => 4, _ => 5 })
             .ThenByDescending(x => x.Rating?.Severity)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Version, StringComparer.Ordinal)];

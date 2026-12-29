@@ -1,11 +1,13 @@
+using Microsoft.EntityFrameworkCore;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.SignIn;
 
 namespace Yextly.Vardhall.Hub.Commands;
 
 /// <summary>Records which builds are in use, and where.</summary>
-internal sealed partial class BuildMarker(HubReader reader, IRunningContainers running, TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<BuildMarker> logger) : IDisposable
+internal sealed partial class BuildMarker(HubReader reader, IRunningContainers running, IEnvironmentFiles files, TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<BuildMarker> logger) : IDisposable
 {
     // A command that lost its connection can start again while the first one still changes builds
     private readonly SemaphoreSlim _place = new(1);
@@ -41,15 +43,32 @@ internal sealed partial class BuildMarker(HubReader reader, IRunningContainers r
         var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
         var (projects, bundles) = await source.Container.ReadCurrentBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
         var remembered = await running.GetAsync(cancellationToken).ConfigureAwait(false);
-        var plan = UsagePlanner.Create(projects, bundles, request.Environments, request.Removed, clock.GetUtcNow(), TimeSpan.FromDays(request.MaximumAgeDays), request.DeactivateApplications, remembered);
+        var last = await files.GetAsync(cancellationToken).ConfigureAwait(false);
+        var plan = UsagePlanner.Create(projects, bundles, request.Environments, request.Removed, clock.GetUtcNow(), TimeSpan.FromDays(request.MaximumAgeDays), request.DeactivateApplications, remembered, x => last.GetValueOrDefault(DatabaseRunningContainers.Clean(x))?.Timestamp);
         var known = remembered.Select(x => x.Environment).ToHashSet(StringComparer.Ordinal);
         if (!request.IsDryRun)
         {
             // First, because nothing is marked yet when this fails
             await running.SaveAsync(plan.UnknownByEnvironment, plan.FullyKnown, cancellationToken).ConfigureAwait(false);
+            await files.ForgetAsync(plan.Gone, cancellationToken).ConfigureAwait(false);
         }
 
         var (changes, failures) = request.IsDryRun ? (plan.Changes, []) : await ApplyAsync(source, plan.Changes, lifetime.ApplicationStopping).ConfigureAwait(false);
+
+        // Last, and only when all of it worked. Otherwise the pages would show old data with a new day
+        if (!request.IsDryRun && (failures.Count == 0))
+        {
+            try
+            {
+                await files.SaveAsync(plan.Files, lifetime.ApplicationStopping).ConfigureAwait(false);
+            }
+            catch (Exception ex) when ((ex is OperationCanceledException or DbUpdateException) || SignInSetup.IsFromDatabase(ex))
+            {
+                // The sender still has to learn what was changed
+                LogNotKept(ex);
+                failures = ["The builds were changed, but the time of the files could not be kept, so the pages show an older one or none. It is safe to run it again."];
+            }
+        }
 
         if (!request.IsDryRun)
         {
@@ -114,6 +133,9 @@ internal sealed partial class BuildMarker(HubReader reader, IRunningContainers r
 
         return (changed, failures);
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The time of the files of the environments could not be kept.")]
+    private partial void LogNotKept(Exception exception);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Changed} of {Planned} builds were changed to say where they are in use. {Failures}")]
     private partial void LogMarked(int changed, int planned, IReadOnlyList<string> failures);

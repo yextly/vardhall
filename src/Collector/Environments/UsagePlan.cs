@@ -22,6 +22,12 @@ internal sealed record UsagePlan
     /// <summary>The environments for which that is all there is. In the others, what ran before may still run. In small letters.</summary>
     public required IReadOnlyList<string> FullyKnown { get; init; }
 
+    /// <summary>The files that are trusted, by environment in small letters.</summary>
+    public required IReadOnlyDictionary<string, TrustedFile> Files { get; init; }
+
+    /// <summary>The environments that a person confirmed as gone. In small letters.</summary>
+    public required IReadOnlyList<string> Gone { get; init; }
+
     /// <summary>Applications inside a container in use that have no SBOM in the hub, so nobody checks them.</summary>
     public required IReadOnlyList<(ApplicationReference Application, ContainerReference Container)> UnknownApplications { get; init; }
 
@@ -31,3 +37,7 @@ internal sealed record UsagePlan
     /// <summary>Entries without an SBOM. Each one can be a bundle that is missing, so no application becomes inactive.</summary>
     public required IReadOnlyList<HubProject> Empty { get; init; }
 }
+
+/// <param name="Timestamp">What the file itself says.</param>
+/// <param name="DataFrom">From when everything is that the hub shows for the environment, with what its cluster shares. Null when a part of it stays as it was.</param>
+internal sealed record TrustedFile(DateTimeOffset Timestamp, DateTimeOffset? DataFrom);

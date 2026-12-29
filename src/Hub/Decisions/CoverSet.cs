@@ -32,8 +32,7 @@ internal sealed class CoverSet
         var byLine = exceptions.ToLookup(x => (x.Product, x.Line));
         var findings = snapshot.AllFindings ?? [];
         var dangerous = LinkedNumbers.Find(findings, IsDangerous, isExplained: false);
-        // One source with a likelihood is enough. Without any, nobody knows whether it is likely. The one of an advisory for several CVE numbers can be for another of them
-        var rated = findings.Where(x => (x.Vulnerability.Likelihood != null) && (Vulnerability.ChooseIds(x.Vulnerability.Names).Count == 1)).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
+        var rated = FindRated(findings);
 
         foreach (var build in findings.GroupBy(x => x.Project))
         {
@@ -59,6 +58,11 @@ internal sealed class CoverSet
 
         return result;
     }
+
+    /// <summary>The numbers with a likelihood.</summary>
+    /// <remarks>One source is enough. Without any, nobody knows whether it is likely. The one of an advisory for several CVE numbers can be for another of them.</remarks>
+    public static HashSet<string> FindRated(IEnumerable<Finding> findings) =>
+        findings.Where(x => (x.Vulnerability.Likelihood != null) && (Vulnerability.ChooseIds(x.Vulnerability.Names).Count == 1)).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>The exceptions that count for a finding in at least one environment.</summary>
     public IReadOnlyList<SupportException> Find(Finding finding) => _exceptions.GetValueOrDefault(finding) ?? [];

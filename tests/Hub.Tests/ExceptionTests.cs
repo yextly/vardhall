@@ -573,6 +573,42 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.Empty(await GetAllAsync());
     }
 
+    [Theory]
+    [InlineData(CheckMode.Off, 1, 0)]
+    [InlineData(CheckMode.Count, 1, 1)]
+    [InlineData(CheckMode.On, 0, 1)]
+    public async Task ARuleOnlyCountsWhereTheExceptionDoesNot(CheckMode mode, int openInWest, int setAsideInWest)
+    {
+        AddFinding(AddBuild("Orders", "1", tags: ["env:east", "env:west"]), "CVE-2026-1", "LOW");
+        await MakeAsync(Good);
+        Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("PUT", $"api/rules/{RuleKind.LowRisk}", new RuleChange(mode == CheckMode.Off ? CheckMode.Count : mode))).Status);
+        if (mode == CheckMode.Off)
+        {
+            await _administrator.SendAsync("PUT", $"api/rules/{RuleKind.LowRisk}", new RuleChange(mode));
+        }
+
+        // The exception comes first, whatever the rule does
+        var east = await GetFindingsAsync("&environment=east");
+        Assert.Equal((0, 1, 0), (east.Total, east.Covered, east.SetAside));
+        var west = await GetFindingsAsync("&environment=west");
+        Assert.Equal((openInWest, 0, setAsideInWest), (west.Total, west.Covered, west.SetAside));
+        Assert.Equal(1, (await GetFindingsAsync("")).Covered);
+    }
+
+    [Theory]
+    [InlineData(CheckMode.Count)]
+    [InlineData(CheckMode.On)]
+    public async Task TheRuleCountsNothingInUseWhereTheExceptionCoversAllOfIt(CheckMode mode)
+    {
+        AddFinding(AddBuild("Orders", "1", isLatest: true, tags: "env:east"), "CVE-2026-1", "LOW");
+        await MakeAsync(Good);
+        await _administrator.SendAsync("PUT", $"api/rules/{RuleKind.LowRisk}", new RuleChange(mode));
+
+        // Only the next delivery is left
+        var rule = Assert.Single(await GetAsync<IReadOnlyList<RuleStatus>>("rules"));
+        Assert.Equal((1, 0), (rule.Matching, rule.MatchingInUse));
+    }
+
     private JsonObject AddBuild(string name, string version, bool isLatest = false, params string[] tags)
     {
         var build = _host.Hub.AddBuild("APPLICATION", name, version, latest: isLatest, tags: tags);

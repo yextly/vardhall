@@ -1,7 +1,8 @@
 @page "/vulnerabilities"
 @inject NavigationManager Navigation
+@inject SessionState State
 
-<Loaded T="FindingList" KeepsContent="true" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. A false alarm is one that the maker of the component proves wrong, for example because the installed version has the fix. The page of a vulnerability shows the proof. &quot;Look again&quot; shows what was decided as not affected before attackers used it. An exception for a product whose support has ended covers its vulnerabilities where it counts, but never those that attackers use, that have a likelihood of 10 % or more, or where one of the two is not known. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
+<Loaded @ref="_loaded" T="FindingList" KeepsContent="true" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. A false alarm is one that the maker of the component proves wrong, for example because the installed version has the fix. The page of a vulnerability shows the proof. &quot;Look again&quot; shows what was decided as not affected before attackers used it. An exception for a product whose support has ended covers its vulnerabilities where it counts, but never those that attackers use, that have a likelihood of 10 % or more, or where one of the two is not known. &quot;Set aside by a rule&quot; means not urgent, and never that nothing is affected. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
     <BeforeContent Context="known">
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -10,6 +11,13 @@
                     <button type="button" aria-pressed="@(CurrentUse == use ? "true" : "false")" @onclick="() => Go(use, _current, CurrentGroup, IsUrgent, Environment)">@name</button>
                 }
             </div>
+            @if (Component == null)
+            {
+                <div role="group" aria-label="One line for each" class="segments">
+                    <button type="button" aria-pressed="@(IsByComponent ? "false" : "true")" @onclick="() => Navigation.NavigateTo(GetAddress(CurrentUse, _current, CurrentGroup, IsUrgent, Environment, null, false))">By vulnerability</button>
+                    <button type="button" aria-pressed="@(IsByComponent ? "true" : "false")" @onclick="() => Navigation.NavigateTo(GetAddress(CurrentUse, _current, CurrentGroup, IsUrgent, Environment, null, true))">By component</button>
+                </div>
+            }
             <div role="group" aria-label="Severity" class="segments severities">
                 <button type="button" aria-pressed="@(_current.Count == 0 ? "true" : "false")" @onclick="() => Go(CurrentUse, [], CurrentGroup, IsUrgent, Environment)">All severities</button>
                 @foreach (var severity in _severities.Where(s => (s != Contracts.Severity.Info) || (known?.Severities.ContainsKey(s) == true) || _current.Contains(s)))
@@ -28,13 +36,19 @@
             <label class="check"><input type="checkbox" checked="@IsNewLook" @onchange="() => Go(CurrentUse, _current, IsNewLook ? Group.Open : Group.NewLook, IsUrgent, Environment)" /> Look again@(known is { NeedNewLook: > 0 } ? $" ({Text.Number(known.NeedNewLook)})" : "")</label>
             <label class="check"><input type="checkbox" checked="@IsFalseAlarm" @onchange="() => Go(CurrentUse, _current, IsFalseAlarm ? Group.Open : Group.FalseAlarm, IsUrgent, Environment)" /> False alarms</label>
             <label class="check"><input type="checkbox" checked="@IsCovered" @onchange="() => Go(CurrentUse, _current, IsCovered ? Group.Open : Group.Covered, IsUrgent, Environment)" /> Covered by an exception</label>
+            <label class="check"><input type="checkbox" checked="@IsSetAside" @onchange="() => Go(CurrentUse, _current, IsSetAside ? Group.Open : Group.SetAside, IsUrgent, Environment)" /> @(known?.IsRuleOnlyCounting == true ? "A rule would set aside" : "Set aside by a rule")</label>
             @if (Environment != null)
             {
                 <button type="button" class="button" @onclick="() => Go(CurrentUse, _current, CurrentGroup, IsUrgent, null)">Show all environments</button>
             }
+            @if (Component != null)
+            {
+                <button type="button" class="button" @onclick="() => Navigation.NavigateTo(GetAddress(CurrentUse, _current, CurrentGroup, IsUrgent, Environment, null, true))">Show all components</button>
+            }
         </div>
     </BeforeContent>
     <ChildContent Context="x">
+        @{ Forget(x); }
         <section class="card">
             @if (x.Counts == null)
             {
@@ -66,20 +80,57 @@
                 {
                     <p>@Text.Count(x.WithoutLikelihood, "other vulnerability", "other vulnerabilities") @(x.WithoutLikelihood == 1 ? "has" : "have") no likelihood, so it is not known whether @(x.WithoutLikelihood == 1 ? "it is" : "they are") urgent.</p>
                 }
-                @if (x.Items.Count == 0)
+                @if (x.Components is { Count: > 0 } components)
+                {
+                    <LongTable Items="components" Label="Components" Empty="">
+                        <Header><th scope="col" class="w35">Component</th><th scope="col">Vulnerabilities</th><th scope="col">Worst</th><th scope="col" class="number">Environments</th><th scope="col">Products</th></Header>
+                        <Row Context="item">
+                            <th scope="row"><a href="@GetAddress(CurrentUse, _current, CurrentGroup, IsUrgent, Environment, item.Component, false)">@item.Name @(string.IsNullOrEmpty(item.Version) ? "(no version)" : item.Version)</a></th>
+                            <td>
+                                <b class="big">@Text.Number(item.Vulnerabilities)</b>
+                                @if (item.Urgent > 0)
+                                {
+                                    <small>Urgent: @Text.Number(item.Urgent)@(item.Exploited > 0 ? $", used by attackers: {Text.Number(item.Exploited)}" : "")</small>
+                                }
+                            </td>
+                            <td><RatingBadge Value="item.Worst" /></td>
+                            <td class="number"><b class="big">@Text.Number(item.Environments)</b></td>
+                            <td><InProducts Items="item.Products" /></td>
+                        </Row>
+                    </LongTable>
+                    @if (x.TotalComponents > components.Count)
+                    {
+                        <p class="empty">These are only the first @Text.Number(components.Count) of @Text.Number(x.TotalComponents) components. Use the filters to see the others.</p>
+                    }
+                }
+                else if (x.Items.Count == 0)
                 {
                     <p class="empty">The hub reports nothing that matches these filters.</p>
                 }
                 else
                 {
+                    @if (CanChoose && x.Items.Any(CanBeChosen))
+                    {
+                        <p class="summary">
+                            <button type="button" class="button" @onclick="() => _chosen = [.. x.Items.Where(CanBeChosen).Select(f => f.Vulnerability)]">Choose all that are shown</button>
+                            @if (_chosen.Count > 0)
+                            {
+                                <button type="button" class="button" @onclick="() => _chosen = []">Choose none</button>
+                            }
+                        </p>
+                    }
                     <div class="scroll" tabindex="0" role="region" aria-label="Vulnerabilities">
                         <table class="has-extra" aria-label="Vulnerabilities">
                             <thead><tr><th scope="col" class="w35">Vulnerability</th><th scope="col">Severity</th><th scope="col" class="w30 extra">Component</th><th scope="col" class="number extra">Environments</th><th scope="col" class="extra"><NewestHead IsVulnerability="true" /></th></tr></thead>
                             <tbody>
                                 @foreach (var finding in x.Items)
                                 {
-                                    <tr>
+                                    <tr @key="(_version, finding.Vulnerability, finding.Component)">
                                         <th scope="row">
+                                            @if (CanChoose && CanBeChosen(finding))
+                                            {
+                                                <label class="check"><input type="checkbox" checked="@_chosen.Contains(finding.Vulnerability)" aria-label="Choose @finding.Vulnerability" @onchange="e => Choose(finding, e.Value is true)" /> Choose</label>
+                                            }
                                             <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.Vulnerability</a> <EntryLink Number="@finding.Vulnerability" /></div>
                                             @if (!string.IsNullOrWhiteSpace(finding.Title))
                                             {
@@ -119,6 +170,11 @@
                 }
             }
         </section>
+        @if (CanChoose)
+        {
+            @* Only what is still in the list, because another person can have decided meanwhile *@
+            <SeveralDecisions @key="_version" Chosen="@([.. x.Items.Where(f => CanBeChosen(f) && _chosen.Contains(f.Vulnerability)).Select(f => f.Vulnerability)])" GetChosen="() => _chosen" Component="@Component" Name="@ComponentName(x)" Builds="x.Builds" Changed="ReloadAsync" />
+        }
     </ChildContent>
 </Loaded>
 
@@ -137,6 +193,10 @@
     private static readonly (FindingUse Use, string Name)[] _uses = [(FindingUse.InUse, "In use"), (FindingUse.Newest, "Newest builds only"), (FindingUse.Other, "Other builds")];
     private static readonly Severity[] _severities = [.. Enum.GetValues<Severity>().OrderDescending()];
 
+    private Loaded<FindingList>? _loaded;
+    private HashSet<string> _chosen = [];
+    // New for each list, so the browser keeps no checkbox of the one before
+    private int _version;
     private int _take = Step;
     private IReadOnlyList<Severity> _current = [];
     private string? _filters;
@@ -163,11 +223,26 @@
     [SupplyParameterFromQuery(Name = "covered")]
     public bool IsCovered { get; set; }
 
+    [SupplyParameterFromQuery(Name = "setAside")]
+    public bool IsSetAside { get; set; }
+
     [SupplyParameterFromQuery(Name = "urgent")]
     public bool IsUrgent { get; set; }
 
     [SupplyParameterFromQuery]
     public string? Environment { get; set; }
+
+    /// <summary>Only this version of a component.</summary>
+    [SupplyParameterFromQuery]
+    public string? Component { get; set; }
+
+    [SupplyParameterFromQuery(Name = "byComponent")]
+    public bool ShowsComponents { get; set; }
+
+    private bool IsByComponent => ShowsComponents && (Component == null);
+
+    // The others have a decision, or need no decision
+    private bool CanChoose => (Component != null) && (CurrentGroup == Group.Open) && (State.Session?.Role is Role.Editor or Role.Administrator);
 
     private enum Group
     {
@@ -176,9 +251,10 @@
         NewLook,
         FalseAlarm,
         Covered,
+        SetAside,
     }
 
-    private Group CurrentGroup => IsNewLook ? Group.NewLook : IsFalseAlarm ? Group.FalseAlarm : IsDecided ? Group.Decided : IsCovered ? Group.Covered : Group.Open;
+    private Group CurrentGroup => IsNewLook ? Group.NewLook : IsFalseAlarm ? Group.FalseAlarm : IsDecided ? Group.Decided : IsCovered ? Group.Covered : IsSetAside ? Group.SetAside : Group.Open;
 
     private static List<(Group Group, string Name)> GetOthers(FindingList list)
     {
@@ -187,6 +263,8 @@
             (Group.Decided, list.Decided, $"{Text.Number(list.Decided)} with a decision"),
             (Group.FalseAlarm, list.FalseAlarms, Text.Count(list.FalseAlarms, "false alarm")),
             (Group.Covered, list.Covered, $"{Text.Number(list.Covered)} covered by an exception"),
+            // While the rule only counts, they are in the numbers
+            (Group.SetAside, list.IsRuleOnlyCounting ? 0 : list.SetAside, $"{Text.Number(list.SetAside)} set aside by a rule"),
         ];
         return [.. all.Where(x => x.Count > 0).Select(x => (x.Group, x.Name))];
     }
@@ -196,7 +274,8 @@
     // The order of the buttons, so the same choice always has the same address
     private IReadOnlyList<Severity> Toggle(Severity severity) => [.. _severities.Where(x => _current.Contains(x) != (x == severity))];
 
-    private string Introduction => Environment != null ? $"In the builds that {Environment} uses."
+    private string Introduction => Component != null ? "In one version of a component."
+        : Environment != null ? $"In the builds that {Environment} uses."
         : CurrentUse switch
         {
             FindingUse.InUse => "In builds that an environment uses.",
@@ -204,7 +283,7 @@
             _ => "In active builds that no environment uses and that are not the newest.",
         };
 
-    private string Address => $"{GetAddress(CurrentUse, _current, CurrentGroup, IsUrgent, Environment)}&take={_take.ToString(CultureInfo.InvariantCulture)}";
+    private string Address => $"{GetAddress(CurrentUse, _current, CurrentGroup, IsUrgent, Environment)}&take={(IsByComponent ? Most : _take).ToString(CultureInfo.InvariantCulture)}";
 
     protected override void OnParametersSet()
     {
@@ -217,12 +296,44 @@
         var filters = GetAddress(CurrentUse, _current, CurrentGroup, IsUrgent, Environment);
         if (filters != _filters)
         {
-            (_filters, _take) = (filters, Step);
+            (_filters, _take, _chosen, _version) = (filters, Step, [], _version + 1);
         }
     }
 
     private void Go(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment) => Navigation.NavigateTo(GetAddress(use, severities, group, isUrgent, environment));
 
-    private static string GetAddress(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment) =>
-        $"vulnerabilities?use={use}{string.Concat(severities.Select(x => $"&severity={x}"))}{group switch { Group.Decided => "&decided=true", Group.NewLook => "&lookAgain=true", Group.FalseAlarm => "&falseAlarms=true", Group.Covered => "&covered=true", _ => "" }}{(isUrgent ? "&urgent=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}";
+    // What attackers use, or used, needs a decision of its own
+    private static bool CanBeChosen(FindingSummary finding) => !finding.IsExploited && !finding.WasExploited;
+
+    private void Choose(FindingSummary finding, bool isChosen)
+    {
+        if (isChosen)
+        {
+            _chosen.Add(finding.Vulnerability);
+        }
+        else
+        {
+            _chosen.Remove(finding.Vulnerability);
+        }
+    }
+
+    // Another person can have decided about one of them. When it comes back later, somebody has to choose it again
+    private void Forget(FindingList list) => _chosen.IntersectWith(list.Items.Where(CanBeChosen).Select(x => x.Vulnerability));
+
+    private async Task ReloadAsync(bool isSaved)
+    {
+        if (isSaved)
+        {
+            _chosen = [];
+        }
+
+        await _loaded!.ReloadAsync().ConfigureAwait(true);
+    }
+
+    private static string ComponentName(FindingList list) => list.Items.Count == 0 ? "this version of the component" : $"{list.Items[0].ComponentName} {list.Items[0].ComponentVersion}";
+
+    private string GetAddress(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment) => GetAddress(use, severities, group, isUrgent, environment, Component, IsByComponent);
+
+    private static string GetAddress(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment, string? component, bool isByComponent) =>
+        $"vulnerabilities?use={use}{string.Concat(severities.Select(x => $"&severity={x}"))}{group switch { Group.Decided => "&decided=true", Group.NewLook => "&lookAgain=true", Group.FalseAlarm => "&falseAlarms=true", Group.Covered => "&covered=true", Group.SetAside => "&setAside=true", _ => "" }}{(isUrgent ? "&urgent=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}{(component == null ? "" : $"&component={Uri.EscapeDataString(component)}")}{(isByComponent ? "&byComponent=true" : "")}";
 }

@@ -1,7 +1,10 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Collector.Tests;
+using EnvironmentFile = Yextly.Vardhall.Collector.Tests.EnvironmentFile;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Tests;
@@ -10,6 +13,8 @@ namespace Yextly.Vardhall.Hub.Tests;
 public sealed class RunningContainerTests
 {
     private const string Test = "cluster-a/quillfern/test";
+
+    private static readonly DateTimeOffset _fileTime = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
     public async Task AnEnvironmentAppearsAlthoughTheHubKnowsNoneOfItsContainers()
@@ -119,6 +124,128 @@ public sealed class RunningContainerTests
     }
 
     [Fact]
+    public async Task AnEnvironmentSaysFromWhenItsDataAre()
+    {
+        await using var host = await CommandHost.StartAsync();
+        host.Hub.AddBuild("CONTAINER", EnvironmentFile.Ingress, "1.0", tags: "env:from-before");
+        host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0");
+        await MarkAsync(host.Client, [Environment("Test", null, (EnvironmentFile.Shop, "2.0")), Environment("broken", null, isComplete: false, (EnvironmentFile.Shop, "2.0"))]);
+
+        // Of an incomplete file, and of one from before this was kept, nobody knows it
+        Assert.Equal([("broken", null, false), ("from-before", null, false), ("test", _fileTime, false)], await GetAgesAsync());
+        var overview = await GetAsync<Overview>(host.Client, "overview");
+        Assert.Equal((0, 2), (overview.OldEnvironments.Count, overview.EnvironmentsOfUnknownAge));
+
+        host.Time.Now = _fileTime.AddDays(30).AddSeconds(-1);
+        Assert.False((await GetAsync<EnvironmentDetail>(host.Client, "environment?name=test")).Age.IsOld);
+        host.Time.Now = _fileTime.AddDays(30);
+        Assert.Equal(new DataAge(_fileTime, true), (await GetAsync<EnvironmentDetail>(host.Client, "environment?name=TEST")).Age);
+        Assert.Equal(["test"], (await GetAsync<Overview>(host.Client, "overview")).OldEnvironments);
+
+        // The old file again, one that is incomplete, and a try are no news
+        await MarkAsync(host.Client, [Environment("test", null, (EnvironmentFile.Shop, "2.0"))]);
+        await MarkAsync(host.Client, [WithTime(Environment("test", null, isComplete: false, (EnvironmentFile.Shop, "2.0")), host.Time.Now)]);
+        await MarkAsync(host.Client, [WithTime(Environment("test", null, (EnvironmentFile.Shop, "2.0")), host.Time.Now)], isDryRun: true);
+        Assert.Contains(("test", _fileTime, true), await GetAgesAsync());
+
+        var newer = host.Time.Now;
+        await MarkAsync(host.Client, [WithTime(Environment("test", null, (EnvironmentFile.Shop, "2.0")), newer)]);
+        // The builds on the pages are still the ones from before
+        Assert.Contains(("test", _fileTime, true), await GetAgesAsync(isNew: false));
+        Assert.Contains(("test", newer, false), await GetAgesAsync());
+
+        async Task<IEnumerable<(string, DateTimeOffset?, bool)>> GetAgesAsync(bool isNew = true)
+        {
+            // A reading is kept for a while
+            host.Time.Now = host.Time.Now.AddMinutes(isNew ? 6 : 0);
+            return (await GetAsync<IReadOnlyList<EnvironmentSummary>>(host.Client, "environments")).Select(x => (x.Name, x.Age.From, x.Age.IsOld));
+        }
+    }
+
+    [Fact]
+    public async Task AnOlderFileTakesNothingAway()
+    {
+        await using var host = await CommandHost.StartAsync();
+        foreach (var version in new[] { "1.0", "2.0" })
+        {
+            host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, version);
+        }
+
+        var newer = _fileTime.AddMinutes(30);
+        await MarkAsync(host.Client, [WithTime(Environment("test", null, (EnvironmentFile.Shop, "2.0")), newer)]);
+
+        // Somebody runs the job from before again
+        var result = await MarkAsync(host.Client, [Environment("test", null, (EnvironmentFile.Shop, "1.0"))]);
+
+        Assert.Contains("older than the last one", result["problems"]!.ToJsonString(), StringComparison.Ordinal);
+        host.Time.Now = host.Time.Now.AddMinutes(6);
+        var environment = await GetAsync<EnvironmentDetail>(host.Client, "environment?name=test");
+        Assert.Equal((2, newer), (host.Hub.Server.Projects.Count(x => x["tags"]!.ToJsonString().Contains("env:test", StringComparison.Ordinal)), environment.Age.From));
+    }
+
+    [Fact]
+    public async Task AnEnvironmentBecomesOldWithItsCluster()
+    {
+        await using var host = await CommandHost.StartAsync();
+        await MarkAsync(host.Client, [Environment("test", "cluster-a", (EnvironmentFile.Shop, "2.0")), Environment("cluster-a", null, (EnvironmentFile.Ingress, "1.0"))]);
+
+        // Only its own file still comes
+        host.Time.Now = _fileTime.AddDays(30);
+        await MarkAsync(host.Client, [WithTime(Environment("test", "cluster-a", (EnvironmentFile.Shop, "2.0")), host.Time.Now)]);
+        host.Time.Now = host.Time.Now.AddMinutes(6);
+
+        Assert.Equal(new DataAge(_fileTime, true), (await GetAsync<EnvironmentDetail>(host.Client, "environment?name=test")).Age);
+    }
+
+    [Fact]
+    public async Task TheTimeIsNotNewerThanTheBuildsWhenThePluginStopsAnswering()
+    {
+        await using var host = await CommandHost.StartAsync();
+        host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0", tags: "env:test");
+        Assert.Null(Assert.Single(await GetAsync<IReadOnlyList<EnvironmentSummary>>(host.Client, "environments")).Age.From);
+        host.Time.Now = host.Time.Now.AddMinutes(1);
+        await MarkAsync(host.Client, [Environment("test", null, (EnvironmentFile.Shop, "2.0"))]);
+
+        host.Hub.Override = _ => FakeHub.Refuse(System.Net.HttpStatusCode.Forbidden);
+        host.Time.Now = host.Time.Now.AddMinutes(6);
+        Assert.Null(Assert.Single(await GetAsync<IReadOnlyList<EnvironmentSummary>>(host.Client, "environments")).Age.From);
+
+        host.Hub.Override = _ => null;
+        host.Time.Now = host.Time.Now.AddMinutes(6);
+        Assert.Equal(_fileTime, Assert.Single(await GetAsync<IReadOnlyList<EnvironmentSummary>>(host.Client, "environments")).Age.From);
+    }
+
+    [Fact]
+    public async Task ARemovedEnvironmentIsForgottenAlsoWhenABuildCannotBeChanged()
+    {
+        await using var host = await CommandHost.StartAsync();
+        host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0");
+        await MarkAsync(host.Client, [Environment("test", null, (EnvironmentFile.Shop, "2.0"))]);
+        host.Hub.Override = x => x.Method == HttpMethod.Get ? null : FakeHub.Refuse(System.Net.HttpStatusCode.Forbidden);
+        Assert.NotEmpty((await MarkAsync(host.Client, [Environment("other", null, (EnvironmentFile.Shop, "2.0"))], ["Test"]))["failures"]!.AsArray());
+        host.Hub.Override = _ => null;
+
+        // It comes back with a file that does not count
+        await MarkAsync(host.Client, [Environment("test", null, isComplete: false, (EnvironmentFile.Shop, "2.0"))]);
+
+        Assert.Null((await GetAsync<IReadOnlyList<EnvironmentSummary>>(host.Client, "environments")).Single(x => x.Name == "test").Age.From);
+    }
+
+    [Fact]
+    public async Task AMarkingThatDidNotWorkMakesNothingLookNew()
+    {
+        await using var host = await CommandHost.StartAsync();
+        host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0");
+        host.Hub.AddBuild("CONTAINER", EnvironmentFile.Ingress, "1.0", tags: "env:test");
+        host.Hub.Override = x => x.Method == HttpMethod.Get ? null : FakeHub.Refuse(System.Net.HttpStatusCode.Forbidden);
+
+        var result = await MarkAsync(host.Client, [Environment("test", null, (EnvironmentFile.Shop, "2.0"))]);
+
+        Assert.NotEmpty(result["failures"]!.AsArray());
+        Assert.Null(Assert.Single(await GetAsync<IReadOnlyList<EnvironmentSummary>>(host.Client, "environments")).Age.From);
+    }
+
+    [Fact]
     public async Task TheDatabaseKeepsWhatTheLastRunFound()
     {
         await using var host = await SignInHost.StartAsync();
@@ -143,6 +270,7 @@ public sealed class RunningContainerTests
         await RunAsync([Environment("one", null, (EnvironmentFile.Shop, "1.0")), Environment("two", null, (EnvironmentFile.Shop, "1.0"))]);
         await host.RestartAsync();
         Assert.Equal(["one 1.0", "two 1.0"], await GetMissingAsync());
+        Assert.Equal([("one", _fileTime), ("two", _fileTime)], await GetFilesAsync());
 
         // What an incomplete file does not list can still run. Without a file, nothing changes
         await RunAsync([Environment("one", null, (EnvironmentFile.Shop, "2.0"))]);
@@ -153,10 +281,47 @@ public sealed class RunningContainerTests
         var result = await RunAsync([Environment("one", null, (EnvironmentFile.Shop, "2.0"))], "Two", "three");
         Assert.Equal(["three"], result["alreadyRemoved"]!.AsArray().Select(x => x!.GetValue<string>()));
         Assert.Equal(["one 2.0"], await GetMissingAsync());
+        Assert.Equal([("one", _fileTime)], await GetFilesAsync());
+
+        // A newer file counts, and an older one after it does not
+        var newer = _fileTime.AddMinutes(30);
+        await RunAsync([WithTime(Environment("one", null, (EnvironmentFile.Shop, "2.0")), newer)]);
+        await RunAsync([Environment("one", null, (EnvironmentFile.Shop, "1.0"))]);
+        Assert.Equal(["one 1.0", "one 2.0"], await GetMissingAsync());
+        Assert.Equal([("one", newer)], await GetFilesAsync());
 
         // The database does not take every character
         await RunAsync([Environment("one\0", null, (EnvironmentFile.Shop, "3.0\0"))]);
-        Assert.Equal(["one 2.0", "one? 3.0?"], await GetMissingAsync());
+        Assert.Equal(["one 1.0", "one 2.0", "one? 3.0?"], await GetMissingAsync());
+        Assert.Equal([("one", newer), ("one?", _fileTime)], await GetFilesAsync());
+
+        // The file of the cluster comes only once
+        await RunAsync([Environment("three", "cluster-a", (EnvironmentFile.Shop, "5.0")), Environment("cluster-a", null, (EnvironmentFile.Ingress, "1.0"))]);
+        await RunAsync([WithTime(Environment("three", "cluster-a", (EnvironmentFile.Shop, "5.0")), newer)]);
+        await GetMissingAsync();
+        Assert.Contains(("three", _fileTime), await GetFilesAsync());
+
+        // The same name for a page, and two for the database
+        await RunAsync([Environment("\u03c3", null, (EnvironmentFile.Shop, "4.0"))]);
+        await RunAsync([WithTime(Environment("\u03c2", null, (EnvironmentFile.Shop, "4.0")), newer)]);
+        await GetMissingAsync();
+        Assert.Contains(await GetFilesAsync(), x => x.Item2 == _fileTime && x.Item1 is "\u03c3" or "\u03c2");
+
+        // The builds were changed, so the sender learns it
+        await host.UseAsync(x => x.GetRequiredService<Storage.VardhallDbContext>().Database.ExecuteSqlRawAsync("ALTER TABLE environment_files ADD CONSTRAINT full_disk CHECK (false) NOT VALID", TestContext.Current.CancellationToken));
+        result = await RunAsync([WithTime(Environment("one", null, (EnvironmentFile.Shop, "2.0")), newer.AddMinutes(1))]);
+        Assert.Contains("the time of the files could not be kept", Assert.Single(result["failures"]!.AsArray())!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Contains("one 2.0", await GetMissingAsync());
+        Assert.Contains(("one", newer), await GetFilesAsync());
+
+        async Task<IEnumerable<(string, DateTimeOffset?)>> GetFilesAsync() =>
+            (await GetAsync<IReadOnlyList<EnvironmentSummary>>(host.Client, "environments", keys[KeyPurpose.Read])).Select(x => (x.Name, x.Age.From));
+    }
+
+    private static JsonObject WithTime(JsonObject environment, DateTimeOffset time)
+    {
+        environment["timestamp"] = time.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        return environment;
     }
 
     private static JsonObject Environment(string name, string? cluster, params (string Name, string Version)[] containers) => Environment(name, cluster, isComplete: true, containers);

@@ -3,17 +3,18 @@
 The pages show which environments and bundles are affected, what is in use, and what could **not** be checked. They are the only pages people use. Dependency-Track stays behind
 them, as a [plugin](Hub.md). Its settings are still made there, by administrators.
 
-This is a first version. The pages only read, apart from accounts, keys, [exceptions](#exceptions-for-products-without-support) and [decisions](#decisions-about-vulnerabilities). The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
+This is a first version. The pages only read, apart from accounts, keys, [exceptions](#exceptions-for-products-without-support), [decisions](#decisions-about-vulnerabilities) and the [rule for low risk](#the-rule-for-low-risk). The [README](../../README.md#run-the-web-pages) shows how to run it, and [Sign-in](Sign-in.md) who gets in.
 
 ## The pages
 
 | Page | Shows |
 | --- | --- |
 | Overview | The first vulnerabilities to look at, the builds without an SBOM, and how much could not be checked |
-| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision, [look again](#decisions-about-vulnerabilities), [false alarms](False-alarms.md), covered by an [exception](#exceptions-for-products-without-support) |
+| Vulnerabilities | One line for each vulnerability in each version of a component. Filters: in use, newest builds only, other builds, one or more severities, urgent, one environment, with a decision, [look again](#decisions-about-vulnerabilities), [false alarms](False-alarms.md), covered by an [exception](#exceptions-for-products-without-support), set aside by a [rule](#the-rule-for-low-risk). "By component" shows one line for each version of a component instead, with the same filters. Its link shows only the vulnerabilities of that one |
 | Vulnerability | What each source says, with a link to its entry there, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | When the products in the builds stop getting security fixes. It starts with what has ended or ends soon. Filters: in use, newest builds only, other builds, the state, and tolerated. The page of a product has its dates, links to its maker, where it runs, and the files that contain it |
 | Exceptions | Products without support that have to stay, with the reason, the person responsible and the last day |
+| Rules | What the [rule for low risk](#the-rule-for-low-risk) sets aside, and who turned it on |
 | Kubernetes | The APIs that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page, and without its plugin there is no entry in the menu |
 | Components | "Where is it used?" for a package, the number of a vulnerability, a container, an application or a bundle |
 | Applications, Containers | Each one with its newest build and what is in use |
@@ -31,8 +32,9 @@ Vardhall.
 
 | Word | Meaning |
 | --- | --- |
-| Open | Found, no decision or exception counts for it, and it is no false alarm. All the numbers of vulnerabilities are open ones |
+| Open | Found, no decision or exception counts for it, no rule sets it aside, and it is no false alarm. All the numbers of vulnerabilities are open ones |
 | Covered by an exception | It is in a product without support that has to stay. It is never shown as safe |
+| Set aside by a rule | [The rule for low risk](#the-rule-for-low-risk) is on and matches it. It is not urgent. It never means "not affected" |
 | False alarm | The maker of the component proves that this version does not have it. See [False alarms](False-alarms.md) |
 | Probably a false alarm | The same proof, but it stays open until a person decides, because attackers use it or the check only counts |
 | Used by attackers | A source knows of attacks with it, such as the list of known exploited vulnerabilities of CISA |
@@ -127,14 +129,35 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 - An application and the container that ships it are two products. A vulnerability in both needs two decisions, or one for everywhere
 - After the last day, in UTC, the vulnerability is open again
 - **When attackers start to use a vulnerability, "Risk accepted" does not count any more, and it is open again.** "Not affected" still counts, but the entry is under "Look again" in the list, and "Overview" says how many there are. It leaves that list when somebody decides again, or undoes the decision
-- Vardhall remembers that it saw this, so nothing that somebody decided about is closed again when a source loses its list of what attackers use. This is also true for an exception or a false alarm, and after the decision ended or was undone. Only a new decision closes it. It looks every hour, also when nobody opens a page
+- Vardhall remembers that it saw this, so nothing that somebody decided about is closed again when a source loses its list of what attackers use. This is also true for an exception, a false alarm or a rule, and after the decision ended or was undone. Only a new decision closes it. It looks every hour, also when nobody opens a page
 - A decision that is made after that replaces the older one. When the newer one ends, the vulnerability is open, and the older one does not come back. Undoing the newer one brings the older one back, as it was
 - What attackers do with one CVE number says nothing about another one, also when an advisory names both. When only the advisory itself says that attackers use it, and nothing else says it for one of its CVE numbers, it counts for each of them
 - The risk of a vulnerability that attackers already use can be accepted. The form says that they do, and the decision then counts until its last day
 - A decision from before Vardhall kept this counts as made before attackers used the vulnerability
+- **Several vulnerabilities of one version of a component can get the same decision with one reason:** open the component from the list "By component", and choose them. What attackers use, or used before, cannot be chosen, because it needs a decision of its own. When one of them cannot be decided, none is. Each one is a decision of its own afterwards, with its own line in the audit log
 - Every decision needs a reason. An undone or ended one stays on the page of the vulnerability, and the [audit log](Sign-in.md#what-is-recorded) says who made and undid it
 - A decision changes what is counted as open. It does not change what is inside a build, so the search, the difference between two builds and `vardhall affected` still show it
 - A suppression in Dependency-Track still hides a vulnerability completely. Decide in Vardhall instead, so the reason is visible
+
+## The rule for low risk
+
+A rule sets vulnerabilities aside without a person looking at each one. There is one, and it is **off** until an editor or an administrator changes it on the page "Rules".
+
+| Setting | What happens |
+| --- | --- |
+| Off | Nothing |
+| Only count | Everything stays open. The page and a filter show what the rule would set aside. Start with this |
+| On | What it matches leaves the open ones and all the numbers. The filter "Set aside by a rule" shows it |
+
+- It matches a vulnerability when all of this is true: the severity is low or medium, the [likelihood](#what-the-words-mean) is below 1 %, and attackers are not known to use it
+- **Set aside means "not urgent". It never means "not affected".** The rule does not know whether the code is used
+- **Every source has to agree,** also under a linked number. One that says "high" keeps it open, and so does one that does not answer or did not look at the build
+- **A missing value never counts as low.** Without the EPSS scores, or without the list of known exploited vulnerabilities (KEV), nothing is set aside. The page says how many stay open because of that
+- **What attackers used once is never set aside,** also when the source says later that they do not. Vardhall keeps the number of each one it sees, and looks every hour while the rule counts or is on
+- It is looked at again with every reading. So a vulnerability is open again by itself on the day its severity or its likelihood rises, or attackers use it
+- A decision, a false alarm and an exception come first
+- The search, the page of a build and `vardhall affected` still show it
+- The [audit log](Sign-in.md#what-is-recorded) says who changed it
 
 ## End of life
 
@@ -186,7 +209,7 @@ The page "Kubernetes" lists the APIs that charts use and that Kubernetes removes
 | "Fixed in" | The hub does not send it with the vulnerabilities |
 | How much was checked without a vulnerability | The hub counts components for each build, and the same one is in many. Only what was not checked can be counted once |
 | Names of customers, and since when something runs | The hub knows only the name of an environment. Its structure is a convention, so the pages do not split it |
-| Rules | [Decided, not built yet](Hub.md#decided-not-built-yet) |
+| Rules of your own | Not built yet. There is one [rule](#the-rule-for-low-risk) |
 | Decisions about bundles and environments | Not built yet |
 
 ## How it works

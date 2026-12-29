@@ -5,6 +5,7 @@ using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -61,6 +62,7 @@ internal static class WebHost
         // Without a sign-in there is no database
         builder.Services.AddSingleton(typeof(IAnswerStore), signIn.IsOn ? typeof(DatabaseAnswerStore) : typeof(MemoryAnswerStore));
         builder.Services.AddSingleton(typeof(IRunningContainers), signIn.IsOn ? typeof(DatabaseRunningContainers) : typeof(MemoryRunningContainers));
+        builder.Services.AddSingleton(typeof(IEnvironmentFiles), signIn.IsOn ? typeof(DatabaseEnvironmentFiles) : typeof(MemoryEnvironmentFiles));
         builder.Services.AddSingleton<AnswerCache>();
         builder.Services.AddSingleton<HubReader>();
         builder.Services.AddSingleton(FalseAlarmSettings.Read(builder.Configuration));
@@ -111,6 +113,7 @@ internal static class WebHost
         CommandApi.Map(group);
         DecisionApi.Map(group, signIn);
         ExceptionApi.Map(group, signIn);
+        RuleApi.Map(group, signIn);
         Api.Map(group, signIn);
         app.MapGet("/health", GetHealthAsync).AllowAnonymous();
         // Before the session is looked up, so it never needs the database

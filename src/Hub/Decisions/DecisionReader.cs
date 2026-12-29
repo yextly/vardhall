@@ -2,6 +2,7 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -28,9 +29,11 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
             .Where(x => (x.UndoneAt == null) || x.WasExploited || (x.AttackedAt != null))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+        // Before writing, so a failure does not lose what is known
+        var attacked = await GetAttackedAsync(_database, decisions, cancellationToken).ConfigureAwait(false);
         try
         {
-            await KeepAttacksAsync(_database, snapshot, decisions, cancellationToken).ConfigureAwait(false);
+            await KeepAttacksAsync(_database, snapshot, decisions, attacked, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when ((ex is DbException or InvalidOperationException) && !cancellationToken.IsCancellationRequested)
         {
@@ -38,10 +41,12 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
             LogNotKept(ex);
         }
 
-        return await CoverAsync(decisions.Count == 0 ? snapshot : snapshot.With(new DecisionSet(decisions, today)), cancellationToken).ConfigureAwait(false);
+        snapshot = await CoverAsync(decisions.Count == 0 ? snapshot : snapshot.With(new DecisionSet(decisions, today)), cancellationToken).ConfigureAwait(false);
+        var mode = await GetModeAsync(cancellationToken).ConfigureAwait(false);
+        return (mode == CheckMode.Off) && (attacked.Count == 0) ? snapshot : snapshot.With(QuietSet.Create(snapshot.AllFindings ?? [], mode, attacked));
     }
 
-    /// <summary>Remembers what attackers use now, without a page. It asks no plugin while no decision could change.</summary>
+    /// <summary>Remembers what attackers use now, without a page. It asks no plugin while no decision could change and no rule looks at it.</summary>
     public async Task KeepAttacksAsync(CancellationToken cancellationToken)
     {
         if (_database == null)
@@ -54,14 +59,39 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
             .Where(x => (x.UndoneAt == null) && !x.WasExploited && (x.AttackedAt == null) && ((x.EndsOn == null) || (x.EndsOn >= today)))
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
-        if (decisions.Count > 0)
+        if ((decisions.Count > 0) || (await GetModeAsync(cancellationToken).ConfigureAwait(false) != CheckMode.Off))
         {
-            await KeepAttacksAsync(_database, await reader.GetAsync(cancellationToken).ConfigureAwait(false), decisions, cancellationToken).ConfigureAwait(false);
+            var attacked = await GetAttackedAsync(_database, decisions, cancellationToken).ConfigureAwait(false);
+            await KeepAttacksAsync(_database, await reader.GetAsync(cancellationToken).ConfigureAwait(false), decisions, attacked, cancellationToken).ConfigureAwait(false);
         }
     }
 
     // The sources can forget it, and then an old decision would count again without anybody deciding
-    private async Task KeepAttacksAsync(VardhallDbContext database, Snapshot snapshot, List<Decision> decisions, CancellationToken cancellationToken)
+    private async Task KeepAttacksAsync(VardhallDbContext database, Snapshot snapshot, List<Decision> decisions, IReadOnlySet<string> known, CancellationToken cancellationToken)
+    {
+        await KeepInDecisionsAsync(database, snapshot, decisions, cancellationToken).ConfigureAwait(false);
+
+        // In the same order for everybody, so two readers never wait for each other
+        List<string> found = [.. (snapshot.AllFindings ?? [])
+            .Where(snapshot.IsExploited)
+            .Select(x => x.Vulnerability.Id)
+            .Where(x => !known.Contains(x))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.Ordinal)];
+        // The database cannot keep a strange number, and it must not stop the others
+        string[] numbers = [.. found.Where(x => (x.Length <= Attack.MaximumNumber) && !x.Any(c => char.IsControl(c) || char.IsSurrogate(c)))];
+        if (numbers.Length < found.Count)
+        {
+            LogLeftOut(found.Count - numbers.Length);
+        }
+
+        if (numbers.Length > 0)
+        {
+            await database.KeepAttacksAsync(numbers, clock.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task KeepInDecisionsAsync(VardhallDbContext database, Snapshot snapshot, List<Decision> decisions, CancellationToken cancellationToken)
     {
         var candidates = decisions.Where(x => !x.WasExploited && (x.AttackedAt == null) && (DecisionRules.GetState(x, Today) == DecisionState.Active)).ToLookup(x => x.Component, StringComparer.Ordinal);
         if (candidates.Count == 0)
@@ -89,6 +119,22 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
         }
     }
 
+    /// <summary>The numbers of all that attackers used once.</summary>
+    /// <param name="database">Where it is kept.</param>
+    /// <param name="decisions">With those that know of attackers, because one can be from before the table.</param>
+    /// <param name="cancellationToken">To stop.</param>
+    public static async Task<IReadOnlySet<string>> GetAttackedAsync(VardhallDbContext database, List<Decision> decisions, CancellationToken cancellationToken) =>
+        (await database.Attacks.AsNoTracking().Select(x => x.Number).ToListAsync(cancellationToken).ConfigureAwait(false))
+            .Concat(decisions.Where(x => x.WasExploited || (x.AttackedAt != null)).Select(x => x.Vulnerability))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private async Task<CheckMode> GetModeAsync(CancellationToken cancellationToken) =>
+        (await GetRulesAsync(cancellationToken).ConfigureAwait(false)).FirstOrDefault(x => x.Kind == RuleKind.LowRisk)?.Mode ?? CheckMode.Off;
+
+    /// <summary>What somebody chose for the rules. One that is missing is off.</summary>
+    public async Task<IReadOnlyList<Rule>> GetRulesAsync(CancellationToken cancellationToken) =>
+        _database == null ? [] : await _database.Rules.AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false);
+
     /// <summary>All about one version of a component, the ended and undone ones included. The newest first.</summary>
     public async Task<IReadOnlyList<Decision>> GetHistoryAsync(string component, CancellationToken cancellationToken) =>
         _database == null ? [] : await _database.Decisions.AsNoTracking().Where(x => x.Component == component).OrderByDescending(x => x.MadeAt).ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -106,6 +152,9 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
         return snapshot.With(CoverSet.Create(snapshot, report, active), isMissing ? [new("It is not known yet which products are in some of the builds, so the exceptions do not cover their vulnerabilities. Until then they are in the lists.")] : []);
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The database could not keep that attackers use something that somebody decided about. It is tried again.")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} vulnerabilities that attackers use have a number that cannot be kept, because it is too long or has strange characters. A rule can set them aside when the source does not say it any more.")]
+    private partial void LogLeftOut(int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The database could not keep that attackers use something. It is tried again.")]
     private partial void LogNotKept(Exception exception);
 }

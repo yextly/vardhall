@@ -524,6 +524,202 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void TheListIsShownByComponent()
+    {
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
+        Answer("vulnerabilities?use=InUse&byComponent=true&take=1000", new FindingList
+        {
+            Counts = CreateCounts(),
+            Items = [],
+            Total = 40,
+            Components = [new() { Component = "pkg:nuget/Ink@1.0", Name = "Ink", Version = "1.0", Vulnerabilities = 40, Urgent = 3, Exploited = 1, Worst = new Rating(Severity.High, 7.5), Environments = 12, Products = [] }],
+            TotalComponents = 2,
+        });
+        Go("vulnerabilities");
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("tbody tr")));
+
+        page.Find("[aria-label='One line for each'] button:last-child").Click();
+
+        page.WaitForAssertion(() => Assert.Contains("Urgent: 3, used by attackers: 1", page.Find("tbody tr").TextContent, StringComparison.Ordinal));
+        Assert.Equal("vulnerabilities?use=InUse&component=pkg%3Anuget%2FInk%401.0", page.Find("tbody th a").GetAttribute("href"));
+        Assert.Contains("only the first 1 of 2 components", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(Role.Editor, true)]
+    [InlineData(Role.Viewer, false)]
+    public async Task SeveralAreChosenAndDecidedTogether(Role role, bool canDecide)
+    {
+        await SignInAsync(role);
+        const string Address = "vulnerabilities?use=InUse&component=pkg%3Anuget%2FNewtonsoft.Json%4012.0.1";
+        Answer($"{Address}&take=50", new FindingList
+        {
+            Counts = CreateCounts(),
+            Items = [CreateFinding() with { Vulnerability = "CVE-2026-3", IsExploited = true }, CreateFinding(), CreateFinding() with { Vulnerability = "CVE-2026-2" }],
+            Total = 3,
+            Builds = [new(_orders, [])],
+        });
+        _host.Answers["decisions/several"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        Go(Address);
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("tbody tr").Count));
+        // What attackers use cannot be chosen
+        Assert.Equal(canDecide ? 2 : 0, page.FindAll("tbody input[type=checkbox]").Count);
+        if (!canDecide)
+        {
+            Assert.DoesNotContain("Decide about several", page.Markup, StringComparison.Ordinal);
+            return;
+        }
+
+        await page.FindAll("button").Single(x => x.TextContent == "Choose all that are shown").ClickAsync(new());
+        page.FindAll("form select")[1].Change("Everywhere");
+        page.Find("form textarea").Change("Never called");
+        await page.Find("form").SubmitAsync();
+
+        page.WaitForAssertion(() => Assert.Contains("The decision counts now for 2 vulnerabilities.", page.Markup, StringComparison.Ordinal));
+        var sent = JsonSerializer.Deserialize(_host.Bodies.Single(), ApiJsonContext.Default.SeveralDecisionsRequest)!;
+        Assert.Equal(["CVE-2026-1", "CVE-2026-2"], sent.Vulnerabilities!);
+        Assert.Equal(("pkg:nuget/Newtonsoft.Json@12.0.1", DecisionScope.Everywhere, "Never called"), (sent.Component, sent.Scope, sent.Reason));
+        // The same ones can still be in the list, for example when it counts for one build. Nobody chose them for the next decision
+        Assert.Empty(page.FindAll("form"));
+        Assert.DoesNotContain(page.FindAll("tbody input"), x => x.HasAttribute("checked"));
+    }
+
+    [Fact]
+    public async Task WhatAttackersUsedBeforeIsShownAndCannotBeChosen()
+    {
+        await SignInAsync(Role.Editor);
+        Answer($"{OneComponent}&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding() with { WasExploited = true }], Total = 1 });
+        Go(OneComponent);
+
+        var page = Render<FindingsPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Used by attackers before", page.Find("tbody").TextContent, StringComparison.Ordinal));
+        Assert.Empty(page.FindAll("tbody input"));
+    }
+
+    [Fact]
+    public async Task AChoiceNeverMovesToAnotherList()
+    {
+        var page = await ShowComponentAsync();
+        await page.FindAll("tbody input")[0].ChangeAsync(new ChangeEventArgs { Value = true });
+        Assert.Contains("Decide about 1 vulnerability", page.Find("form").TextContent, StringComparison.Ordinal);
+        Answer($"{OneUrgent}&take=50", CreateComponentList());
+        _host.Gate = new TaskCompletionSource();
+
+        Go($"{OneUrgent}");
+        // The old list is still there, and somebody uses it
+        await page.FindAll("tbody input")[0].ChangeAsync(new ChangeEventArgs { Value = false });
+        _host.Gate.SetResult();
+
+        page.WaitForAssertion(() => Assert.Equal("true", page.FindAll(".filters input")[0].HasAttribute("checked") ? "true" : "false"));
+        page.WaitForAssertion(() => Assert.Equal("false", page.Find(".kept-content").GetAttribute("aria-busy")));
+        Assert.Empty(page.FindAll("form"));
+        Assert.DoesNotContain(page.FindAll("tbody input"), x => x.HasAttribute("checked"));
+    }
+
+    [Fact]
+    public async Task ABuildIsOfferedOnlyWhenItHasAllTheChosenOnes()
+    {
+        var second = _orders with { Id = Guid.NewGuid(), Version = "5.0" };
+        var page = await ShowComponentAsync(new ComponentBuild(_orders, ["CVE-2026-2"]), new ComponentBuild(second, []), new ComponentBuild(_orders with { Id = Guid.NewGuid(), Name = "Billing" }, ["CVE-2026-2"]));
+
+        await page.FindAll("tbody input")[1].ChangeAsync(new ChangeEventArgs { Value = true });
+
+        Assert.Equal(["Choose", "Only Orders 5.0", "All builds of Orders (application), later ones too", "Everywhere"], page.FindAll("form select")[1].QuerySelectorAll("option").Select(x => x.TextContent.Trim()));
+    }
+
+    [Fact]
+    public async Task WhatIsNotOfferedAnyMoreIsNotDecided()
+    {
+        var second = _orders with { Id = Guid.NewGuid(), Version = "5.0" };
+        var page = await ShowComponentAsync(new ComponentBuild(_orders, ["CVE-2026-2"]), new ComponentBuild(second, []));
+        await page.FindAll("tbody input")[0].ChangeAsync(new ChangeEventArgs { Value = true });
+        await page.FindAll("form select")[1].ChangeAsync(new ChangeEventArgs { Value = $"Build {_orders.Id}" });
+
+        // Only the second build has both
+        await page.FindAll("tbody input")[1].ChangeAsync(new ChangeEventArgs { Value = true });
+        await page.Find("form textarea").ChangeAsync(new ChangeEventArgs { Value = "Never called" });
+        await page.Find("form").SubmitAsync();
+
+        Assert.Empty(_host.Bodies);
+        Assert.Contains("Choose for what the decision counts.", page.Markup, StringComparison.Ordinal);
+
+        // More are offered, and the choice stays with its build
+        await page.FindAll("form select")[1].ChangeAsync(new ChangeEventArgs { Value = $"Build {second.Id}" });
+        await page.FindAll("tbody input")[1].ChangeAsync(new ChangeEventArgs { Value = false });
+        Assert.Equal("Only Orders 5.0", page.FindAll("form option").Single(x => x.GetAttribute("value") == page.FindAll("form select")[1].GetAttribute("value")).TextContent);
+    }
+
+    [Fact]
+    public async Task NothingIsDecidedWhenTheChoiceChangedWhileTheListIsRead()
+    {
+        var page = await ShowComponentAsync();
+        await page.FindAll("button").Single(x => x.TextContent == "Choose all that are shown").ClickAsync(new());
+        await page.FindAll("form select")[1].ChangeAsync(new ChangeEventArgs { Value = "Everywhere" });
+        await page.Find("form textarea").ChangeAsync(new ChangeEventArgs { Value = "Never called" });
+        _host.Gate = new TaskCompletionSource();
+        Answer($"{OneUrgent}&take=50", CreateComponentList());
+        Go(OneUrgent);
+
+        await page.Find("form").SubmitAsync();
+
+        Assert.Contains("The choice changed while the list was read", page.Markup, StringComparison.Ordinal);
+        Assert.Empty(_host.Bodies);
+        _host.Gate.SetResult();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADecisionIsSentOnceAndCanBeSentAgainAfterAFailure(bool isSeveral)
+    {
+        IRenderedComponent<IComponent> page;
+        if (isSeveral)
+        {
+            var list = await ShowComponentAsync();
+            await list.FindAll("tbody input")[0].ChangeAsync(new ChangeEventArgs { Value = true });
+            page = list;
+        }
+        else
+        {
+            await SignInAsync(Role.Editor);
+            ShowFinding(CreateDetail() with { Builds = [new FindingBuild(_orders, false)] });
+            page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
+            page.WaitForAssertion(() => Assert.Single(page.FindAll("form")));
+        }
+
+        _host.Answers[isSeveral ? "decisions/several" : "decisions"] = (HttpStatusCode.Conflict, """{"reason":"Somebody was faster."}""");
+        await page.FindAll("form select")[1].ChangeAsync(new ChangeEventArgs { Value = "Everywhere" });
+        await page.Find("form textarea").ChangeAsync(new ChangeEventArgs { Value = "Never called" });
+        _host.Gate = new TaskCompletionSource();
+
+        var sending = page.Find("form").SubmitAsync();
+
+        page.WaitForAssertion(() => Assert.True(page.Find("form button[type=submit]").HasAttribute("disabled")));
+        _host.Gate.SetResult();
+        await sending;
+        page.WaitForAssertion(() => Assert.Contains("Somebody was faster.", page.Markup, StringComparison.Ordinal));
+        page.WaitForAssertion(() => Assert.False(page.Find("form button[type=submit]").HasAttribute("disabled")));
+    }
+
+    private const string OneComponent = "vulnerabilities?use=InUse&component=pkg%3Anuget%2FNewtonsoft.Json%4012.0.1";
+    private const string OneUrgent = "vulnerabilities?use=InUse&urgent=true&component=pkg%3Anuget%2FNewtonsoft.Json%4012.0.1";
+
+    private static FindingList CreateComponentList(params ComponentBuild[] builds) => new() { Counts = CreateCounts(), Items = [CreateFinding(), CreateFinding() with { Vulnerability = "CVE-2026-2" }], Total = 2, Builds = builds };
+
+    private async Task<IRenderedComponent<FindingsPage>> ShowComponentAsync(params ComponentBuild[] builds)
+    {
+        await SignInAsync(Role.Editor);
+        Answer($"{OneComponent}&take=50", CreateComponentList(builds));
+        Go(OneComponent);
+        var page = Render<FindingsPage>();
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("tbody input").Count));
+        return page;
+    }
+
+    [Fact]
     public void MoreFindingsAreAskedForWhenTheListIsCut()
     {
         Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 2 });
@@ -536,6 +732,31 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("tbody tr").Count));
         Assert.Empty(page.FindAll(".more"));
+    }
+
+    [Theory]
+    [InlineData(true, 0, true, "The data of 2 environments are from 30 days ago or more")]
+    [InlineData(false, 1, false, "1 without a known day of the last file")]
+    public void TheOverviewSaysWhichEnvironmentsHaveOldData(bool isOld, int unknown, bool isNotice, string expected)
+    {
+        Answer("overview", CreateOverview() with { OldEnvironments = isOld ? ["north", "south"] : [], EnvironmentsOfUnknownAge = unknown });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, string.Join(' ', page.Find("section, .columns").Parent!.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal));
+        Assert.Equal(isNotice, page.Markup.Contains("north, south", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnEnvironmentSaysHowOldItsDataAre()
+    {
+        EnvironmentSummary Create(string name, DataAge age) => new() { Name = name, Applications = [], Containers = 1, Findings = 0, Missing = 0, UncheckedComponents = 0, Age = age };
+        Answer("environments", (IReadOnlyList<EnvironmentSummary>)[Create("old", new(_readAt, true)), Create("new", new(_readAt, false)), Create("unknown", new(null, false))]);
+        var page = Render<EnvironmentsPage>();
+        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("tbody tr").Count));
+
+        var cells = page.FindAll("tbody tr td:last-child").Select(x => (x.QuerySelector("time") != null, x.TextContent.Contains("Old", StringComparison.Ordinal), x.TextContent.Contains("Not known", StringComparison.Ordinal)));
+        Assert.Equal([(true, true, false), (true, false, false), (false, false, true)], cells);
     }
 
     [Fact]
@@ -753,7 +974,7 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void TheUrgentOnesCanBeShownAlone()
     {
-        var list = new FindingList { Counts = CreateCounts(), Items = [CreateFinding() with { IsExploited = true, Likelihood = 0.123, IsUrgent = true }, CreateFinding() with { Likelihood = 0.0004 }], Total = 2, Urgent = 1 };
+        var list = new FindingList { Counts = CreateCounts(), Items = [CreateFinding() with { IsExploited = true, Likelihood = 0.123, IsUrgent = true }, CreateFinding() with { Vulnerability = "CVE-2026-2", Likelihood = 0.0004 }], Total = 2, Urgent = 1 };
         Answer("vulnerabilities?use=InUse&take=50", list);
         Answer("vulnerabilities?use=InUse&urgent=true&take=50", list with { Items = [list.Items[0]], Total = 1, WithoutLikelihood = 2 });
         Go("vulnerabilities");
@@ -817,6 +1038,21 @@ public sealed class PageTests : BunitContext
         bundles.WaitForAssertion(() => Assert.Contains("The hub has no bundle.", bundles.Find(".empty").TextContent, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnEnvironmentWithOldDataWarns(bool isOld)
+    {
+        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 0, NotIdentifiedComponents = 0, Age = new(_readAt, isOld) });
+        Go("environment?name=test");
+
+        var page = Render<EnvironmentPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Last file:", page.Find(".head p").TextContent, StringComparison.Ordinal));
+        Assert.Equal(isOld, page.Markup.Contains("something else can run there now", StringComparison.Ordinal));
+        Assert.DoesNotContain("Not known", page.Find(".head p").TextContent, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AnEnvironmentSaysOnItsFirstTabWhatIsMissing()
     {
@@ -826,7 +1062,7 @@ public sealed class PageTests : BunitContext
         var page = Render<EnvironmentPage>();
 
         page.WaitForAssertion(() => Assert.Equal(["Applications 0", "Containers 0", "Cluster 0", "Bundles 1", "Not checked"], GetTabs(page)));
-        Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known.", page.Find(".head p").TextContent.Trim());
+        Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known. Last file: Not known.", string.Join(' ', page.Find(".head p").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
 
         page.Render(x => x.Add(p => p.TabId, "bundles"));
         Assert.Equal("1 of 3", page.Find("tbody td").TextContent);
@@ -861,7 +1097,7 @@ public sealed class PageTests : BunitContext
         var page = Render<EnvironmentPage>();
 
         page.WaitForAssertion(() => Assert.Equal("Not checked 502", GetTabs(page).Last()));
-        Assert.Equal("0 open vulnerabilities. 502 components not checked.", Normalize(page.Find(".head p").TextContent));
+        Assert.Equal("0 open vulnerabilities. 502 components not checked. Last file: Not known.", Normalize(page.Find(".head p").TextContent));
     }
 
     [Fact]
@@ -908,7 +1144,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         layout.WaitForAssertion(() => Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent));
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Rules", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -1174,6 +1410,98 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Equal(["Quill 1"], page.FindAll("tbody th a").Select(x => x.TextContent)));
         Assert.Contains("No longer needed", page.FindAll("tbody tr")[1].TextContent, StringComparison.Ordinal);
         Assert.Empty(page.FindAll("tbody button"));
+    }
+
+    [Theory]
+    [InlineData(CheckMode.On, "3 vulnerabilities in use are set aside, and 5 in all builds.")]
+    [InlineData(CheckMode.Count, "3 vulnerabilities in use would be set aside, and 5 in all builds. They are still open.")]
+    [InlineData(CheckMode.Off, "It changes nothing.")]
+    public async Task TheRuleSaysWhatItSetsAside(CheckMode mode, string expected)
+    {
+        await SignInAsync(Role.Viewer);
+        Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, mode, mode == CheckMode.Off ? null : 5, mode == CheckMode.Off ? null : 3, "ada", _readAt) { MissingValues = mode == CheckMode.Off ? 0 : 2 }]);
+
+        var page = Render<RulesPage>();
+
+        string GetText() => string.Join(' ', page.Find("main, section").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        page.WaitForAssertion(() => Assert.Contains(expected, GetText(), StringComparison.Ordinal));
+        Assert.Equal(mode != CheckMode.Off, GetText().Contains("2 vulnerabilities of low or medium severity stay open", StringComparison.Ordinal));
+        Assert.Contains("Set by ada", GetText(), StringComparison.Ordinal);
+        Assert.Empty(page.FindAll("[aria-label='What the rule does'] button"));
+    }
+
+    [Theory]
+    [InlineData(true, true, false, "It is not in the list of the open ones")]
+    [InlineData(true, false, false, "It is set aside in some of the builds. In the others it is open.")]
+    [InlineData(false, false, false, "It is open in some of the builds, where the rule does not count.")]
+    [InlineData(false, false, true, "The rule only counts now, so this stays open.")]
+    public void AVulnerabilitySaysWhatTheRuleDoesWithIt(bool isSetAside, bool isOtherClosed, bool isOnlyCounting, string expected)
+    {
+        ShowFinding(CreateDetail() with
+        {
+            Summary = CreateFinding() with { MatchesRule = true },
+            Builds = [new FindingBuild(_orders, false, IsSetAside: isSetAside), new FindingBuild(_orders with { Id = Guid.NewGuid() }, isOtherClosed)],
+            IsRuleOnlyCounting = isOnlyCounting,
+        });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, page.Markup, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true, "Only a decision closes it")]
+    [InlineData(false, "So no rule sets it aside.")]
+    public void AVulnerabilitySaysWhyAnOldAttackKeepsItOpen(bool isDecided, string expected)
+    {
+        ShowFinding(CreateDetail() with { IsKeptOpen = isDecided, IsKeptFromRule = !isDecided });
+
+        var page = Render<FindingPage>(x => x.Add(p => p.TabId, "decisions"));
+
+        page.WaitForAssertion(() => Assert.Contains(expected, page.Find(".notice").TextContent, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnEditorTurnsTheRuleOn()
+    {
+        await SignInAsync(Role.Editor);
+        Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, CheckMode.Off, null, null, null, null)]);
+        _host.Answers["rules/LowRisk"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Equal(["Off", "Only count", "On"], page.FindAll("[aria-label='What the rule does'] button").Select(x => x.TextContent)));
+
+        await page.FindAll("[aria-label='What the rule does'] button")[2].ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("The rule is on.", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("rules/LowRisk", _host.Paths);
+    }
+
+    [Theory]
+    [InlineData(true, "It comes back by itself when one of the values changes.")]
+    [InlineData(false, "The rule only counts now, so this stays open.")]
+    public void ThePageOfAVulnerabilityNamesTheRule(bool isSetAside, string expected)
+    {
+        var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Container, Name = "shop", Version = "1", IsActive = true };
+        Services.GetRequiredService<NavigationManager>().NavigateTo("vulnerability?vulnerability=CVE-2026-1&component=quill");
+        Answer("vulnerability?vulnerability=CVE-2026-1&component=quill", CreateDetail() with { Summary = CreateFinding() with { MatchesRule = true }, IsRuleOnlyCounting = !isSetAside, Builds = [new FindingBuild(build, false, IsSetAside: isSetAside)] });
+
+        var page = Render<FindingPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, page.Markup, StringComparison.Ordinal));
+        Assert.Contains("This does not mean that nothing is affected.", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, "4 set aside by a rule")]
+    [InlineData(true, null)]
+    public void TheListNamesWhatTheRuleSetsAside(bool isOnlyCounting, string? expected)
+    {
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = Enum.GetValues<FindingUse>().ToDictionary(x => x, _ => 0), Items = [], Total = 0, SetAside = 4, IsRuleOnlyCounting = isOnlyCounting });
+
+        var page = Render<FindingsPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(isOnlyCounting ? "A rule would set aside" : "Set aside by a rule", page.Markup, StringComparison.Ordinal));
+        Assert.Equal(expected, page.FindAll(".count a").SingleOrDefault()?.TextContent);
     }
 
     [Fact]

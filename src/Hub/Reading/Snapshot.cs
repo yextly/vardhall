@@ -2,6 +2,7 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.FalseAlarms;
+using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -24,6 +25,9 @@ internal sealed class Snapshot
     private readonly Lazy<IReadOnlySet<string>> _shared;
     private readonly FalseAlarmSet _falseAlarmSet = FalseAlarmSet.Empty;
     private readonly CoverSet _coverSet = CoverSet.Empty;
+    private readonly QuietSet _quietSet = QuietSet.Off;
+    private readonly HashSet<Guid> _looked = [];
+    private readonly IReadOnlyDictionary<string, DateTimeOffset?> _times;
 
     /// <param name="readAt">When the builds were read.</param>
     /// <param name="inventory">The builds.</param>
@@ -33,7 +37,8 @@ internal sealed class Snapshot
     /// <param name="running">What the environments run without an SBOM, as the last "vardhall mark" found it.</param>
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
     /// <param name="fixes">What the makers fixed, which no page waits long for. Null when nobody asks for it.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null)
+    /// <param name="times">From when the data of the environments are.</param>
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null, IReadOnlyDictionary<string, DateTimeOffset?>? times = null)
     {
         var (projects, bundles) = inventory;
         ReadAt = readAt;
@@ -42,6 +47,7 @@ internal sealed class Snapshot
         Problems = problems;
         Support = support ?? Task.FromResult(new SupportReading([], [], null, [], []));
         Fixes = fixes ?? Task.FromResult(FixesReading.None);
+        _times = times ?? new Dictionary<string, DateTimeOffset?>();
         _answers = answers;
         Links = new BundleLinks(projects, bundles);
 
@@ -59,7 +65,7 @@ internal sealed class Snapshot
         _allFindings = AllFindings?.ToLookup(x => x.Project);
         _exploited = new(() => LinkedNumbers.Find(AllFindings ?? [], x => x.IsExploited == true));
         _shared = new(() => LinkedNumbers.FindShared(AllFindings ?? []));
-        (Findings, _findings, Decided, FalseAlarms, Covered) = (AllFindings, _allFindings, [], [], []);
+        (Findings, _findings, Decided, FalseAlarms, Covered, SetAside) = (AllFindings, _allFindings, [], [], [], []);
 
         // An application gets the tags of its containers only at the next "vardhall mark"
         _environments = projects.ToDictionary(
@@ -80,7 +86,7 @@ internal sealed class Snapshot
             .ToList();
     }
 
-    private Snapshot(Snapshot reading, DecisionSet? decisions, FalseAlarmSet falseAlarms, CoverSet covers, IReadOnlyList<Problem> problems)
+    private Snapshot(Snapshot reading, DecisionSet? decisions, FalseAlarmSet falseAlarms, CoverSet covers, QuietSet quiet, IReadOnlyList<Problem> problems)
     {
         (ReadAt, Inventory, IsComplete, Problems, Support, Fixes, Links, Environments, UncheckedContainers, WithoutDecisions) =
             (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
@@ -88,13 +94,18 @@ internal sealed class Snapshot
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
         (AllFindings, _allFindings, _exploited, _shared) = (reading.AllFindings, reading._allFindings, reading._exploited, reading._shared);
 
-        (_decisions, _falseAlarmSet, _coverSet) = (decisions, falseAlarms, covers);
+        _times = reading._times;
+        (_decisions, _falseAlarmSet, _coverSet, _quietSet) = (decisions, falseAlarms, covers, quiet);
+        // A source that did not look did not agree either
+        _looked = quiet.Mode == CheckMode.Off ? [] : [.. Projects.Where(KnowsAllFindings).Select(x => x.Uuid)];
         var sorted = AllFindings?.ToLookup(GetGroup);
         Findings = sorted == null ? null : [.. sorted[FindingGroup.Open]];
         Decided = sorted == null ? [] : [.. sorted[FindingGroup.Decided]];
         FalseAlarms = sorted == null ? [] : [.. sorted[FindingGroup.FalseAlarm]];
-        // Also those that are still open somewhere else
-        Covered = sorted == null ? [] : [.. sorted[FindingGroup.Covered], .. sorted[FindingGroup.Open].Where(x => GetExceptions(x).Count > 0)];
+        // Also those that are open, or set aside by a rule, somewhere else
+        Covered = sorted == null ? [] : [.. sorted[FindingGroup.Covered], .. sorted[FindingGroup.Open].Concat(sorted[FindingGroup.SetAside]).Where(x => GetExceptions(x).Count > 0)];
+        // While the rule only counts, they are open too
+        SetAside = sorted == null ? [] : RuleMode == CheckMode.Count ? [.. sorted[FindingGroup.Open].Where(MatchesRule)] : [.. sorted[FindingGroup.SetAside]];
         _findings = Findings?.ToLookup(x => x.Project);
     }
 
@@ -120,6 +131,12 @@ internal sealed class Snapshot
 
     /// <summary>The ones that an exception counts for in at least one environment. Where it does not count, the same one is open too.</summary>
     public IReadOnlyList<Finding> Covered { get; }
+
+    /// <summary>The ones that a rule sets aside, or would set aside while it only counts. Then they are open too.</summary>
+    public IReadOnlyList<Finding> SetAside { get; }
+
+    /// <summary>What the rule does.</summary>
+    public CheckMode RuleMode => _quietSet.Mode;
 
     /// <summary>Everything that was found, whatever somebody decided about it.</summary>
     public IReadOnlyList<Finding>? AllFindings { get; }
@@ -149,35 +166,55 @@ internal sealed class Snapshot
     public static bool HasSbom(HubProject project) => project.LastImport != null;
 
     /// <summary>The same reading, where the findings with a decision are not open any more.</summary>
-    public Snapshot With(DecisionSet decisions) => new(WithoutDecisions, decisions, _falseAlarmSet, _coverSet, Problems);
+    public Snapshot With(DecisionSet decisions) => new(WithoutDecisions, decisions, _falseAlarmSet, _coverSet, _quietSet, Problems);
 
     /// <summary>The same reading, where the false alarms are not open any more.</summary>
     /// <param name="falseAlarms">What the makers prove.</param>
     /// <param name="problems">What is missing or old in it, in words for the reader of a page.</param>
-    public Snapshot With(FalseAlarmSet falseAlarms, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, falseAlarms, _coverSet, [.. Problems, .. problems]);
+    public Snapshot With(FalseAlarmSet falseAlarms, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, falseAlarms, _coverSet, _quietSet, [.. Problems, .. problems]);
 
     /// <summary>The same reading, where the vulnerabilities of products with an exception are not open any more.</summary>
     /// <param name="covers">What the exceptions count for.</param>
     /// <param name="problems">What is missing in it, in words for the reader of a page.</param>
-    public Snapshot With(CoverSet covers, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, _falseAlarmSet, covers, [.. Problems, .. problems]);
+    public Snapshot With(CoverSet covers, IReadOnlyList<Problem> problems) => new(WithoutDecisions, _decisions, _falseAlarmSet, covers, _quietSet, [.. Problems, .. problems]);
+
+    /// <summary>The same reading, where what the rule sets aside is not open any more.</summary>
+    public Snapshot With(QuietSet quiet) => new(WithoutDecisions, _decisions, _falseAlarmSet, _coverSet, quiet, Problems);
 
     /// <summary>A decision comes first, because a person looked at it. Without one, what attackers used once stays open.</summary>
     public FindingGroup GetGroup(Finding finding) =>
-        GetDecisions(finding).Any() ? FindingGroup.Decided : RemembersAttacks(finding) ? FindingGroup.Open : _falseAlarmSet.IsClosed(finding) ? FindingGroup.FalseAlarm : IsCoveredCompletely(finding) ? FindingGroup.Covered : FindingGroup.Open;
+        GetDecisions(finding).Any() ? FindingGroup.Decided : RemembersAttacks(finding) ? FindingGroup.Open : _falseAlarmSet.IsClosed(finding) ? FindingGroup.FalseAlarm : IsCoveredCompletely(finding) ? FindingGroup.Covered : (RuleMode == CheckMode.On) && MatchesRule(finding) ? FindingGroup.SetAside : FindingGroup.Open;
 
     public IReadOnlyList<Finding> GetFindings(FindingGroup group) => group switch
     {
         FindingGroup.Decided => Decided,
         FindingGroup.FalseAlarm => FalseAlarms,
         FindingGroup.Covered => Covered,
+        FindingGroup.SetAside => SetAside,
         _ => Findings ?? [],
     };
 
     /// <summary>Why a finding is a false alarm, also when it stays open. Null when nothing says that it is one.</summary>
     public Evidence? GetEvidence(Finding finding) => _falseAlarmSet.Find(finding);
 
+    /// <summary>Whether the rule is about it, also while it only counts. It needs every source, so nothing matches where one did not look. What attackers used once is never set aside.</summary>
+    public bool MatchesRule(Finding finding) => _looked.Contains(finding.Project) && _quietSet.Matches(finding) && !RemembersAttacks(finding);
+
+    /// <summary>Whether it is open because attackers used it once, although no source says it any more. Only a decision closes it.</summary>
+    public bool IsKeptOpen(Finding finding) => IsForgotten(finding) && RemembersAttacks(finding);
+
+    /// <summary>The same where nobody ever decided. Then it only keeps the rule from it.</summary>
+    public bool IsKeptFromRule(Finding finding) => IsForgotten(finding) && !RemembersAttacks(finding) && _quietSet.IsKeptOpen(finding);
+
+    /// <summary>Whether the rule could be about it, and a value is missing, or a source did not look at the build.</summary>
+    public bool IsMissingValues(Finding finding) =>
+        !RemembersAttacks(finding) && (_quietSet.IsMissingValues(finding) || (!_looked.Contains(finding.Project) && _quietSet.Matches(finding)));
+
     /// <summary>Whether a source says that attackers use it, also under a linked number.</summary>
     public bool IsExploited(Finding finding) => _exploited.Value.Include(finding.Vulnerability);
+
+    /// <summary>Whether attackers use it, or used it once.</summary>
+    public bool WasExploited(Finding finding) => IsExploited(finding) || RemembersAttacks(finding) || _quietSet.WasAttacked(finding);
 
     /// <summary>The decisions that count for a finding.</summary>
     public IEnumerable<Decision> GetDecisions(Finding finding) =>
@@ -207,11 +244,16 @@ internal sealed class Snapshot
         var exceptions = GetExceptions(finding);
         return group switch
         {
-            FindingGroup.Open when exceptions.Count > 0 => environments.Where(x => !exceptions.Any(e => ExceptionRules.Includes(e, x))),
+            FindingGroup.Open or FindingGroup.SetAside when exceptions.Count > 0 => environments.Where(x => !exceptions.Any(e => ExceptionRules.Includes(e, x))),
             FindingGroup.Covered => environments.Where(x => exceptions.Any(e => ExceptionRules.Includes(e, x))),
             _ => environments,
         };
     }
+
+    private bool IsForgotten(Finding finding) => (GetGroup(finding) == FindingGroup.Open) && !IsExploited(finding);
+
+    /// <summary>From when everything is that is said about an environment. Null when that is not known.</summary>
+    public DateTimeOffset? GetDataTime(string environment) => _times.GetValueOrDefault(DatabaseRunningContainers.Clean(environment));
 
     public HubProject? Find(Guid id) => _byId.GetValueOrDefault(id);
 
