@@ -1,7 +1,7 @@
 ---
 title: Rules of your own
 summary: >
-  Lets a team write its own rules that set vulnerabilities aside as "not urgent", without a rule ever being able to hide what is urgent, used by attackers or not known.
+  Lets a team write its own rules that set vulnerabilities aside as "not urgent" or mark them as urgent, without a rule ever being able to hide what is urgent, used by attackers or not known.
 status: OPEN
 related: []
 supersedes: []
@@ -9,7 +9,7 @@ supersedes: []
 
 # Rules of your own
 
-Lets a team write its own rules that set vulnerabilities aside as "not urgent", without a rule ever being able to hide what is urgent, used by attackers or not known.
+Lets a team write its own rules that set vulnerabilities aside as "not urgent" or mark them as urgent, without a rule ever being able to hide what is urgent, used by attackers or not known.
 
 This is a proposal. Nothing of it is built.
 
@@ -22,9 +22,9 @@ owner: TBD
 stakeholders: [editors, administrators, readers of the pages]
 target_repositories: [vardhall]
 affected_systems: [hub, web pages, database]
-implementation_readiness: blocked
+implementation_readiness: ready
 risk_level: high
-blocking_decisions: [OQ-001, OQ-002, OQ-003, OQ-004]
+blocking_decisions: []
 related_issues: []
 ```
 
@@ -36,7 +36,7 @@ The labels in square brackets say how something is known. `REPOSITORY-CONFIRMED`
 
 Vardhall has one built-in rule, "low risk". A team that wants another one, such as "kernel headers in our images are not urgent", has to decide about each line by hand.
 
-With this feature an editor fills in a form: which vulnerabilities, for which products, why, and until when. The rule first only counts, and the page shows what it would set aside. Then somebody turns it on.
+With this feature an editor fills in a form: which vulnerabilities, for which products, why, and until when. The rule first only counts, and the page shows what it would set aside. Then an administrator turns it on. A rule can also do the opposite and mark something harmless as urgent, because it matters to this team.
 
 **The most important property:** some limits are outside of the rules, in the code, and no rule can turn them off. The worst that a wrong rule can do is to set aside something that is neither urgent nor used by attackers. High and critical ones are only reached when somebody chose that in the rule.
 
@@ -56,14 +56,15 @@ With this feature an editor fills in a form: which vulnerabilities, for which pr
 
 | Who | What they get |
 | --- | --- |
-| Editor or administrator | Writes a rule once instead of the same decision many times |
+| Editor | Writes a rule once instead of the same decision many times |
+| Administrator | Looks at what a rule matches, and turns it on |
 | Reader | Sees which rule holds a line, why, and who wrote it |
 | Auditor | Sees who changed which rule, from what to what |
 | Whoever runs Vardhall | Nothing new to install |
 
 ## 5. Goals
 
-- A team can say "not urgent" for a whole group of vulnerabilities, with a reason.
+- A team can say "not urgent" or "urgent" for a whole group of vulnerabilities, with a reason.
 - Everybody can see what a rule does before it counts.
 - No rule can hide what is urgent, used by attackers or not known.
 
@@ -71,7 +72,7 @@ With this feature an editor fills in a form: which vulnerabilities, for which pr
 
 - A rule never says "not affected". Only a person decides that.
 - No rules about the end of support, uploads or environments that are old.
-- No rule that raises something, sends a message or stops a delivery.
+- No rule that changes a severity, sends a message or stops a delivery.
 - No scripts, and no language that somebody has to learn.
 - No download of rules from the internet.
 - Not in the first version: files with rules to export and import, copying a rule, CVE numbers as a condition (a decision does that already), and single environments.
@@ -100,33 +101,45 @@ The hub reads the rules from its database and applies them to what the plugins a
 | --- | --- |
 | **Finding** | One vulnerability in one component of one build, from one source |
 | **Line** | One vulnerability in one version of a component, across all builds, as the pages show it |
-| **Condition** | One question about a finding. "Not known" counts as no |
-| **Rule** | Name, reason, conditions, products, last day, mode |
+| **Condition** | One question about a finding. FR-002 says what counts when a value is not known |
+| **Rule** | Name, reason, effect, conditions, products, last day, mode |
 | **Limits** | What always holds, whatever a rule says |
 | **Set aside** | Not urgent. It leaves the open ones and has its own filter |
-| **Would be set aside** | The same for a rule that only counts. It is still open |
+| **Marked as urgent** | Shown and counted as urgent, with the name of the rule |
+| **Would be set aside, would be urgent** | The same for a rule that only counts. Nothing changes |
 | **Product** | What the builds of one name and kind have in common (`ProductKey`), as for decisions. An application and the container that ships it are two products |
 
 A rule matches a finding only when **every** condition says yes.
 
+### What a rule does
+
+A rule has exactly one effect. [USER-CONFIRMED: the owner, 2026-12-29]
+
+- **Set aside:** what matches is not urgent.
+- **Mark as urgent:** what matches is urgent, however low its severity is. Example: everything from low on in the package that handles the passwords.
+
+**Urgent always wins.** What a rule that is on marks as urgent, no other rule sets aside, the built-in one included. A rule that only counts protects nothing.
+
 ### Conditions of the first version
 
-| Condition | Example | Good to know |
+| Condition | To set aside | To mark as urgent |
 | --- | --- | --- |
-| Severity at most | Medium | **Always there.** The form starts with medium. High or critical has to be chosen |
-| Likelihood below (EPSS) | 1 % | Above 0 and less than 10 %. From 10 % on everything is urgent, so more would ask nothing |
-| Kind of component | `deb`, `nuget` | A component without a package URL has no kind, so it does not match |
-| Name of the component | `linux-*` | The name with its group. A pattern needs at least one letter or digit |
+| Severity | **At most, always there.** The form starts with medium. High or critical has to be chosen | At least low, medium, high or critical. Optional. "At least low" as the only condition is refused, because it asks nearly nothing |
+| Likelihood (EPSS) | Below a value above 0 and less than 10 %. From 10 % on everything is urgent, so more would ask nothing | From a value above 0 and less than 10 %. Optional |
+| Kind of component, such as `deb` or `nuget` | One of a list. A component without a package URL has no kind, so it does not match | The same |
+| Name of the component, such as `linux-*` | One of a list. The name with its group. A pattern needs at least one letter or digit | The same |
 
-At least one of the last three is required. All of these are in the data today. [REPOSITORY-CONFIRMED: `Finding`, `Vulnerability`, `ComponentName`] "No fixed version exists" is not, see OQ-005.
+To set aside, at least one of the last three is required. To mark as urgent, at least one of the four. All of these are in the data today. [REPOSITORY-CONFIRMED: `Finding`, `Vulnerability`, `ComponentName`] "No fixed version exists" is not, see OQ-005.
 
 ### Limits that no rule can change
 
+The first four are about setting aside. Marking as urgent hides nothing, so it needs none of them.
+
 1. No rule sets aside what attackers use, or used once. Vardhall looks for that every hour while any rule counts or is on.
-2. No rule sets aside what is urgent. [PROPOSED, OQ-001]
+2. No rule sets aside what is urgent, also when only another rule that is on says so. [USER-CONFIRMED: the owner, 2026-12-29]
 3. No rule sets aside what is not known: the severity, the likelihood, or whether attackers use it.
-4. No rule sets aside anything in a build that a source did not look at, while a source never answered, or while it cannot be reached and its last answer is too old. Every failed contact counts as "cannot be reached", also the question whether the plugin works. [PROPOSED for the age, OQ-004]
-5. A decision and a false alarm come before every rule. So does an exception, in the environments where it counts. In the others the rule counts, as today.
+4. No rule sets aside anything in a build that a source did not look at, while a source never answered, or while it cannot be reached and its last answer is too old. Every failed contact counts as "cannot be reached", also the question whether the plugin works. The limit is **7 days** since the source last confirmed it. [USER-CONFIRMED: the owner, 2026-12-29]
+5. A decision and a false alarm come before every rule. So does an exception, in the environments where it counts. In the others the rule counts, as today. A rule that marks as urgent opens nothing that they hold. [PROPOSED]
 
 **What "urgent" is here.** The worst severity of all linked records and the highest likelihood of all linked records, each found on its own, and then combined with the same numbers as on the pages. One source can say "high, 0.5 %" and another "low, 5 %". Neither is urgent alone, and together they are. The pages combine only the records of one number, so the limit is stricter than the word on the pages. The pages do not change.
 
@@ -144,29 +157,30 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 | `linux-libc-dev`, critical, 0.9 % | Open | The rule goes only up to medium |
 | `linux-libc-dev`, high with 0.5 % in one source, low with 5 % in another | Open | Limit 2, together they are urgent |
 | `openssl`, low, 0.1 % | Open | The name does not match |
+| `linux-libc-dev`, low, 0.1 %, and another rule marks `linux-libc-dev` as urgent | Open and urgent | Urgent wins |
 
 ## 11. Functional requirements
 
 #### FR-001: Write a rule
-- **Behavior:** An editor creates, changes and deletes rules in a form. A name, a reason, a highest severity and at least one more condition are required.
-- **Actor/trigger:** Editor or administrator.
+- **Behavior:** An editor creates, changes and deletes rules in a form. A name, a reason, an effect and the conditions that section 10 asks for are required.
+- **Actor/trigger:** Editor or administrator. A rule that is on, only an administrator, see FR-014.
 - **Expected outcome:** The rule is stored and listed with who changed it last.
 - **Error behavior:** What is not valid is refused with a sentence next to the field, and nothing is stored. This includes a condition that asks nothing, such as the pattern `*`, and a request with an unknown field or a field that is there twice.
 
 #### FR-002: Match a finding
 - **Behavior:** A rule matches when every condition says yes. The severity and the likelihood are the worst of all linked records.
 - **Actor/trigger:** Every reading of the hub.
-- **Expected outcome:** Not known counts as no.
+- **Expected outcome:** To set aside, a missing value counts as no, as section 10 says. To mark as urgent, the worst value that is known decides, and it is only a no when no record gives one.
 
 #### FR-003: Keep the limits
-- **Behavior:** The limits of section 10 are checked before any rule and are the same for every rule, the built-in one included.
+- **Behavior:** The limits of section 10 are checked before any rule sets something aside, and are the same for every such rule, the built-in one included.
 - **Actor/trigger:** Every reading of the hub, and the hourly look for attacks.
 - **Expected outcome:** Nothing in a rule can turn a limit off.
 
 #### FR-004: Count first
-- **Behavior:** A new rule only counts. Each change except the one of the name or the reason sets it back to only count.
+- **Behavior:** A new rule only counts. Each change of a rule that sets aside, except the one of the name or the reason, sets it back to only count. A rule that is on and marks as urgent stays on when an administrator changes it, because going back would hide what it protects. The effect of a stored rule cannot be changed. Who wants the other one makes a new rule.
 - **Actor/trigger:** Saving a rule.
-- **Expected outcome:** Only a separate click of a person turns a rule on.
+- **Expected outcome:** Only a separate click of an administrator turns a rule on.
 - **Provenance:** PROPOSED.
 
 #### FR-005: Show the effect before saving
@@ -181,6 +195,7 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 
 #### FR-007: End a rule
 - **Behavior:** A rule can have a last day, in UTC as for decisions. From the next day on it matches nothing, and the page says that it ended.
+- **Expected outcome:** Before somebody changes, ends, turns off or deletes a rule that marks as urgent, the page says how many lines other rules would then set aside.
 
 #### FR-008: Say why a line is set aside
 - **Behavior:** The page of the vulnerability and the list name every rule that is on and holds it, with the reason of that rule.
@@ -188,7 +203,7 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 
 #### FR-009: Count rules one by one
 - **Behavior:** The number of a rule is what it matches and what no decision, false alarm or exception holds completely. What an exception holds only in some environments is included. A line that two rules match is in both numbers, and once in the total.
-- **Expected outcome:** "Set aside" and "would be set aside" are never added together. The pages show them as two things.
+- **Expected outcome:** "Set aside" and "would be set aside" are never added together, and neither are "urgent" and "would be urgent". The pages show them as different things.
 
 #### FR-010: Record every change
 - **Behavior:** The audit log gets who created, changed, turned on, turned off or deleted a rule, with the whole rule before and after.
@@ -199,7 +214,20 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 
 #### FR-012: Turn off what cannot be read
 - **Behavior:** A stored rule that this version does not know completely, or would not accept in the form, matches nothing, and the pages say so.
-- **Expected outcome:** What is unknown is never left out, because the rule would then match more.
+- **Expected outcome:** What is unknown is never left out, because the rule would then match more. While a rule that is on cannot be read, no rule sets anything aside, because the unread one could say that it is urgent.
+
+#### FR-013: Mark as urgent
+- **Behavior:** What a rule with this effect matches is shown, filtered, sorted and counted as urgent, and the pages name the rule and its reason.
+- **Actor/trigger:** Every reading of the hub, while the rule is on.
+- **Expected outcome:** Severity and likelihood keep their real values. The mark counts only for open findings. What the pages call urgent without a rule stays as today.
+- **Provenance:** USER-CONFIRMED: the owner, 2026-12-29.
+
+#### FR-014: Only an administrator turns rules on
+- **Behavior:** Only an administrator turns a rule on, and only an administrator changes, turns off or deletes one that is on. This is true for the built-in rule too. An editor does everything else.
+- **Actor/trigger:** Each request to change a rule.
+- **Expected outcome:** An update of the hub leaves a rule on that is on already.
+- **Error behavior:** The page tells an editor that an administrator has to do it, instead of showing a button that fails.
+- **Provenance:** USER-CONFIRMED for turning on: the owner, 2026-12-29. PROPOSED for the rest, because turning off a rule for urgent ones makes them less visible.
 
 ## 12. Non-functional requirements
 
@@ -224,7 +252,7 @@ The names and values are invented. The rule "Kernel headers" asks for the kind `
 
 #### AC-001: A rule that asks nothing
 Traces to: FR-001
-A rule without a second condition, with the pattern `*` or `?*`, or with a likelihood of 10 % or more is refused, and nothing is stored. The same is true for a request with an unknown field, or a field that is there twice.
+A rule to set aside without a second condition, a rule to mark as urgent without any condition or only with "at least low", and a rule with the pattern `*` or `?*`, or with a likelihood of 10 % or more is refused. So is one that mixes the conditions of the two effects, and nothing is stored. The same is true for a request with an unknown field, or a field that is there twice.
 
 #### AC-002: Every condition counts
 Traces to: FR-002, NFR-002
@@ -252,7 +280,7 @@ Given a rule for `linux-*` that was made with the form as it opens, when a criti
 
 #### AC-008: A changed rule only counts
 Traces to: FR-004
-Given a rule is on, when somebody changes its pattern, then it only counts, and what no other rule holds is open.
+Given a rule that sets aside is on, when somebody changes its pattern, then it only counts, and what no other rule holds is open. A rule that marks as urgent stays on after the same change. A request that changes the effect of a rule is refused.
 
 #### AC-009: The preview is right
 Traces to: FR-005, FR-009
@@ -264,7 +292,7 @@ A rule for application A leaves the same component open in application B, in a c
 
 #### AC-011: The day after
 Traces to: FR-007
-On its last day a rule still matches. On the next day in UTC its findings are open without anybody doing something.
+On its last day a rule still matches. On the next day in UTC, what no other rule holds is open without anybody doing something. For a rule that marks as urgent, the page said before how many lines another rule would set aside.
 
 #### AC-012: Two rules in different modes
 Traces to: FR-008, FR-009
@@ -280,7 +308,7 @@ Given A looks at a rule and B changes its pattern, when A saves it, deletes it o
 
 #### AC-015: A rule from a newer version
 Traces to: FR-012
-A stored rule with an unknown condition, an unknown limit such as an environment, a number instead of a severity, an empty list, the pattern `*`, or with both or neither of everywhere and products matches nothing, and a notice names it.
+A stored rule with an unknown condition, an unknown limit such as an environment, a number or an unknown name instead of a severity or an effect, an empty list, the pattern `*`, or with both or neither of everywhere and products matches nothing, and a notice names it. If it is on, no other rule sets anything aside.
 
 #### AC-016: Limits of the input
 Traces to: NFR-003, NFR-004
@@ -293,6 +321,26 @@ The measurement is in the pull request of Slice 2, and later slices stay within 
 #### AC-018: Keyboard and permissions
 Traces to: FR-001, NFR-005
 A rule can be created, and turned on, with the keyboard alone. A viewer sees the rules, and each request of a viewer to change one is refused.
+
+#### AC-019: Something small is urgent
+Traces to: FR-013
+Given a rule marks `login-*` as urgent and another one sets `login-*` aside, both on, when a low vulnerability with 0.1 % is found in `login-forms`, then it is open, in the filter and the number of urgent ones, and names the first rule. Its severity is still low. The built-in rule does not set it aside either.
+
+#### AC-020: A decision stays
+Traces to: FR-013
+A finding that a person decided about stays decided when a rule marks it as urgent.
+
+#### AC-021: Who may do what
+Traces to: FR-014
+An editor creates a rule and sets it to only count. Each request of the editor to turn it on is refused, also for the built-in rule. After an administrator turned it on, each request of the editor to change, turn off or delete it is refused.
+
+#### AC-022: Would be urgent
+Traces to: FR-009, FR-013
+Given a rule that only counts would mark a line as urgent, then the page of the rules counts it, the line is not urgent, and another rule can still set it aside.
+
+#### AC-023: A source that does not say the severity
+Traces to: FR-002, FR-013
+Given one source says high and a linked record has no severity, then a rule for "at least high" marks the line as urgent, and no rule sets it aside.
 
 ## 14. Options considered
 
@@ -330,9 +378,9 @@ A rule can be created, and turned on, with the keyboard alone. A viewer sees the
 - **Status:** proposed
 - **Context:** A rule can be wrong.
 - **Options considered:** A built-in rule with the highest priority, or a check before all rules.
-- **Selected option:** One check before all rules, used by the built-in rule too.
+- **Selected option:** One check before all rules that set aside, used by the built-in rule too.
 - **Rationale:** There is no priority to get wrong, and one place to test.
-- **Consequences:** "Low risk" keeps its own stricter conditions. Everything that it matches is below "urgent", so nothing changes for it, except for the age of OQ-004.
+- **Consequences:** "Low risk" keeps its own stricter conditions. Everything that it matches is below "urgent", so nothing changes for it, except for the limit of 7 days and who may turn it on.
 - **Evidence:** REPOSITORY-CONFIRMED: today the checks are in two places, `QuietSet` and `Snapshot.MatchesRule`. A limit for "urgent" does not exist yet, only the word on the pages in `FindingViews`.
 - **Revisit trigger:** None.
 
@@ -350,7 +398,7 @@ A rule can be created, and turned on, with the keyboard alone. A viewer sees the
 - **Status:** proposed
 - **Context:** Something that is dropped in silence makes a rule match more, for example after going back to an older version of the hub.
 - **Options considered:** One column for each field, the JSON mapping of EF Core, or a `jsonb` column that the hub reads itself.
-- **Selected option:** One `jsonb` column with **everything that narrows a rule**: conditions, products and last day. It is read with `System.Text.Json` in its strict configuration, with names only for the severity.
+- **Selected option:** One `jsonb` column with **everything that says what a rule does**: effect, conditions, products and last day. It is read with `System.Text.Json` in its strict configuration, with names only for the severity and the effect.
 - **Rationale:** An older hub does not see a new column and would ignore it. By default unknown fields in JSON are ignored too, and `JsonUnmappedMemberHandling.Disallow` makes them an error. [EXTERNALLY-VERIFIED: page about unknown members] That alone still accepts a field that is there twice and a number for a severity. [INFERRED: tried on .NET 11] So the hub also refuses those, and empty lists. `jsonb` keeps only the last of two equal fields [INFERRED: tried on PostgreSQL 18], so the request that saves a rule is read with the same strictness. One check is used for saving and for reading.
 - **Consequences:** Name, reason and mode stay normal columns, because they make no rule match more. Nothing can search inside the rules in SQL, and nothing needs to.
 - **Evidence:** The pages of System.Text.Json and Npgsql in section 8.
@@ -366,28 +414,61 @@ A rule can be created, and turned on, with the keyboard alone. A viewer sees the
 - **Evidence:** Reference page.
 - **Revisit trigger:** None.
 
+#### DEC-006: Two effects, and urgent wins
+- **Status:** accepted
+- **Context:** Something harmless in general can matter to one team.
+- **Options considered:** Changing the severity, a number for the priority of each rule, or a second effect.
+- **Selected option:** A second effect, checked before everything that sets aside.
+- **Rationale:** The severity stays what the source says. Without priorities, the order of the rules has no meaning.
+- **Consequences:** Two rules that are on can disagree, and the result is always the one that shows more. The end of a rule that marks as urgent can make another one count, so FR-004 and FR-007 treat the two effects differently.
+- **Evidence:** USER-CONFIRMED: the owner, 2026-12-29, for the effect.
+- **Revisit trigger:** None.
+
+#### DEC-007: The roles that exist
+- **Status:** accepted
+- **Context:** An administrator has to turn rules on.
+- **Options considered:** A new role only for rules, or the role that exists.
+- **Selected option:** The administrator that exists.
+- **Rationale:** There are three roles already, and a fourth one would need its own place in the accounts.
+- **Consequences:** Who turns on rules also manages accounts and keys.
+- **Evidence:** USER-CONFIRMED: the owner, 2026-12-29. REPOSITORY-CONFIRMED: `Role`, `Access`.
+- **Revisit trigger:** Somebody has to turn on rules and must not manage accounts.
+
 ## 16. Proposed solution / execution design
 
 ```mermaid
 flowchart LR
   finding["A finding"] --> before{"Held completely by a decision,<br/>false alarm or exception?"}
   before -- "yes" --> held["As today"]
-  before -- "no" --> limits{"Limits<br/>in the code"}
+  before -- "no" --> raised{"Does a rule that is on<br/>mark it as urgent?"}
+  raised -- "yes" --> urgent["Open and urgent,<br/>with the names of the rules"]
+  raised -- "no" --> limits{"Limits<br/>in the code"}
   limits -- "urgent, attacked<br/>or not known" --> open["Open"]
-  limits -- "fine" --> rules{"Does a rule match?"}
+  limits -- "fine" --> rules{"Does a rule<br/>set it aside?"}
   rules -- "no" --> open
   rules -- "one that is on" --> aside["Set aside,<br/>with the names of the rules"]
   rules -- "only some that count" --> counted["Open, and counted"]
+  open -.-> would["Also counted, when a rule<br/>that only counts would<br/>mark it as urgent"]
 ```
 
 ```csharp
-/// <summary>Everything that narrows a rule. An older hub refuses what it does not know here.</summary>
+/// <summary>Everything that says what a rule does. An older hub refuses what it does not know here.</summary>
 internal sealed record RuleScope
 {
-    public required Severity HighestSeverity { get; init; }
+    /// <summary>To set aside, or to mark as urgent.</summary>
+    public required RuleEffect Effect { get; init; }
 
-    /// <summary>In percent, as people write it. Null asks nothing.</summary>
+    /// <summary>Required to set aside, and refused to mark as urgent.</summary>
+    public Severity? HighestSeverity { get; init; }
+
+    /// <summary>In percent, as people write it. Only to set aside.</summary>
     public double? LikelihoodBelowPercent { get; init; }
+
+    /// <summary>Only to mark as urgent.</summary>
+    public Severity? LowestSeverity { get; init; }
+
+    /// <summary>In percent. Only to mark as urgent.</summary>
+    public double? LikelihoodFromPercent { get; init; }
 
     public IReadOnlyList<string>? ComponentTypes { get; init; }
 
@@ -404,7 +485,8 @@ internal sealed record RuleScope
 - **Limits:** one class has all of them. It takes over the checks of `QuietSet` and `Snapshot.MatchesRule`, and adds "urgent". The built-in rule uses it too.
 - **Worst values:** `LinkedNumbers` asks one record at a time today. For "urgent" it also has to give the worst severity and the highest likelihood of a group.
 - **Matching:** a class without database and clock gets the findings, the rules and the day, and returns the rules for each finding. It runs once for each reading, as the built-in rule does.
-- **Several rules:** `Snapshot` has one mode for the one rule today. It gets two lists instead, "set aside" and "would be set aside".
+- **Several rules:** `Snapshot` has one mode for the one rule today. It gets lists instead: "set aside", "would be set aside", "urgent by a rule" and "would be urgent".
+- **Roles:** the roles exist already: viewer, editor and administrator. No new one is needed. The addresses need `Access.Decide`. Turning a rule on, and every change of one that is on, needs an administrator. That depends on the stored mode, so the hub checks it in the same transaction as the change, for the built-in rule too.
 - **Hourly look:** `KeepAttacksAsync` asks whether any rule counts or is on, not only the built-in one.
 - **Preview:** the same class, with the rule of the form, on the reading that the hub already has. It asks the plugins nothing.
 - **Changes:** a row has a version, as PostgreSQL gives with `xmin`. The rule and the audit log are written in one transaction, as today.
@@ -414,13 +496,13 @@ internal sealed record RuleScope
 - **CONFIRMED** — `src/Hub/Rules/QuietSet.cs`, `src/Hub/Reading/Snapshot.cs` — the limits move out, and several rules come in
 - **CONFIRMED** — `src/Hub/Reading/LinkedNumbers.cs` — the worst values of a group
 - **CONFIRMED** — `src/Hub/Decisions/DecisionReader.cs` — reads all rules, and when the hourly look for attacks runs
-- **CONFIRMED** — `src/Hub/Reading/HubReader.cs` — the age of a kept answer, if OQ-004 is a yes
+- **CONFIRMED** — `src/Hub/Reading/HubReader.cs` — the age of a kept answer
 - **CONFIRMED** — `src/Hub/Decisions/DecisionService.cs` — asks `QuietSet` what attackers used once
 - **CONFIRMED** — `src/Hub/SignIn/AuditLog.cs` and the page of the audit log — keep and show "before" and "after" without shortening them
 - **CONFIRMED** — `src/Hub/Views/BuildView.cs` and the table of components — the reason on the page of a build
 - **CONFIRMED** — `src/Hub/Rules/RuleApi.cs`, `src/Hub/Rules/RuleService.cs` — create, change, delete, preview
 - **CONFIRMED** — `src/Hub/Storage/VardhallDbContext.cs`, `src/Hub/Storage/AuditEntry.cs` and a migration — a table for the rules, and room for "before" and "after" in the audit log, which keeps 300 characters today
-- **CONFIRMED** — `src/Hub/Views/FindingViews.cs` — shares the numbers for "urgent" with the limit, and gives the names of the rules
+- **CONFIRMED** — `src/Hub/Views/FindingViews.cs` — shares the numbers for "urgent" with the limit, knows what a rule marked, and gives the names of the rules
 - **CONFIRMED** — the views of the overview and the rules, and the contracts of the pages — two numbers instead of one mode
 - **CONFIRMED** — `src/Web.Client/Pages/RulesPage.razor`, `FindingPage.razor`, `FindingsPage.razor` — the form, and the reason of the rule instead of the fixed text about low risk
 - **CONFIRMED** — `docs/wiki/Web-UI.md`, `docs/wiki/Sign-in.md` — the rules and who may change them
@@ -431,28 +513,28 @@ internal sealed record RuleScope
 Each slice is one pull request, in this order.
 
 ### Slice 1: The limits in one place
-- **Deliverables:** The class with the limits, used by the built-in rule. Nothing changes for anybody, except for the age of OQ-004.
-- **Dependencies:** OQ-001, OQ-004.
-- **Requirements covered:** FR-003, for the built-in rule
-- **Acceptance criteria covered:** AC-006, for the built-in rule
-- **Tests/validation:** The tests of the built-in rule stay as they are and pass. New tests ask the limits directly.
-- **Exit conditions:** The same findings are set aside as before.
+- **Deliverables:** The class with the limits, used by the built-in rule. The limit of 7 days. Only administrators turn the built-in rule on.
+- **Dependencies:** None.
+- **Requirements covered:** FR-003 and FR-014, for the built-in rule
+- **Acceptance criteria covered:** AC-006 and AC-021, for the built-in rule
+- **Tests/validation:** The tests of the built-in rule stay as they are and pass, except for the one about who may turn it on. New tests ask the limits directly.
+- **Exit conditions:** The same findings are set aside as before, while every source answers.
 
 ### Slice 2: Rules that only count
-- **Deliverables:** Table, matching, form, preview, last day, audit log, hourly look. Nobody can turn a rule on yet.
-- **Dependencies:** Slice 1, OQ-002.
-- **Requirements covered:** FR-001, FR-002, FR-003, FR-005, FR-006, FR-007, FR-009, FR-010, FR-011, FR-012, NFR-001 to NFR-005
-- **Acceptance criteria covered:** AC-001 to AC-007, AC-009, AC-010, AC-011, AC-013 to AC-018, all without turning a rule on. "Stays open" and "not set aside" mean here that the finding is **not counted** as "would be set aside", because everything is open anyway
+- **Deliverables:** Table, matching for both effects, form, preview, last day, audit log, hourly look. Nobody can turn a rule on yet.
+- **Dependencies:** Slice 1.
+- **Requirements covered:** FR-001, FR-002, FR-003, FR-005, FR-006, FR-007, FR-009, FR-010, FR-011, FR-012, FR-013, NFR-001 to NFR-005
+- **Acceptance criteria covered:** AC-001 to AC-007, AC-009, AC-010, AC-011, AC-013 to AC-018, AC-022 and AC-023, all without turning a rule on. "Stays open" and "not set aside" mean here that the finding is **not counted** as "would be set aside", because everything is open anyway
 - **Tests/validation:** Section 19, and the measurement.
-- **Rollback/containment:** Nothing to contain, because everything stays open.
+- **Rollback/containment:** Its own rules change nothing. A stored rule that is on, because somebody went back from Slice 3, is treated as one that cannot be read, so no rule sets anything aside, the built-in one included.
 
 ### Slice 3: Turn a rule on
-- **Deliverables:** The mode "on", and the name and reason of the rule wherever a line is set aside.
-- **Dependencies:** Slice 2, OQ-003.
-- **Requirements covered:** FR-001, FR-003, FR-004, FR-008, FR-009, FR-010, FR-011, NFR-001, NFR-005
-- **Acceptance criteria covered:** AC-002 to AC-008, AC-010 to AC-015, AC-017 and AC-018, all with rules that are on
+- **Deliverables:** The mode "on", and the name and reason of the rule wherever a line is set aside or marked as urgent.
+- **Dependencies:** Slice 2.
+- **Requirements covered:** FR-001, FR-003, FR-004, FR-008, FR-009, FR-010, FR-011, FR-012, FR-013, FR-014, NFR-001, NFR-005
+- **Acceptance criteria covered:** AC-002 to AC-008, AC-010 to AC-015 and AC-017 to AC-023, all with rules that are on
 - **Tests/validation:** The tests of the limits run again with rules that are on.
-- **Rollback/containment:** Turn the rules off. Everything is open at the next reading.
+- **Rollback/containment:** Turn off every rule that sets aside, **the built-in one first.** Then everything is open at the next reading. Do the same before going back to a hub from before Slice 2, because that one does not know the rules and the built-in one would set aside what they mark as urgent.
 
 ## 19. Test and validation plan
 
@@ -469,14 +551,14 @@ Each slice is one pull request, in this order.
 #### FM-001: A rule matches too much
 - **Condition:** Somebody writes a pattern that is too wide.
 - **Detection:** The preview, and the count of the rule.
-- **Required behavior:** The limits hold, so what is urgent stays open.
+- **Required behavior:** When it sets aside, the limits hold, so what is urgent stays open. When it marks as urgent, nothing is hidden, but the real urgent ones are harder to see.
 - **Recovery or rollback:** Turn the rule off. Nothing is stored in the lines, so nothing has to be repaired.
 - **Logging and evidence:** The audit log says who and when.
 
 #### FM-002: A rule cannot be read
 - **Condition:** The database has a condition that this version does not know, for example after going back to an older version.
 - **Detection:** The strict reader.
-- **Required behavior:** The rule matches nothing, and the pages say so.
+- **Required behavior:** The rule matches nothing, and the pages say so. If it is on, no rule sets anything aside.
 - **Operator action:** Update the hub, or delete the rule. Deleting works also when the rule cannot be read.
 
 #### FM-003: The rules cannot be read at all
@@ -492,9 +574,9 @@ Each slice is one pull request, in this order.
 
 ## 21. Security, privacy, and permissions
 
-- Editors and administrators change rules, as they do with the built-in one (`Access.Decide`). [REPOSITORY-CONFIRMED: `RuleApi`]
+- Editors write rules, and administrators turn them on (FR-014). Today an editor can turn on the built-in one, so this becomes stricter. [REPOSITORY-CONFIRMED: `RuleApi` uses `Access.Decide`]
 - Everybody who can see the pages sees rules and reasons, so the form says that no secrets belong there.
-- An editor could hide work on purpose. The limits, the audit log and the filter "Set aside by a rule" make that visible. OQ-003 asks if a second person is needed.
+- An editor could hide work on purpose. The limits, the audit log and the filter "Set aside by a rule" make that visible. An administrator looks at a rule before it counts. One who also wrote it can turn it on alone.
 - Texts of rules are shown as text, never as HTML.
 
 ## 22. Observability and auditability
@@ -509,6 +591,7 @@ The page of the rules shows for each rule the mode, the counts, what stays open 
 | Many rules that nobody understands | The reason is required, and each rule shows what it matches. One that matches nothing says so |
 | A new condition treats "not known" as yes | The limits run first, and one test covers all conditions |
 | A rule holds what nobody expected, months later | Medium at most unless somebody chose more, never what is urgent, and the form says that new vulnerabilities match too |
+| A rule marks so much as urgent that nobody looks any more | The preview shows the number, "at least low" alone is refused, and an administrator looks at it first |
 | The fixed list is too small | DEC-001 says when to look again |
 
 ## 24. Rollout plan and promotion gates
@@ -518,13 +601,13 @@ The page of the rules shows for each rule the mode, the counts, what stays open 
 - **Enabled behavior:** Rules exist and count.
 - **Affected scope:** No line changes.
 - **Validation evidence:** Somebody looked at the lines that each rule matches.
-- **Abort criteria:** A line that is urgent or used by attackers is counted.
-- **Exit criteria:** Each rule was looked at by the person who turns it on.
-- **Approver/decision owner:** The team that uses the hub.
+- **Abort criteria:** A line that is urgent or used by attackers is counted as "would be set aside".
+- **Exit criteria:** An administrator looked at what the rule matches.
+- **Approver/decision owner:** An administrator of the hub.
 
 ### Phase: On
 - **Entry criteria:** Slice 3 is released, and the phase before ended for this rule.
-- **Enabled behavior:** Its lines are set aside.
+- **Enabled behavior:** Its lines are set aside, or urgent.
 - **Affected scope:** The products of the rule.
 - **Monitoring:** Its count on the page of the rules.
 - **Abort criteria:** The same as before. Then turn the rule off.
@@ -532,7 +615,7 @@ The page of the rules shows for each rule the mode, the counts, what stays open 
 
 ## 25. Definition of Ready
 
-- [ ] OQ-001 to OQ-004 are answered
+- [x] OQ-001 to OQ-004 are answered
 - [x] Requirements have acceptance criteria
 - [x] The code that changes was read
 
@@ -545,37 +628,23 @@ The page of the rules shows for each rule the mode, the counts, what stays open 
 
 ## 27. Open questions and decisions required
 
+OQ-001 to OQ-004 were answered by the owner on 2026-12-29. Nothing blocks any more.
+
 #### OQ-001
-- **Question:** May a rule of your own set aside what the pages call urgent?
-- **Why it matters:** It is the difference between "less noise" and "hidden".
-- **Affects:** FR-003, AC-005
-- **Blocks:** implementation
-- **Needed from:** The owner of the product.
-- **Provisional assumption:** PROPOSED: no, never. High and critical ones that are not urgent are allowed when somebody chose that severity in the rule.
+- **Answer:** No rule sets aside what is urgent. A rule can mark something as urgent (FR-013).
+- **Blocks:** nothing (answered)
 
 #### OQ-002
-- **Question:** Do rules have to count for single environments?
-- **Why it matters:** The same build can be in two environments. It would be set aside in one and open in the other, which makes every total harder to understand.
-- **Affects:** FR-006
-- **Blocks:** implementation
-- **Needed from:** The owner of the product.
-- **Provisional assumption:** PROPOSED: no. Products are enough at first, and exceptions already work for environments.
+- **Answer:** No rules for single environments, only for products (FR-006).
+- **Blocks:** nothing (answered)
 
 #### OQ-003
-- **Question:** May the person who wrote a rule turn it on, or does a second person have to do it?
-- **Why it matters:** A second person finds mistakes, but small teams may not have one.
-- **Affects:** FR-004, section 21
-- **Blocks:** implementation
-- **Needed from:** The owner of the product.
-- **Provisional assumption:** PROPOSED: the same person may, because the limits hold and the log shows it.
+- **Answer:** An administrator turns rules on (FR-014).
+- **Blocks:** nothing (answered)
 
 #### OQ-004
-- **Question:** How old may the last answer of a source that cannot be reached be before rules stop using it?
-- **Why it matters:** Today it counts as long as it is kept, which is up to 90 days. The likelihood can rise in that time and nobody knows. An answer changes the built-in rule too.
-- **Affects:** FR-003, AC-006
-- **Blocks:** implementation
-- **Needed from:** The owner of the product.
-- **Provisional assumption:** PROPOSED: 7 days since the source last confirmed it, and only after a contact that failed. After that nothing is set aside until the source answers.
+- **Answer:** The last answer of a source that cannot be reached counts for 7 days (limit 4).
+- **Blocks:** nothing (answered)
 
 #### OQ-005
 - **Question:** Is the condition "no fixed version exists" needed?
@@ -593,12 +662,20 @@ The page of the rules shows for each rule the mode, the counts, what stays open 
 - **Needed from:** The owner of the product.
 - **Provisional assumption:** PROPOSED: yes, as today, because the limits still hold.
 
+#### OQ-007
+- **Question:** Does a decision, a false alarm or an exception hold against a rule that marks as urgent?
+- **Why it matters:** Somebody looked at the line and decided. The rule may be newer than that.
+- **Affects:** Limit 5, AC-020
+- **Blocks:** nothing (informational)
+- **Needed from:** The owner of the product.
+- **Provisional assumption:** PROPOSED: yes, it holds. The person knew the case, and the rule does not.
+
 ## 28. Traceability matrix
 
 | Requirement | AC | Decision | Slice | Test |
 | --- | --- | --- | --- | --- |
 | FR-001 | AC-001, AC-007, AC-018 | DEC-003 | 2, 3 | Pages, database |
-| FR-002 | AC-002, AC-003, AC-007 | DEC-001, DEC-005 | 2 | Matching |
+| FR-002 | AC-002, AC-003, AC-007, AC-023 | DEC-001, DEC-005 | 2 | Matching |
 | FR-003 | AC-003 to AC-006 | DEC-002 | 1, 2, 3 | Limits, hub |
 | FR-004 | AC-008 | | 3 | Database |
 | FR-005 | AC-006, AC-009 | | 2 | Hub, pages |
@@ -608,7 +685,9 @@ The page of the rules shows for each rule the mode, the counts, what stays open 
 | FR-009 | AC-009, AC-012 | | 2, 3 | Hub |
 | FR-010 | AC-013 | | 2, 3 | Database |
 | FR-011 | AC-014 | | 2, 3 | Database |
-| FR-012 | AC-015 | DEC-004 | 2 | Database |
+| FR-012 | AC-015 | DEC-004 | 2, 3 | Database |
+| FR-013 | AC-019, AC-020, AC-022, AC-023 | DEC-006 | 2, 3 | Matching, hub, pages |
+| FR-014 | AC-021 | DEC-007 | 1, 3 | Hub |
 | NFR-001 | AC-017 | | 2, 3 | Measurement |
 | NFR-002 | AC-002 | DEC-001 | 2 | Matching |
 | NFR-003 | AC-016 | DEC-001, DEC-005 | 2 | Input |
@@ -620,6 +699,13 @@ The page of the rules shows for each rule the mode, the counts, what stays open 
 ### 2026-12-29 — First version
 - **Trigger:** The owner of the product asked for a specification.
 - **Impact:** None before it.
+
+### 2026-12-29 — The answers of the owner
+- **Trigger:** OQ-001 to OQ-004 were answered.
+- **Evidence/decision received:** USER-CONFIRMED: no rule sets aside what is urgent, but a rule can mark something as urgent. No rules for single environments. An administrator turns rules on. Old answers count for 7 days.
+- **Sections affected:** 2, 5, 6, 10 to 13, 15 to 18, 21, 24, 25, 27, 28
+- **IDs added/modified/superseded:** FR-013, FR-014, AC-019 to AC-023, DEC-006 and DEC-007 are new. "No rule raises something" is not a non-goal any more.
+- **Impact:** A rule has an effect, and the built-in rule needs an administrator too.
 
 ## 30. Source-request traceability
 
