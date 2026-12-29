@@ -28,10 +28,10 @@ internal static class Api
         group.MapGet("/vulnerability", (DecisionReader reader, string vulnerability, string component, CancellationToken token) =>
             FindAsync(reader, x => FindingViews.GetDetailAsync(reader, x, vulnerability, component, token), token));
         group.MapGet("/products", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, ProductView.Create, token));
-        group.MapGet("/builds/{id:guid}", async (DecisionReader decisions, HubReader reader, SupportReader support, ExceptionReader exceptions, Guid id, CancellationToken token) =>
+        group.MapGet("/builds/{id:guid}", async (DecisionReader decisions, HubReader reader, SupportReader support, ExceptionReader exceptions, TimeProvider clock, Guid id, CancellationToken token) =>
         {
             var snapshot = await decisions.GetAsync(token).ConfigureAwait(false);
-            var (build, problems) = await BuildView.CreateAsync(reader, support, await exceptions.GetActiveAsync(token).ConfigureAwait(false), snapshot, id, token).ConfigureAwait(false);
+            var (build, problems) = await BuildView.CreateAsync(reader, support, clock, await exceptions.GetActiveAsync(token).ConfigureAwait(false), snapshot, id, token).ConfigureAwait(false);
             return build == null ? FailNotFound(snapshot.Problems) : Results.Ok(CreateAnswer(snapshot, build, problems));
         });
         group.MapGet("/environments", (DecisionReader reader, TimeProvider clock, CancellationToken token) => AnswerAsync(reader, x => EnvironmentView.GetList(x, clock.GetUtcNow()), token));

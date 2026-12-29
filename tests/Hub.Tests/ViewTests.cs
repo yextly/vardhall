@@ -115,6 +115,64 @@ public sealed class ViewTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ABuildIsShownWhenTheOneInUseCannotBeRead()
+    {
+        var used = AddBuild("1.0", 1, 4, tags: "env:test");
+        var current = AddBuild("1.1", 2, 4);
+        Hub.Override = x => x.RequestUri!.AbsolutePath.Contains(FakeHub.GetId(used).ToString(), StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.Forbidden) : null;
+
+        var answer = await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(current)}");
+
+        Assert.Equal((4, null), (answer.Content.Components.Count, answer.Content.Comparison));
+        Assert.Contains(answer.Problems, x => x.Contains("The build that most environments use, 1.0, could not be read", StringComparison.Ordinal));
+
+        Hub.Override = _ => null;
+        Assert.NotNull((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(current)}")).Content.Comparison);
+    }
+
+    [Fact]
+    public async Task ABuildDoesNotWaitLongForTheOneInUse()
+    {
+        // The older one, so nothing changed since then
+        var current = AddBuild("1.0", 1, 4);
+        var used = AddBuild("1.1", 2, 4, tags: "env:test");
+        var answered = new TaskCompletionSource();
+        Hub.Slow = ($"/v1/component/project/{FakeHub.GetId(used)}", answered.Task);
+        _host.Time.Wait = TimeSpan.FromMilliseconds(50);
+        var address = $"builds/{FakeHub.GetId(current)}";
+
+        var answer = await _host.GetAsync<BuildDetail>(address);
+
+        Assert.Equal((4, null), (answer.Content.Components.Count, answer.Content.Comparison));
+        Assert.Contains("The build that most environments use, 1.1, is still being read, so the differences to it are not shown. Open this page again in a moment.", answer.Problems);
+
+        _host.Time.Wait = null;
+        answered.SetResult();
+        Assert.NotNull((await _host.GetAsync<BuildDetail>(address)).Content.Comparison);
+        Assert.Single(Hub.Paths, x => x.StartsWith($"/v1/component/project/{FakeHub.GetId(used)}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheWarningAboutAShortSbomDoesNotWaitLong()
+    {
+        var old = AddBuild("1.0", 1, 8);
+        var current = AddBuild("1.1", 2, 1);
+        var answered = new TaskCompletionSource();
+        Hub.Slow = ($"/v1/component/project/{FakeHub.GetId(old)}", answered.Task);
+        _host.Time.Wait = TimeSpan.FromMilliseconds(50);
+        var address = $"builds/{FakeHub.GetId(current)}";
+
+        var answer = await _host.GetAsync<BuildDetail>(address);
+
+        Assert.Null(answer.Content.Shorter);
+        Assert.Contains("An earlier build, 1.0, is still being read, so nobody knows whether this SBOM is much shorter. Open this page again in a moment.", answer.Problems);
+
+        _host.Time.Wait = null;
+        answered.SetResult();
+        Assert.NotNull((await _host.GetAsync<BuildDetail>(address)).Content.Shorter);
+    }
+
+    [Fact]
     public async Task ABuildIsShownWhenTheOneBeforeCannotBeRead()
     {
         var old = AddBuild("1.0", 1, 4);

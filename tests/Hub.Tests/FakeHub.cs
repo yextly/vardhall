@@ -44,6 +44,9 @@ internal sealed class FakeHub : DelegatingHandler
     /// <summary>Every request waits for this.</summary>
     public Task Gate { get; set; } = Task.CompletedTask;
 
+    /// <summary>The requests for this path wait too.</summary>
+    public (string Path, Task Until)? Slow { get; set; }
+
     /// <summary>A request that was waiting was stopped.</summary>
     public bool IsGivenUp { get; set; }
 
@@ -108,6 +111,10 @@ internal sealed class FakeHub : DelegatingHandler
         try
         {
             await Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if ((Slow is { } slow) && request.RequestUri!.AbsolutePath.EndsWith(slow.Path, StringComparison.Ordinal))
+            {
+                await slow.Until.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {
