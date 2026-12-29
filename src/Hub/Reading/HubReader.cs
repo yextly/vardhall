@@ -235,6 +235,16 @@ internal sealed class HubReader : IDisposable
         return new InventorySource { Container = source.Container, Plugin = source.Plugin! };
     }
 
+    /// <summary>The builds as they are now, and what runs without an SBOM. Nothing about their content.</summary>
+    /// <exception cref="PluginFailureException">The builds could not be read.</exception>
+    public async Task<Snapshot> ReadCurrentBuildsAsync(CancellationToken cancellationToken)
+    {
+        var source = await GetInventoryAsync(cancellationToken).ConfigureAwait(false);
+        var inventory = await source.Container.ReadCurrentBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
+        var running = await _running.GetAsync(cancellationToken).ConfigureAwait(false);
+        return new Snapshot(_clock.GetUtcNow(), inventory, [], isComplete: false, [], running);
+    }
+
     public void Dispose()
     {
         _containers.ForEach(x => x.Dispose());

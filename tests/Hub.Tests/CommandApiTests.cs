@@ -33,6 +33,7 @@ public sealed class CommandApiTests
             ("GET", ImportAddress, null, KeyPurpose.Upload),
             ("POST", "api/v1/marks", Marks, KeyPurpose.Mark),
             ("GET", "api/v1/affected?number=CVE-2026-1", null, KeyPurpose.Read),
+            ("GET", "api/v1/items?path=containers/", null, KeyPurpose.Read),
             ("GET", "api/overview", null, KeyPurpose.Read),
             ("GET", "api/search?q=shop", null, KeyPurpose.Read),
             ("GET", "api/keys", null, null),
