@@ -1,5 +1,6 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Hub.Rules;
+using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Tests;
@@ -44,6 +45,20 @@ public sealed class RuleMatcherTests
         Assert.Equal((0, 1), Count(scope, Create(isExploited: null)));
         // A build that a source did not look at
         Assert.Equal((0, 1), Match(scope, [Create()], isChecked: false));
+    }
+
+    /// <summary>Two plugins found the same in one build. Without this, one of them would be urgent and the other one set aside.</summary>
+    [Fact]
+    public void UrgentWinsAlsoWhenAPluginNamesTheComponentDifferently()
+    {
+        Finding[] findings = [Create(), Create(component: "headers")];
+        StoredRule urgent = CreateRule("Urgent"), quiet = CreateRule("Quiet");
+
+        var set = OwnRuleSet.Create(CreateMatcher(findings, null, true), [(urgent, new() { Effect = RuleEffect.Urgent, ComponentNames = ["linux-*"], IsEverywhere = true }), (quiet, _conditions["kind"])]);
+
+        Assert.All(findings, x => Assert.Equal((urgent, 0, 1), (Assert.Single(set.FindUrgent(x)), set.FindSetAside(x).Count, set.FindMatching(x).Count)));
+
+        static StoredRule CreateRule(string name) => new() { Id = Guid.NewGuid(), Name = name, Reason = "x", Mode = StoredRule.On, Scope = "", ChangedBy = "x", ChangedAt = DateTimeOffset.UnixEpoch };
     }
 
     [Fact]
@@ -176,7 +191,7 @@ public sealed class RuleMatcherTests
 
     private static (int Matching, int Missing) Match(RuleScope scope, Finding[] findings, string? attacked = null, bool isChecked = true)
     {
-        var (matching, missing) = CreateMatcher(findings, attacked, isChecked).Match(scope);
+        var (matching, missing, _) = CreateMatcher(findings, attacked, isChecked).Match(scope);
         return (matching.Count, missing.Count);
     }
 

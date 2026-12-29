@@ -5,6 +5,7 @@ using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
+using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Views;
@@ -41,15 +42,15 @@ internal static class FindingViews
         int Count(FindingGroup other) => (other == group) && !needsNewLook ? matching.Count : SummarizeAll(other).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
         var newLook = SummarizeAll(FindingGroup.Decided, isNewLook: true).Count(x => HasSeverity(x) && HasUse(x) && HasUrgency(x));
 
-        var isOnlyCounting = snapshot.RuleMode == CheckMode.Count;
+        int? wouldSetAside = snapshot.RuleMode == CheckMode.Count ? Count(FindingGroup.WouldSetAside) : null;
 
         // None in use is not zero while something in use was not looked at, also when a build that nobody uses has some
         var isNoneInUse = use == FindingUse.InUse ? !all.Exists(HasUse) : all.Count == 0;
         // While a source is silent, nobody knows what a rule would match
-        var isRuleStopped = (group == FindingGroup.SetAside) && (snapshot.RuleMode != CheckMode.Off) && !snapshot.IsEnoughForRules;
+        var isRuleStopped = !snapshot.IsEnoughForRules && (((group == FindingGroup.SetAside) && snapshot.HasRuleToSetAside) || ((group == FindingGroup.WouldSetAside) && (snapshot.RuleMode == CheckMode.Count)));
         if ((snapshot.Findings == null) || isRuleStopped || ((all.Count == 0) && !snapshot.IsComplete) || ((group == FindingGroup.Open) && isNoneInUse && snapshot.HasUnknownInUse(environment)))
         {
-            return new FindingList { Counts = null, Items = [], Total = 0, NeedNewLook = newLook, Decided = Count(FindingGroup.Decided), FalseAlarms = Count(FindingGroup.FalseAlarm), Covered = Count(FindingGroup.Covered), SetAside = Count(FindingGroup.SetAside), IsRuleOnlyCounting = isOnlyCounting };
+            return new FindingList { Counts = null, Items = [], Total = 0, NeedNewLook = newLook, Decided = Count(FindingGroup.Decided), FalseAlarms = Count(FindingGroup.FalseAlarm), Covered = Count(FindingGroup.Covered), SetAside = Count(FindingGroup.SetAside), WouldSetAside = wouldSetAside };
         }
 
         var components = isByComponent ? SummarizeComponents(snapshot, environment, group, needsNewLook, matching).ToList() : null;
@@ -73,7 +74,7 @@ internal static class FindingViews
             FalseAlarms = Count(FindingGroup.FalseAlarm),
             Covered = Count(FindingGroup.Covered),
             SetAside = Count(FindingGroup.SetAside),
-            IsRuleOnlyCounting = isOnlyCounting,
+            WouldSetAside = wouldSetAside,
         };
     }
 
@@ -155,7 +156,6 @@ internal static class FindingViews
             Builds = [.. snapshot.CreateLinks(projects).Select(x => new FindingBuild(x, groups[x.Id!.Value] == FindingGroup.Decided, groups[x.Id!.Value] == FindingGroup.FalseAlarm, groups[x.Id!.Value] == FindingGroup.Covered, newLook.Contains(x.Id!.Value), groups[x.Id!.Value] == FindingGroup.SetAside))],
             Evidence = [.. findings.Select(snapshot.GetEvidence).OfType<Evidence>().Distinct().Select(x => new FalseAlarmEvidence(x.Check, x.Text, x.Link, x.Plugin))],
             Decisions = [.. history.Where(x => findings.Exists(f => snapshot.IsAbout(x, f))).Select(x => CreateDecision(x, reader.Today, snapshot, findings)).OrderBy(x => x.State != DecisionState.Active)],
-            IsRuleOnlyCounting = snapshot.RuleMode == CheckMode.Count,
             IsKeptOpen = findings.Exists(snapshot.IsKeptOpen),
             IsKeptFromRule = findings.Exists(snapshot.IsKeptFromRule),
             OtherNames = [.. records.SelectMany(x => x.Vulnerability.Names).Where(x => (x != vulnerability) && !Vulnerability.IsCve(x)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)],
@@ -244,6 +244,8 @@ internal static class FindingViews
         var isExploited = findings.Any(snapshot.IsExploited);
         var groups = findings.Select(snapshot.GetGroup).ToHashSet();
         var likelihood = findings.Max(x => x.Vulnerability.Likelihood);
+        // What is in these lists can be open in another environment, and is not shown for that
+        IReadOnlyList<RuleMark> rules = group is FindingGroup.Covered or FindingGroup.Decided or FindingGroup.FalseAlarm ? [] : GetRules(snapshot, findings);
 
         return new FindingSummary
         {
@@ -256,10 +258,10 @@ internal static class FindingViews
             WasExploited = findings.Any(snapshot.WasExploited),
             Likelihood = likelihood,
             NeedsNewLook = findings.Any(snapshot.NeedsNewLook),
-            IsUrgent = isExploited || (likelihood >= Likely) || ((rating.Severity >= Severity.High) && (likelihood >= LikelyWhenSevere)),
+            IsUrgent = isExploited || (likelihood >= Likely) || ((rating.Severity >= Severity.High) && (likelihood >= LikelyWhenSevere)) || rules.Any(x => x.Effect == RuleEffect.Urgent),
             IsProbablyFalse = findings.Any(x => snapshot.GetEvidence(x) != null),
             IsFalseAlarm = groups.Contains(FindingGroup.FalseAlarm) && !groups.Contains(FindingGroup.Open),
-            MatchesRule = findings.Any(snapshot.MatchesRule),
+            Rules = rules,
             Title = findings.Select(x => x.Vulnerability.Title).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
             Environments = environments.SelectMany(x => x).SelectMany(x => x).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
             Products = GetProducts(snapshot, projects, IsInUse),
@@ -270,6 +272,21 @@ internal static class FindingViews
                 ? [.. findings.SelectMany(snapshot.GetExceptions).Select(x => new ExceptionCover(x.Product, x.Line, x.Name, x.Cause, ExceptionRules.GetLastDay(x))).Distinct().OrderBy(x => x.LastDay)]
                 : [],
         };
+    }
+
+    // What a person, a maker or an exception closed is closed, whatever a rule says. In each group only what the rules do there
+    public static List<RuleMark> GetRules(Snapshot snapshot, IReadOnlyList<Finding> findings)
+    {
+        var groups = findings.ToLookup(snapshot.GetGroup);
+        List<RuleMark> rules = [];
+        rules.AddRange(groups[FindingGroup.Open].SelectMany(snapshot.GetUrgentRules).DistinctBy(x => x.Id).Select(x => new RuleMark(x.Name, x.Reason, RuleEffect.Urgent)));
+        if ((snapshot.RuleMode != CheckMode.Off) && groups[snapshot.RuleMode == CheckMode.On ? FindingGroup.SetAside : FindingGroup.Open].Any(snapshot.MatchesLowRisk))
+        {
+            rules.Add(new RuleMark(Text.Rule(RuleKind.LowRisk), Text.RuleReason(RuleKind.LowRisk), RuleEffect.SetAside, snapshot.RuleMode == CheckMode.Count));
+        }
+
+        rules.AddRange(groups[FindingGroup.SetAside].SelectMany(snapshot.GetSetAsideRules).DistinctBy(x => x.Id).Select(x => new RuleMark(x.Name, x.Reason, RuleEffect.SetAside)));
+        return rules;
     }
 
     private static List<ComponentBuild> GetBuilds(Snapshot snapshot, IReadOnlyList<Finding> findings, IReadOnlyList<FindingSummary> shown)

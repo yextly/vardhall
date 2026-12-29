@@ -1,10 +1,10 @@
 @if (Counts.Matching is not { } matching)
 {
-    <p>Nobody can say how many it matches now. A source never answered, none is connected, one cannot be reached and its last answer is older than 7 days, or a rule that is on cannot be used.</p>
+    <p>Nobody can say how many it matches now. The answer of a plugin that can know vulnerabilities is missing, one cannot be used now and its last answer is older than 7 days, none is connected, or a rule that is on cannot be used.@(IsOn && (Effect == RuleEffect.SetAside) ? " Until then, nothing is set aside." : "")</p>
 }
 else
 {
-    <p>@Text.Count(matching, "vulnerability", "vulnerabilities") would be @(Effect == RuleEffect.SetAside ? "set aside" : "urgent"), and @Text.Number(Counts.MatchingInUse!.Value) of them @(Counts.MatchingInUse == 1 ? "is" : "are") in use. New vulnerabilities will match too.</p>
+    <p>@Text.Count(matching, "vulnerability", "vulnerabilities") @(IsOn ? matching == 1 ? "is" : "are" : "would be") @(Effect == RuleEffect.SetAside ? "set aside" : "urgent"), and @Text.Number(Counts.MatchingInUse!.Value) of them @(Counts.MatchingInUse == 1 ? "is" : "are") in use. New vulnerabilities will match too.</p>
     @if (Counts.MissingValues > 0)
     {
         <p>@Text.Number(Counts.MissingValues) more could match, but a value is not known, or a source did not look at the build.@(Effect == RuleEffect.SetAside ? Counts.MissingValues == 1 ? " It stays open." : " They stay open." : "")</p>
@@ -27,4 +27,7 @@ else
 
     [Parameter, EditorRequired]
     public RuleEffect Effect { get; set; }
+
+    [Parameter]
+    public bool IsOn { get; set; }
 }

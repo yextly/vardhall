@@ -64,11 +64,11 @@ public sealed record FindingList
     /// <summary>How many that an exception covers match the same filters.</summary>
     public int Covered { get; init; }
 
-    /// <summary>How many that a rule sets aside match the same filters, or that it would set aside while it only counts.</summary>
+    /// <summary>How many that a rule sets aside match the same filters.</summary>
     public int SetAside { get; init; }
 
-    /// <summary>Whether the rule only counts, so those above are open too.</summary>
-    public bool IsRuleOnlyCounting { get; init; }
+    /// <summary>How many of the open ones the rule for low risk would set aside. Null when it does not only count. While a source is missing, only a list of them says that nobody knows it.</summary>
+    public int? WouldSetAside { get; init; }
 }
 
 /// <summary>One version of a component with its vulnerabilities. One update can remove all of them.</summary>
@@ -119,7 +119,7 @@ public sealed record FindingSummary
     /// <summary>How likely it is that somebody uses it in the next 30 days, from 0 to 1. Null when there is no value.</summary>
     public double? Likelihood { get; init; }
 
-    /// <summary>To look at before the others, because of the two above.</summary>
+    /// <summary>To look at before the others, because of the two above, or because a rule says so.</summary>
     public bool IsUrgent { get; init; }
 
     /// <summary>Somebody decided about it before attackers used it, and the decision still counts.</summary>
@@ -131,8 +131,8 @@ public sealed record FindingSummary
     /// <summary>It is not open in any of these builds, because of such a proof.</summary>
     public bool IsFalseAlarm { get; init; }
 
-    /// <summary>A rule is about it, also while the rule only counts.</summary>
-    public bool MatchesRule { get; init; }
+    /// <summary>The rules that set it aside or mark it as urgent in one of these builds.</summary>
+    public IReadOnlyList<RuleMark> Rules { get; init; } = [];
 
     public string? Title { get; init; }
 
@@ -185,9 +185,6 @@ public sealed record FindingDetail
 
     /// <summary>Why it is a false alarm, also when it stays open. Empty when nothing says that it is one.</summary>
     public IReadOnlyList<FalseAlarmEvidence> Evidence { get; init; } = [];
-
-    /// <summary>Whether the rule only counts, so what it matches stays open.</summary>
-    public bool IsRuleOnlyCounting { get; init; }
 
     /// <summary>No source says any more that attackers use it, and it is open because they did.</summary>
     public bool IsKeptOpen { get; init; }

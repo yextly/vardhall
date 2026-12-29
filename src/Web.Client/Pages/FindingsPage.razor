@@ -2,7 +2,7 @@
 @inject NavigationManager Navigation
 @inject SessionState State
 
-<Loaded @ref="_loaded" T="FindingList" KeepsContent="true" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. A false alarm is one that the maker of the component proves wrong, for example because the installed version has the fix. The page of a vulnerability shows the proof. &quot;Look again&quot; shows what was decided as not affected before attackers used it. An exception for a product whose support has ended covers its vulnerabilities where it counts, but never those that attackers use, that have a likelihood of 10 % or more, or where one of the two is not known. &quot;Set aside by a rule&quot; means not urgent, and never that nothing is affected. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
+<Loaded @ref="_loaded" T="FindingList" KeepsContent="true" Address="@Address" Title="Vulnerabilities" Intro="@Introduction" Help="Urgent means that attackers are known to use it, or that this is likely in the next 30 days: 10 % or more, or 1 % or more when it is high or critical. A rule can mark others as urgent too. The likelihood is the EPSS score. The urgent ones come first. A vulnerability can be open in one build and have a decision in another. Then it is in both lists. A false alarm is one that the maker of the component proves wrong, for example because the installed version has the fix. The page of a vulnerability shows the proof. &quot;Look again&quot; shows what was decided as not affected before attackers used it. An exception for a product whose support has ended covers its vulnerabilities where it counts, but never those that attackers use, that have a likelihood of 10 % or more, or where one of the two is not known. &quot;Set aside by a rule&quot; means not urgent, and never that nothing is affected. Vulnerabilities that somebody suppressed at their source are left out, and so is what could not be checked. For the newest build, &quot;Not found&quot; can also mean one of these two.">
     <BeforeContent Context="known">
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -36,7 +36,11 @@
             <label class="check"><input type="checkbox" checked="@IsNewLook" @onchange="() => Go(CurrentUse, _current, IsNewLook ? Group.Open : Group.NewLook, IsUrgent, Environment)" /> Look again@(known is { NeedNewLook: > 0 } ? $" ({Text.Number(known.NeedNewLook)})" : "")</label>
             <label class="check"><input type="checkbox" checked="@IsFalseAlarm" @onchange="() => Go(CurrentUse, _current, IsFalseAlarm ? Group.Open : Group.FalseAlarm, IsUrgent, Environment)" /> False alarms</label>
             <label class="check"><input type="checkbox" checked="@IsCovered" @onchange="() => Go(CurrentUse, _current, IsCovered ? Group.Open : Group.Covered, IsUrgent, Environment)" /> Covered by an exception</label>
-            <label class="check"><input type="checkbox" checked="@IsSetAside" @onchange="() => Go(CurrentUse, _current, IsSetAside ? Group.Open : Group.SetAside, IsUrgent, Environment)" /> @(known?.IsRuleOnlyCounting == true ? "A rule would set aside" : "Set aside by a rule")</label>
+            <label class="check"><input type="checkbox" checked="@IsSetAside" @onchange="() => Go(CurrentUse, _current, IsSetAside ? Group.Open : Group.SetAside, IsUrgent, Environment)" /> Set aside by a rule</label>
+            @if ((known?.WouldSetAside != null) || IsWouldSetAside)
+            {
+                <label class="check"><input type="checkbox" checked="@IsWouldSetAside" @onchange="() => Go(CurrentUse, _current, IsWouldSetAside ? Group.Open : Group.WouldSetAside, IsUrgent, Environment)" /> The rule for low risk would set aside</label>
+            }
             @if (Environment != null)
             {
                 <button type="button" class="button" @onclick="() => Go(CurrentUse, _current, CurrentGroup, IsUrgent, null)">Show all environments</button>
@@ -144,6 +148,10 @@
                                             {
                                                 <small>Covered until @Text.Day(cover.LastDay) by the exception for <a href="@Text.SupportAddress(cover.Product, cover.Line, "", "exceptions")">@cover.Name</a>. @Text.Cause(cover.Cause)</small>
                                             }
+                                            @foreach (var rule in finding.Rules.Where(r => !r.OnlyCounts))
+                                            {
+                                                <small>@(rule.Effect == RuleEffect.Urgent ? "Urgent" : "Set aside") by the rule "@rule.Name". @rule.Reason</small>
+                                            }
                                             <div class="narrow">@finding.ComponentName @finding.ComponentVersion. <InProducts Items="finding.Products" />. Environments: @Text.Number(finding.Environments). <NewestText Value="finding.Newest" IsLabelled="true" /></div>
                                         </th>
                                         <td><div class="badges"><RatingBadge Value="finding.Rating" /><RiskText Finding="finding" /></div></td>
@@ -226,6 +234,9 @@
     [SupplyParameterFromQuery(Name = "setAside")]
     public bool IsSetAside { get; set; }
 
+    [SupplyParameterFromQuery(Name = "wouldSetAside")]
+    public bool IsWouldSetAside { get; set; }
+
     [SupplyParameterFromQuery(Name = "urgent")]
     public bool IsUrgent { get; set; }
 
@@ -252,9 +263,10 @@
         FalseAlarm,
         Covered,
         SetAside,
+        WouldSetAside,
     }
 
-    private Group CurrentGroup => IsNewLook ? Group.NewLook : IsFalseAlarm ? Group.FalseAlarm : IsDecided ? Group.Decided : IsCovered ? Group.Covered : IsSetAside ? Group.SetAside : Group.Open;
+    private Group CurrentGroup => IsNewLook ? Group.NewLook : IsFalseAlarm ? Group.FalseAlarm : IsDecided ? Group.Decided : IsCovered ? Group.Covered : IsSetAside ? Group.SetAside : IsWouldSetAside ? Group.WouldSetAside : Group.Open;
 
     private static List<(Group Group, string Name)> GetOthers(FindingList list)
     {
@@ -263,8 +275,8 @@
             (Group.Decided, list.Decided, $"{Text.Number(list.Decided)} with a decision"),
             (Group.FalseAlarm, list.FalseAlarms, Text.Count(list.FalseAlarms, "false alarm")),
             (Group.Covered, list.Covered, $"{Text.Number(list.Covered)} covered by an exception"),
-            // While the rule only counts, they are in the numbers
-            (Group.SetAside, list.IsRuleOnlyCounting ? 0 : list.SetAside, $"{Text.Number(list.SetAside)} set aside by a rule"),
+            // What a rule would only set aside is in the numbers
+            (Group.SetAside, list.SetAside, $"{Text.Number(list.SetAside)} set aside by a rule"),
         ];
         return [.. all.Where(x => x.Count > 0).Select(x => (x.Group, x.Name))];
     }
@@ -335,5 +347,5 @@
     private string GetAddress(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment) => GetAddress(use, severities, group, isUrgent, environment, Component, IsByComponent);
 
     private static string GetAddress(FindingUse use, IReadOnlyList<Severity> severities, Group group, bool isUrgent, string? environment, string? component, bool isByComponent) =>
-        $"vulnerabilities?use={use}{string.Concat(severities.Select(x => $"&severity={x}"))}{group switch { Group.Decided => "&decided=true", Group.NewLook => "&lookAgain=true", Group.FalseAlarm => "&falseAlarms=true", Group.Covered => "&covered=true", Group.SetAside => "&setAside=true", _ => "" }}{(isUrgent ? "&urgent=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}{(component == null ? "" : $"&component={Uri.EscapeDataString(component)}")}{(isByComponent ? "&byComponent=true" : "")}";
+        $"vulnerabilities?use={use}{string.Concat(severities.Select(x => $"&severity={x}"))}{group switch { Group.Decided => "&decided=true", Group.NewLook => "&lookAgain=true", Group.FalseAlarm => "&falseAlarms=true", Group.Covered => "&covered=true", Group.SetAside => "&setAside=true", Group.WouldSetAside => "&wouldSetAside=true", _ => "" }}{(isUrgent ? "&urgent=true" : "")}{(environment == null ? "" : $"&environment={Uri.EscapeDataString(environment)}")}{(component == null ? "" : $"&component={Uri.EscapeDataString(component)}")}{(isByComponent ? "&byComponent=true" : "")}";
 }

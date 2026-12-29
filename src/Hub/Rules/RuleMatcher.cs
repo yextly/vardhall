@@ -35,14 +35,15 @@ internal sealed class RuleMatcher
         _withLikelihood = new(() => Find(x => x.Likelihood != null));
     }
 
-    /// <returns>What the rule matches, and what it could be about if more was known.</returns>
-    public (IReadOnlyList<Finding> Matching, IReadOnlyList<Finding> Missing) Match(RuleScope scope)
+    /// <returns>What the rule matches, what it could be about if more was known, and what only attackers keep it from.</returns>
+    public (IReadOnlyList<Finding> Matching, IReadOnlyList<Finding> Missing, IReadOnlyList<Finding> Attacked) Match(RuleScope scope)
     {
         List<Finding> matching = [];
         List<Finding> missing = [];
+        List<Finding> attacked = [];
         if (HasEnded(scope, _today))
         {
-            return (matching, missing);
+            return (matching, missing, attacked);
         }
 
         var products = scope.Products?.Select(GetKey).ToHashSet();
@@ -53,7 +54,7 @@ internal sealed class RuleMatcher
                 continue;
             }
 
-            var (isMatching, isMissing) = scope.Effect == RuleEffect.SetAside ? AskToSetAside(scope, finding) : AskForUrgent(scope, finding.Vulnerability);
+            var (isMatching, isMissing, isAttacked) = scope.Effect == RuleEffect.SetAside ? AskToSetAside(scope, finding) : AskForUrgent(scope, finding.Vulnerability);
             if (isMatching)
             {
                 matching.Add(finding);
@@ -62,32 +63,36 @@ internal sealed class RuleMatcher
             {
                 missing.Add(finding);
             }
+            else if (isAttacked)
+            {
+                attacked.Add(finding);
+            }
         }
 
-        return (matching, missing);
+        return (matching, missing, attacked);
     }
 
     /// <summary>It still counts on its last day.</summary>
     public static bool HasEnded(RuleScope scope, DateOnly today) => scope.LastDay < today;
 
-    private (bool IsMatching, bool IsMissing) AskToSetAside(RuleScope scope, Finding finding)
+    private (bool IsMatching, bool IsMissing, bool IsAttacked) AskToSetAside(RuleScope scope, Finding finding)
     {
         // The worst value of all the linked records decides
         var isWorse = (scope.HighestSeverity < Severity.Critical) && IsAtLeast(finding.Vulnerability, scope.HighestSeverity.Value + 1);
         if (isWorse || (scope.LikelihoodBelowPercent is { } percent && IsLikely(finding.Vulnerability, percent)))
         {
-            return (false, false);
+            return (false, false, false);
         }
 
-        return _limits.Allow(finding) ? (true, false) : (false, _limits.IsMissingValues(finding));
+        return _limits.Allow(finding) ? (true, false, false) : (false, _limits.IsMissingValues(finding), _limits.WasAttacked(finding));
     }
 
     // It hides nothing, so one value that is known is enough
-    private (bool IsMatching, bool IsMissing) AskForUrgent(RuleScope scope, Vulnerability vulnerability)
+    private (bool IsMatching, bool IsMissing, bool IsAttacked) AskForUrgent(RuleScope scope, Vulnerability vulnerability)
     {
         bool? isSevere = (scope.LowestSeverity is not { } lowest) || IsAtLeast(vulnerability, lowest) ? true : _rated.Value.Include(vulnerability) ? false : null;
         bool? isLikely = (scope.LikelihoodFromPercent is not { } percent) || IsLikely(vulnerability, percent) ? true : _withLikelihood.Value.Include(vulnerability) ? false : null;
-        return ((isSevere == true) && (isLikely == true), (isSevere != false) && (isLikely != false));
+        return ((isSevere == true) && (isLikely == true), (isSevere != false) && (isLikely != false), false);
     }
 
     private bool IsAtLeast(Vulnerability vulnerability, Severity severity)

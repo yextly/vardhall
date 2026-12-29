@@ -9,7 +9,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.Decisions;
 
 /// <summary>Reads what the plugins said, together with the false alarms, the decisions and the exceptions as they are now. They count at once, although the reading is kept.</summary>
-internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader falseAlarms, ExceptionReader exceptions, SupportReader support, TimeProvider clock, IServiceProvider services, ILogger<DecisionReader> logger)
+internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader falseAlarms, ExceptionReader exceptions, SupportReader support, RuleCache cache, TimeProvider clock, IServiceProvider services, ILogger<DecisionReader> logger)
 {
     // Without a sign-in there is no database, and nobody who could decide
     private readonly VardhallDbContext? _database = services.GetService<VardhallDbContext>();
@@ -18,19 +18,23 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
 
     public async Task<Snapshot> GetAsync(CancellationToken cancellationToken)
     {
-        var snapshot = await ReadAsync(cancellationToken).ConfigureAwait(false);
-        // Only now it is known whether they are open, because a decision or an exception can hold them too
-        return snapshot.GetFindings(FindingGroup.Open).Any(snapshot.IsHeldBack)
-            ? snapshot.With([new($"The false alarms are in the lists, because the answer of a plugin that can know vulnerabilities is missing or older than {RuleLimits.MaximumAge.Days} days. It could say that attackers use them.")])
-            : snapshot;
+        var (snapshot, _) = await ReadAsync(withAllRules: false, cancellationToken).ConfigureAwait(false);
+        return AddHeldBack(snapshot);
     }
 
-    private async Task<Snapshot> ReadAsync(CancellationToken cancellationToken)
+    private static Snapshot AddHeldBack(Snapshot snapshot) =>
+        // Only now it is known whether they are open, because a decision or an exception can hold them too
+        snapshot.GetFindings(FindingGroup.Open).Any(snapshot.IsHeldBack)
+            ? snapshot.With([new($"The false alarms are in the lists, because the answer of a plugin that can know vulnerabilities is missing or older than {RuleLimits.MaximumAge.Days} days. It could say that attackers use them.")])
+            : snapshot;
+
+    // The rules of the same moment, because a page would show a rule as on that the reading does not know yet
+    private async Task<(Snapshot Snapshot, IReadOnlyList<StoredRule> Rules)> ReadAsync(bool withAllRules, CancellationToken cancellationToken)
     {
         var snapshot = await falseAlarms.ApplyAsync(await reader.GetAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
         if (_database == null)
         {
-            return snapshot;
+            return (snapshot, []);
         }
 
         var today = Today;
@@ -52,29 +56,36 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
 
         snapshot = await CoverAsync(decisions.Count == 0 ? snapshot : snapshot.With(new DecisionSet(decisions, today)), cancellationToken).ConfigureAwait(false);
         var mode = await GetModeAsync(cancellationToken).ConfigureAwait(false);
-        // Only a newer version of Vardhall turns them on
-        var foreign = await _database.OwnRules.AsNoTracking().Where(x => (x.Mode != StoredRule.OnlyCounts) && (x.Mode != StoredRule.Off)).Select(x => x.Name).OrderBy(x => x).ToListAsync(cancellationToken).ConfigureAwait(false);
-        if ((mode == CheckMode.Off) && (attacked.Count == 0) && (foreign.Count == 0))
+        var rules = await _database.OwnRules.AsNoTracking().Where(x => withAllRules || ((x.Mode != StoredRule.OnlyCounts) && (x.Mode != StoredRule.Off))).OrderBy(x => x.Name).ThenBy(x => x.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var own = rules.Where(x => x.IsOn).Select(x => (Rule: x, Scope: x.KnownMode == null ? null : RuleJson.Read(x.Scope))).ToList();
+        if ((mode == CheckMode.Off) && (attacked.Count == 0) && (own.Count == 0))
         {
-            return snapshot;
+            cache.Clear();
+            return (snapshot, rules);
         }
 
-        var findings = snapshot.AllFindings ?? [];
-        var isStopped = foreign.Count > 0;
-        if (isStopped)
+        // It could say that something is urgent, so no other one sets anything aside
+        var foreign = own.Where(x => x.Scope == null).Select(x => $"\"{x.Rule.Name}\"").ToList();
+        var (quiet, set) = cache.Get(snapshot.WithoutDecisions, mode, [.. own.Where(x => (x.Scope != null) && !RuleMatcher.HasEnded(x.Scope, today)).Select(x => (x.Rule, x.Scope!))], attacked, today, foreign.Count > 0);
+        List<Problem> problems = [];
+        if (foreign.Count > 0)
         {
-            snapshot = snapshot.With(QuietSet.Off, [new($"This version of Vardhall cannot use every rule that is on: {string.Join(", ", foreign.Select(x => $"\"{x}\""))}. No rule does anything until Vardhall is updated, or an administrator deletes {(foreign.Count == 1 ? "it" : "them")}.")]);
+            problems.Add(new($"This version of Vardhall cannot use every rule that is on: {string.Join(", ", foreign)}. No rule sets anything aside until Vardhall is updated, or an administrator deletes {(foreign.Count == 1 ? "it" : "them")}."));
+        }
+        // Otherwise there would be more open ones from one day to the next, and nobody would know why. When a source never answered, the pages say that already
+        else if (((mode == CheckMode.On) || set.CanSetAside) && snapshot.IsComplete && !snapshot.IsEnoughForRules)
+        {
+            problems.Add(new($"No rule sets anything aside now, because a source cannot be used and its last answer is older than {RuleLimits.MaximumAge.Days} days."));
         }
 
-        return snapshot.With(QuietSet.Create(findings, mode, RuleLimits.Create(findings, attacked, (mode == CheckMode.Off) || isStopped ? new HashSet<Guid>() : snapshot.GetBuildsForRules()), isStopped),
-            // Otherwise there would be more open ones from one day to the next, and nobody would know why. When a source never answered, the pages say that already
-            (mode == CheckMode.On) && snapshot.IsComplete && !snapshot.IsEnoughForRules ? [new($"No rule sets anything aside now, because a source cannot be reached and its last answer is older than {RuleLimits.MaximumAge.Days} days.")] : []);
+        return (snapshot.With(quiet, set, problems), rules);
     }
 
     /// <summary>The same, with what the page of the rules needs to count.</summary>
     public async Task<RuleReading> GetForRulesAsync(CancellationToken cancellationToken)
     {
-        var snapshot = await GetAsync(cancellationToken).ConfigureAwait(false);
+        var (snapshot, rules) = await ReadAsync(withAllRules: true, cancellationToken).ConfigureAwait(false);
+        snapshot = AddHeldBack(snapshot);
         if (_database == null)
         {
             return new RuleReading(snapshot, RuleLimits.Create([], new HashSet<string>(), new HashSet<Guid>()), [], Today);
@@ -82,7 +93,6 @@ internal sealed partial class DecisionReader(HubReader reader, FalseAlarmReader 
 
         var decisions = await _database.Decisions.AsNoTracking().Where(x => x.WasExploited || (x.AttackedAt != null)).ToListAsync(cancellationToken).ConfigureAwait(false);
         var attacked = await GetAttackedAsync(_database, decisions, cancellationToken).ConfigureAwait(false);
-        var rules = await _database.OwnRules.AsNoTracking().OrderBy(x => x.Name).ThenBy(x => x.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
         return new RuleReading(snapshot, RuleLimits.Create(snapshot.AllFindings ?? [], attacked, snapshot.GetBuildsForRules()), rules, Today);
     }
 

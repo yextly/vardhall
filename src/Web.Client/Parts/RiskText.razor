@@ -6,6 +6,10 @@ else if (Finding.WasExploited)
 {
     <span class="badge high">Used by attackers before</span>
 }
+@if (Finding.Rules.Any(x => x.Effect == RuleEffect.Urgent))
+{
+    <span class="badge high">Urgent by a rule</span>
+}
 @if (Finding.IsProbablyFalse)
 {
     <span class="badge low">@(Finding.IsFalseAlarm ? "False alarm" : "Probably a false alarm")</span>

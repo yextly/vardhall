@@ -11,7 +11,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Tests;
 
-/// <summary>The rules that people write. They only count.</summary>
+/// <summary>The rules that people write, while they only count and while they are on.</summary>
 public sealed class OwnRuleTests : IAsyncLifetime
 {
     private const string Number = "CVE-2026-1";
@@ -56,7 +56,7 @@ public sealed class OwnRuleTests : IAsyncLifetime
 
         var list = await GetAsync<FindingList>("vulnerabilities?take=100");
         Assert.Equal((4, 0, 0), (list.Total, list.SetAside, list.Urgent));
-        Assert.All(list.Items, x => Assert.Equal((false, false), (x.IsUrgent, x.MatchesRule)));
+        Assert.All(list.Items, x => Assert.Equal((false, 0), (x.IsUrgent, x.Rules.Count)));
     }
 
     [Fact]
@@ -249,32 +249,289 @@ public sealed class OwnRuleTests : IAsyncLifetime
         Assert.Contains("rule", (await GetLogAsync())[0].Before, StringComparison.Ordinal);
     }
 
-    /// <summary>Somebody went back from a version that turns rules on. It could say that something is urgent.</summary>
+    /// <summary>Somebody went back from a newer version. It could say that something is urgent.</summary>
     [Theory]
-    [InlineData("On")]
-    [InlineData("Sometimes")]
-    public async Task ARuleThatIsOnStopsEveryOther(string mode)
+    [InlineData("\"Mode\" = 'Sometimes'")]
+    [InlineData("\"Mode\" = 'On', \"Scope\" = '[]'")]
+    public async Task ARuleThatIsOnAndCannotBeUsedStopsEveryOther(string change)
     {
         AddFinding(AddBuild());
         var (editor, _, _) = await _host.AddAsync(_administrator, "eddie", Role.Editor);
         Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("PUT", $"api/rules/{RuleKind.LowRisk}", new RuleChange(CheckMode.On))).Status);
         await CreateAsync(_urgent, "Passwords");
+        await TurnOnAsync(_kernel, "Kernel headers");
         Assert.Equal(1, (await GetAsync<FindingList>("vulnerabilities")).SetAside);
 
-        await ExecuteAsync($"""UPDATE own_rules SET "Mode" = '{mode}'""");
+        await ExecuteAsync($"""UPDATE own_rules SET {change} WHERE "Name" = 'Passwords'""");
 
         var list = await _administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities");
         Assert.Equal((1, 0), (list.Content.Total, list.Content.SetAside));
         Assert.Contains(list.Problems, x => x.Contains("\"Passwords\"", StringComparison.Ordinal));
         Assert.Null(Assert.Single(await GetAsync<IReadOnlyList<RuleStatus>>("rules")).Matching);
         Assert.Null((await PreviewAsync(_kernel)).Matching);
-        var rule = Assert.Single(await GetRulesAsync());
+        var rule = (await GetRulesAsync())[1];
         Assert.Equal((true, null, null), (rule.IsOn, rule.Scope, rule.Counts));
+        Assert.Equal(HttpStatusCode.Conflict, await SetAsync(_administrator, rule, CheckMode.Off));
         Assert.Equal(HttpStatusCode.Forbidden, await DeleteAsync(editor, rule));
         Assert.Equal(HttpStatusCode.Conflict, await ChangeAsync(_administrator, rule, _urgent));
 
         Assert.Equal(HttpStatusCode.NoContent, await DeleteAsync(_administrator, rule));
         Assert.Equal(1, (await GetAsync<FindingList>("vulnerabilities")).SetAside);
+    }
+
+    [Fact]
+    public async Task ItSetsAsideWhenItIsOn()
+    {
+        var build = AddBuild();
+        AddFinding(build);
+        AddFinding(build, "CVE-2026-2", "HIGH");
+        AddFinding(build, "CVE-2026-3", likelihood: null);
+        var rule = await TurnOnAsync(_kernel, "Kernel headers");
+
+        Assert.Equal((CheckMode.On, true, null), (rule.Mode, rule.IsOn, rule.Protects));
+        // It does not ask about the likelihood, and it is not known
+        Assert.Equal((1, 1, 1), (rule.Counts!.Matching, rule.Counts!.MatchingInUse, rule.Counts!.MissingValues));
+        var list = await GetAsync<FindingList>("vulnerabilities");
+        Assert.Equal((2, 1, null), (list.Total, list.SetAside, list.WouldSetAside));
+        var aside = await GetAsync<FindingList>("vulnerabilities?setAside=true");
+        Assert.Equal(new RuleMark("Kernel headers", "Because", RuleEffect.SetAside), Assert.Single(Assert.Single(aside.Items).Rules));
+        var overview = await GetAsync<Overview>("overview");
+        Assert.Equal((2, 1), (overview.FindingsInUse, overview.SetAsideInUse));
+        var page = await GetAsync<BuildDetail>($"builds/{FakeHub.GetId(build)}");
+        Assert.Equal(2, page.OpenFindings);
+        Assert.Equal(["Kernel headers"], Assert.Single(Assert.Single(page.Components).SetAside).Rules);
+        Assert.Equal((false, true), (await GetStateAsync()));
+
+        Assert.Equal(HttpStatusCode.NoContent, await SetAsync(_administrator, rule, CheckMode.Count));
+        Assert.Equal((3, 0), await CountAsync());
+        Assert.Equal(HttpStatusCode.NoContent, await SetAsync(_administrator, Assert.Single(await GetRulesAsync()), CheckMode.Off));
+        rule = Assert.Single(await GetRulesAsync());
+        Assert.Equal((CheckMode.Off, false), (rule.Mode, rule.IsOn));
+        Assert.Equal(["Turned off a rule", "Set a rule to only count", "Turned on a rule", "Created a rule"], (await GetLogAsync()).Select(x => x.Action));
+
+        async Task<(bool, bool)> GetStateAsync()
+        {
+            var detail = await GetFindingAsync();
+            return (detail.Summary.IsUrgent, Assert.Single(detail.Builds).IsSetAside);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UrgentWinsOverEveryRule(bool isBuiltIn)
+    {
+        AddFinding(AddBuild());
+        if (isBuiltIn)
+        {
+            await SetLowRiskAsync(CheckMode.On);
+        }
+        else
+        {
+            await TurnOnAsync(_kernel, "Kernel headers");
+        }
+
+        Assert.Equal((0, 1), await CountAsync());
+
+        var rule = await TurnOnAsync(_urgent, "Passwords");
+
+        Assert.Equal((1, 0), await CountAsync());
+        Assert.Equal(1, rule.Protects);
+        var list = await GetAsync<FindingList>("vulnerabilities?urgent=true");
+        var finding = Assert.Single(list.Items);
+        Assert.Equal((1, true, Severity.Low), (list.Urgent, finding.IsUrgent, finding.Rating.Severity));
+        Assert.Equal(new RuleMark("Passwords", "Because", RuleEffect.Urgent), Assert.Single(finding.Rules));
+        if (isBuiltIn)
+        {
+            Assert.Equal(0, Assert.Single(await GetAsync<IReadOnlyList<RuleStatus>>("rules")).Matching);
+        }
+        else
+        {
+            Assert.Equal(0, (await GetRulesAsync())[0].Counts!.Matching);
+        }
+
+        // Another one marks it too, so without this one it would be open as well
+        await TurnOnAsync(_urgent, "Second");
+        Assert.All((await GetRulesAsync()).Where(x => x.Scope!.Effect == RuleEffect.Urgent), x => Assert.Equal(0, x.Protects));
+    }
+
+    [Fact]
+    public async Task UrgentWinsWhileTheRuleForLowRiskOnlyCounts()
+    {
+        AddFinding(AddBuild());
+        await SetLowRiskAsync(CheckMode.Count);
+        Assert.Equal(1, (await GetAsync<FindingList>("vulnerabilities")).WouldSetAside);
+
+        await TurnOnAsync(_urgent);
+
+        Assert.Equal(0, (await GetAsync<FindingList>("vulnerabilities")).WouldSetAside);
+    }
+
+    [Fact]
+    public async Task TwoRulesInDifferentModesAreNotAddedTogether()
+    {
+        var build = AddBuild();
+        AddFinding(build);
+        AddFinding(build, "CVE-2026-2", "MEDIUM");
+        await TurnOnAsync(_kernel with { HighestSeverity = Severity.Low }, "First");
+        await CreateAsync(_kernel, "Second");
+
+        Assert.Equal((1, 1), await CountAsync());
+        Assert.Equal("First", Assert.Single(Assert.Single((await GetAsync<FindingList>("vulnerabilities?setAside=true")).Items).Rules).Name);
+        Assert.Empty(Assert.Single((await GetAsync<FindingList>("vulnerabilities")).Items).Rules);
+        Assert.Equal([1, 2], (await GetRulesAsync()).Select(x => x.Counts!.Matching!.Value));
+    }
+
+    /// <summary>What the rule for low risk matches is not only what is open.</summary>
+    [Fact]
+    public async Task ARuleThatIsOnTakesLinesFromTheRuleForLowRiskThatCounts()
+    {
+        AddFinding(AddBuild());
+        await SetLowRiskAsync(CheckMode.Count);
+        await TurnOnAsync(_kernel);
+
+        var list = await GetAsync<FindingList>("vulnerabilities");
+        Assert.Equal((0, 1, 0), (list.Total, list.SetAside, list.WouldSetAside));
+        Assert.Equal(1, Assert.Single(await GetAsync<IReadOnlyList<RuleStatus>>("rules")).Matching);
+        Assert.Equal("Mine", Assert.Single((await GetFindingAsync()).Summary.Rules).Name);
+    }
+
+    [Fact]
+    public async Task ARuleThatIsOnCountsOnlyInItsProducts()
+    {
+        AddFinding(AddBuild());
+        AddFinding(_host.Hub.AddBuild("CONTAINER", "registry.example/shop", "1", tags: "env:test"));
+        AddFinding(_host.Hub.AddBuild("CONTAINER", "other.example/shop", "1", tags: "env:test"));
+        await TurnOnAsync(_kernel with { IsEverywhere = false, Products = [new() { Kind = BuildKind.Container, Name = "registry.example/shop" }] });
+
+        Assert.Equal(["Orders", "other.example/shop"], (await GetFindingAsync()).Builds.Where(x => !x.IsSetAside).Select(x => x.Build.Name).Order(StringComparer.Ordinal));
+        // The same line is in both, because it is open in some of the builds
+        Assert.Equal((1, 1), await CountAsync());
+    }
+
+    [Fact]
+    public async Task ADecisionComesBeforeARuleThatIsOn()
+    {
+        AddFinding(AddBuild());
+        await TurnOnAsync(_urgent);
+        var decision = new DecisionRequest(Number, Kernel, DecisionKind.NotAffected, DecisionScope.Everywhere, null, "x", null);
+        Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("POST", "api/decisions", decision)).Status);
+
+        Assert.Equal((0, 0), await CountAsync());
+        var detail = await GetFindingAsync();
+        Assert.Equal((false, 0), (detail.Summary.IsUrgent, detail.Summary.Rules.Count));
+    }
+
+    [Fact]
+    public async Task ItNeverSetsAsideWhatAttackersUsedOnce()
+    {
+        var finding = AddFinding(AddBuild());
+        await TurnOnAsync(_kernel);
+        Assert.Equal((0, 1), await CountAsync());
+
+        foreach (var isExploited in new[] { true, false })
+        {
+            finding["vulnerability"]!["isKev"] = isExploited;
+            ReadAgain();
+            Assert.Equal((1, 0), await CountAsync());
+        }
+
+        Assert.True((await GetFindingAsync()).IsKeptFromRule);
+    }
+
+    /// <summary>What a rule sets aside comes back when nobody knows whether attackers use it. What is urgent stays urgent.</summary>
+    [Fact]
+    public async Task ASourceThatIsSilentForTooLongStopsOnlyWhatIsSetAside()
+    {
+        AddFinding(AddBuild());
+        AddFinding(_host.Hub.AddBuild("CONTAINER", "registry.example/shop", "1", tags: "env:test"), "CVE-2026-2");
+        await TurnOnAsync(_kernel, "Kernel headers");
+        await TurnOnAsync(_urgent with { IsEverywhere = false, Products = [new() { Kind = BuildKind.Container, Name = "registry.example/shop" }] }, "Passwords");
+        Assert.Equal((1, 1), await CountAsync());
+
+        await _host.StopPluginAsync();
+        await GoToAsync(_host.Time.Now + RuleLimits.MaximumAge + HubReader.Lifetime);
+        await _administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
+
+        var list = await _administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities");
+        Assert.Equal((2, 0, 1), (list.Content.Total, list.Content.SetAside, list.Content.Urgent));
+        Assert.Contains(list.Problems, x => x.StartsWith("No rule sets anything aside now", StringComparison.Ordinal));
+        Assert.All(await GetRulesAsync(), x => Assert.Equal((null, null), (x.Counts!.Matching, x.Protects)));
+        Assert.Null((await GetAsync<FindingList>("vulnerabilities?setAside=true")).Counts);
+    }
+
+    [Fact]
+    public async Task AfterItsLastDayItDoesNothing()
+    {
+        AddFinding(AddBuild());
+        var today = DateOnly.FromDateTime(_host.Time.Now.UtcDateTime);
+        await TurnOnAsync(_kernel with { LastDay = today }, "Kernel headers");
+        await CreateAsync(_kernel with { LastDay = today }, "Second");
+        Assert.Equal((0, 1), await CountAsync());
+
+        await GoToAsync(new DateTimeOffset(today.AddDays(1), TimeOnly.MinValue, TimeSpan.Zero));
+
+        Assert.Equal((1, 0), await CountAsync());
+        Assert.Empty((await _administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Problems);
+        Assert.Equal(HttpStatusCode.BadRequest, await SetAsync(_administrator, (await GetRulesAsync())[1], CheckMode.On));
+    }
+
+    [Fact]
+    public async Task OnlyAnAdministratorTurnsItOnAndChangesItThen()
+    {
+        AddFinding(AddBuild());
+        var (editor, _, _) = await _host.AddAsync(_administrator, "eddie", Role.Editor);
+        var (viewer, _, _) = await _host.AddAsync(_administrator, "vera", Role.Viewer);
+        await CreateAsync(_kernel);
+        var seen = Assert.Single(await GetRulesAsync());
+
+        Assert.Equal(HttpStatusCode.Forbidden, await SetAsync(editor, seen, CheckMode.On));
+        Assert.Equal(HttpStatusCode.Forbidden, await SetAsync(viewer, seen, CheckMode.Off));
+        Assert.Equal(HttpStatusCode.BadRequest, (await _administrator.SendAsync("PUT", $"api/rules/own/{seen.Id}/mode", new OwnRuleChange(null, seen.Version))).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _administrator.SendAsync("PUT", $"api/rules/own/{seen.Id}/mode", new OwnRuleChange((CheckMode)9, seen.Version))).Status);
+        Assert.Equal(HttpStatusCode.NoContent, await SetAsync(editor, seen, CheckMode.Off));
+        // Somebody else changed it since then
+        Assert.Equal(HttpStatusCode.Conflict, await SetAsync(_administrator, seen, CheckMode.On));
+        Assert.Equal((1, 0), await CountAsync());
+
+        Assert.Equal(HttpStatusCode.NoContent, await SetAsync(_administrator, Assert.Single(await GetRulesAsync()), CheckMode.On));
+        var rule = Assert.Single(await GetRulesAsync());
+        Assert.Equal(HttpStatusCode.Forbidden, await SetAsync(editor, rule, CheckMode.Off));
+        Assert.Equal(HttpStatusCode.Forbidden, await ChangeAsync(editor, rule, _kernel));
+        Assert.Equal(HttpStatusCode.Forbidden, await DeleteAsync(editor, rule));
+        Assert.Equal((0, 1), await CountAsync());
+        Assert.Equal(HttpStatusCode.NoContent, await DeleteAsync(_administrator, rule));
+        Assert.Equal((1, 0), await CountAsync());
+    }
+
+    [Fact]
+    public async Task AChangeOfWhatItSetsAsideHasToBeTurnedOnAgain()
+    {
+        AddFinding(AddBuild());
+        var rule = await TurnOnAsync(_kernel, "Kernel headers");
+
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeAsync(_administrator, rule, _kernel, "Another name"));
+        rule = Assert.Single(await GetRulesAsync());
+        Assert.Equal((CheckMode.On, "Another name"), (rule.Mode, rule.Name));
+        Assert.Equal("Another name", Assert.Single((await GetFindingAsync()).Summary.Rules).Name);
+
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeAsync(_administrator, rule, _kernel with { HighestSeverity = Severity.Low }));
+        Assert.Equal(CheckMode.Count, Assert.Single(await GetRulesAsync()).Mode);
+        Assert.Equal((1, 0), await CountAsync());
+        var line = (await GetLogAsync())[0];
+        Assert.Equal(("On", "Count"), ((string?)JsonNode.Parse(line.Before!)!["mode"], (string?)JsonNode.Parse(line.After!)!["mode"]));
+    }
+
+    [Fact]
+    public async Task AChangeOfWhatIsUrgentStaysOn()
+    {
+        AddFinding(AddBuild());
+        var rule = await TurnOnAsync(_urgent);
+
+        Assert.Equal(HttpStatusCode.NoContent, await ChangeAsync(_administrator, rule, _urgent with { LowestSeverity = Severity.Low }));
+
+        Assert.Equal(CheckMode.On, Assert.Single(await GetRulesAsync()).Mode);
+        Assert.True((await GetFindingAsync()).Summary.IsUrgent);
     }
 
     [Theory]
@@ -347,13 +604,34 @@ public sealed class OwnRuleTests : IAsyncLifetime
     private static async Task<HttpStatusCode> ChangeAsync(Visitor visitor, OwnRuleInfo rule, RuleScope scope, string name = "Mine") =>
         (await visitor.SendAsync("PUT", $"api/rules/own/{rule.Id}", CreateRequest(scope, name, version: rule.Version))).Status;
 
+    private async Task<OwnRuleInfo> TurnOnAsync(RuleScope scope, string name = "Mine")
+    {
+        await CreateAsync(scope, name);
+        Assert.Equal(HttpStatusCode.NoContent, await SetAsync(_administrator, (await GetRulesAsync()).Single(x => x.Name == name), CheckMode.On));
+        return (await GetRulesAsync()).Single(x => x.Name == name);
+    }
+
+    private static async Task<HttpStatusCode> SetAsync(Visitor visitor, OwnRuleInfo rule, CheckMode mode) =>
+        (await visitor.SendAsync("PUT", $"api/rules/own/{rule.Id}/mode", new OwnRuleChange(mode, rule.Version))).Status;
+
+    private async Task SetLowRiskAsync(CheckMode mode) =>
+        Assert.Equal(HttpStatusCode.NoContent, (await _administrator.SendAsync("PUT", $"api/rules/{RuleKind.LowRisk}", new RuleChange(mode))).Status);
+
+    private async Task<(int Open, int SetAside)> CountAsync()
+    {
+        var list = await GetAsync<FindingList>("vulnerabilities");
+        return (list.Total, list.SetAside);
+    }
+
+    private Task<FindingDetail> GetFindingAsync() => GetAsync<FindingDetail>($"vulnerability?vulnerability={Number}&component={Uri.EscapeDataString(Kernel)}");
+
     private static async Task<HttpStatusCode> DeleteAsync(Visitor visitor, OwnRuleInfo rule) => (await visitor.SendAsync("DELETE", $"api/rules/own/{rule.Id}?version={rule.Version}")).Status;
 
     private Task<RuleCounts> PreviewAsync(RuleScope scope) => _administrator.GetAsync<RuleCounts>("POST", "api/rules/own/preview", scope);
 
     private Task<IReadOnlyList<OwnRuleInfo>> GetRulesAsync() => GetAsync<IReadOnlyList<OwnRuleInfo>>("rules/own");
 
-    private async Task<List<AuditLine>> GetLogAsync() => [.. (await _administrator.GetAsync<AuditPage>("GET", "api/audit")).Lines.Where(x => x.Action.EndsWith("a rule", StringComparison.Ordinal))];
+    private async Task<List<AuditLine>> GetLogAsync() => [.. (await _administrator.GetAsync<AuditPage>("GET", "api/audit")).Lines.Where(x => x.Action.Contains("a rule", StringComparison.Ordinal))];
 
     private Task ExecuteAsync(string statement) => _host.UseAsync(x => x.GetRequiredService<VardhallDbContext>().Database.ExecuteSqlRawAsync(statement, TestContext.Current.CancellationToken));
 

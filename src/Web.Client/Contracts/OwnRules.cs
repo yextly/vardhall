@@ -77,8 +77,14 @@ public sealed record OwnRuleInfo
     /// <summary>Null when this version of Vardhall cannot use the rule. Then it matches nothing.</summary>
     public RuleScope? Scope { get; init; }
 
-    /// <summary>It is on, or can be, although this version cannot turn one on. Only an administrator deletes it.</summary>
+    /// <summary>What it does. Null when only a newer version knows it.</summary>
+    public CheckMode? Mode { get; init; }
+
+    /// <summary>It is on, or can be, when only a newer version knows what it does. Only an administrator changes or deletes it.</summary>
     public bool IsOn { get; init; }
+
+    /// <summary>How many other rules would set aside without this one, which is on and marks them as urgent. Null when nobody can say it.</summary>
+    public int? Protects { get; init; }
 
     /// <summary>Its last day is over, so it matches nothing.</summary>
     public bool HasEnded { get; init; }
@@ -91,8 +97,12 @@ public sealed record OwnRuleInfo
     public required DateTimeOffset ChangedAt { get; init; }
 }
 
+/// <param name="Mode">What it does from now on. A request without it is refused.</param>
+/// <param name="Version">The one that the person saw.</param>
+public sealed record OwnRuleChange(CheckMode? Mode, uint? Version);
+
 /// <summary>What a rule matches now.</summary>
-/// <param name="Matching">Null when nobody can say it, because a source did not answer, or not for too long, or because another rule cannot be used.</param>
+/// <param name="Matching">Null when nobody can say it, because an answer is missing or too old, or because another rule cannot be used.</param>
 /// <param name="MatchingInUse">Those of them that an environment uses.</param>
 /// <param name="MissingValues">How many it could be about, and a value is not known or a source did not look at the build.</param>
 /// <param name="Examples">Some of them.</param>

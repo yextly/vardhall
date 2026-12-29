@@ -1,7 +1,7 @@
 @page "/rules"
 @inject SessionState State
 
-<Loaded @ref="_loaded" T="IReadOnlyList<RuleStatus>" Address="rules" TriedAgain="() => _own!.ReloadAsync()" Title="Rules" Intro="A rule sets vulnerabilities aside without a person looking at each one." Help="Set aside means that it is not urgent. It never means that nothing is affected. What a rule sets aside has its own filter in the list, and comes back by itself on the day one of its values changes. What attackers use is never set aside, and a value that no source gives never counts as low. A decision of a person comes first.">
+<Loaded @ref="_loaded" T="IReadOnlyList<RuleStatus>" Address="rules" TriedAgain="() => _own!.ReloadAsync()" Title="Rules" Intro="A rule sets vulnerabilities aside, or marks them as urgent, without a person looking at each one." Help="Set aside means that it is not urgent. It never means that nothing is affected. What a rule sets aside has its own filter in the list, and comes back by itself on the day one of its values changes. What attackers use is never set aside, and a value that no source gives never counts as low. A decision of a person comes first. A rule of your own can also mark something as urgent, and urgent always wins.">
     <ChildContent Context="x">
         @if (_failure != null)
         {
@@ -38,12 +38,13 @@
                     }
                     else if (rule.Matching == null)
                     {
-                        <text>Not all the vulnerabilities are known, because a source never answered, none is connected, one cannot be reached and its last answer is older than 7 days, or a rule of your own is on and cannot be used. So nobody can say how many it matches, and nothing is set aside until then.</text>
+                        <text>Not all the vulnerabilities are known, because the answer of a plugin that can know them is missing, one cannot be used now and its last answer is older than 7 days, none is connected, or a rule of your own is on and cannot be used. So nobody can say how many it matches, and nothing is set aside until then.</text>
                     }
                     else
                     {
-                        <a href="vulnerabilities?use=InUse&setAside=true">@Text.Count(rule.MatchingInUse!.Value, "vulnerability", "vulnerabilities") in use</a>
-                        @($" {(rule.Mode == CheckMode.On ? rule.MatchingInUse == 1 ? "is set aside" : "are set aside" : "would be set aside")}, and {Text.Number(rule.Matching.Value)} in all builds.{(rule.Mode == CheckMode.Count ? " They are still open." : "")}")
+                        @* The lists have other lines than the numbers, because own rules set some aside too. So the numbers are not the text of the link *@
+                        @($"{Text.Count(rule.MatchingInUse!.Value, "vulnerability", "vulnerabilities")} in use {(rule.Mode == CheckMode.On ? rule.MatchingInUse == 1 ? "is set aside" : "are set aside" : "would be set aside")}, and {Text.Number(rule.Matching.Value)} in all builds. ")
+                        <a href="@(rule.Mode == CheckMode.On ? "vulnerabilities?use=InUse&setAside=true" : "vulnerabilities?use=InUse&wouldSetAside=true")">@(rule.Mode == CheckMode.On ? "All in use that rules set aside" : "Those in use that are open now")</a>
                     }
                 </p>
                 @if ((rule.Matching != null) && (rule.MissingValues > 0))

@@ -168,11 +168,11 @@ internal static class BuildView
                     Purl = x.Name.Purl,
                     Result = GetResult(x, own.Count > 0, decided[x.Name.Key].Any(), falseAlarms[x.Name.Key].Any(), covered[x.Name.Key].Any(), setAside[x.Name.Key].Any()),
                     Rating = own.Select(f => f.Vulnerability.GetRating()).MaxBy(r => (r.Severity, r.Score ?? 0)),
-                    Findings = CreateFindings(own),
+                    Findings = CreateFindings(own, f => snapshot.GetUrgentRules(f).Select(r => r.Name)),
                     Decided = CreateFindings(decided[x.Name.Key]),
                     FalseAlarms = CreateFindings(falseAlarms[x.Name.Key]),
                     Covered = CreateFindings(covered[x.Name.Key]),
-                    SetAside = CreateFindings(setAside[x.Name.Key]),
+                    SetAside = CreateFindings(setAside[x.Name.Key], f => FindingViews.GetRules(snapshot, [f]).Select(r => r.Name)),
                 };
             })
             // What needs attention first
@@ -192,8 +192,8 @@ internal static class BuildView
         return missing.Count == 0 ? CheckResult.NoPublicSource : missing.TrueForAll(x => x.IsIdentified) ? CheckResult.NotChecked : CheckResult.NotIdentified;
     }
 
-    private static IReadOnlyList<ComponentFinding> CreateFindings(IEnumerable<Finding> findings) =>
-        [.. findings.Select(FindingKey.Create).Distinct().Select(x => new ComponentFinding(x.Vulnerability, x.Component)).OrderBy(x => x.Vulnerability, StringComparer.Ordinal)];
+    private static IReadOnlyList<ComponentFinding> CreateFindings(IEnumerable<Finding> findings, Func<Finding, IEnumerable<string>>? getRules = null) =>
+        [.. findings.GroupBy(FindingKey.Create).Select(x => new ComponentFinding(x.Key.Vulnerability, x.Key.Component) { Rules = getRules == null ? [] : [.. x.SelectMany(getRules).Distinct(StringComparer.Ordinal)] }).OrderBy(x => x.Vulnerability, StringComparer.Ordinal)];
 
     // What is inside the builds. A decision does not change that
     private static Comparison Compare(Snapshot snapshot, HubProject before, IReadOnlyList<BuildComponent> old, HubProject after, IReadOnlyList<BuildComponent> current)

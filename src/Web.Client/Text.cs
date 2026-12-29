@@ -128,6 +128,13 @@ public static partial class Text
         _ => rule.ToString(),
     };
 
+    /// <summary>Why the rule sets something aside.</summary>
+    public static string RuleReason(RuleKind rule) => rule switch
+    {
+        RuleKind.LowRisk => "It is of low or medium severity, its likelihood is below 1 %, and attackers are not known to use it.",
+        _ => "",
+    };
+
     /// <summary>As people write it, so without an exponent.</summary>
     public static string Percent(double value) => RuleChecks.ToDecimal(value).ToString("0.############################", CultureInfo.InvariantCulture);
 

@@ -32,6 +32,8 @@ internal static class RuleApi
             Answer(await RuleJson.ReadRequestAsync(request, token).ConfigureAwait(false) is { } rule ? await rules.CreateAsync(user, rule, token).ConfigureAwait(false) : _notUnderstood));
         group.MapPut("/{id:guid}", async (Guid id, HttpRequest request, ClaimsPrincipal user, OwnRuleService rules, CancellationToken token) =>
             Answer(await RuleJson.ReadRequestAsync(request, token).ConfigureAwait(false) is { } rule ? await rules.ChangeAsync(user, id, rule, token).ConfigureAwait(false) : _notUnderstood));
+        group.MapPut("/{id:guid}/mode", async (Guid id, OwnRuleChange change, ClaimsPrincipal user, OwnRuleService rules, CancellationToken token) =>
+            Answer(await rules.ChangeAsync(user, id, change, token).ConfigureAwait(false)));
         group.MapDelete("/{id:guid}", async (Guid id, uint? version, ClaimsPrincipal user, OwnRuleService rules, CancellationToken token) =>
             Answer(await rules.DeleteAsync(user, id, version, token).ConfigureAwait(false)));
         group.MapPost("/preview", async (HttpRequest request, ClaimsPrincipal user, DecisionReader reader, CancellationToken token) =>
