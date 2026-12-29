@@ -141,7 +141,7 @@ An editor or an administrator decides on the page of a vulnerability. Vardhall k
 
 ## The rule for low risk
 
-A rule sets vulnerabilities aside without a person looking at each one. There is one, and it is **off** until an editor or an administrator changes it on the page "Rules".
+A rule sets vulnerabilities aside without a person looking at each one. There is one, and it is **off** until somebody changes it on the page "Rules". An editor can let it count. **Only an administrator can turn it on,** and change it while it is on.
 
 | Setting | What happens |
 | --- | --- |
@@ -151,7 +151,8 @@ A rule sets vulnerabilities aside without a person looking at each one. There is
 
 - It matches a vulnerability when all of this is true: the severity is low or medium, the [likelihood](#what-the-words-mean) is below 1 %, and attackers are not known to use it
 - **Set aside means "not urgent". It never means "not affected".** The rule does not know whether the code is used
-- **Every source has to agree,** also under a linked number. One that says "high" keeps it open, and so does one that does not answer or did not look at the build
+- **Every source has to agree,** also under a linked number. One that says "high" keeps it open, and so does one that never answered or did not look at the build
+- **It stops when a source cannot be reached and its last answer is older than 7 days.** Until then, the last answer counts. After that nothing is set aside until the source answers again, and the pages say so
 - **A missing value never counts as low.** Without the EPSS scores, or without the list of known exploited vulnerabilities (KEV), nothing is set aside. The page says how many stay open because of that
 - **What attackers used once is never set aside,** also when the source says later that they do not. Vardhall keeps the number of each one it sees, and looks every hour while the rule counts or is on
 - It is looked at again with every reading. So a vulnerability is open again by itself on the day its severity or its likelihood rises, or attackers use it

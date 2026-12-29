@@ -20,6 +20,11 @@ internal sealed class InventedPlugin : IAsyncDisposable
     /// <summary>After this many parts the answer fails. Null when it does not.</summary>
     public int? FailsAfter { get; set; }
 
+    /// <summary>For one that also knows which builds there are. Its description has to say so.</summary>
+    public List<Build> Builds { get; } = [];
+
+    public bool IsWithoutBuilds { get; set; }
+
     public AffectedBuilds Affected { get; set; } = new();
 
     public Status Failure { get; set; } = new(StatusCode.Unavailable, "The scanner has a pause.");
@@ -38,7 +43,11 @@ internal sealed class InventedPlugin : IAsyncDisposable
             ["--urls", "http://127.0.0.1:0"],
             IsEmpty ? [] : [Description],
             x => x.AddSingleton(this).AddLogging(l => l.ClearProviders()),
-            x => x.MapGrpcService<Service>());
+            x =>
+            {
+                x.MapGrpcService<Service>();
+                x.MapGrpcService<InventoryService>();
+            });
         await _app.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         Address = _app.Urls.Single();
     }
@@ -57,6 +66,22 @@ internal sealed class InventedPlugin : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() => _app?.DisposeAsync() ?? ValueTask.CompletedTask;
+
+    private sealed class InventoryService(InventedPlugin plugin) : Inventory.InventoryBase
+    {
+        public override async Task GetBuilds(BuildsRequest request, IServerStreamWriter<BuildsPart> responseStream, ServerCallContext context)
+        {
+            if (plugin.IsWithoutBuilds)
+            {
+                throw new RpcException(plugin.Failure);
+            }
+
+            foreach (var build in plugin.Builds)
+            {
+                await responseStream.WriteAsync(new BuildsPart { Build = build }, context.CancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
 
     private sealed class Service(InventedPlugin plugin) : CveFindings.CveFindingsBase
     {

@@ -18,7 +18,7 @@ internal static class RuleApi
         }
 
         api.MapPut("/rules/{kind}", async (RuleKind kind, RuleChange change, ClaimsPrincipal user, RuleService rules, CancellationToken token) =>
-            (change.Mode is { } mode) && await rules.ChangeAsync(user, kind, mode, token).ConfigureAwait(false) ? Results.NoContent() : SignInApi.Fail(StatusCodes.Status400BadRequest, "There is no such rule, or it cannot be set to this."))
+            await rules.ChangeAsync(user, kind, change.Mode, token).ConfigureAwait(false) is var (status, reason) ? SignInApi.Fail(status, reason) : Results.NoContent())
             .RequireAuthorization(Access.Decide);
     }
 }

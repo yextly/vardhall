@@ -3,6 +3,7 @@ using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -11,8 +12,8 @@ namespace Yextly.Vardhall.Hub.Views;
 internal static class FindingViews
 {
     // An urgent one has at least this likelihood, or the lower one when it is high or critical
-    private const double Likely = CoverSet.Likely;
-    private const double LikelyWhenSevere = 0.01;
+    private const double Likely = RuleLimits.Likely;
+    private const double LikelyWhenSevere = RuleLimits.LikelyWhenSevere;
 
     /// <param name="snapshot">The reading.</param>
     /// <param name="use">Which builds. Null for all.</param>
@@ -44,7 +45,9 @@ internal static class FindingViews
 
         // None in use is not zero while something in use was not looked at, also when a build that nobody uses has some
         var isNoneInUse = use == FindingUse.InUse ? !all.Exists(HasUse) : all.Count == 0;
-        if ((snapshot.Findings == null) || ((all.Count == 0) && !snapshot.IsComplete) || ((group == FindingGroup.Open) && isNoneInUse && snapshot.HasUnknownInUse(environment)))
+        // While a source is silent, nobody knows what a rule would match
+        var isRuleStopped = (group == FindingGroup.SetAside) && (snapshot.RuleMode != CheckMode.Off) && !snapshot.IsEnoughForRules;
+        if ((snapshot.Findings == null) || isRuleStopped || ((all.Count == 0) && !snapshot.IsComplete) || ((group == FindingGroup.Open) && isNoneInUse && snapshot.HasUnknownInUse(environment)))
         {
             return new FindingList { Counts = null, Items = [], Total = 0, NeedNewLook = newLook, Decided = Count(FindingGroup.Decided), FalseAlarms = Count(FindingGroup.FalseAlarm), Covered = Count(FindingGroup.Covered), SetAside = Count(FindingGroup.SetAside), IsRuleOnlyCounting = isOnlyCounting };
         }

@@ -12,8 +12,8 @@ internal static class RuleView
         [.. Enum.GetValues<RuleKind>().Select(kind =>
         {
             var rule = rules.FirstOrDefault(x => x.Kind == kind);
-            // While it is off, nobody looked. While a source does not answer, nothing is set aside, and that is not zero
-            var matching = (snapshot.RuleMode == CheckMode.Off) || (snapshot.Findings == null) || !snapshot.IsComplete ? null : FindingViews.Summarize(snapshot, group: FindingGroup.SetAside).ToList();
+            // While it is off, nobody looked. While a source does not answer, or for too long, nothing is set aside, and that is not zero
+            var matching = (snapshot.RuleMode == CheckMode.Off) || (snapshot.Findings == null) || !snapshot.IsEnoughForRules ? null : FindingViews.Summarize(snapshot, group: FindingGroup.SetAside).ToList();
             return new RuleStatus(kind, snapshot.RuleMode, matching?.Count, matching?.Count(x => x.Use == FindingUse.InUse), rule?.ChangedBy, rule?.ChangedAt)
             {
                 MissingValues = (snapshot.Findings ?? []).Where(snapshot.IsMissingValues).DistinctBy(FindingKey.Create).Count(),

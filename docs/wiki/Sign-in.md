@@ -17,8 +17,8 @@ Vardhall shows the weak points of every environment, so nobody reads anything wi
 | Role | May |
 | --- | --- |
 | Viewer | Read everything |
-| Editor | Also [decide about vulnerabilities](Web-UI.md#decisions-about-vulnerabilities), make [exceptions for products without support](Web-UI.md#exceptions-for-products-without-support), and turn the [rule for low risk](Web-UI.md#the-rule-for-low-risk) on and off |
-| Administrator | Also manage accounts and keys, and read the audit log |
+| Editor | Also [decide about vulnerabilities](Web-UI.md#decisions-about-vulnerabilities), make [exceptions for products without support](Web-UI.md#exceptions-for-products-without-support), and let the [rule for low risk](Web-UI.md#the-rule-for-low-risk) count |
+| Administrator | Also turn the [rule for low risk](Web-UI.md#the-rule-for-low-risk) on and off, manage accounts and keys, and read the audit log |
 
 There are no limits for single environments yet. **Everybody who can sign in sees all of them.**
 
