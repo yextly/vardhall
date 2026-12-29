@@ -414,10 +414,12 @@ public sealed class CommandApiTests
         await using var host = await CommandHost.StartAsync();
         using var request = CreateRequest("POST", UploadAddress, "x");
         request.Content = new ByteArrayContent(new byte[30_000_001]);
-        // Otherwise the hub closes the connection while the content is still sent
+        // Otherwise the hub closes the connection while the content is still sent. Without a long time to wait, a slow computer sends it too
         request.Headers.ExpectContinue = true;
+        using var handler = new SocketsHttpHandler { Expect100ContinueTimeout = TimeSpan.FromMinutes(1) };
+        using var client = new HttpClient(handler) { BaseAddress = host.Client.BaseAddress };
 
-        using var response = await host.Client.SendAsync(request, Token);
+        using var response = await client.SendAsync(request, Token);
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
         Assert.Empty(host.Hub.Paths);
