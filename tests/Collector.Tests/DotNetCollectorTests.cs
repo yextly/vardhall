@@ -66,6 +66,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void ALibraryLinkedToAMissingFileIsUnidentifiedAndHasNoHash()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder);
         CreateBrokenLink("libadded.so.1");
 
@@ -77,6 +78,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void AnotherLinkToAMissingFileIsLeftOut()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder);
         CreateBrokenLink("current");
 
@@ -86,6 +88,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void ALibraryLinkedToItselfIsUnidentifiedAndHasNoHash()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder);
         File.CreateSymbolicLink(_folder.GetPath("libadded.so.1"), "libadded.so.1");
         File.CreateSymbolicLink(_folder.GetPath("current"), "current");
@@ -103,6 +106,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [InlineData(null)]
     public void ALinkToAContainingDirectoryIsNotFollowed(string? target)
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder);
         _folder.Write("plugins/Added.dll");
         Directory.CreateSymbolicLink(_folder.GetPath("plugins/loop"), target ?? _folder.Directory.FullName);
@@ -114,6 +118,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact(Timeout = 60_000)]
     public async Task SeveralLinksToAContainingDirectoryAreNotFollowed()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder);
         Directory.CreateSymbolicLink(_folder.GetPath("first"), ".");
         Directory.CreateSymbolicLink(_folder.GetPath("second"), ".");
@@ -126,6 +131,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void ALoopThroughTwoDirectoriesIsFollowedOnce()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder);
         _folder.Write("a/A.dll");
         _folder.Write("b/B.dll");
@@ -140,6 +146,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void EveryLinkToTheSameDirectoryIsFollowed()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder);
         _folder.Write("real/Added.dll");
         Directory.CreateSymbolicLink(_folder.GetPath("first"), "real");
@@ -153,6 +160,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void AnApplicationBehindALinkToAnotherFolderIsCollected()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder, "publish/");
         SampleManifests.WriteApplication(_folder, "other/");
         _folder.Write("other/App.deps.json", SampleManifests.Dependencies.Replace("13.0.3", "13.0.4", StringComparison.Ordinal));
@@ -168,6 +176,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void ALinkToTheParentOfTheFolderListsOnlyWhatIsOutside()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder, "publish/");
         _folder.Write("Outside.dll");
         Directory.CreateSymbolicLink(_folder.GetPath("publish/up"), "..");
@@ -178,6 +187,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void ALoopIsFoundWhenTheFolderIsALink()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder, "releases/1/");
         _folder.Write("releases/1/plugins/Added.dll");
         Directory.CreateSymbolicLink(_folder.GetPath("releases/1/plugins/loop"), "../../1");
@@ -189,6 +199,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void AFileLinkBehindADirectoryLinkIsReadFromTheRealDirectory()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder, "publish/");
         _folder.Write("shared/files/tool", "\u007fELF"u8.ToArray());
         Directory.CreateDirectory(_folder.GetPath("shared/links"));
@@ -203,6 +214,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void ALibraryInAVeryDeepFolderIsUnidentified()
     {
+        SkipOnWindows();
         SampleManifests.WriteApplication(_folder);
         var path = string.Concat(Enumerable.Repeat("d/", 900)) + "Added.dll";
         _folder.Write(path);
@@ -215,6 +227,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void ALibraryBehindManyLinksIsUnidentified()
     {
+        SkipOnWindows();
         const int Count = 45;
         SampleManifests.WriteApplication(_folder, "publish/");
         _folder.Write($"{Count}/Added.dll");
@@ -280,6 +293,7 @@ public sealed class DotNetCollectorTests : IDisposable
     [Fact]
     public void TheOrderOfCreationDoesNotChangeTheFile()
     {
+        SkipOnWindows();
         string[] names = ["a", "b", "c", "d", "e"];
 
         Assert.Equal(Write("first", names), Write("second", names.Reverse()));
@@ -437,6 +451,15 @@ public sealed class DotNetCollectorTests : IDisposable
         _folder.Write("App.deps.json", "{ not json");
 
         Assert.Throws<CollectionException>(Collect);
+    }
+
+    // Windows lets only some accounts create links
+    private static void SkipOnWindows()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Needs symbolic links, which most accounts cannot create on Windows");
+        }
     }
 
     private void CreateBrokenLink(string path)
