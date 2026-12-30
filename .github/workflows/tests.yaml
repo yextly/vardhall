@@ -38,6 +38,9 @@ jobs:
       - name: Test the version check of the release
         run: bash tests/scripts/check-version.tests.sh
 
+      - name: Test the search for published images
+        run: bash tests/scripts/find-images.tests.sh
+
       # Skipped until the repository has a solution
       - name: Run tests
         if: hashFiles('*.slnx') != ''
