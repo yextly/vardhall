@@ -447,7 +447,7 @@ public sealed class SignInTests
 
         var (status, body) = await lost;
         Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
-        Assert.Contains("The accounts cannot be read at the moment", body, StringComparison.Ordinal);
+        Assert.Contains("The database of Vardhall does not work at the moment", body, StringComparison.Ordinal);
 
         for (var i = 0; i < 4; i++)
         {

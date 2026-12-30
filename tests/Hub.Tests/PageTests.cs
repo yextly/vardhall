@@ -492,6 +492,35 @@ public sealed class PageTests : BunitContext
         Assert.Equal([""], layout.FindAll(".crumbs a").Select(x => x.GetAttribute("href")));
     }
 
+    [Theory]
+    [InlineData("products")]
+    [InlineData("applications")]
+    public async Task ThePathDoesNotLinkToThePageItself(string address)
+    {
+        await SignInAsync(Role.Viewer);
+        Go(address);
+
+        var layout = Render<MainLayout>();
+
+        layout.WaitForAssertion(() => Assert.Equal(["Overview", "Applications"], layout.FindAll(".crumbs li").Select(x => x.TextContent.Trim())));
+        Assert.Equal([""], layout.FindAll(".crumbs a").Select(x => x.GetAttribute("href")));
+        Assert.Equal("applications", layout.Find("#menu [aria-current=page]").GetAttribute("href"));
+    }
+
+    [Fact]
+    public void EverySearchSaysWhatItFound()
+    {
+        Answer("search?q=quill", new SearchResult { Query = "quill", Components = [], Builds = [] });
+        Answer("search?q=CVE-2026-1", new SearchResult { Query = "CVE-2026-1", Components = [], Builds = [], Vulnerability = new VulnerabilityHit { IsKnown = true, Names = [], Usage = [CreateUsage("test")], Unused = [], ObsoleteBuilds = 0 } });
+        Go("search?q=quill");
+        var page = Render<SearchPage>();
+        page.WaitForAssertion(() => Assert.Equal("0 components and 0 builds found for quill.", page.Find(".unseen[role=status]").TextContent));
+
+        Go("search?q=CVE-2026-1");
+
+        page.WaitForAssertion(() => Assert.Equal("CVE-2026-1 is in 1 environment.", page.Find(".unseen[role=status]").TextContent));
+    }
+
     [Fact]
     public void ASearchGoesToItsOwnAddress()
     {

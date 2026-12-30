@@ -14,7 +14,7 @@ internal sealed class TestDatabase : IAsyncDisposable
     private TestDatabase(string server, string name)
     {
         (_server, _name) = (server, name);
-        // On a busy computer the usual 15 and 30 seconds can be too short, and then the host answers that the accounts cannot be read. The client of the tests waits 100
+        // On a busy computer the usual 15 and 30 seconds can be too short, and then the host answers that the database does not work. The client of the tests waits 100
         ConnectionString = new NpgsqlConnectionStringBuilder(server) { Database = name, Pooling = false, Timeout = 60, CommandTimeout = 90 }.ConnectionString;
     }
 

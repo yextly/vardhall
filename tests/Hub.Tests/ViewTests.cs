@@ -455,6 +455,16 @@ public sealed class ViewTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task WithoutAnSbomOfWhatIsInUseNoNumberIsZero()
+    {
+        Hub.AddBuild("CONTAINER", "registry.example.com/dark", "1.0", tags: "env:test").Remove("lastBomImport");
+
+        var overview = (await _host.GetAsync<Overview>("overview")).Content;
+
+        Assert.Equal((0, null, null), (overview.BuildsInUse, overview.NotCheckedComponents, overview.NotIdentifiedComponents));
+    }
+
+    [Fact]
     public async Task ABuildThatWasNeverAnalyzedIsNotClean()
     {
         var orders = Hub.AddBuild("APPLICATION", "Orders", "1.0");

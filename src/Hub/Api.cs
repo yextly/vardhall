@@ -135,7 +135,7 @@ internal static class Api
         var lines = SupportViews.GetLines(snapshot, report);
         var newest = SupportViews.GetLinesOfNewest(snapshot, report);
         var environments = SupportViews.GetEnvironments(snapshot, report);
-        var isComplete = report.IsKnown && snapshot.IsComplete && (snapshot.Problems.Count == 0) && (report.Problems.Count == 0);
+        var isComplete = report.IsKnown && snapshot.IsComplete && (snapshot.Problems.Count == 0) && report.IsCertain;
         // A failed upload leaves the newest build of a product without content
         var isNewestKnown = !snapshot.Projects.Any(x => x.IsLatest && !x.IsBundle && !Snapshot.HasSbom(x));
         // What runs there without an SBOM can have the product too

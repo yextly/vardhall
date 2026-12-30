@@ -395,11 +395,123 @@ public sealed class ExpiryTests : IAsyncLifetime
         };
 
         await RunWorkerAsync();
-        Assert.Empty(await ReadAuditAsync("Made inactive what is over or replaced"));
+        Assert.Equal([("Vardhall", "applications/b/1")], await ReadAuditAsync("Made inactive what is over or replaced"));
         _host.Hub.Override = _ => null;
         await RunWorkerAsync();
 
-        Assert.Equal([("Vardhall", "applications/a/1, applications/b/1")], await ReadAuditAsync("Made inactive what is over or replaced"));
+        Assert.Equal(["applications/a/1", "applications/b/1"], (await ReadAuditAsync("Made inactive what is over or replaced")).Select(x => x.Subject).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>The order is always the same, so the ones after it would never have their turn.</summary>
+    [Fact]
+    public async Task ABuildThatAlwaysFailsDoesNotStopTheOthers()
+    {
+        var builds = await AddOverAsync();
+        var requests = FailFor(builds[0]);
+
+        await RunWorkerAsync();
+
+        Assert.Equal([true, false], builds.Select(x => x["active"]!.GetValue<bool>()));
+        Assert.Equal(1, requests());
+        Assert.Equal([("Vardhall", "applications/b/1")], await ReadAuditAsync("Made inactive what is over or replaced"));
+    }
+
+    /// <summary>What is needed again and stays inactive is worse than what stays active for too long.</summary>
+    [Fact]
+    public async Task NothingEndsWhileSomethingNeededCannotComeBack()
+    {
+        var builds = await AddOverAsync();
+        await RunWorkerAsync();
+        await RenewAsync(null, "applications/a/1");
+        builds[1]["active"] = true;
+        FailFor(builds[0]);
+
+        await RunWorkerAsync();
+
+        Assert.Equal([false, true], builds.Select(x => x["active"]!.GetValue<bool>()));
+    }
+
+    /// <summary>The order would otherwise be the same in every round, and those after them would never have their turn.</summary>
+    [Fact]
+    public async Task WhatFailedComesLastInTheNextRound()
+    {
+        var builds = Enumerable.Range(1, 7).Select(x => _host.Hub.AddBuild("APPLICATION", $"agent-{x}", "1")).ToArray();
+        await RunWorkerAsync();
+        await LinkAsync(null, [.. Enumerable.Range(1, 7).Select(x => $"applications/agent-{x}/1")]);
+        FailFor(builds[..6]);
+
+        await RunWorkerAsync();
+        await RunWorkerAsync();
+        Assert.Empty(EnvironmentTags.GetNames(GetTags(builds[6])));
+        await RunWorkerAsync();
+
+        Assert.Equal(["test"], EnvironmentTags.GetNames(GetTags(builds[6])));
+    }
+
+    [Fact]
+    public async Task WhatFailedOnceHasAnotherTurnAlthoughOthersAlwaysFail()
+    {
+        var builds = Enumerable.Range(1, 6).Select(x => _host.Hub.AddBuild("APPLICATION", $"agent-{x}", "1")).ToArray();
+        await RunWorkerAsync();
+        await LinkAsync(null, [.. Enumerable.Range(1, 6).Select(x => $"applications/agent-{x}/1")]);
+        FailFor(builds);
+        await RunWorkerAsync();
+        await RunWorkerAsync();
+        FailFor(builds[..3]);
+
+        await RunWorkerAsync();
+        await RunWorkerAsync();
+
+        Assert.All(builds[3..], x => Assert.Equal(["test"], EnvironmentTags.GetNames(GetTags(x))));
+    }
+
+    [Fact]
+    public async Task WhatIsOverEndsAlthoughOtherChangesAlwaysFail()
+    {
+        var over = await AddOverAsync();
+        var builds = Enumerable.Range(1, 3).Select(x => _host.Hub.AddBuild("APPLICATION", $"agent-{x}", "1")).ToArray();
+        await LinkAsync(null, [.. Enumerable.Range(1, 3).Select(x => $"applications/agent-{x}/1")]);
+        FailFor(builds);
+
+        await RunWorkerAsync();
+        await RunWorkerAsync();
+
+        Assert.All(over, x => Assert.False(x["active"]!.GetValue<bool>()));
+    }
+
+    /// <summary>What is needed could not come back, so nothing may end. The other changes do not depend on it.</summary>
+    [Fact]
+    public async Task OtherChangesGoOnAlthoughWhatIsNeededAlwaysFails()
+    {
+        var over = await AddOverAsync();
+        var needed = Enumerable.Range(1, 3).Select(x => _host.Hub.AddBuild("APPLICATION", $"agent-{x}", "1")).ToArray();
+        foreach (var build in needed)
+        {
+            build["active"] = false;
+        }
+
+        var other = _host.Hub.AddBuild("APPLICATION", "lamp", "1");
+        await LinkAsync(null, [.. Enumerable.Range(1, 3).Select(x => $"applications/agent-{x}/1"), "applications/lamp/1"]);
+        var requests = FailFor(needed);
+
+        await RunWorkerAsync();
+
+        Assert.Equal(3, requests());
+        Assert.Equal(["test"], EnvironmentTags.GetNames(GetTags(other)));
+        Assert.All(over, x => Assert.True(x["active"]!.GetValue<bool>()));
+    }
+
+    [Fact]
+    public async Task WhenDependencyTrackIsAwayNotEveryBuildIsTried()
+    {
+        var builds = Enumerable.Range(1, 6).Select(x => _host.Hub.AddBuild("APPLICATION", $"agent-{x}", "1")).ToArray();
+        await RunWorkerAsync();
+        await LinkAsync(null, [.. Enumerable.Range(1, 6).Select(x => $"applications/agent-{x}/1")]);
+        var requests = FailFor(builds);
+
+        await RunWorkerAsync();
+
+        Assert.Equal(3, requests());
     }
 
     /// <summary>The report has nothing new, but it counts again.</summary>
@@ -679,6 +791,25 @@ public sealed class ExpiryTests : IAsyncLifetime
         Assert.Single(answer.Content.Containers);
         Assert.Contains(answer.Problems, x => x.StartsWith("What ends soon could not be read, so nothing here says it.", StringComparison.Ordinal));
         await Assert.ThrowsAsync<HubException>(() => RenewAsync(null, "environments/test"));
+    }
+
+    private static IEnumerable<string> GetTags(System.Text.Json.Nodes.JsonObject build) => build["tags"]!.AsArray().Select(x => x!["name"]!.GetValue<string>());
+
+    /// <returns>How many changes of these builds were tried.</returns>
+    private Func<int> FailFor(params System.Text.Json.Nodes.JsonObject[] builds)
+    {
+        var count = 0;
+        _host.Hub.Override = x =>
+        {
+            if ((x.Method != HttpMethod.Patch) || !builds.Any(b => x.RequestUri!.AbsolutePath.EndsWith(b["uuid"]!.GetValue<string>(), StringComparison.Ordinal)))
+            {
+                return null;
+            }
+
+            count++;
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        };
+        return () => count;
     }
 
     // Two that are over, before the round that ends them

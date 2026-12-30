@@ -143,7 +143,7 @@ internal static class SignInSetup
         {
             Log.DatabaseFailed(logger, ex);
             context.Response.Clear();
-            await SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, "The accounts cannot be read at the moment, so nobody can get in. Try again later.").ExecuteAsync(context).ConfigureAwait(false);
+            await SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, "The database of Vardhall does not work at the moment. Try again later.").ExecuteAsync(context).ConfigureAwait(false);
         }
     }
 

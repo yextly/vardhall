@@ -20,6 +20,9 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
     /// <summary>How long one end can go on when the hub stops. The host waits for 30 seconds, and the entry in the audit log needs some of it. Tests make it shorter.</summary>
     public TimeSpan LastWait { get; set; } = TimeSpan.FromSeconds(10);
 
+    // One build that always fails must not keep the others waiting. After so many in a row, Dependency-Track is probably away, and each one can take minutes
+    private const int MaximumFailuresInARow = 3;
+
     private readonly SemaphoreSlim _place = new(1);
 
     // Many calls arrive together, and one more round is enough for all of them
@@ -27,6 +30,10 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
 
     // Nobody knows whether Dependency-Track did these. The next round sees it
     private IReadOnlyList<LinkTarget> _maybeEnded = [];
+
+    // When each build failed last, as a number that grows. The oldest failure is tried first, because a few that always fail would otherwise stop each round before the others have their turn
+    private readonly Dictionary<Guid, long> _failures = [];
+    private long _lastFailure;
 
     public void Signal() => _signals.Writer.TryWrite(true);
 
@@ -139,14 +146,28 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
         var changed = 0;
         var failures = new List<string>();
         var isMissing = false;
+        var failuresInARow = 0;
         using var last = new CancellationTokenSource();
         using var stop = cancellationToken.Register(() => last.CancelAfter(LastWait));
-        foreach (var change in changes)
+        var isAfterReturns = false;
+        foreach (var uuid in _failures.Keys.Except(changes.Select(x => x.Project.Uuid)).ToList())
         {
-            // These come last. When something that is needed stayed inactive, too much is better than too little
-            if (change.Ends && isMissing)
+            _failures.Remove(uuid);
+        }
+
+        foreach (var change in changes.OrderBy(x => !x.Returns).ThenBy(x => _failures.GetValueOrDefault(x.Project.Uuid)).ToList())
+        {
+            // The others have their own count, or returns that always fail would keep them waiting forever
+            if (!change.Returns && !isAfterReturns)
             {
-                break;
+                isAfterReturns = true;
+                failuresInARow = 0;
+            }
+
+            // What returns was tried before the first end. When something that is needed stayed inactive, too much is better than too little
+            if ((failuresInARow == MaximumFailuresInARow) || (change.Ends && isMissing))
+            {
+                continue;
             }
 
             var build = ExpiryRecord.CreateTarget(change.Project);
@@ -155,6 +176,8 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
                 // It reads a build and writes it back. An upload of a newer one in between would lose that it is the latest
                 using var turn = await uploads.WaitForUploadsAsync(cancellationToken).ConfigureAwait(false);
                 var refusal = await source.Container.MarkBuildAsync(source.Plugin, change.Project.Uuid, change.Tags.Order(StringComparer.Ordinal), change.IsActive, change.IsRetired, change.Ends ? last.Token : cancellationToken).ConfigureAwait(false);
+                failuresInARow = 0;
+                _failures.Remove(change.Project.Uuid);
                 if (refusal == null)
                 {
                     changed++;
@@ -163,7 +186,7 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
                     {
                         ended.Add(build);
                     }
-                    else if (change.IsActive && !change.Project.IsActive)
+                    else if (change.Returns)
                     {
                         back.Add(build);
                     }
@@ -171,7 +194,7 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
                 else
                 {
                     failures.Add($"{change.Project}: {refusal}");
-                    isMissing |= change.IsActive && !change.Project.IsActive;
+                    isMissing |= change.Returns;
                 }
             }
             catch (OperationCanceledException) when (last.IsCancellationRequested)
@@ -181,10 +204,14 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
             }
             catch (PluginFailureException ex)
             {
-                // The others would fail too
                 failures.Add($"{change.Project}: {ex.Message}");
-                _maybeEnded = change.Ends && !change.IsRetired ? [build] : [];
-                break;
+                _failures[change.Project.Uuid] = ++_lastFailure;
+                failuresInARow++;
+                isMissing |= change.Returns;
+                if (change.Ends && !change.IsRetired)
+                {
+                    _maybeEnded = [.. _maybeEnded, build];
+                }
             }
         }
 

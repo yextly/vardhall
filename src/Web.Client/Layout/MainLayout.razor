@@ -147,7 +147,7 @@
     [
         new("Inventory",
         [
-            new("applications", "Applications", IconName.Applications, Permissions.InventoryRead, "products"),
+            new("applications", "Applications", IconName.Applications, Permissions.InventoryRead),
             new("containers", "Containers", IconName.Containers, Permissions.InventoryRead),
             new("bundles", "Bundles", IconName.Bundles, Permissions.InventoryRead),
             new("clusters", "Clusters", IconName.Clusters, Permissions.InventoryRead),
@@ -183,6 +183,7 @@
         ["platform", var id, ..] => $"platform/{id}",
         ["kubernetes" or "kubernetes-apis"] => "platform/kubernetes",
         ["components"] => "search",
+        ["products"] => "applications",
         [var first, ..] => first,
         _ => "",
     };

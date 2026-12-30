@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Google.Protobuf.WellKnownTypes;
 using Microsoft.Extensions.DependencyInjection;
+using Yextly.Vardhall.Collector.Tests;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Plugins.V1;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -457,6 +458,27 @@ public sealed class SupportTests : IAsyncLifetime
         Hub.AddBuild("CONTAINER", "registry.example.com/dark", "1.0", tags: "env:test").Remove("lastBomImport");
 
         Assert.StartsWith("1 build in use has no SBOM", Assert.Single((await Host.GetAsync<SupportList>("support")).Problems), StringComparison.Ordinal);
+    }
+
+    /// <summary>One has an entry without a content, and the others have no entry at all.</summary>
+    [Fact]
+    public async Task WhatRunsWithoutAnEntryIsCountedToo()
+    {
+        _dates.Add("Quill", "pkg:nuget/Quill", ("1", ""));
+        AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
+        Hub.AddBuild("CONTAINER", "registry.example.com/dark", "1.0", tags: "env:test").Remove("lastBomImport");
+        Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0", tags: "env:test");
+        Hub.Server.AddBundle("suite", "1", (EnvironmentFile.Shop, "2.0", [("cart", "2"), ("basket", "1")]));
+        // Another kind with the same name and version is another build
+        Hub.AddBuild("CONTAINER", "cart", "2", tags: "env:test").Remove("lastBomImport");
+        // Without a version, and still one build
+        var kettle = Hub.AddBuild("APPLICATION", "kettle", "1", tags: "env:test");
+        kettle.Remove("lastBomImport");
+        kettle.Remove("version");
+        // Nobody runs this one
+        Hub.Server.AddBundle("other", "1", (EnvironmentFile.Ingress, "3.0", [("lamp", "1")]));
+
+        Assert.StartsWith("5 builds in use have no SBOM", Assert.Single((await Host.GetAsync<SupportList>("support")).Problems), StringComparison.Ordinal);
     }
 
     [Fact]

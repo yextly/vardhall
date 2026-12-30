@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Views;
 using Yextly.Vardhall.Web.Client;
@@ -38,6 +39,9 @@ internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, Supp
 /// <param name="PlatformProblems">Those of the platforms, with their ids.</param>
 internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platforms, IReadOnlyDictionary<Guid, BuildMatches> Builds, bool IsComplete, IReadOnlyDictionary<FindingUse, int> NotCovered, IReadOnlyDictionary<FindingUse, int> FromDistribution, DateOnly Today, int SoonDays, DateTimeOffset? ConfirmedAt, IReadOnlyList<Problem> Problems, IReadOnlyList<Problem> BuildProblems, IReadOnlyList<(string Platform, Problem Problem)> PlatformProblems)
 {
+    /// <summary>Whether what is missing here is only what the environments run and the hub has no entry for. <see cref="MissingBuilds"/> knows where that is, so the other places are known.</summary>
+    public required bool IsCertain { get; init; }
+
     public IEnumerable<Problem> GetProblems(string platform) => PlatformProblems.Where(x => x.Platform == platform).Select(x => x.Problem).Concat(BuildProblems);
 }
 
@@ -258,6 +262,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         var comparison = isCompared ? work.Comparison.Result : null;
         List<Problem> problems = isCompared ? [] : [new(StillReading)];
         var builds = new Dictionary<Guid, BuildMatches>();
+        var isCertain = isCompared;
 
         if (comparison != null)
         {
@@ -269,7 +274,14 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
                 }
             }
 
-            var withoutSbom = work.Snapshot.Projects.Count(x => !x.IsBundle && !Snapshot.HasSbom(x) && work.Snapshot.IsInUse(x));
+            var empty = work.Snapshot.Projects.Where(x => !x.IsBundle && !Snapshot.HasSbom(x) && work.Snapshot.IsInUse(x)).ToList();
+            isCertain = (empty.Count == 0) && (builds.Count == work.Builds.Count);
+            // A failed upload leaves an entry, and then a build can be in both lists
+            var known = empty.Select(work.Snapshot.CreateLink).Select(x => (x.Kind, BundleLinks.GetKey(x.Name, x.Version))).ToHashSet();
+            var withoutSbom = empty.Count + MissingBuilds.Find(work.Snapshot)
+                .Where(x => x.Environments.Count > 0)
+                .Select(x => x.Build)
+                .Count(x => !known.Contains((x.Kind, BundleLinks.GetKey(x.Name, x.Version))));
             if (withoutSbom > 0)
             {
                 problems.Add(new($"{Text.Count(withoutSbom, "build")} in use {(withoutSbom == 1 ? "has" : "have")} no SBOM, so nothing is known about what {(withoutSbom == 1 ? "it contains" : "they contain")}."));
@@ -290,7 +302,11 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         // Nothing was compared, and that is not the same as nothing was found
         var isKnown = (comparison != null) && ((builds.Count > 0) || (work.Builds.Count == 0));
         var (notCovered, fromDistribution) = work.Count(builds);
-        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, builds.Count == work.Builds.Count, notCovered, fromDistribution, Today, limits.SupportEndsSoonDays, GetReading(work)?.ConfirmedAt, [.. CreateDateProblems(work, limits), .. problems], problems, CreatePlatformProblems(work, limits));
+        var dateProblems = CreateDateProblems(work, limits);
+        return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, builds.Count == work.Builds.Count, notCovered, fromDistribution, Today, limits.SupportEndsSoonDays, GetReading(work)?.ConfirmedAt, [.. dateProblems, .. problems], problems, CreatePlatformProblems(work, limits))
+        {
+            IsCertain = isCertain && (dateProblems.Count == 0),
+        };
     }
 
     private static SupportReading? GetReading(Work work) => work.Snapshot.Support.IsCompletedSuccessfully ? work.Snapshot.Support.Result : null;
