@@ -74,11 +74,16 @@
         </form>
     </ChildContent>
 </Loaded>
+@if (State.May(Permissions.RisksRead))
+{
+    <ExpiryMode @ref="_expiry" />
+}
 
 @code {
     private readonly Dictionary<string, string> _texts = [];
     private string? _version;
     private Loaded<LimitList>? _loaded;
+    private ExpiryMode? _expiry;
     private string? _failure;
     private string? _done;
     private bool _isBusy;
@@ -155,6 +160,13 @@
         finally
         {
             _isBusy = false;
+        }
+
+        // The form does not wait for the expiry, which takes longer
+        StateHasChanged();
+        if (_expiry != null)
+        {
+            await _expiry.ReloadAsync().ConfigureAwait(true);
         }
     }
 

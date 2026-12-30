@@ -22,6 +22,7 @@ Both checks are on. Change one with an option of the hub, such as `--false-alarm
 ## Where they are
 
 - The page "Vulnerabilities" has a filter for them, and the page of each one shows the proof, with a link to the maker
+- The page "Rules" says what each check found
 - Nothing is stored. One is open again by itself when the data change
 - The search, the difference between two builds and `vardhall affected` still show them
 

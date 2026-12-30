@@ -1,0 +1,145 @@
+@page "/administration"
+@implements IDisposable
+@inject HubApi Api
+@inject SessionState State
+@inject TimeProvider Clock
+
+<PageTitle>Administration - Vardhall</PageTitle>
+<div class="head"><div><h1 tabindex="-1">Administration</h1><p>How this instance works. You need these pages to set it up, to add a person or a pipeline, or when a source of data fails.</p></div></div>
+@if (_failedPlugins > 0)
+{
+    <p class="notice" role="status"><a href="plugins">@Text.Count(_failedPlugins, "plugin") failed</a>. When there is a last good answer, it is still shown, so some data can be old or missing.</p>
+}
+@if (_unusableRules > 0)
+{
+    <p class="notice" role="status"><a href="rules">@Text.Count(_unusableRules, "rule") that @(_unusableRules == 1 ? "is" : "are") on cannot be used</a>. So no rule sets anything aside now.</p>
+}
+@if (!Administration.IsVisible(State))
+{
+    <p>You cannot use any of these pages. Ask an administrator when you need one.</p>
+}
+@foreach (var group in Administration.FindVisible(Administration.Groups, State))
+{
+    <Card @key="group.Title" Title="@group.Title" IsFlush="true">
+        <LongTable Items="group.Items" Label="@group.Title" Empty="">
+            <Header><th scope="col" class="w45">Page</th><th scope="col">Now</th></Header>
+            <Row Context="item">
+                <th scope="row"><a href="@item.Address">@item.Name</a><small>@item.Note</small></th>
+                <td>@_states.GetValueOrDefault(item.Address)</td>
+            </Row>
+        </LongTable>
+    </Card>
+}
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Dictionary<string, string> _states = [];
+
+    private int _failedPlugins;
+    private int _unusableRules;
+
+    protected override Task OnInitializedAsync() => Task.WhenAll(
+        ShowAsync("rules", Permissions.RulesRead, DescribeRulesAsync),
+        ShowAsync("limits", Permissions.LimitsRead, DescribeLimitsAsync),
+        ShowAsync("plugins", Permissions.PluginsRead, DescribePluginsAsync),
+        ShowAsync("accounts", Permissions.AccountsManage, DescribeAccountsAsync),
+        ShowAsync("keys", Permissions.KeysManage, DescribeKeysAsync),
+        ShowAsync("audit", Permissions.AuditRead, DescribeAuditAsync));
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+
+    // Each one by itself, so a slow or failed answer does not hide the others
+    private async Task ShowAsync(string address, string permission, Func<CancellationToken, Task<string?>> describe)
+    {
+        if (!State.May(permission))
+        {
+            return;
+        }
+
+        try
+        {
+            _states[address] = "Loading";
+            _states[address] = await describe(_stop.Token).ConfigureAwait(true) ?? Text.NotKnown;
+            StateHasChanged();
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+        {
+            // The reader went on to something else
+        }
+    }
+
+    private async Task<string?> DescribeRulesAsync(CancellationToken token)
+    {
+        var (included, _) = await Api.GetPartAsync<IReadOnlyList<RuleStatus>>("rules", token).ConfigureAwait(true);
+        var (own, _) = await Api.GetPartAsync<IReadOnlyList<OwnRuleInfo>>("rules/own", token).ConfigureAwait(true);
+        if ((included == null) || (own == null))
+        {
+            return null;
+        }
+
+        var working = own.Content.Where(x => (x.Scope != null) && !x.HasEnded).ToList();
+        var on = included.Content.Count(x => x.Mode == CheckMode.On) + working.Count(x => x.IsOn);
+        var counting = included.Content.Count(x => x.Mode == CheckMode.Count) + working.Count(x => x.Mode == CheckMode.Count);
+        var ended = own.Content.Count(x => x.HasEnded);
+        var unusable = own.Content.Count(x => x.Scope == null);
+        _unusableRules = own.Content.Count(x => (x.Scope == null) && x.IsOn);
+        return $"{Text.Number(on)} on, {Text.Number(counting)} only {(counting == 1 ? "counts" : "count")}{Add(ended, "ended")}{Add(unusable, "cannot be used")}";
+    }
+
+    private async Task<string?> DescribeLimitsAsync(CancellationToken token)
+    {
+        var (answer, _) = await Api.GetPartAsync<LimitList>("limits", token).ConfigureAwait(true);
+        if (answer == null)
+        {
+            return null;
+        }
+
+        var ignored = answer.Content.Limits.Count(x => x.IsIgnored);
+        return answer.Content.Limits.Count(x => x.Value != x.Default) switch
+        {
+            0 when ignored == 0 => "All as by default",
+            1 => $"1 differs from the default{Add(ignored, "with a stored value that does not count")}",
+            var count => $"{Text.Number(count)} differ from the default{Add(ignored, "with a stored value that does not count")}",
+        };
+    }
+
+    private async Task<string?> DescribePluginsAsync(CancellationToken token)
+    {
+        var (answer, _) = await Api.GetPartAsync<IReadOnlyList<PluginStatus>>("plugins", token).ConfigureAwait(true);
+        if (answer == null)
+        {
+            return null;
+        }
+
+        _failedPlugins = answer.Content.Count(x => x.State == PluginState.Failed);
+        var working = answer.Content.Count(x => x.State == PluginState.Working);
+        return $"{Text.Number(working)} {(working == 1 ? "works" : "work")}{Add(_failedPlugins, "failed")}";
+    }
+
+    private async Task<string?> DescribeAccountsAsync(CancellationToken token)
+    {
+        var (accounts, _) = await State.AskAsync<IReadOnlyList<AccountInfo>>(HttpMethod.Get, "accounts").ConfigureAwait(true);
+        token.ThrowIfCancellationRequested();
+        return accounts == null ? null : $"{Text.Count(accounts.Count, "account")}{Add(accounts.Count(x => x.IsBlocked), "blocked")}";
+    }
+
+    private async Task<string?> DescribeKeysAsync(CancellationToken token)
+    {
+        var (keys, _) = await State.AskAsync<IReadOnlyList<KeyInfo>>(HttpMethod.Get, "keys").ConfigureAwait(true);
+        token.ThrowIfCancellationRequested();
+        return keys == null ? null : Text.Count(keys.Count(x => (x.RevokedAt == null) && (x.ExpiresAt > Clock.GetUtcNow())), "active key");
+    }
+
+    private async Task<string?> DescribeAuditAsync(CancellationToken token)
+    {
+        var (page, _) = await State.AskAsync<AuditPage>(HttpMethod.Get, "audit").ConfigureAwait(true);
+        token.ThrowIfCancellationRequested();
+        return page == null ? null : $"Kept for {Text.Count(page.KeptDays, "day")}";
+    }
+
+    private static string Add(int count, string what) => count == 0 ? "" : $", {Text.Number(count)} {what}";
+}

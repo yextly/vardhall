@@ -8,15 +8,19 @@
 @inject PlatformMenu Platforms
 @inject SessionState State
 
-<header class="bar">
+<header class="@(IsAdministration ? "bar administration" : "bar")">
     <button type="button" class="menu-button" aria-expanded="@(_isOpen ? "true" : "false")" aria-controls="menu" @onclick="() => _isOpen = !_isOpen">Menu</button>
     <a class="brand" href="" aria-label="Vardhall overview">
         <Brand Size="26" />
         <span>Vardhall</span>
     </a>
+    @if (Administration.IsVisible(State))
+    {
+        <nav class="areas" aria-label="Areas">@ShowAreas</nav>
+    }
     <div class="bar-end">
-        <button type="button" class="icon" popovertarget="settings" aria-label="Settings" title="Settings">
-            <Icon Name="IconName.Settings" />
+        <button type="button" class="icon" popovertarget="display" aria-label="Display" title="Display">
+            <Icon Name="IconName.Display" />
         </button>
         @if (State.Session is { IsSignInOn: true } session)
         {
@@ -25,7 +29,7 @@
         }
     </div>
 </header>
-<div id="settings" class="pop" popover>
+<div id="display" class="pop" popover>
     <b id="theme-label">Theme</b>
     <div class="segments" role="group" aria-labelledby="theme-label">
         @foreach (var (value, name) in DisplaySettings.Themes)
@@ -36,8 +40,16 @@
     <small>Kept in this browser.</small>
 </div>
 <div class="shell">
-    <nav id="menu" class="@(_isOpen ? "menu open" : "menu")" aria-label="Main">
-        @foreach (var group in Groups.Select(x => x with { Items = [.. x.Items.Where(i => State.May(i.Permission))] }).Where(x => x.Items.Length > 0))
+    <nav id="menu" class="@(_isOpen ? "menu open" : "menu")" aria-label="@(IsAdministration ? Administration.Name : "Daily work")">
+        @if (Administration.IsVisible(State))
+        {
+            <div class="areas">@ShowAreas</div>
+        }
+        @if (IsAdministration)
+        {
+            <a href="@Administration.Address" aria-current="@(Current == Administration.Address ? "page" : null)"><Icon Name="IconName.Overview" />Summary</a>
+        }
+        @foreach (var group in Administration.FindVisible(IsAdministration ? Administration.Groups : Groups, State))
         {
             @if (group.Title != null)
             {
@@ -48,9 +60,12 @@
                 <a href="@item.Address" aria-current="@(item == Place ? "page" : null)"><Icon Name="item.Icon" />@item.Name</a>
             }
         }
-        @foreach (var problem in Platforms.Problems)
+        @if (!IsAdministration)
         {
-            <small class="missing">@problem</small>
+            @foreach (var problem in Platforms.Problems)
+            {
+                <small class="missing">@problem</small>
+            }
         }
         <small class="version">Vardhall <ExternalLink Address="@AppVersion.Releases">@AppVersion.Current</ExternalLink></small>
     </nav>
@@ -58,7 +73,15 @@
         <div class="top">
             <nav class="crumbs" aria-label="Where this page is">
                 <ol>
-                    @if (Current.Length > 0)
+                    @if (Current == Administration.Address)
+                    {
+                        <li>@Administration.Name</li>
+                    }
+                    else if (IsAdministration)
+                    {
+                        <li><a href="@Administration.Address">@Administration.Name</a></li>
+                    }
+                    else if (Current.Length > 0)
                     {
                         <li><a href="">Overview</a></li>
                     }
@@ -118,8 +141,6 @@
         new("support", "End of life", IconName.EndOfLife, Permissions.RisksRead, "support-line"),
         new("exceptions", "Exceptions", IconName.Exceptions, Permissions.RisksRead),
         new("expiry", "Expiry", IconName.Time, Permissions.RisksRead),
-        new("rules", "Rules", IconName.Rules, Permissions.RulesRead),
-        new("limits", "Limits", IconName.Limits, Permissions.LimitsRead),
     ]);
 
     private static readonly MenuGroup[] _groups =
@@ -132,15 +153,7 @@
             new("clusters", "Clusters", IconName.Clusters, Permissions.InventoryRead),
             new("environments", "Environments", IconName.Environments, Permissions.InventoryRead, "environment"),
         ]),
-        new("Sources", [new("plugins", "Plugins", IconName.Plugins, Permissions.PluginsRead)]),
     ];
-
-    private static readonly MenuGroup _administration = new("Administration",
-    [
-        new("accounts", "Accounts", IconName.Accounts, Permissions.AccountsManage),
-        new("keys", "Keys", IconName.Keys, Permissions.KeysManage),
-        new("audit", "Audit log", IconName.AuditLog, Permissions.AuditRead),
-    ]);
 
     private bool _isOpen;
 
@@ -150,10 +163,22 @@
         _risks,
         .. Platforms.Platforms.Count == 0 ? Array.Empty<MenuGroup>() : [new("Platforms", [.. Platforms.Platforms.Select(CreateItem)])],
         .. _groups,
-        _administration,
     ];
 
-    private string Current => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/') switch
+    // Once in the bar, and once in the menu of a small screen, where the bar has no room
+    private RenderFragment ShowAreas =>
+        @<text>
+            @if (Administration.FindVisible(Groups, State).Any())
+            {
+                <a href="" aria-current="@(IsAdministration ? null : "true")">Daily work</a>
+            }
+            <a href="@Administration.Address" aria-current="@(IsAdministration ? "true" : null)"><Icon Name="IconName.Settings" />@Administration.Name</a>
+        </text>;
+
+    // Without any of its claims, its menu would be empty and nothing would lead back
+    private bool IsAdministration => Administration.IsVisible(State) && ((Current == Administration.Address) || Administration.Groups.Any(x => x.Items.Any(i => i.Address == Current)));
+
+    private string Current => GetParts() switch
     {
         ["platform", var id, ..] => $"platform/{id}",
         ["kubernetes" or "kubernetes-apis"] => "platform/kubernetes",
@@ -162,8 +187,16 @@
         _ => "",
     };
 
+    // A page also opens with capital letters in its name
+    private string[] GetParts()
+    {
+        var parts = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/');
+        parts[0] = parts[0].ToLowerInvariant();
+        return parts;
+    }
+
     // Null on a page that does not exist, and until a build says what it is
-    private MenuItem? Place => Groups.SelectMany(x => x.Items).FirstOrDefault(x => Current == "build" ? x.Address == PagePlace.Menu : (x.Address == Current) || (x.Below == Current));
+    private MenuItem? Place => Groups.Concat(Administration.Groups).SelectMany(x => x.Items).FirstOrDefault(x => Current == "build" ? x.Address == PagePlace.Menu : (x.Address == Current) || (x.Below == Current));
 
     protected override void OnInitialized()
     {
@@ -199,13 +232,4 @@
 
     private static MenuItem CreateItem(PlatformLink platform) =>
         new($"platform/{Uri.EscapeDataString(platform.Id)}", platform.Name, platform.Id == "kubernetes" ? IconName.Kubernetes : IconName.Platform, Permissions.RisksRead);
-
-    private sealed record MenuGroup(string? Title, MenuItem[] Items);
-
-    /// <param name="Address">Its page.</param>
-    /// <param name="Name">For people.</param>
-    /// <param name="Icon">In front of the name.</param>
-    /// <param name="Permission">Without it, the menu does not show the page.</param>
-    /// <param name="Below">The first part of the address of the pages below it.</param>
-    private sealed record MenuItem(string Address, string Name, IconName Icon, string Permission, string? Below = null);
 }

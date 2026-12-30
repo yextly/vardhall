@@ -20,6 +20,7 @@ public enum IconName
     Keys,
     AuditLog,
     Settings,
+    Display,
     Time,
     Search,
     External,
