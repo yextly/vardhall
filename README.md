@@ -20,12 +20,21 @@ Existing tools first, our own code only where they fall short.
 ## Collect the SBOM of a .NET application
 
 Download the collector for Windows or Linux (x64) from the [releases](https://github.com/yextly/vardhall/releases), with
-`SHA256SUMS` to check it. On Linux:
+`SHA256SUMS` to check it. Releases after 0.1.0 also have it for Linux and macOS on ARM64. On Linux:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
 install vardhall-linux-x64 /usr/local/bin/vardhall
 ```
+
+For releases after 0.1.0, the [GitHub CLI](https://cli.github.com) can also prove that the release workflow of this repository built a file. Sign in once with `gh auth login`:
+
+```bash
+gh attestation verify vardhall-linux-x64 --repo yextly/vardhall --signer-workflow yextly/vardhall/.github/workflows/release.yaml
+```
+
+The program for macOS is not notarized by Apple, so macOS can refuse to open it. Check the file as above, then
+[allow it](https://support.apple.com/en-us/102445) with "Open Anyway" in the settings "Privacy & Security".
 
 Run it on the output folder of `dotnet publish`. Single-file executables work too:
 
