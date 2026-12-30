@@ -50,8 +50,20 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, IExpirySt
 
         // Before the change, so that nothing is saved when the builds cannot be read
         var snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
+        if (isLinking)
+        {
+            PlaceNames.Check(snapshot, place.Kind, name);
+            if (cluster != null)
+            {
+                PlaceNames.Check(snapshot, ItemKind.Cluster, cluster);
+            }
+        }
+
         // Whoever says that it runs wants to have it checked
         List<LinkTarget> running = isLinking ? [.. targets, .. place.Kind == ItemKind.Cluster ? new[] { new LinkTarget(place.Kind, place.Name, null) } : []] : [];
+        // This names no device, although an earlier version knew one as an application and could retire it
+        var devices = snapshot.Projects.Where(x => x.IsVm || x.IsApplication).ToLookup(x => BundleLinks.GetKey(x.Name, x.Version));
+        running.RemoveAll(x => (x.Kind == ItemKind.Application) && devices[x.Key.Key].Any() && devices[x.Key.Key].All(p => p.IsVm));
         PlaceChange change;
         if (request.IsDryRun)
         {

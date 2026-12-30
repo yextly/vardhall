@@ -5,6 +5,7 @@ using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
@@ -40,16 +41,16 @@ internal static class CommandApi
 
     private static async Task<IResult> UploadAsync(SbomReceiver receiver, HttpRequest request, string? name, string? version, bool? latest, string? line, [FromQuery] string[]? contains, CancellationToken token)
     {
-        var (upload, id, refusal) = await receiver.ReceiveAsync(request, name ?? "", version ?? "", latest == true, line, contains ?? [], token).ConfigureAwait(false);
+        var (upload, id, refusal, note) = await receiver.ReceiveAsync(request, name ?? "", version ?? "", latest == true, line, contains ?? [], token).ConfigureAwait(false);
         if (id is not { } accepted)
         {
             return SignInApi.Fail(StatusCodes.Status422UnprocessableEntity, refusal);
         }
 
         // At once, because the hub has the SBOM whatever happens next
-        await RecordAsync(request.HttpContext, "Sent an SBOM", $"{name?.Trim()}:{version?.Trim()}", contains is { Length: > 0 } ? string.Join('\n', contains) : null).ConfigureAwait(false);
+        await RecordAsync(request.HttpContext, "Sent an SBOM", upload.Type == SbomUpload.Vm ? upload.ToString() : $"{name?.Trim()}:{version?.Trim()}", contains is { Length: > 0 } ? string.Join('\n', contains) : null).ConfigureAwait(false);
         var (path, until) = await receiver.StartTimeAsync(upload, AuditLog.GetActor(request.HttpContext.User)).ConfigureAwait(false);
-        var receipt = new UploadReceipt { Id = accepted, Path = path, Until = until, Notes = await receiver.KeepContentsAsync(upload).ConfigureAwait(false) };
+        var receipt = new UploadReceipt { Id = accepted, Path = path, Until = until, Notes = [.. new[] { note }.OfType<string>(), .. await receiver.KeepContentsAsync(upload).ConfigureAwait(false)] };
         return Results.Json(receipt, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted);
     }
 

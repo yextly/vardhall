@@ -7,6 +7,7 @@ public sealed class ItemPathTests
     [Theory]
     [InlineData(nameof(ItemKind.Environment), "contoso/test", null, "environments/contoso/test")]
     [InlineData(nameof(ItemKind.Cluster), "cluster-1", null, "clusters/cluster-1")]
+    [InlineData(nameof(ItemKind.Vm), "web-01", null, "vms/web-01")]
     [InlineData(nameof(ItemKind.Bundle), "contoso-suite", "7.1", "bundles/contoso-suite/7.1")]
     [InlineData(nameof(ItemKind.Container), "localhost:5000/web/shop", "1.4.0", "containers/localhost:5000/web/shop/1.4.0")]
     [InlineData(nameof(ItemKind.Application), "shop", "feature/x", "applications/shop/feature%2Fx")]
@@ -39,7 +40,7 @@ public sealed class ItemPathTests
 
         for (var i = 0; i < 20_000; i++)
         {
-            var kind = Enum.GetValues<ItemKind>()[i % 5];
+            var kind = Enum.GetValues<ItemKind>()[i % 6];
             var (name, version) = (Create(), ItemPath.HasVersions(kind) ? Create() : null);
             var text = ItemPath.Create(kind, name, version).ToString();
             var path = ItemPath.Parse(text);

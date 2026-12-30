@@ -601,6 +601,7 @@ internal sealed partial class PluginContainer : IDisposable
         IsContainer = build.Kind == V1.BuildKind.Container,
         IsBundle = build.Kind == V1.BuildKind.Bundle,
         IsCluster = build.Kind == V1.BuildKind.Cluster,
+        IsVm = build.Kind == V1.BuildKind.Vm,
         IsEmpty = (build.Kind == V1.BuildKind.Unspecified) && (build.SbomImportedAt == null),
         IsLatest = build.IsNewest,
         IsActive = build.IsActive,

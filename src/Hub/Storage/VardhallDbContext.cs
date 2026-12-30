@@ -22,6 +22,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     private const long LimitsLock = 7_305_816;
     private const long ContainerApplicationsLock = 7_305_817;
     private const int PlacesLock = 7_305_818;
+    private const int VmsLock = 7_305_819;
 
     private static readonly TimeSpan _longestUpdate = TimeSpan.FromMinutes(10);
 
@@ -60,6 +61,8 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public DbSet<StoredLink> Links => Set<StoredLink>();
 
     public DbSet<StoredBuild> Builds => Set<StoredBuild>();
+
+    public DbSet<StoredVm> Vms => Set<StoredVm>();
 
     /// <summary>Always one row.</summary>
     public DbSet<StoredExpiry> Expiry => Set<StoredExpiry>();
@@ -114,6 +117,32 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
         {
             await Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({PlacesLock}, {number})", cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Lets one upload at a time replace the SBOM of a VM. It takes long, so this belongs to the connection and not to a transaction.</summary>
+    /// <returns>Whether nobody else has it. Nothing waits.</returns>
+    public async Task<bool> TryLockVmAsync(string name, CancellationToken cancellationToken)
+    {
+        await Database.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        // Without the token, because after a cancellation the connection could go back to the pool with the lock
+        return (await Database.SqlQuery<bool>($"SELECT pg_try_advisory_lock({VmsLock}, {GetNumber(name)})").ToListAsync(CancellationToken.None).ConfigureAwait(false))[0];
+    }
+
+    public Task UnlockVmAsync(string name) =>
+        Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock({VmsLock}, {GetNumber(name)})", CancellationToken.None);
+
+    /// <summary>Adds or replaces what is known about the last SBOM of a VM.</summary>
+    public Task<int> KeepVmAsync(StoredVm vm, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+
+        return Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO vms ("Name", "SbomCreatedAt", "Components", "UsualComponents", "ShortUploads")
+            VALUES ({vm.Name}, {vm.SbomCreatedAt.ToUniversalTime()}, {vm.Components}, {vm.UsualComponents}, {vm.ShortUploads})
+            ON CONFLICT ("Name") DO UPDATE SET "SbomCreatedAt" = EXCLUDED."SbomCreatedAt", "Components" = EXCLUDED."Components", "UsualComponents" = EXCLUDED."UsualComponents", "ShortUploads" = EXCLUDED."ShortUploads"
+            """,
+            cancellationToken);
     }
 
     /// <summary>Lets one transaction at a time change what is inside of the containers.</summary>
@@ -432,6 +461,11 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(b => b.Kind).HasConversion<string>().HasMaxLength(20);
             x.Property(b => b.RenewedBy).HasMaxLength(300);
             x.Property(b => b.RetiredBy).HasMaxLength(300);
+        });
+        builder.Entity<StoredVm>(x =>
+        {
+            x.ToTable("vms");
+            x.HasKey(v => v.Name);
         });
         builder.Entity<StoredExpiry>(x =>
         {

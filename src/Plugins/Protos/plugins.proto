@@ -146,6 +146,7 @@ message Build {
   string id = 1;
   BuildKind kind = 2;
   string name = 3;
+  // Empty for a VM.
   string version = 4;
   // The newest build of its name.
   bool is_newest = 5;
@@ -174,6 +175,9 @@ enum BuildKind {
   BUILD_KIND_BUNDLE = 3;
   // A cluster of Kubernetes, with its nodes and the parts of Kubernetes itself. Its containers are builds of their own.
   BUILD_KIND_CLUSTER = 4;
+  // A server, virtual or physical, with its operating system and packages. It has one SBOM, and each upload replaces it.
+  // Also before its first SBOM is imported, when the plugin knows it.
+  BUILD_KIND_VM = 5;
 }
 
 // Named, and not linked, because there can be no SBOM for it.
@@ -233,6 +237,7 @@ message UploadPart {
 message UploadHeader {
   string plugin_id = 1;
   string name = 2;
+  // Empty for a VM, which an SBOM of the type "device" describes.
   string version = 3;
   // The newest build of its name. Counts only for a new build.
   bool is_newest = 4;

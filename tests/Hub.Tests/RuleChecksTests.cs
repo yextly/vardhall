@@ -82,6 +82,10 @@ public sealed class RuleChecksTests
     }
 
     [Fact]
+    public void EveryKindButABundleCanBeAProduct() =>
+        Assert.Equal([BuildKind.Bundle], Enum.GetValues<BuildKind>().Where(x => GetFields(RuleJson.Read(Valid)! with { IsEverywhere = false, Products = [new() { Kind = x, Name = "web-01" }] }).Any()));
+
+    [Fact]
     public void OneMoreThanEachMaximumIsRefused()
     {
         var scope = RuleJson.Read(Valid)!;

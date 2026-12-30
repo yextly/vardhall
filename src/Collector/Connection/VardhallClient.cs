@@ -54,7 +54,8 @@ internal sealed class VardhallClient
         var applications = upload.Type == SbomUpload.Container
             ? string.Concat(upload.Contents.SelectMany(x => x.Applications).Select(x => $"&contains={Uri.EscapeDataString(ItemPath.Create(ItemKind.Application, x.Name, x.Version).ToString())}"))
             : "";
-        var path = $"/v1/uploads?name={Uri.EscapeDataString(upload.Name)}&version={Uri.EscapeDataString(upload.Version)}&latest={(upload.IsLatest ? "true" : "false")}{line}{applications}";
+        var version = upload.Type == SbomUpload.Vm ? "" : $"&version={Uri.EscapeDataString(upload.Version)}";
+        var path = $"/v1/uploads?name={Uri.EscapeDataString(upload.Name)}{version}&latest={(upload.IsLatest ? "true" : "false")}{line}{applications}";
         return await SendAsync(HttpMethod.Post, path, content, VardhallJsonContext.Default.UploadReceipt, _maximumUpload, cancellationToken).ConfigureAwait(false);
     }
 

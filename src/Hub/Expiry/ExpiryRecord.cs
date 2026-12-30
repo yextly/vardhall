@@ -67,7 +67,13 @@ internal sealed record ExpiryRecord
     /// <summary>Whether what is over becomes inactive.</summary>
     public bool IsOn => (Mode == CheckMode.On) && (StartedAt != null);
 
-    public BuildTime? Find(HubProject project) => Builds.GetValueOrDefault(CreateTarget(project).Key);
+    public BuildTime? Find(HubProject project)
+    {
+        var target = CreateTarget(project);
+        return Builds.GetValueOrDefault(target.Key)
+            // An earlier version knew a device as an application, and somebody could retire it
+            ?? (project.IsVm && (project.Version != null) && Builds.GetValueOrDefault((target with { Kind = ItemKind.Application }).Key) is { RetiredAt: not null } time ? time : null);
+    }
 
     /// <summary>Whether somebody ended it. It is still checked while something that runs has it inside.</summary>
     public bool IsRetired(HubProject project) => (Find(project)?.RetiredAt != null) || (!HasRetirements && VersionLines.IsMarkedForPruning(project));
@@ -97,13 +103,13 @@ internal sealed record ExpiryRecord
     public static LinkTarget CreateTarget(HubProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
-        return new LinkTarget(project.IsBundle ? ItemKind.Bundle : project.IsContainer ? ItemKind.Container : project.IsCluster ? ItemKind.Cluster : ItemKind.Application, project.Name, project.Version ?? "");
+        return new LinkTarget(project.Kind, project.Name, project.Version ?? "");
     }
 
-    /// <summary>A cluster has one version at a time, and an entry without an SBOM has nothing to check.</summary>
+    /// <summary>A cluster has one version at a time, a VM has none, and an entry without an SBOM has nothing to check.</summary>
     public static bool CanEnd(HubProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
-        return !project.IsCluster && (project.LastImport != null);
+        return !project.IsCluster && !project.IsVm && (project.LastImport != null);
     }
 }

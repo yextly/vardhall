@@ -40,6 +40,7 @@ internal static class AffectedView
             Build = project.ToString(),
             IsContainer = project.IsContainer,
             IsCluster = project.IsCluster,
+            IsVm = project.IsVm,
             Environments = snapshot.GetEnvironments(project),
             IsShipped = project.IsApplication && snapshot.Links.IsShipped(project),
             Bundles = [.. bundles.Where(x => x.IsActive).Select(x => x.ToString()).Order(StringComparer.Ordinal)],

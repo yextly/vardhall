@@ -23,9 +23,13 @@ internal sealed record RenewRequest
     {
         CheckDays(Days);
         // JSON can say null
-        return Paths is { Count: > 0 } paths
-            ? [.. paths.Select(x => ItemPath.Parse(x ?? ""))]
-            : throw new CollectionException("Nothing says what to renew. Name it, such as bundles/contoso-suite/7.1 or environments/contoso/test.");
+        if (Paths is not { Count: > 0 } texts)
+        {
+            throw new CollectionException("Nothing says what to renew. Name it, such as bundles/contoso-suite/7.1 or environments/contoso/test.");
+        }
+
+        List<ItemPath> paths = [.. texts.Select(x => ItemPath.Parse(x ?? ""))];
+        return paths.Find(x => x.Kind == ItemKind.Vm) is { } vm ? throw new CollectionException($"{vm} has no time, so there is nothing to renew.") : paths;
     }
 
     /// <exception cref="CollectionException">It is too short or too long.</exception>

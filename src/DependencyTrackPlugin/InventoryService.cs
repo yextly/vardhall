@@ -223,7 +223,14 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         var build = new Build
         {
             Id = project.Uuid.ToString(),
-            Kind = project.IsEmpty ? BuildKind.Unspecified : project.IsBundle ? BuildKind.Bundle : project.IsCluster ? BuildKind.Cluster : project.IsContainer ? BuildKind.Container : BuildKind.Application,
+            Kind = project.IsEmpty ? BuildKind.Unspecified : project.Kind switch
+            {
+                ItemKind.Bundle => BuildKind.Bundle,
+                ItemKind.Container => BuildKind.Container,
+                ItemKind.Cluster => BuildKind.Cluster,
+                ItemKind.Vm => BuildKind.Vm,
+                _ => BuildKind.Application,
+            },
             Name = project.Name,
             Version = project.Version ?? "",
             IsNewest = project.IsLatest,

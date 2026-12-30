@@ -77,6 +77,11 @@ internal sealed record LinkRequest
             throw new CollectionException($"{target} is an environment, and nothing can run an environment.");
         }
 
+        if (target.Kind == ItemKind.Vm)
+        {
+            throw new CollectionException($"{target} is a VM, and VMs cannot be linked yet.");
+        }
+
         if ((target.Kind == ItemKind.Cluster) && (place.Kind == ItemKind.Cluster))
         {
             throw new CollectionException($"{target} is a cluster, and only an environment can be on a cluster.");

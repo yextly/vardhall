@@ -137,7 +137,7 @@ internal static class Api
         var environments = SupportViews.GetEnvironments(snapshot, report);
         var isComplete = report.IsKnown && snapshot.IsComplete && (snapshot.Problems.Count == 0) && report.IsCertain;
         // A failed upload leaves the newest build of a product without content
-        var isNewestKnown = !snapshot.Projects.Any(x => x.IsLatest && !x.IsBundle && !Snapshot.HasSbom(x));
+        var isNewestKnown = !snapshot.Projects.Any(x => snapshot.IsNewest(x) && !x.IsBundle && !Snapshot.HasSbom(x));
         // What runs there without an SBOM can have the product too
         List<string> notChecked = [.. MissingBuilds.Find(snapshot).SelectMany(x => x.Environments)];
         return [.. exceptions.Select(x => x with { HasPage = lines.Contains((x.Product, x.Line)), IsNeeded = IsNeeded(x) })];

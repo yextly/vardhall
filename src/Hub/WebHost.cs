@@ -74,6 +74,8 @@ internal static class WebHost
         builder.Services.AddSingleton<RetireService>();
         builder.Services.AddSingleton(typeof(IEarlierEnvironments), signIn.IsOn ? typeof(DatabaseEarlierEnvironments) : typeof(NoEarlierEnvironments));
         builder.Services.AddSingleton(typeof(IContainerContents), signIn.IsOn ? typeof(DatabaseContainerContents) : typeof(MemoryContainerContents));
+        builder.Services.AddSingleton(typeof(IVmStore), signIn.IsOn ? typeof(DatabaseVmStore) : typeof(MemoryVmStore));
+        builder.Services.AddSingleton<VmUploads>();
         builder.Services.AddSingleton<LimitCache>();
         builder.Services.AddScoped<RequestLimits>();
         builder.Services.AddSingleton<AnswerCache>();

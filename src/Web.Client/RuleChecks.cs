@@ -174,9 +174,9 @@ public static class RuleChecks
                 {
                     problems.Add(new(RuleField.Products, $"Choose 1 to {MaximumProducts} products."));
                 }
-                else if (products.Any(x => x is not { Kind: BuildKind.Application or BuildKind.Container or BuildKind.Cluster, Name.Length: <= MaximumName } || string.IsNullOrWhiteSpace(x.Name) || IsStrange(x.Name, allowsLines: false)))
+                else if (products.Any(x => x is not { Kind: BuildKind.Application or BuildKind.Container or BuildKind.Cluster or BuildKind.Vm, Name.Length: <= MaximumName } || string.IsNullOrWhiteSpace(x.Name) || IsStrange(x.Name, allowsLines: false)))
                 {
-                    problems.Add(new(RuleField.Products, "One of the products is no application, container or cluster, or its name cannot be kept."));
+                    problems.Add(new(RuleField.Products, "One of the products is no application, container, cluster or VM, or its name cannot be kept."));
                 }
             }
         }

@@ -169,7 +169,7 @@ internal static class SupportViews
         }
 
         var first = active.MinBy(ExceptionRules.GetLastDay)!;
-        return row with { Tolerated = new ExceptionMark(first.Cause, ExceptionRules.GetLastDay(first)), IsOpenForNext = project.IsLatest && !active.Exists(x => x.IsEverywhere) };
+        return row with { Tolerated = new ExceptionMark(first.Cause, ExceptionRules.GetLastDay(first)), IsOpenForNext = snapshot.IsNewest(project) && !active.Exists(x => x.IsEverywhere) };
     }
 
     /// <summary>The different components in each kind of build. One is counted where it is most needed, as an entry is.</summary>
@@ -209,7 +209,7 @@ internal static class SupportViews
     {
         ArgumentNullException.ThrowIfNull(report);
 
-        return GetEntries(snapshot, report).Where(x => (x.Key.Line != null) && x.Entry.Project.IsLatest).Select(x => (x.Key.Product, x.Key.Line!)).ToHashSet();
+        return GetEntries(snapshot, report).Where(x => (x.Key.Line != null) && snapshot.IsNewest(x.Entry.Project)).Select(x => (x.Key.Product, x.Key.Line!)).ToHashSet();
     }
 
     /// <summary>In which environments a release line runs. Without the lines that nothing runs.</summary>
@@ -245,7 +245,7 @@ internal static class SupportViews
         }
 
         // The newest build stays open, because the next delivery would bring it to the others
-        var open = everywhere ? [] : entries.FindAll(x => x.Project.IsLatest || !snapshot.IsInUse(x.Project) || !snapshot.GetEnvironments(x.Project).All(Includes));
+        var open = everywhere ? [] : entries.FindAll(x => snapshot.IsNewest(x.Project) || !snapshot.IsInUse(x.Project) || !snapshot.GetEnvironments(x.Project).All(Includes));
         if (open.Count > 0)
         {
             yield return Summarize(snapshot, report, key, open, x => !Includes(x));
@@ -277,7 +277,7 @@ internal static class SupportViews
             SourceLink = match.Product.SourceLink,
             Environments = used.SelectMany(snapshot.GetEnvironments).Where(counts ?? (_ => true)).Distinct(StringComparer.Ordinal).Count(),
             Products = FindingViews.GetProducts(snapshot, used.Count > 0 ? used : projects),
-            Use = used.Count > 0 ? FindingUse.InUse : projects.Exists(x => x.IsLatest) ? FindingUse.Newest : FindingUse.Other,
+            Use = used.Count > 0 ? FindingUse.InUse : projects.Exists(snapshot.IsNewest) ? FindingUse.Newest : FindingUse.Other,
             Newest = FindingViews.Summarize([.. GetNewest(snapshot, report, key, projects).Select(x => x.IsAffected)]),
         };
     }

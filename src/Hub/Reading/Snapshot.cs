@@ -15,7 +15,7 @@ namespace Yextly.Vardhall.Hub.Reading;
 internal sealed class Snapshot
 {
     private readonly Dictionary<Guid, HubProject> _byId;
-    private readonly ILookup<(bool IsContainer, bool IsCluster, string Name), HubProject> _byName;
+    private readonly ILookup<(ItemKind Kind, string Name), HubProject> _byName;
     private readonly ILookup<(string Name, string? Version), HubProject> _containers;
     private readonly ILookup<Guid, HubProject> _containersOf;
     private readonly ILookup<(string Name, string? Version), Bundle> _bundlesOfContainer;
@@ -343,7 +343,23 @@ internal sealed class Snapshot
     /// <summary>All the versions of the same application or container, itself included.</summary>
     public IEnumerable<HubProject> GetVersions(HubProject project) => _byName[project.ProductKey];
 
-    public HubProject? GetNewest(HubProject project) => GetVersions(project).FirstOrDefault(x => x.IsLatest);
+    /// <summary>The one that is marked as the latest. The one SBOM of a VM is its newest, and a device with a version is from before Vardhall knew VMs.</summary>
+    public HubProject? GetNewest(HubProject project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+
+        return project.IsVm
+            ? GetVersions(project).OrderBy(x => x.Version != null).ThenByDescending(x => x.LastImport).FirstOrDefault()
+            : GetVersions(project).FirstOrDefault(x => x.IsLatest);
+    }
+
+    public bool IsNewest(HubProject project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+
+        // One without an SBOM has no newest one
+        return project.IsVm && (GetNewest(project) is { } newest) ? newest.Uuid == project.Uuid : project.IsLatest || (project.IsVm && (project.Version == null));
+    }
 
     /// <summary>Whether nothing more can be in this build than its findings: every plugin knows it, and at least one looked.</summary>
     public bool KnowsFindings(HubProject project) =>
@@ -376,7 +392,7 @@ internal sealed class Snapshot
         HasUnknownInUse(environment) || Projects.Any(x => !x.IsBundle && (environment == null ? IsInUse(x) : IsUsedIn(x, environment)) && !KnowsAllFindings(x));
 
     /// <summary>The same for the newest builds that nobody uses yet. One marked for pruning is never looked at again, on purpose.</summary>
-    public bool CanHaveMoreInNewest() => Projects.Any(x => !x.IsBundle && x.IsLatest && !IsInUse(x) && !IsRetired(x) && !KnowsAllFindings(x));
+    public bool CanHaveMoreInNewest() => Projects.Any(x => !x.IsBundle && IsNewest(x) && !IsInUse(x) && !IsRetired(x) && !KnowsAllFindings(x));
 
     /// <summary>The open ones. Null when they are not known. Never empty because a plugin did not answer or did not look.</summary>
     public IReadOnlyList<Finding>? GetFindings(HubProject project) => GetFindings(_findings, project);
@@ -422,8 +438,14 @@ internal sealed class Snapshot
         return (components.Count(x => x.IsIdentified), components.Count(x => !x.IsIdentified));
     }
 
-    public static BuildKind GetKind(HubProject project) =>
-        project.IsBundle ? BuildKind.Bundle : project.IsContainer ? BuildKind.Container : project.IsCluster ? BuildKind.Cluster : BuildKind.Application;
+    public static BuildKind GetKind(HubProject project) => project.Kind switch
+    {
+        ItemKind.Bundle => BuildKind.Bundle,
+        ItemKind.Container => BuildKind.Container,
+        ItemKind.Cluster => BuildKind.Cluster,
+        ItemKind.Vm => BuildKind.Vm,
+        _ => BuildKind.Application,
+    };
 
     public BuildLink CreateLink(HubProject project) => new()
     {
@@ -466,7 +488,7 @@ internal sealed class Snapshot
     {
         var exceptions = GetExceptions(finding);
         return (exceptions.Count > 0)
-            && (exceptions.Any(x => x.IsEverywhere) || (!_byId[finding.Project].IsLatest && _environments[finding.Project].All(x => exceptions.Any(e => ExceptionRules.Includes(e, x)))));
+            && (exceptions.Any(x => x.IsEverywhere) || (!IsNewest(_byId[finding.Project]) && _environments[finding.Project].All(x => exceptions.Any(e => ExceptionRules.Includes(e, x)))));
     }
 
     private List<Finding>? GetFindings(ILookup<Guid, Finding>? all, HubProject project)

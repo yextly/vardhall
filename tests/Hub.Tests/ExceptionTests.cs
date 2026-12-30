@@ -27,7 +27,8 @@ public sealed class ExceptionTests : IAsyncLifetime
             { "result": [{ "name": "quill", "label": "Quill", "identifiers": [{ "type": "purl", "id": "pkg:nuget/Quill" }], "releases": [
               { "name": "1", "isEol": true, "eolFrom": "2025-06-30" },
               { "name": "3", "isEol": false, "eolFrom": "2026-02-15" },
-              { "name": "2", "isEol": false, "eolFrom": "2030-06-30" }] }] }
+              { "name": "2", "isEol": false, "eolFrom": "2030-06-30" }] },
+              { "name": "umbra", "label": "Umbra Linux", "category": "os", "releases": [{ "name": "1", "isEol": true, "eolFrom": "2025-06-30" }] }] }
             """, TestContext.Current.CancellationToken);
         _host = await SignInHost.StartAsync("--support-dates", file);
         (_administrator, _) = await _host.SignInFirstAsync();
@@ -406,6 +407,27 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.Equal((0, expected), (product.FindingsInUse, product.FindingsInNewest));
         var component = Assert.Single((await GetAsync<BuildDetail>($"builds/{build["uuid"]}")).Components, x => x.Name == "Quill");
         Assert.Equal((isEverywhere ? CheckResult.Covered : CheckResult.Found, expected, 1 - expected), (component.Result, component.Findings.Count, component.Covered.Count));
+    }
+
+    /// <summary>It has only one SBOM, so that one is the newest.</summary>
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task AVmStaysOpenAsTheNewestBuildDoes(bool isEverywhere, int expected)
+    {
+        var vm = _host.Hub.AddBuild("DEVICE", "web-01", "(vm)");
+        var system = _host.Hub.AddComponent(vm, "umbra", "1", null);
+        system["classifier"] = "OPERATING_SYSTEM";
+        _host.Hub.AddFinding(vm, system, "CVE-2026-1", likelihood: 0.001);
+        var application = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:east");
+        _host.Hub.AddComponent(application, "umbra", "1", null)["classifier"] = "OPERATING_SYSTEM";
+        var request = Good with { Product = "umbra" };
+        await MakeAsync(isEverywhere ? request with { Environments = [], IsEverywhere = true } : request);
+
+        Assert.Equal(expected, (await GetListAsync("&use=Newest&toFix=true")).Items.Count);
+        Assert.Equal(expected, (await GetFindingsAsync("&use=Newest")).Items.Count);
+        var row = Assert.Single((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Support!.Rows);
+        Assert.Equal((SupportState.Ended, isEverywhere), (row.State, row.Tolerated != null));
     }
 
     [Fact]

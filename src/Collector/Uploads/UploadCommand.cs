@@ -27,14 +27,18 @@ internal static class UploadCommand
         };
         var name = new Option<string>("--name")
         {
-            Description = "The name in the hub. For a container, its repository with the registry. For a bundle, a name that no application has",
+            Description = "The name in the hub. For a container, its repository with the registry. For a bundle, a name that no application has. For a VM, its host name",
             Required = true,
         };
-        var version = new Option<string>("--version")
+        var version = new Option<string?>("--version")
         {
-            Description = "The version in the hub. For a container, its tag",
-            Required = true,
+            Description = "The version in the hub. For a container, its tag. Needed for everything but a VM, which has none",
         };
+        var type = new Option<string?>("--type")
+        {
+            Description = "Says that the SBOM describes a VM, which can be a physical server too. Needed for an SBOM of Syft, which looks the same for a server and for a folder. The new SBOM replaces the one before",
+        };
+        type.AcceptOnlyFromAmong(SbomUpload.Vm);
         var latest = new Option<bool>("--latest")
         {
             Description = "This is the newest build of that name. It has effect only the first time a version is uploaded",
@@ -49,25 +53,26 @@ internal static class UploadCommand
         };
         var hub = VardhallConnection.CreateOption("Uploading SBOMs");
 
-        var command = new Command("upload", "Uploads an SBOM to the hub and waits until it is imported") { sbom, name, version, latest, line, contains, hub };
+        var command = new Command("upload", "Uploads an SBOM to the hub and waits until it is imported") { sbom, name, version, type, latest, line, contains, hub };
         command.SetAction((result, cancellationToken) => RunAsync(
             result.GetRequiredValue(sbom),
             result.GetRequiredValue(name),
-            result.GetRequiredValue(version),
+            result.GetValue(version),
             result.GetValue(latest),
             result.GetValue(line),
             result.GetValue(contains) ?? [],
             result.GetRequiredValue(hub),
+            result.GetValue(type) != null,
             cancellationToken));
         return command;
     }
 
-    private static async Task<int> RunAsync(FileInfo sbom, string name, string version, bool isLatest, string? line, IReadOnlyList<string> contains, string address, CancellationToken cancellationToken)
+    private static async Task<int> RunAsync(FileInfo sbom, string name, string? version, bool isLatest, string? line, IReadOnlyList<string> contains, string address, bool isVm, CancellationToken cancellationToken)
     {
         try
         {
             using var connection = VardhallConnection.Open(address);
-            return await RunAsync(connection.Client, sbom, name, version, isLatest, line, contains, Task.Delay, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
+            return await RunAsync(connection.Client, sbom, name, version, isLatest, line, contains, Task.Delay, Console.Out, Console.Error, cancellationToken, isVm).ConfigureAwait(false);
         }
         catch (HubException ex)
         {
@@ -79,7 +84,7 @@ internal static class UploadCommand
     /// <param name="hub">Where the SBOM goes.</param>
     /// <param name="sbom">The file.</param>
     /// <param name="name">The name in the hub.</param>
-    /// <param name="version">The version in the hub.</param>
+    /// <param name="version">The version in the hub. Null for a VM.</param>
     /// <param name="isLatest">Whether this is the newest build of that name.</param>
     /// <param name="line">The version line of the build. Null for none.</param>
     /// <param name="contains">The paths of the applications inside a container.</param>
@@ -87,7 +92,8 @@ internal static class UploadCommand
     /// <param name="output">Receives the result.</param>
     /// <param name="error">Receives the problems.</param>
     /// <param name="cancellationToken">Stops the run.</param>
-    public static async Task<int> RunAsync(VardhallClient hub, FileInfo sbom, string name, string version, bool isLatest, string? line, IReadOnlyList<string> contains, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    /// <param name="isVm">Whether the SBOM is about a VM. It can say it itself too.</param>
+    public static async Task<int> RunAsync(VardhallClient hub, FileInfo sbom, string name, string? version, bool isLatest, string? line, IReadOnlyList<string> contains, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken, bool isVm = false)
     {
         ArgumentNullException.ThrowIfNull(hub);
         ArgumentNullException.ThrowIfNull(sbom);
@@ -98,7 +104,7 @@ internal static class UploadCommand
         SbomUpload upload;
         try
         {
-            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest, line, contains);
+            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest, line, contains, isVm);
         }
         catch (Exception ex) when (ex is CollectionException or IOException or UnauthorizedAccessException)
         {
@@ -140,7 +146,7 @@ internal static class UploadCommand
                 output.WriteLine($"Uploaded {upload}, {SbomUpload.Show(upload.Type)}, {upload.ComponentCount} components");
                 if (receipt.Path is { } path)
                 {
-                    output.WriteLine(receipt.Until is { } until ? $"{path} counts by itself until {RenewCommand.FormatDay(until)}. It counts longer while something that runs has it inside, and while it is the newest of its version line" : $"{path} stays while it is the latest");
+                    output.WriteLine(upload.Type == SbomUpload.Vm ? $"{path} has only this SBOM now. The next upload replaces it" : receipt.Until is { } until ? $"{path} counts by itself until {RenewCommand.FormatDay(until)}. It counts longer while something that runs has it inside, and while it is the newest of its version line" : $"{path} stays while it is the latest");
                 }
 
                 foreach (var note in receipt.Notes)
@@ -166,7 +172,7 @@ internal static class UploadCommand
 
     // Dependency-Track creates the entry, and moves the mark of the latest build to it, before it reads the file
     private static void WriteEmptyEntry(SbomUpload upload, TextWriter error) =>
-        error.WriteLine($"The hub may have an empty entry for it now, which looks safe{(upload.IsLatest ? " and counts as the latest build" : "")}. Upload a valid SBOM with the same name and version.");
+        error.WriteLine($"The hub may have an empty entry for it now, which looks safe{(upload.IsLatest ? " and counts as the latest build" : "")}. Upload a valid SBOM with the same name{(upload.Type == SbomUpload.Vm ? "" : " and version")}.");
 
     // An upload can be repeated: the second one finds the entry of the first and replaces its content
     private static async Task<UploadReceipt> SendAsync(VardhallClient hub, SbomUpload upload, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)

@@ -267,6 +267,7 @@ public static partial class Text
         BuildKind.Application => "Application",
         BuildKind.Container => "Container",
         BuildKind.Cluster => "Cluster",
+        BuildKind.Vm => "VM",
         _ => "Bundle",
     };
 

@@ -55,7 +55,7 @@ These commands run it from the source, with the .NET 11 SDK. The [images](#conta
 
 - They answer on port 8080
 - They have no shell, run with an ordinary account and write nothing, so the file system can be read-only, with an empty `/tmp`
-- `setup` needs a direct connection to the database, not a pooler such as PgBouncer. The account with the number 1654 has to be able to write the file with the password
+- The hub needs a direct connection to the database, or a pooler such as PgBouncer in session mode, because it holds a lock while it uploads the SBOM of a VM. `setup` needs a direct one. The account with the number 1654 has to be able to write the file with the password
 - These plugins need the internet, and only these hosts:
 
   | Plugin | Hosts |

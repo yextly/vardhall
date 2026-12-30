@@ -92,6 +92,7 @@ internal sealed class DecisionService(HubReader reader, RequestLimits limits, Va
                 Product = project?.Name,
                 IsContainer = project?.IsContainer == true,
                 IsCluster = project?.IsCluster == true,
+                IsVm = project?.IsVm == true,
                 Version = request.Scope == DecisionScope.Build ? project!.Version ?? "" : null,
                 Reason = reason,
                 EndsOn = request.EndsOn,

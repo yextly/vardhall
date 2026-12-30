@@ -288,6 +288,77 @@ public sealed class ExpiryTests : IAsyncLifetime
         Assert.Equal([("Key tests mark", "applications/cart/1")], await ReadAuditAsync("Brought back by renewing"));
     }
 
+    /// <summary>Its findings would stay open for ever, because no upload replaces it any more.</summary>
+    [Fact]
+    public async Task ADeviceFromBeforeEndsWhenItsVmHasAnSbom()
+    {
+        var before = _host.Hub.AddBuild("DEVICE", "web-01", "22.04", latest: true);
+        var alone = _host.Hub.AddBuild("DEVICE", "web-02", "22.04");
+        var vm = _host.Hub.AddBuild("DEVICE", "web-01", "(vm)");
+        var import = vm["lastBomImport"]!.DeepClone();
+        vm.Remove("lastBomImport");
+        await RunWorkerAsync();
+        await TurnOnAsync();
+        await RunWorkerAsync();
+        Assert.True(before["active"]!.GetValue<bool>());
+
+        vm["lastBomImport"] = import;
+        await RunWorkerAsync();
+
+        Assert.Equal([false, true, true], new[] { before, alone, vm }.Select(x => x["active"]!.GetValue<bool>()));
+    }
+
+    /// <summary>They were applications for the version before this one, so their retirements are too.</summary>
+    [Fact]
+    public async Task TheUpdateSwitchesNoOldDeviceOnOrOff()
+    {
+        await RunWorkerAsync();
+        await TurnOnAsync();
+        var off = _host.Hub.AddBuild("DEVICE", "router", "1.0", active: false);
+        var latest = _host.Hub.AddBuild("DEVICE", "router", "1.1", latest: true, active: false, tags: "env:test");
+        var retired = _host.Hub.AddBuild("DEVICE", "camera", "1", active: false, tags: "prune");
+        var ended = _host.Hub.AddBuild("DEVICE", "camera", "2");
+        var active = _host.Hub.AddBuild("DEVICE", "sensor", "1");
+        var newer = _host.Hub.AddBuild("DEVICE", "sensor", "2");
+        // Longer ago than a retirement without its build is kept
+        await _host.Database.ReadAsync<int>("""
+            INSERT INTO builds ("Kind", "Key", "Version", "Name", "EndsAt", "RenewedAt", "RenewedBy", "RetiredAt", "RetiredBy")
+            SELECT 'Application', 'CAMERA', x, 'camera', '2024-01-01', '2024-01-01', 'Key a', '2024-01-01', 'Key a' FROM unnest(ARRAY['1', '2']) AS x;
+            SELECT 1
+            """);
+
+        await RunWorkerAsync();
+        await RunWorkerAsync();
+
+        Assert.Equal([false, false, false, false, true, true], new[] { off, latest, retired, ended, active, newer }.Select(x => x["active"]!.GetValue<bool>()));
+        Assert.Equal("prune", Assert.Single(retired["tags"]!.AsArray())!["name"]!.GetValue<string>());
+    }
+
+    /// <summary>It would only lose the retirement, and stay inactive.</summary>
+    [Fact]
+    public async Task TheOldPathOfARetiredDeviceDoesNotBringItBack()
+    {
+        var camera = _host.Hub.AddBuild("DEVICE", "camera", "1", active: false, tags: "prune");
+        await RunWorkerAsync();
+        await _host.Database.ReadAsync<int>("""
+            INSERT INTO builds ("Kind", "Key", "Version", "Name", "EndsAt", "RenewedAt", "RenewedBy", "RetiredAt", "RetiredBy")
+            VALUES ('Application', 'CAMERA', '1', 'camera', now(), now(), 'Key a', now(), 'Key a');
+            SELECT 1
+            """);
+        var request = new LinkRequest { Place = "environments/test", Paths = ["applications/camera/1"] };
+
+        foreach (var isDryRun in new[] { true, false })
+        {
+            var result = await Connect().LinkAsync(request with { IsDryRun = isDryRun }, isLinking: true, Token);
+            Assert.Empty(result.Back);
+            Assert.Equal(["applications/camera/1"], result.NotChecked);
+        }
+
+        await RunWorkerAsync();
+        Assert.Equal("prune", Assert.Single(camera["tags"]!.AsArray())!["name"]!.GetValue<string>());
+        Assert.Contains((await GetRecordAsync()).Builds.Values, x => (x.Build.Path == "applications/camera/1") && (x.RetiredAt != null));
+    }
+
     /// <summary>What a report holds goes when nobody repeats the report, and never without an announcement.</summary>
     [Fact]
     public async Task WithTheExpiryOnAReportThatIsOverHoldsNothing()

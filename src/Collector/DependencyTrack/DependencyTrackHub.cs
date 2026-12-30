@@ -59,7 +59,8 @@ internal sealed class DependencyTrackHub : IHub
         var change = new JsonObject
         {
             ["isLatest"] = current.IsLatest,
-            ["active"] = isActive || (current.IsLatest && !hasPruneTag),
+            // An old device can still be marked as the latest beside the new entry of its VM
+            ["active"] = isActive || (current.IsLatest && !current.IsVm && !hasPruneTag),
             ["tags"] = new JsonArray([.. current.Tags.Where(x => !ownsTag(x) && !VersionLines.IsPruneTag(x)).Concat(tags).Concat(hasPruneTag ? [VersionLines.PruneTag] : Enumerable.Empty<string>()).Select(x => (JsonNode)new JsonObject { ["name"] = x })]),
         };
         await _client.SendJsonAsync(HttpMethod.Patch, $"/v1/project/{project}", change, cancellationToken).ConfigureAwait(false);
@@ -73,7 +74,7 @@ internal sealed class DependencyTrackHub : IHub
         {
             { new StringContent("true"), "autoCreate" },
             { new StringContent(upload.Name), "projectName" },
-            { new StringContent(upload.Version), "projectVersion" },
+            { new StringContent(upload.Type == SbomUpload.Vm ? SbomUpload.VmVersion : upload.Version), "projectVersion" },
             { new StringContent(upload.IsLatest ? "true" : "false"), "isLatest" },
         };
         if ((upload.Line != null) && !await ExistsAsync(upload, cancellationToken).ConfigureAwait(false))
@@ -154,15 +155,20 @@ internal sealed class DependencyTrackHub : IHub
             var isPlatform = node!["classifier"]?.GetValue<string>() == "PLATFORM";
             var isCluster = isPlatform && (node["purl"]?.GetValue<string>().StartsWith(PublishedClusterPart.ClusterType, StringComparison.OrdinalIgnoreCase) == true);
 
+            var version = node["version"]?.GetValue<string>();
+            var isEmpty = (node["classifier"] == null) && (node["lastBomImport"] == null);
+            var isVm = (node["classifier"]?.GetValue<string>() == "DEVICE") || (isEmpty && (version == SbomUpload.VmVersion));
+
             return new HubProject
             {
                 Uuid = Guid.Parse(node["uuid"]!.GetValue<string>()),
                 Name = node["name"]!.GetValue<string>(),
-                Version = node["version"]?.GetValue<string>(),
+                Version = isVm && (version == SbomUpload.VmVersion) ? null : version,
                 IsContainer = node["classifier"]?.GetValue<string>() == "CONTAINER",
                 IsBundle = isPlatform && !isCluster,
                 IsCluster = isCluster,
-                IsEmpty = (node["classifier"] == null) && (node["lastBomImport"] == null),
+                IsVm = isVm,
+                IsEmpty = isEmpty && !isVm,
                 // Not optional: a wrong guess would stop the checks of a build
                 IsLatest = node["isLatest"]!.GetValue<bool>(),
                 IsActive = node["active"]!.GetValue<bool>(),
