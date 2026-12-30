@@ -15,6 +15,9 @@ internal sealed record LinkResult
     /// <summary>What was to be taken away, and was not linked.</summary>
     public required IReadOnlyList<string> NotLinked { get; init; }
 
+    /// <summary>What was retired, and counts again because it runs there.</summary>
+    public IReadOnlyList<string> Back { get; init; } = [];
+
     /// <summary>What runs there and has no SBOM in the hub, so nobody checks it.</summary>
     public required IReadOnlyList<string> NotChecked { get; init; }
 

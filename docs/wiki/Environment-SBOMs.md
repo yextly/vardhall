@@ -63,10 +63,10 @@ It lists containers only. Their applications come from [the uploads of the conta
 
 Vardhall keeps a build active in Dependency-Track when it is in use, when it is the latest one or the newest of its version line, and when one of these [bundles](Bundle-SBOMs.md#what-follows-from-it) delivers it. A bundle stays active too while one of its containers is in use. So does what somebody uploaded or renewed [lately](Expiry.md). An inactive one that is needed becomes active again.
 
-**It makes no build inactive.** When you do that by hand, Dependency-Track deletes the entry after 30 days, with the decisions made there. The build itself is never deleted.
+**A build becomes inactive only** when somebody [retires](Commands.md#retire) it, or when its time is over and the [expiry](Expiry.md) is on. Dependency-Track deletes the entry 30 days later, with the decisions made there. The build itself is never deleted.
 
 - `vardhall upload --line 1.4` puts a build in a version line. The newest build is the one with the highest version. The one uploaded last counts too
-- With the tag `prune` in Dependency-Track, a build counts neither as the latest nor as the newest, so it stays inactive when you make it so. A build in use becomes active anyway
+- A retired build counts neither as the latest nor as the newest. In Dependency-Track it has the tag `prune`. Vardhall writes this tag, and does not read it
 
 ## How old the data is
 

@@ -9,6 +9,9 @@ internal enum ItemNote
     /// <summary>It is not checked for new vulnerabilities any more.</summary>
     Inactive,
 
+    /// <summary>Somebody ended it, so it stays only while something that runs has it inside.</summary>
+    Retired,
+
     /// <summary>The applications of this container are not known, but those of another version of it are. Another registry or folder is the same container here.</summary>
     ApplicationsNotKnown,
 

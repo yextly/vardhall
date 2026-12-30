@@ -13,6 +13,7 @@ internal static class Access
     public const string SetUp = nameof(SetUp);
     public const string Upload = nameof(Upload);
     public const string Mark = nameof(Mark);
+    public const string Retire = nameof(Retire);
 
     public const string KindClaim = "vardhall:kind";
     public const string PurposeClaim = "vardhall:purpose";
@@ -40,6 +41,8 @@ internal static class Access
         // Only a key for exactly this. A person has no program that sends files
         options.AddPolicy(Upload, x => x.RequireClaim(KindClaim, KeyKind).RequireClaim(PurposeClaim, nameof(KeyPurpose.Upload)));
         options.AddPolicy(Mark, x => x.RequireClaim(KindClaim, KeyKind).RequireClaim(PurposeClaim, nameof(KeyPurpose.Mark)));
+        // Apart from the others, so a pipeline that only reports cannot end anything
+        options.AddPolicy(Retire, x => x.RequireClaim(KindClaim, KeyKind).RequireClaim(PurposeClaim, nameof(KeyPurpose.Retire)));
         options.AddPolicy(SetUp, x => x.RequireClaim(KindClaim, SetUpKind));
     }
 

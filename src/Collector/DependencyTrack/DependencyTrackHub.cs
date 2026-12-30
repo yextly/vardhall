@@ -43,7 +43,7 @@ internal sealed class DependencyTrackHub : IHub
         return result;
     }
 
-    public async Task UpdateAsync(Guid project, IReadOnlySet<string> tags, Func<string, bool> ownsTag, bool isActive, CancellationToken cancellationToken)
+    public async Task UpdateAsync(Guid project, IReadOnlySet<string> tags, Func<string, bool> ownsTag, bool isActive, bool? isRetired, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tags);
         ArgumentNullException.ThrowIfNull(ownsTag);
@@ -53,12 +53,14 @@ internal sealed class DependencyTrackHub : IHub
         var (body, _) = await _client.SendAsync(HttpMethod.Get, $"/v1/project/{project}", null, cancellationToken).ConfigureAwait(false);
         var current = Parse(body);
 
+        // An earlier version of the hub does not say it
+        var hasPruneTag = isRetired ?? VersionLines.IsMarkedForPruning(current);
         // Dependency-Track replaces the whole list of tags. It also resets isLatest and active when they are left out
         var change = new JsonObject
         {
             ["isLatest"] = current.IsLatest,
-            ["active"] = isActive || (current.IsLatest && !VersionLines.IsMarkedForPruning(current)),
-            ["tags"] = new JsonArray([.. current.Tags.Where(x => !ownsTag(x)).Concat(tags).Select(x => (JsonNode)new JsonObject { ["name"] = x })]),
+            ["active"] = isActive || (current.IsLatest && !hasPruneTag),
+            ["tags"] = new JsonArray([.. current.Tags.Where(x => !ownsTag(x) && !VersionLines.IsPruneTag(x)).Concat(tags).Concat(hasPruneTag ? [VersionLines.PruneTag] : Enumerable.Empty<string>()).Select(x => (JsonNode)new JsonObject { ["name"] = x })]),
         };
         await _client.SendJsonAsync(HttpMethod.Patch, $"/v1/project/{project}", change, cancellationToken).ConfigureAwait(false);
     }

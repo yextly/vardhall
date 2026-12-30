@@ -149,6 +149,11 @@ internal static class LinkCommand
             output.WriteLine($"New: {path}");
         }
 
+        foreach (var path in result.Back)
+        {
+            output.WriteLine($"Not retired any more: {path}");
+        }
+
         foreach (var path in result.Removed)
         {
             output.WriteLine($"Not there any more: {path}");

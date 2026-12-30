@@ -104,7 +104,7 @@ public sealed class RenewCommandTests : IAsyncLifetime
     [InlineData(null, "bundles/nobody/", "There is nothing in bundles/nobody/.")]
     [InlineData(null, "environments/nowhere", "nowhere")]
     [InlineData(null, "applications/empty/1", "no SBOM")]
-    [InlineData(null, "applications/retired/1", "the tag \"prune\"")]
+    [InlineData(null, "applications/retired/1", "vardhall retire --undo applications/retired/1")]
     [InlineData(null, "clusters/cluster-1", "\"vardhall link\"")]
     [InlineData(null, "", "")]
     public async Task OneWrongPathChangesNothing(int? days, string path, string reason)
@@ -200,7 +200,7 @@ public sealed class RenewCommandTests : IAsyncLifetime
     {
         AddBuilds();
         _host.Hub.AddBuild("APPLICATION", "cart", "2", latest: true);
-        _host.Hub.AddBuild("APPLICATION", "cart", "1", tags: because == "closed in the newest bundle" ? ["prune"] : []);
+        _host.Hub.AddBuild("APPLICATION", "cart", "1", active: because != "closed in the newest bundle", tags: because == "closed in the newest bundle" ? ["prune"] : []);
         switch (because)
         {
             case "inactive holder":
@@ -226,7 +226,7 @@ public sealed class RenewCommandTests : IAsyncLifetime
         {
             await PassAsync(day);
 
-            Assert.StartsWith(because == "other case" ? "applications/cart/1  (stays)" : $"applications/cart/1  (over since {Day(30)})", await ShowAsync("applications/cart/1"), StringComparison.Ordinal);
+            Assert.StartsWith(because == "other case" ? "applications/cart/1  (stays)" : because == "closed in the newest bundle" ? "applications/cart/1  (inactive, retired)" : $"applications/cart/1  (over since {Day(30)})", await ShowAsync("applications/cart/1"), StringComparison.Ordinal);
         }
     }
 

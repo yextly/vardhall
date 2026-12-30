@@ -217,6 +217,11 @@ internal sealed class ItemView
                 notes.Add(ItemNote.Inactive);
             }
 
+            if ((item.Project != null) && _snapshot.IsRetired(item.Project))
+            {
+                notes.Add(ItemNote.Retired);
+            }
+
             if ((item.Kind == ItemKind.Container) && _snapshot.Links.IsLinkMissing(new ContainerReference { Name = item.Name, Version = item.Version ?? "" }))
             {
                 notes.Add(ItemNote.ApplicationsNotKnown);

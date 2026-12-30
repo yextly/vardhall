@@ -28,10 +28,11 @@ internal interface IPlaceStore
     /// <param name="name">Its name in small letters.</param>
     /// <param name="cluster">The cluster that the change names, in small letters.</param>
     /// <param name="change">Gets the place as it is now, or null when it is not known. What it throws leaves everything as it was.</param>
+    /// <param name="running">What the call says that runs there. When it was retired, that is taken back.</param>
     /// <param name="who">The key, for the audit log. The entry is saved together with the change.</param>
     /// <param name="cancellationToken">Stops it before anything changed.</param>
     /// <exception cref="UnknownOutcomeException">It may have been saved.</exception>
-    Task<PlaceChange> ChangeAsync(ItemKind kind, string name, string? cluster, Func<Place?, PlaceChange> change, string who, CancellationToken cancellationToken);
+    Task<PlaceChange> ChangeAsync(ItemKind kind, string name, string? cluster, Func<Place?, PlaceChange> change, IReadOnlyCollection<LinkTarget> running, string who, CancellationToken cancellationToken);
 }
 
 /// <summary>The database went away while it saved, so nobody knows whether it did.</summary>
@@ -73,6 +74,9 @@ internal sealed class MemoryPlaceStore : IPlaceStore
     private readonly Lock _lock = new();
     private IReadOnlyList<Place>? _places;
 
+    /// <summary>Takes back what was retired, and returns it.</summary>
+    public Func<IReadOnlyCollection<LinkTarget>, IReadOnlyList<LinkTarget>> TakeBack { get; set; } = _ => [];
+
     public Task<IReadOnlyList<Place>?> GetAsync(CancellationToken cancellationToken)
     {
         lock (_lock)
@@ -104,7 +108,15 @@ internal sealed class MemoryPlaceStore : IPlaceStore
         }
     }
 
-    public Task<PlaceChange> ChangeAsync(ItemKind kind, string name, string? cluster, Func<Place?, PlaceChange> change, string who, CancellationToken cancellationToken)
+    public void Remove(IReadOnlyCollection<string> names)
+    {
+        lock (_lock)
+        {
+            _places = _places?.Where(x => !names.Contains(x.Name)).ToList();
+        }
+    }
+
+    public Task<PlaceChange> ChangeAsync(ItemKind kind, string name, string? cluster, Func<Place?, PlaceChange> change, IReadOnlyCollection<LinkTarget> running, string who, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(change);
 
@@ -114,7 +126,7 @@ internal sealed class MemoryPlaceStore : IPlaceStore
             PlaceNames.Check(places, places.SelectMany(x => x.Links).Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => EnvironmentTags.Normalize(x.Target.Name)).ToHashSet(StringComparer.Ordinal), kind, name, cluster);
             var result = change(places.FirstOrDefault(x => x.Name == name));
             _places = [.. places.Where(x => x.Name != name), .. result.Place is { } place ? new[] { place } : []];
-            return Task.FromResult(result);
+            return Task.FromResult(result with { Back = TakeBack(running) });
         }
     }
 }
@@ -181,7 +193,7 @@ internal sealed class DatabasePlaceStore(IServiceScopeFactory scopes, TimeProvid
         }
     }
 
-    public async Task<PlaceChange> ChangeAsync(ItemKind kind, string name, string? cluster, Func<Place?, PlaceChange> change, string who, CancellationToken cancellationToken)
+    public async Task<PlaceChange> ChangeAsync(ItemKind kind, string name, string? cluster, Func<Place?, PlaceChange> change, IReadOnlyCollection<LinkTarget> running, string who, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(change);
 
@@ -203,10 +215,17 @@ internal sealed class DatabasePlaceStore(IServiceScopeFactory scopes, TimeProvid
                 var old = stored.Find(x => x.Name == name);
                 var result = change(old == null ? null : Read(old));
                 Apply(database, old, result.Place);
+                var audit = scope.ServiceProvider.GetRequiredService<AuditLog>();
+                result = result with { Back = running.Count == 0 ? [] : await database.TakeBackBuildsAsync(running, cancellationToken).ConfigureAwait(false) };
+                if (result.Back.Count > 0)
+                {
+                    audit.AddChange(who, "Took a retirement back", Join(result.Back)!.Replace("\n", ", ", StringComparison.Ordinal), before: null, Join(result.Back));
+                }
+
                 // Most calls only say again what runs, because they come every week
                 if (result.Added.Count + result.Removed.Count > 0)
                 {
-                    scope.ServiceProvider.GetRequiredService<AuditLog>().AddChange(who, "Changed what runs", ItemPath.Create(kind, name).ToString(), Join(result.Removed), Join(result.Added));
+                    audit.AddChange(who, "Changed what runs", ItemPath.Create(kind, name).ToString(), Join(result.Removed), Join(result.Added));
                 }
 
                 await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);

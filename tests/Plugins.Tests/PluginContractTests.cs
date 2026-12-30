@@ -302,6 +302,21 @@ public abstract class PluginContractTests
                 Assert.Equal(["2"], marked.VersionLines);
             }
 
+            // Somebody who looks there sees that it is retired, and a later change takes that away
+            foreach (var isClosed in new[] { true, true, false })
+            {
+                await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest { PluginId = id, BuildId = build.Id, IsClosed = isClosed }, TestedPlugin.Headers());
+
+                var marked = Assert.Single(await GetBuildsAsync(plugin, id), x => x.Id == build.Id);
+                Assert.Equal(isClosed, marked.IsClosed);
+                Assert.Equal(["2"], marked.VersionLines);
+            }
+
+            // A hub that does not say it changes nothing about it
+            await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest { PluginId = id, BuildId = build.Id, IsClosed = true }, TestedPlugin.Headers());
+            await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest { PluginId = id, BuildId = build.Id }, TestedPlugin.Headers());
+            Assert.True(Assert.Single(await GetBuildsAsync(plugin, id), x => x.Id == build.Id).IsClosed);
+
             await AssertFailsAsync(plugin, StatusCode.InvalidArgument, async () => await plugin.Inventory.MarkBuildAsync(new MarkBuildRequest { PluginId = id, BuildId = "../project" }, TestedPlugin.Headers()));
         }
     }

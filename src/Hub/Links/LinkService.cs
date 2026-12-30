@@ -3,13 +3,15 @@ using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Links;
 
 /// <summary>Records what runs in an environment or a cluster. It answers when that is saved, and <see cref="LinkWorker"/> tells Dependency-Track later.</summary>
-internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorker worker, LimitCache limits, TimeProvider clock)
+internal sealed class LinkService(HubReader reader, IPlaceStore store, IExpiryStore times, LinkWorker worker, LimitCache limits, TimeProvider clock)
 {
     /// <param name="request">What the command sent.</param>
     /// <param name="isLinking">False when it does not run there any more.</param>
@@ -48,20 +50,24 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorke
 
         // Before the change, so that nothing is saved when the builds cannot be read
         var snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
+        // Whoever says that it runs wants to have it checked
+        List<LinkTarget> running = isLinking ? [.. targets, .. place.Kind == ItemKind.Cluster ? new[] { new LinkTarget(place.Kind, place.Name, null) } : []] : [];
         PlaceChange change;
         if (request.IsDryRun)
         {
             await store.CheckTakeOverAsync(snapshot.Projects.Count > 0, cancellationToken).ConfigureAwait(false);
             var copy = new MemoryPlaceStore();
             await copy.TakeOverAsync(snapshot.Usage.Places, snapshot.Projects.Count > 0, cancellationToken).ConfigureAwait(false);
-            change = await copy.ChangeAsync(place.Kind, name, isLinking ? cluster : null, Change, who, cancellationToken).ConfigureAwait(false);
+            change = await copy.ChangeAsync(place.Kind, name, isLinking ? cluster : null, Change, running, who, cancellationToken).ConfigureAwait(false);
+            change = change with { Back = [.. snapshot.Projects.Where(snapshot.IsRetired).Select(ExpiryRecord.CreateTarget).Where(x => running.Exists(r => r.IsFor(x)))] };
         }
         else
         {
             await store.TakeOverAsync(snapshot.Usage.Places, snapshot.Projects.Count > 0, cancellationToken).ConfigureAwait(false);
+            await times.TakeOverRetirementsAsync(RetireService.FindMarked(snapshot), now + current.ExpiryWarning, cancellationToken).ConfigureAwait(false);
             try
             {
-                change = await store.ChangeAsync(place.Kind, name, isLinking ? cluster : null, Change, who, cancellationToken).ConfigureAwait(false);
+                change = await store.ChangeAsync(place.Kind, name, isLinking ? cluster : null, Change, running, who, cancellationToken).ConfigureAwait(false);
             }
             catch (UnknownOutcomeException)
             {
@@ -70,13 +76,15 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorke
                 throw;
             }
 
-            if (change.Added.Count + change.Removed.Count > 0)
+            // What was over there counts again, although nothing is new
+            var wasOver = isLinking && (snapshot.Expiry?.Links.Any(x => (x.Place.Name == name) && (x.State == EndState.Over)) == true);
+            if (wasOver || (change.Added.Count + change.Removed.Count + change.Back.Count > 0))
             {
                 worker.Signal();
             }
         }
 
-        return Describe(snapshot, change, request.File, isLinking, current.Expiry);
+        return Describe(snapshot, change, request.File, isLinking, current.Expiry) with { Back = GetPaths(change.Back) };
     }
 
     private static LinkResult Describe(Snapshot snapshot, PlaceChange change, EnvironmentSbom? file, bool isLinking, TimeSpan oldest)
@@ -140,5 +148,5 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorke
         }
     }
 
-    private static List<string> GetPaths(IEnumerable<LinkTarget> targets) => [.. targets.Select(x => x.Path).Order(StringComparer.Ordinal)];
+    private static List<string> GetPaths(IEnumerable<LinkTarget> targets) => [.. targets.Select(x => x.Path).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 }

@@ -12,21 +12,29 @@
         {
             <p role="status">@_done</p>
         }
-        <Card Title="What happens at the end" Note="Nothing becomes inactive by itself in this version. The lists below show what would.">
+        <Card Title="What happens at the end" Note="A build that is inactive is not checked for new vulnerabilities, and Dependency-Track deletes it later, with the decisions about it. Until then, &quot;vardhall renew&quot; brings it back.">
             @if (IsAdministrator)
             {
                 <div role="group" aria-label="What the expiry does" class="segments">
                     @foreach (var mode in _modes)
                     {
-                        <button type="button" aria-pressed="@(x.Mode == mode ? "true" : "false")" disabled="@_isBusy" @onclick="() => ChangeAsync(x, mode)">@Text.RuleMode(mode)</button>
+                        <button type="button" aria-pressed="@(x.Mode == mode ? "true" : "false")" disabled="@_isBusy" @onclick="() => ChooseAsync(x, mode)">@Text.RuleMode(mode)</button>
                     }
                 </div>
             }
-            else
+            @if (_isAsking)
+            {
+                <div class="notice" role="alert">
+                    <p>@DescribeStart(x)</p>
+                    <button type="button" class="button primary" disabled="@_isBusy" @onclick="() => ChangeAsync(x, CheckMode.On)">Turn it on</button>
+                    <button type="button" class="button" @onclick="() => _isAsking = false">Cancel</button>
+                </div>
+            }
+            @if (!IsAdministrator)
             {
                 <p>The expiry: <b>@Text.RuleMode(x.Mode)</b></p>
             }
-            <p>@(x.Mode == CheckMode.Off ? "The pages do not say what ends." : !x.HasStarted ? "Vardhall gives each build its first time in the next minutes." : "The pages say what ends, and nothing else changes.")</p>
+            <p>@(x.Mode == CheckMode.Off ? "The pages do not say what ends." : !x.HasStarted ? "Vardhall gives each build its first time in the next minutes." : x.Mode == CheckMode.On ? "What is over becomes inactive within an hour." : "The pages say what ends, and nothing else changes.")</p>
             @if (x is { ChangedBy: { } person, ChangedAt: { } time })
             {
                 <p><small>Set by @person, <Moment Value="time" /></small></p>
@@ -57,19 +65,36 @@
 </Loaded>
 
 @code {
-    private static readonly CheckMode[] _modes = [CheckMode.Off, CheckMode.Count];
+    private static readonly CheckMode[] _modes = [CheckMode.Off, CheckMode.Count, CheckMode.On];
 
     private Loaded<ExpiryInfo>? _loaded;
     private string? _failure;
     private string? _done;
     private bool _isBusy;
+    private bool _isAsking;
 
     private bool IsAdministrator => State.Session?.Role == Role.Administrator;
 
     private string Explain() => $"An upload counts for {Limits.Days(LimitNames.Expiry)}, and so does a report of \"vardhall link\". Each new one, and \"vardhall renew\", starts the time again. What is inside of something counts as long as that does. The newest builds stay without a time.";
 
+    // What is over already was announced, but nobody expects that a click ends it at once
+    private Task ChooseAsync(ExpiryInfo expiry, CheckMode mode)
+    {
+        _isAsking = (mode == CheckMode.On) && (expiry.Mode != mode);
+        return _isAsking ? Task.CompletedTask : ChangeAsync(expiry, mode);
+    }
+
+    private static string DescribeStart(ExpiryInfo expiry)
+    {
+        var (builds, reports) = (expiry.Builds.Count(x => x.State == EndState.Over), expiry.Reports.Count(x => x.State == EndState.Over));
+        return expiry.Mode == CheckMode.Off ? "Everything is announced first for the whole warning time. After that, what nobody renewed becomes inactive."
+            : (builds, reports) == (0, 0) ? "Nothing is over now. From now on, what is over becomes inactive."
+            : $"{Text.Count(builds, "build")} below {(builds == 1 ? "is" : "are")} over and become{(builds == 1 ? "s" : "")} inactive now, and so does what only {Text.Count(reports, "report")} that {(reports == 1 ? "is" : "are")} over still {(reports == 1 ? "holds" : "hold")}. Compare the lists with what really runs first.";
+    }
+
     private async Task ChangeAsync(ExpiryInfo expiry, CheckMode mode)
     {
+        _isAsking = false;
         if (expiry.Mode == mode)
         {
             return;

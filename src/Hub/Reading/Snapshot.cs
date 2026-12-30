@@ -168,6 +168,9 @@ internal sealed class Snapshot
     /// <summary>When each build and each link ends. Null when that could not be read.</summary>
     public ExpiryPlan? Expiry { get; private set; }
 
+    /// <summary>Whether somebody ended it. Without the times, the tag in the hub says the same.</summary>
+    public bool IsRetired(HubProject project) => Expiry?.Record.IsRetired(project) ?? VersionLines.IsMarkedForPruning(project);
+
     /// <summary>What the environments run and the hub has no SBOM for.</summary>
     public IReadOnlyList<UncheckedItem> UncheckedItems { get; }
 
@@ -373,7 +376,7 @@ internal sealed class Snapshot
         HasUnknownInUse(environment) || Projects.Any(x => !x.IsBundle && (environment == null ? IsInUse(x) : IsUsedIn(x, environment)) && !KnowsAllFindings(x));
 
     /// <summary>The same for the newest builds that nobody uses yet. One marked for pruning is never looked at again, on purpose.</summary>
-    public bool CanHaveMoreInNewest() => Projects.Any(x => !x.IsBundle && x.IsLatest && !IsInUse(x) && !VersionLines.IsMarkedForPruning(x) && !KnowsAllFindings(x));
+    public bool CanHaveMoreInNewest() => Projects.Any(x => !x.IsBundle && x.IsLatest && !IsInUse(x) && !IsRetired(x) && !KnowsAllFindings(x));
 
     /// <summary>The open ones. Null when they are not known. Never empty because a plugin did not answer or did not look.</summary>
     public IReadOnlyList<Finding>? GetFindings(HubProject project) => GetFindings(_findings, project);

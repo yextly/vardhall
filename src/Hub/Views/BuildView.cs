@@ -40,7 +40,7 @@ internal static class BuildView
             Build = snapshot.CreateLink(project),
             IsLatest = project.IsLatest,
             Lines = [.. VersionLines.GetLines(project).Order(StringComparer.Ordinal)],
-            IsClosed = VersionLines.IsMarkedForPruning(project),
+            IsClosed = snapshot.IsRetired(project),
             ImportedAt = project.LastImport,
             AnalyzedAt = project.LastAnalysis,
             IsAnalyzed = IsAnalyzed(snapshot, project),

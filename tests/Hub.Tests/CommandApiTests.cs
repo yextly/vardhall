@@ -35,6 +35,7 @@ public sealed class CommandApiTests
             ("GET", ImportAddress, null, KeyPurpose.Upload),
             ("POST", "api/v1/links", Links, KeyPurpose.Mark),
             ("POST", "api/v1/links/remove", """{ "place": "environments/test", "paths": ["bundles/contoso-suite/7.1"] }""", KeyPurpose.Mark),
+            ("POST", "api/v1/retirements", """{ "paths": ["environments/none"], "isDryRun": true }""", KeyPurpose.Retire),
             ("GET", "api/v1/affected?number=CVE-2026-1", null, KeyPurpose.Read),
             ("GET", "api/v1/items?path=containers/", null, KeyPurpose.Read),
             ("GET", "api/overview", null, KeyPurpose.Read),
@@ -59,6 +60,7 @@ public sealed class CommandApiTests
         // A person has another way to do it, or none
         Assert.Equal(HttpStatusCode.Forbidden, (await administrator.SendAsync("POST", UploadAddress, new { })).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await administrator.SendAsync("POST", "api/v1/links", new { })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await administrator.SendAsync("POST", "api/v1/retirements", new { })).Status);
         Assert.Equal(HttpStatusCode.OK, (await administrator.SendAsync("GET", "api/v1/affected?number=CVE-2026-1")).Status);
         Assert.Single(host.Hub.Server.Uploads);
     }

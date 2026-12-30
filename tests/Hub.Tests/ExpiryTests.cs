@@ -1,11 +1,14 @@
 using System.Net;
+using System.Security.Claims;
 using System.Text;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Links;
+using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 using EnvironmentFile = Yextly.Vardhall.Collector.Tests.EnvironmentFile;
 
@@ -20,6 +23,7 @@ public sealed class ExpiryTests : IAsyncLifetime
     private Visitor _administrator = null!;
     private string _mark = "";
     private string _read = "";
+    private string _retire = "";
     private DateTimeOffset _start;
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -30,6 +34,7 @@ public sealed class ExpiryTests : IAsyncLifetime
         (_administrator, _) = await _host.SignInFirstAsync();
         _start = _host.Time.Now;
         _mark = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("tests mark", KeyPurpose.Mark, new DateOnly(2026, 6, 1)))).Key;
+        _retire = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("tests retire", KeyPurpose.Retire, new DateOnly(2026, 6, 1)))).Key;
         _read = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("tests read", KeyPurpose.Read, new DateOnly(2026, 6, 1)))).Key;
     }
 
@@ -171,7 +176,7 @@ public sealed class ExpiryTests : IAsyncLifetime
                 // Long enough for the pin to be saved, if nothing makes it wait
                 Thread.Sleep(1000);
                 return PlaceEditor.Link(old, ItemKind.Environment, "test", [old.Links[0].Target], null, TimeSpan.FromDays(30), _start.AddDays(1), "Key a");
-            }, "Key a", Token);
+            }, [], "Key a", Token);
             await renewal!;
         });
 
@@ -258,6 +263,349 @@ public sealed class ExpiryTests : IAsyncLifetime
         Assert.Equal(4, (await GetRecordAsync()).Builds.Count);
     }
 
+    /// <summary>AC-010 and AC-024 of the specification.</summary>
+    [Fact]
+    public async Task WithTheExpiryOnWhatIsOverBecomesInactive()
+    {
+        var cart = AddBuilds();
+        await RunWorkerAsync();
+        await LinkAsync(null, Shop);
+        await TurnOnAsync();
+
+        await PassAsync(29);
+        Assert.All(_host.Hub.Server.Projects, x => Assert.True(x["active"]!.GetValue<bool>()));
+        await PassAsync(31);
+        await RunWorkerAsync();
+
+        Assert.False(cart["active"]!.GetValue<bool>());
+        // The others are the newest ones
+        Assert.Equal(3, _host.Hub.Server.Projects.Count(x => x["active"]!.GetValue<bool>()));
+        Assert.Equal([("Vardhall", "applications/cart/1")], await ReadAuditAsync("Made inactive what is over or replaced"));
+
+        await RenewAsync(null, "applications/cart/1");
+        await RunWorkerAsync();
+        Assert.True(cart["active"]!.GetValue<bool>());
+        Assert.Equal([("Key tests mark", "applications/cart/1")], await ReadAuditAsync("Brought back by renewing"));
+    }
+
+    /// <summary>What a report holds goes when nobody repeats the report, and never without an announcement.</summary>
+    [Fact]
+    public async Task WithTheExpiryOnAReportThatIsOverHoldsNothing()
+    {
+        var old = _host.Hub.AddBuild("APPLICATION", "agent", "1");
+        _host.Hub.AddBuild("APPLICATION", "agent", "2", latest: true);
+        await LinkAsync(null, "applications/agent/1");
+        await RunWorkerAsync();
+        await TurnOnAsync();
+
+        _host.Time.Now = _start.AddDays(40);
+        await RunWorkerAsync();
+        await PassAsync(46);
+        Assert.True(old["active"]!.GetValue<bool>());
+
+        await PassAsync(48);
+        Assert.False(old["active"]!.GetValue<bool>());
+
+        // It runs there again
+        await LinkAsync(null, "applications/agent/1");
+        await RunWorkerAsync();
+        Assert.True(old["active"]!.GetValue<bool>());
+    }
+
+    /// <summary>The hub stops while Dependency-Track is changed.</summary>
+    [Fact]
+    public async Task AStopDoesNotLoseWhatEnded()
+    {
+        var builds = await AddOverAsync();
+        using var stop = new CancellationTokenSource();
+        var last = builds[1]["uuid"]!.GetValue<string>();
+        _host.Hub.Override = x =>
+        {
+            if (x.RequestUri!.AbsolutePath.EndsWith(last, StringComparison.Ordinal))
+            {
+                stop.Cancel();
+            }
+
+            return null;
+        };
+
+        await _host.UseAsync(async x =>
+        {
+            try
+            {
+                await x.GetRequiredService<LinkWorker>().RunOnceAsync(stop.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // The hub stops
+            }
+        });
+        _host.Hub.Override = _ => null;
+        await RunWorkerAsync();
+
+        Assert.All(builds, x => Assert.False(x["active"]!.GetValue<bool>()));
+        Assert.Equal(["applications/a/1", "applications/b/1"], (await ReadAuditAsync("Made inactive what is over or replaced")).SelectMany(x => x.Subject.Split(", ")).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>Dependency-Track did it, and its answer did not arrive.</summary>
+    [Fact]
+    public async Task AnEndWithoutAnAnswerIsRecordedInTheNextRound()
+    {
+        var builds = await AddOverAsync();
+        var first = builds[0]["uuid"]!.GetValue<string>();
+        _host.Hub.Override = x =>
+        {
+            if ((x.Method != HttpMethod.Patch) || !x.RequestUri!.AbsolutePath.EndsWith(first, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            builds[0]["active"] = false;
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        };
+
+        await RunWorkerAsync();
+        Assert.Empty(await ReadAuditAsync("Made inactive what is over or replaced"));
+        _host.Hub.Override = _ => null;
+        await RunWorkerAsync();
+
+        Assert.Equal([("Vardhall", "applications/a/1, applications/b/1")], await ReadAuditAsync("Made inactive what is over or replaced"));
+    }
+
+    /// <summary>The report has nothing new, but it counts again.</summary>
+    [Fact]
+    public async Task AReportAfterTheEndTellsTheWorkerAtOnce()
+    {
+        var old = _host.Hub.AddBuild("APPLICATION", "agent", "1");
+        _host.Hub.AddBuild("APPLICATION", "agent", "2", latest: true);
+        await LinkAsync(null, "applications/agent/1");
+        await RunWorkerAsync();
+        await TurnOnAsync();
+        await PassAsync(31);
+        Assert.False(old["active"]!.GetValue<bool>());
+        Assert.Equal([("Vardhall", "environments/test")], await ReadAuditAsync("Reports are over, because nobody repeated them"));
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        limit.CancelAfter(TimeSpan.FromSeconds(60));
+        // The first report told it too, and that must be over
+        var last = (await GetRecordAsync()).LastRoundAt;
+        _host.Time.Now = _host.Time.Now.AddMinutes(1);
+        await _host.UseAsync(x => x.GetRequiredService<LinkWorker>().StartAsync(Token));
+        while ((await GetRecordAsync()).LastRoundAt == last)
+        {
+            await Task.Delay(50, limit.Token);
+        }
+
+        Assert.False(old["active"]!.GetValue<bool>());
+        Assert.Empty((await LinkAsync(null, "applications/agent/1")).Added);
+
+        while (!old["active"]!.GetValue<bool>() || (await ReadAuditAsync("Made active again what is needed")).Count == 0)
+        {
+            await Task.Delay(50, limit.Token);
+        }
+
+        await _host.UseAsync(x => x.GetRequiredService<LinkWorker>().StopAsync(Token));
+        Assert.Equal([("Vardhall", "applications/agent/1")], await ReadAuditAsync("Made active again what is needed"));
+    }
+
+    /// <summary>The report and the end of the retirement are saved together, or none of them.</summary>
+    [Fact]
+    public async Task AReportTakesBackTheRetirementOrIsNotSaved()
+    {
+        AddBuilds();
+        await RunWorkerAsync();
+        await RetireAsync(new RetireRequest { Paths = ["applications/cart/1"] });
+        await _host.Database.ReadAsync<int>("ALTER TABLE builds ADD CONSTRAINT none_back CHECK (\"RetiredAt\" IS NOT NULL OR \"Key\" <> 'CART' OR \"Version\" <> '1'); SELECT 1");
+        await Assert.ThrowsAsync<HubException>(() => LinkAsync(null, "applications/cart/1"));
+        Assert.Empty(await GetLinksAsync());
+
+        await _host.Database.ReadAsync<int>("ALTER TABLE builds DROP CONSTRAINT none_back; SELECT 1");
+        Assert.Equal(["applications/cart/1"], (await LinkAsync(null, "applications/cart/1")).Back);
+        Assert.Equal([("Key tests mark", "applications/cart/1")], await ReadAuditAsync("Took a retirement back"));
+    }
+
+    /// <summary>Nobody sees an announcement while it is off, so it starts when the mode changes.</summary>
+    [Fact]
+    public async Task WhatATagRetiredStaysWhileTheExpiryIsOff()
+    {
+        var marked = _host.Hub.AddBuild("APPLICATION", "agent", "1", latest: true, tags: "prune");
+        await RunWorkerAsync();
+        await _host.Database.ReadAsync<int>("UPDATE expiry SET \"Mode\" = 'Off'; SELECT 1");
+        await PassAsync(9);
+        Assert.True(marked["active"]!.GetValue<bool>());
+
+        // The session of the administrator is over after that time
+        await _host.UseAsync(async x =>
+        {
+            var someone = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new(System.Security.Claims.ClaimTypes.Name, "administrator")], "test"));
+            Assert.Null(await x.GetRequiredService<ExpiryService>().ChangeAsync(someone, CheckMode.Count, Token));
+        });
+        await RunWorkerAsync();
+        await PassAsync(15);
+        Assert.True(marked["active"]!.GetValue<bool>());
+        await PassAsync(17);
+        Assert.False(marked["active"]!.GetValue<bool>());
+    }
+
+    /// <summary>With a database, and also when the mode is off.</summary>
+    [Fact]
+    public async Task TheCommandEndsWhatOnlyATagRetired()
+    {
+        var marked = _host.Hub.AddBuild("APPLICATION", "agent", "1", latest: true, tags: "prune");
+        await RunWorkerAsync();
+        await _host.Database.ReadAsync<int>("UPDATE expiry SET \"Mode\" = 'Off'; SELECT 1");
+
+        Assert.Equal(["applications/agent/1"], (await RetireAsync(new RetireRequest { Paths = ["applications/agent/1"] })).Changed);
+        await RunWorkerAsync();
+
+        Assert.False(marked["active"]!.GetValue<bool>());
+        Assert.NotEqual("Vardhall", Assert.Single((await GetRecordAsync()).Builds.Values, x => x.RetiredAt != null).RetiredBy);
+    }
+
+    /// <summary>Either the report takes the retirement back, or the retirement sees the report.</summary>
+    [Fact]
+    public async Task AReportAndARetirementAtTheSameMomentDoNotBothCount()
+    {
+        AddBuilds();
+        await RunWorkerAsync();
+        Task<LinkResult> link;
+        Task<RetireResult> retire;
+        await using (var connection = new Npgsql.NpgsqlConnection(_host.Database.ConnectionString))
+        {
+            await connection.OpenAsync(Token);
+            await using var transaction = await connection.BeginTransactionAsync(Token);
+            await using var hold = new Npgsql.NpgsqlCommand("SELECT 1 FROM builds FOR UPDATE", connection, transaction);
+            await hold.ExecuteNonQueryAsync(Token);
+            retire = RetireAsync(new RetireRequest { Paths = ["applications/cart/1"] });
+            await _host.Database.WaitForLocksAsync(1);
+            link = LinkAsync(null, "applications/cart/1");
+            await _host.Database.WaitForLocksAsync(2);
+        }
+
+        await retire;
+        Assert.Equal(["applications/cart/1"], (await link).Back);
+        Assert.DoesNotContain((await GetRecordAsync()).Builds.Values, x => x.RetiredAt != null);
+    }
+
+    /// <summary>The hub read the builds before somebody else reported them.</summary>
+    [Fact]
+    public async Task WhatRunsMeanwhileIsNotRetired()
+    {
+        AddBuilds();
+        await LinkAsync(null, "applications/cart/1", "clusters/cluster-1");
+
+        await _host.UseAsync(async x =>
+        {
+            var store = x.GetRequiredService<IExpiryStore>();
+            foreach (var build in new[] { new LinkTarget(ItemKind.Application, "Cart", "1"), new LinkTarget(ItemKind.Cluster, "Cluster-1", "1.33") })
+            {
+                var refusal = await Assert.ThrowsAsync<Collector.CollectionException>(() => store.RetireAsync([new Retirement(build, [], null)], [], "Key a", Token));
+                Assert.Contains("environments/test", refusal.Message, StringComparison.Ordinal);
+            }
+        });
+        Assert.DoesNotContain((await GetRecordAsync()).Builds.Values, x => x.RetiredAt != null);
+    }
+
+    [Fact]
+    public async Task WithTheExpiryOnAnOldClusterEndsWithItsNewSbomAndSharedContentStays()
+    {
+        var old = _host.Hub.AddBuild("PLATFORM", "cluster-1", "1.33");
+        var cluster = _host.Hub.AddBuild("PLATFORM", "cluster-1", "1.34", latest: true);
+        (old["purl"], cluster["purl"]) = ("pkg:k8s/k8s.io%2Fkubernetes@1.33", "pkg:k8s/k8s.io%2Fkubernetes@1.34");
+        var shop = _host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "1.0");
+        _host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0", latest: true);
+        var over = _host.Hub.Server.AddBundle("suite", "1", (EnvironmentFile.Shop, "1.0", []));
+        var running = _host.Hub.Server.AddBundle("suite", "2", (EnvironmentFile.Shop, "1.0", []));
+        _host.Hub.Server.AddBundle("suite", "3", (EnvironmentFile.Shop, "2.0", []))["isLatest"] = true;
+        await LinkAsync(300, "bundles/suite/2");
+        await RunWorkerAsync();
+        Assert.True(old["active"]!.GetValue<bool>());
+
+        await TurnOnAsync();
+        await PassAsync(31);
+
+        Assert.Equal((false, true, false, true, true), (Is(old), Is(cluster), Is(over), Is(running), Is(shop)));
+
+        static bool Is(System.Text.Json.Nodes.JsonObject x) => x["active"]!.GetValue<bool>();
+    }
+
+    /// <summary>While it was off, nobody could see what ends.</summary>
+    [Fact]
+    public async Task AfterTheExpiryWasOffEverythingIsAnnouncedFirst()
+    {
+        var cart = AddBuilds();
+        await RunWorkerAsync();
+        await PassAsync(31);
+        Assert.Equal(EndState.Over, Assert.Single((await ReadPageAsync()).Builds).State);
+        await ChangeAsync(CheckMode.Off);
+        await PassAsync(40);
+
+        await ChangeAsync(CheckMode.On);
+        await RunWorkerAsync();
+        await PassAsync(45);
+        Assert.True(cart["active"]!.GetValue<bool>());
+        Assert.Equal(EndState.Soon, Assert.Single((await ReadPageAsync()).Builds).State);
+
+        await PassAsync(49);
+        Assert.False(cart["active"]!.GetValue<bool>());
+
+        Task ChangeAsync(CheckMode mode) => _host.UseAsync(x => x.GetRequiredService<ExpiryService>().ChangeAsync(new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "admin")], "test")), mode, Token));
+    }
+
+    [Theory]
+    [InlineData(CheckMode.Off)]
+    [InlineData(CheckMode.Count)]
+    [InlineData(CheckMode.On)]
+    public async Task ARetirementWorksInEveryModeAndIsKept(CheckMode mode)
+    {
+        var cart = AddBuilds();
+        await LinkAsync(null, Shop);
+        await RunWorkerAsync();
+        await _host.Database.ReadAsync<int>($"UPDATE expiry SET \"Mode\" = '{mode}'; SELECT 1");
+        var request = new RetireRequest { Paths = ["environments/test", "applications/cart/1"] };
+
+        Assert.Equal(["environments/test", "applications/cart/1"], (await RetireAsync(request with { IsDryRun = true })).Changed);
+        Assert.Empty(await ReadAuditAsync("Retired"));
+        await Task.WhenAll(RetireAsync(request), RetireAsync(request), RunWorkerAsync());
+        await _host.RestartAsync();
+        await RunWorkerAsync();
+
+        Assert.False(cart["active"]!.GetValue<bool>());
+        Assert.Empty(await GetLinksAsync());
+        Assert.Equal([("Key tests retire", "environments/test, applications/cart/1")], await ReadAuditAsync("Retired"));
+        Assert.Empty(await ReadAuditAsync("Made inactive what is over or replaced"));
+
+        await RetireAsync(new RetireRequest { Paths = ["applications/cart/1"], IsUndo = true });
+        await RunWorkerAsync();
+        Assert.True(cart["active"]!.GetValue<bool>());
+        Assert.Equal([("Key tests retire", "applications/cart/1")], await ReadAuditAsync("Took a retirement back"));
+        Assert.Equal(_host.Time.Now.AddDays(30), (await GetRecordAsync()).Builds.Values.Single(x => x.Build.Path == "applications/cart/1").EndsAt, TimeSpan.FromHours(1));
+    }
+
+    [Fact]
+    public async Task TheRetirementsOfAnEarlierVersionAreTakenOverOnce()
+    {
+        var marked = _host.Hub.AddBuild("APPLICATION", "agent", "1", latest: true, tags: "prune");
+        AddBuilds();
+        await Task.WhenAll(RunWorkerAsync(), RunWorkerAsync());
+        await RunWorkerAsync();
+        // The pages say it first
+        Assert.True(marked["active"]!.GetValue<bool>());
+        Assert.Contains((await ReadPageAsync()).Builds, x => x.Build.Name == "agent");
+        var record = await GetRecordAsync();
+        Assert.True(record.HasRetirements);
+        Assert.Equal("applications/agent/1", Assert.Single(record.Builds.Values, x => x.RetiredAt != null).Build.Path);
+
+        // From now on, only the command counts, so the tag of somebody in Dependency-Track goes away
+        var tagged = _host.Hub.AddBuild("APPLICATION", "agent", "2", tags: "prune");
+        await RunWorkerAsync();
+        Assert.True(tagged["active"]!.GetValue<bool>());
+        Assert.Empty(tagged["tags"]!.AsArray());
+
+        await PassAsync(8);
+        Assert.False(marked["active"]!.GetValue<bool>());
+    }
+
     [Fact]
     public async Task OnlyAnAdministratorTurnsTheExpiryOff()
     {
@@ -269,7 +617,8 @@ public sealed class ExpiryTests : IAsyncLifetime
         var (editor, _, _) = await _host.AddAsync(_administrator, "ada", Role.Editor);
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.SendAsync("PUT", "api/expiry", new ExpiryChange(CheckMode.Off))).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await editor.SendAsync("PUT", "api/expiry", new ExpiryChange(CheckMode.Off))).Status);
-        foreach (var mode in new CheckMode?[] { null, CheckMode.On })
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.SendAsync("PUT", "api/expiry", new ExpiryChange(CheckMode.On))).Status);
+        foreach (var mode in new CheckMode?[] { null, (CheckMode)9 })
         {
             Assert.Equal(HttpStatusCode.BadRequest, (await _administrator.SendAsync("PUT", "api/expiry", new ExpiryChange(mode))).Status);
         }
@@ -300,6 +649,17 @@ public sealed class ExpiryTests : IAsyncLifetime
         Assert.Single(answer.Content.Containers);
         Assert.Contains(answer.Problems, x => x.StartsWith("What ends soon could not be read, so nothing here says it.", StringComparison.Ordinal));
         await Assert.ThrowsAsync<HubException>(() => RenewAsync(null, "environments/test"));
+    }
+
+    // Two that are over, before the round that ends them
+    private async Task<System.Text.Json.Nodes.JsonObject[]> AddOverAsync()
+    {
+        System.Text.Json.Nodes.JsonObject[] builds = [_host.Hub.AddBuild("APPLICATION", "a", "1"), _host.Hub.AddBuild("APPLICATION", "b", "1")];
+        _host.Hub.AddBuild("APPLICATION", "a", "2", latest: true);
+        _host.Hub.AddBuild("APPLICATION", "b", "2", latest: true);
+        await RunWorkerAsync();
+        await _host.Database.ReadAsync<int>("UPDATE builds SET \"EndsAt\" = \"EndsAt\" - interval '40 days', \"AnnouncedAt\" = \"RenewedAt\" - interval '9 days'; UPDATE expiry SET \"Mode\" = 'On'; SELECT 1");
+        return builds;
     }
 
     private System.Text.Json.Nodes.JsonObject AddBuilds()
@@ -343,6 +703,18 @@ public sealed class ExpiryTests : IAsyncLifetime
     private Task<LinkResult> LinkAsync(int? days, params string[] paths) => Connect().LinkAsync(new LinkRequest { Place = "environments/test", Paths = paths, Days = days }, isLinking: true, Token);
 
     private Task<RenewResult> RenewAsync(int? days, params string[] paths) => Connect().RenewAsync(new RenewRequest { Paths = paths, Days = days }, Token);
+
+    private Task<RetireResult> RetireAsync(RetireRequest request) => new VardhallClient(_host.Client, _host.Client.BaseAddress!, _retire).RetireAsync(request, Token);
+
+    // As an administrator does it, without a session that would be over after a jump
+    private Task<int> TurnOnAsync() => _host.Database.ReadAsync<int>("UPDATE expiry SET \"Mode\" = 'On'; SELECT 1");
+
+    private async Task<List<(string Actor, string Subject)>> ReadAuditAsync(string action)
+    {
+        List<(string, string)>? lines = null;
+        await _host.UseAsync(async x => lines = [.. (await x.GetRequiredService<VardhallDbContext>().AuditEntries.Where(e => e.Action == action).OrderBy(e => e.Subject).ToListAsync(Token)).Select(e => (e.Actor, e.Subject!))]);
+        return lines!;
+    }
 
     private Task<ExpiryInfo> ReadPageAsync() => ReadAsync<ExpiryInfo>("expiry");
 

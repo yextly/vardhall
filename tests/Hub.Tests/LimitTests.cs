@@ -56,7 +56,7 @@ public sealed class LimitTests : IAsyncLifetime
         await _host.UseAsync(async x =>
         {
             var target = new LinkTarget(ItemKind.Container, "registry.example/shop", "1.0");
-            await x.GetRequiredService<IPlaceStore>().ChangeAsync(ItemKind.Environment, "test", null, old => PlaceEditor.Link(old, ItemKind.Environment, "test", [target], null, TimeSpan.FromDays(left), _host.Time.Now, "Key a"), "Key a", Token).ConfigureAwait(false);
+            await x.GetRequiredService<IPlaceStore>().ChangeAsync(ItemKind.Environment, "test", null, old => PlaceEditor.Link(old, ItemKind.Environment, "test", [target], null, TimeSpan.FromDays(left), _host.Time.Now, "Key a"), [], "Key a", Token).ConfigureAwait(false);
         });
 
         Assert.Equal(expected, Assert.Single((await ReadAsync<EnvironmentDetail>("environment?name=test")).Reports!).State);

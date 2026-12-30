@@ -3,7 +3,7 @@
 `vardhall <command> --help` lists all options.
 
 - The commands that talk to Vardhall need `--hub` and a [key](Sign-in.md#keys) in `VARDHALL_HUB_KEY`. Each says below which key
-- They end with 0 when all went well, and with 1 when they failed. `link` and `affected` can also end with 2
+- They end with 0 when all went well, and with 1 when they failed. `link`, `renew`, `retire` and `affected` can also end with 2
 
 ## collect
 
@@ -160,9 +160,30 @@ vardhall renew bundles/contoso-suite/7.1 --days 90 --hub https://vardhall.exampl
 - A [path](#ls) with a `/` at the end renews everything that starts with it
 - What is over in an environment is not renewed. The command names it, and ends with 2. When it still runs, use `vardhall link`
 - An inactive build becomes active again when its own path is given. A folder leaves it out, and names it
-- A build without an SBOM, or with the tag `prune` in Dependency-Track, is refused
+- A build without an SBOM, or one that is [retired](#retire), is refused
 - `--days` can be 1 to 365. The time never becomes shorter
 - `--dry-run` shows what would change. When one path is wrong, nothing is saved
+
+## retire
+
+Ends something now, without waiting for its [time](Expiry.md). The key is for "Retiring what is obsolete":
+
+```bash
+vardhall retire bundles/contoso-suite/6.0 --hub https://vardhall.example.com
+vardhall retire bundles/contoso-suite/ --line 26.2 --hub https://vardhall.example.com
+vardhall retire environments/contoso/test --hub https://vardhall.example.com
+```
+
+- **A build** becomes inactive in Dependency-Track, also when it is the newest one. What is inside keeps its own time. Dependency-Track deletes the build later, with the decisions made there
+- **An environment** is gone, with everything that was reported for it. Its builds stay until their own time is over
+- **A cluster** is gone too, and its SBOMs become inactive. Retire its environments first, or in the same call
+- **What is still needed is refused,** and the command says by what: an environment, or another build that has it inside. Then nothing changes. `vardhall unlink` says that something does not run any more
+- `--line 26.2` retires all builds of a version line. A build that is uploaded to it later counts again
+- A path with a `/` at the end is a folder. The command only shows what is in it and ends with 1, until you add `--recursive`. `--undo`, and `--line` for one product, do not need it
+- `--undo` takes it back for a build or the SBOMs of a cluster, until Dependency-Track deletes them. An environment has to be linked again
+- `vardhall link` takes it back too for what it names, because what runs has to be checked. What a bundle that somebody needs has inside is checked anyway. `vardhall renew` and `vardhall upload` refuse a retired build
+- It ends with 2 when something needs attention, such as a container that runs and nobody knows what is inside
+- `--dry-run` shows what would change. It is safe to repeat
 
 ## ls
 
@@ -196,7 +217,7 @@ Everything has one path:
 - `--holders` shows the other direction: what leads to an item, up to the environments
 - Upper and lower case are the same in a name, and different in a version
 - In a version, write `%2F` for `/`. Everywhere, write `%25` for `%`. The command prints paths as it accepts them
-- `no SBOM` means that nothing about it was ever checked, and `inactive` that nobody looks for new vulnerabilities in it. `applications not known` means that nothing says what this container ships, but something does for
+- `no SBOM` means that nothing about it was ever checked, and `inactive` that nobody looks for new vulnerabilities in it. `retired` means that somebody [ended](#retire) it. `applications not known` means that nothing says what this container ships, but something does for
   another version of it, also from another registry. `no version` means that Dependency-Track has an entry without one, so its path is a folder
 - A bundle is shown in an environment when it is active and **all** its containers run there, or in its cluster. The containers of the others are shown without a bundle
 - A bundle that was [linked](#link) is shown always, and one that was not only as the line above says

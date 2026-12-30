@@ -10,4 +10,10 @@ internal sealed record ProjectChange
     public required IReadOnlySet<string> Tags { get; init; }
 
     public required bool IsActive { get; init; }
+
+    /// <summary>Whether somebody ended it.</summary>
+    public required bool IsRetired { get; init; }
+
+    /// <summary>Whether it is not checked any more after this.</summary>
+    public bool Ends => Project.IsActive && !IsActive;
 }

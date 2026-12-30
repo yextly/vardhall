@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.Hub.Expiry;
@@ -83,7 +84,7 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
             return (ItemPath.Create(ItemKind.Cluster, upload.Name).ToString(), null);
         }
 
-        var build = new LinkTarget(upload.Type switch { SbomUpload.Bundle => ItemKind.Bundle, SbomUpload.Container => ItemKind.Container, _ => ItemKind.Application }, upload.Name, upload.Version);
+        var build = CreateTarget(upload);
         try
         {
             var until = clock.GetUtcNow() + (await limits.GetAsync(lifetime.ApplicationStopping).ConfigureAwait(false)).Expiry;
@@ -145,6 +146,28 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
         }
     }
 
+    private static LinkTarget CreateTarget(SbomUpload upload) =>
+        new(upload.Type switch { SbomUpload.Bundle => ItemKind.Bundle, SbomUpload.Container => ItemKind.Container, SbomUpload.Cluster => ItemKind.Cluster, _ => ItemKind.Application }, upload.Name, upload.Version);
+
+    /// <exception cref="CollectionException">Somebody ended this version, and it is still there.</exception>
+    private async Task CheckNotRetiredAsync(SbomUpload upload, CancellationToken cancellationToken)
+    {
+        var build = CreateTarget(upload);
+        if ((await expiry.GetAsync(cancellationToken).ConfigureAwait(false)).Builds.GetValueOrDefault(build.Key)?.RetiredAt == null)
+        {
+            return;
+        }
+
+        var snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
+        if (snapshot.Projects.Any(x => ExpiryRecord.CreateTarget(x).Key == build.Key))
+        {
+            throw new CollectionException($"This version is retired, so it is not uploaded. Take that back first with \"vardhall retire --undo {build.Path}\".");
+        }
+
+        // Dependency-Track deleted it, and the worker has not seen that yet
+        await expiry.TakeBackAsync([build], null, AuditLog.System, cancellationToken).ConfigureAwait(false);
+    }
+
     private async Task<(SbomUpload Upload, Guid? Id, string Refusal)> PassOnAsync(byte[] received, bool isCompressed, string name, string version, bool isLatest, string? line, IReadOnlyList<string> applications, CancellationToken cancellationToken)
     {
         await _places.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -153,8 +176,9 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
             // The command checked it too, but anybody with a key can send something else
             var upload = SbomUpload.Create(isCompressed ? Decompress(received) : received, name, version, isLatest, line, applications);
             var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
-            // Not with the token of the request. The SBOM can be stored although the sender is gone, and then nobody would know who sent it
+            await CheckNotRetiredAsync(upload, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            // Not with the token of the request. The SBOM can be stored although the sender is gone, and then nobody would know who sent it
             var (id, refusal) = await source.Container.UploadAsync(source.Plugin, upload, lifetime.ApplicationStopping).ConfigureAwait(false);
             return (upload, id, refusal);
         }
