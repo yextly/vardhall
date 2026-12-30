@@ -284,7 +284,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Contains("not recognized", Assert.Single(list.Problems), StringComparison.Ordinal);
         Assert.Contains("older than 7 days", Assert.Single(list.Details), StringComparison.Ordinal);
         var status = (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented fixes");
-        Assert.Equal(PluginState.Failed, status.State);
+        Assert.Equal((PluginState.Failed, true, isFailing), (status.State, status.IsAnswerRefused, status.IsAnswerMissing));
         Assert.NotNull(status.AnsweredAt);
 
         // The next good answer counts again

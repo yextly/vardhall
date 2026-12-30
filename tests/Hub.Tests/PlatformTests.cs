@@ -126,7 +126,9 @@ public sealed class PlatformTests : IAsyncLifetime
 
         Assert.Null((await _host.GetAsync<RetirementList>("platforms/another-cloud")).Content.Counts);
         Assert.NotNull((await _host.GetAsync<RetirementList>(owner == "Kubernetes" ? "platforms/kubernetes" : "platforms/invented-cloud")).Content.Counts);
-        Assert.Contains(owner, (await _host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Another Cloud").Reason, StringComparison.Ordinal);
+        var status = (await _host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Another Cloud");
+        Assert.Contains(owner, status.Reason, StringComparison.Ordinal);
+        Assert.Equal((PluginState.Failed, true, false), (status.State, status.IsAnswerRefused, status.IsAnswerMissing));
     }
 
     [Fact]

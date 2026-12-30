@@ -204,6 +204,7 @@ public sealed class PluginTests : IAsyncLifetime
         var status = (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented scanner");
         Assert.Equal([PluginContent.Findings], status.Contents);
         Assert.Contains("The id of a platform", status.Reason, StringComparison.Ordinal);
+        Assert.Equal((PluginState.Failed, true, false), (status.State, status.IsAnswerRefused, status.IsAnswerMissing));
     }
 
     [Fact]

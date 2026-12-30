@@ -3,7 +3,7 @@
 <Loaded T="IReadOnlyList<PluginStatus>" Address="plugins" Title="Plugins" Intro="Where the builds, the vulnerabilities and the support dates on the other pages come from.">
     <ChildContent Context="x">
         <Card Title="@Text.Count(x.Count, "plugin")" IsFlush="true">
-            <LongTable Items="x" Label="Plugins" Empty="There is no plugin.">
+            <LongTable Items="x" Label="Plugins" Empty="There is no plugin." Below="ShowDetails">
                 <Header><th scope="col" class="w30">Plugin</th><th scope="col" class="w20">State</th><th scope="col" class="w20">Data from</th><th scope="col">What it says</th></Header>
                 <Row Context="plugin">
                     <th scope="row">@plugin.Name<small>@(plugin.Contents.Count == 0 ? "Gives nothing to the pages" : string.Join(" and ", plugin.Contents.Select(Text.Content)))</small></th>
@@ -14,7 +14,7 @@
                         }
                         else
                         {
-                            <span class="badge unknown">@(plugin.State == PluginState.Failed ? "Failed" : "Not used")</span>
+                            <span class="badge unknown">@(plugin.State switch { PluginState.Failed => "Failed", PluginState.OldData => "Old data", _ => "Not used" })</span>
                         }
                     </td>
                     <td>
@@ -27,10 +27,38 @@
                             <text>No data</text>
                         }
                     </td>
-                    <td>@(plugin.Reason ?? (plugin.IsReasonHidden ? "Something is missing. Administrators see what" : "Nothing is missing"))</td>
+                    <td>@(plugin.Reason ?? (plugin.IsReasonHidden ? "Something is missing. Administrators see what" : "Nothing is missing"))
+                        @if (HasDetails(plugin))
+                        {
+                            <div><button type="button" class="link" aria-expanded="@(IsOpen(plugin) ? "true" : "false")" aria-controls="@(IsOpen(plugin) ? CreateId(plugin) : null)" aria-label="@($"Details of {plugin.Name}")" @onclick="() => Toggle(plugin)">Details</button></div>
+                        }
+                    </td>
                 </Row>
             </LongTable>
         </Card>
         <p class="note">When a plugin fails, its last complete answer is still shown, and every page says from when it is. A plugin that says how long its answer is valid is not asked before that, so its data can be older than the pages.</p>
     </ChildContent>
 </Loaded>
+
+@code {
+    // Those that are not as they are at first
+    private readonly HashSet<(string? Container, string? Id)> _toggled = [];
+
+    // Only who may see the cause gets the container
+    private static bool HasDetails(PluginStatus plugin) => (plugin.Container != null) && (plugin.State is PluginState.Failed or PluginState.OldData);
+
+    private bool IsOpen(PluginStatus plugin) => (plugin.State == PluginState.Failed) != _toggled.Contains((plugin.Container, plugin.Id));
+
+    // An id has no spaces
+    private static string CreateId(PluginStatus plugin) => Uri.EscapeDataString($"{plugin.Container}-{plugin.Id}");
+
+    private void Toggle(PluginStatus plugin)
+    {
+        if (!_toggled.Remove((plugin.Container, plugin.Id)))
+        {
+            _toggled.Add((plugin.Container, plugin.Id));
+        }
+    }
+
+    private RenderFragment? ShowDetails(PluginStatus plugin) => HasDetails(plugin) && IsOpen(plugin) ? @<td colspan="4"><PluginDetails Plugin="plugin" Id="@CreateId(plugin)" /></td> : null;
+}

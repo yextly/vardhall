@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Google.Protobuf.WellKnownTypes;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Plugins.V1;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -474,6 +475,75 @@ public sealed class SupportTests : IAsyncLifetime
         Assert.Empty((await Host.GetAsync<Overview>("overview")).Problems);
         Assert.Equal(PluginState.Failed, (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented dates").State);
     }
+
+    [Fact]
+    public async Task APluginThatCannotReadItsSourceHasOldDataAndSaysWhy()
+    {
+        var time = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        _dates.Others.Add(new LifecyclePart { Problem = "Its dates are old." });
+        _dates.Others.Add(new LifecyclePart { Failure = SourceFailures.Create($"Invented source {SourcePlugin.Key}", null, HttpStatusCode.ServiceUnavailable, time, time.AddMinutes(15)) });
+        AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
+
+        var status = await GetDatesAsync();
+
+        Assert.Equal((PluginState.OldData, "Its dates are old."), (status.State, status.Reason));
+        Assert.StartsWith("Plugin container ", status.Container, StringComparison.Ordinal);
+        Assert.Equal(new PluginFailure { Source = "Invented source (key)", Kind = PluginFailureKind.HttpStatus, HttpStatus = 503, AttemptedAt = time, NextAttemptAt = time.AddMinutes(15) }, Assert.Single(status.Failures));
+        Assert.False(status.IsAnswerMissing);
+
+        // From the kept answer
+        Host.Time.Now += TimeSpan.FromMinutes(6);
+        Assert.Equal(PluginState.OldData, (await GetDatesAsync()).State);
+        Assert.Equal(1, _dates.Requests);
+        // The cause is still in the kept answer, and is not why the container does not answer
+        await _dates.StopAsync();
+        Host.Time.Now += TimeSpan.FromMinutes(6);
+        status = await GetDatesAsync();
+        Assert.Equal((PluginState.Failed, true), (status.State, status.IsAnswerMissing));
+        Assert.Empty(status.Failures);
+    }
+
+    [Fact]
+    public async Task OnlyTheFirstCausesOfAPluginAreKept()
+    {
+        _dates.Others.AddRange(Enumerable.Range(0, 50).Select(x => new LifecyclePart { Failure = new SourceFailure { Source = $"Source {x}" } }));
+        AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
+
+        Assert.Equal(20, (await GetDatesAsync()).Failures.Count);
+    }
+
+    [Fact]
+    public async Task APluginThatFailedNeverLooksLikeOneWithOldDataWhileAnotherIsSlow()
+    {
+        var gate = new TaskCompletionSource();
+        await using var slow = new SupportPlugin { Id = "slow", Gate = gate.Task };
+        await slow.StartAsync();
+        _dates.IsFailing = true;
+        _dates.Failure = new SourceFailure { Source = "Invented source" };
+        await using var host = await TestHost.StartWithAsync([_dates.Address, slow.Address]);
+
+        var states = (await host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Select(x => x.State);
+
+        Assert.DoesNotContain(PluginState.OldData, states);
+        gate.SetResult();
+    }
+
+    [Fact]
+    public async Task APluginThatFailsSaysWhyItsSourceCouldNotBeRead()
+    {
+        _dates.IsFailing = true;
+        _dates.Failure = new SourceFailure { Source = "Invented source", Kind = SourceFailureKind.NoSecureConnection, HttpStatus = 7, AttemptedAt = new Timestamp { Seconds = long.MaxValue } };
+        AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
+
+        var status = await GetDatesAsync();
+
+        Assert.Equal(PluginState.Failed, status.State);
+        // What makes no sense is left out, and the rest stays
+        Assert.Equal(new PluginFailure { Source = "Invented source", Kind = PluginFailureKind.NoSecureConnection }, Assert.Single(status.Failures));
+        Assert.False(status.IsAnswerMissing);
+    }
+
+    private async Task<PluginStatus> GetDatesAsync() => (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented dates");
 
     [Fact]
     public async Task TheFailureOfOneOfTwoSourcesDoesNotDenyTheOther()

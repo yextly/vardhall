@@ -191,6 +191,10 @@ th:last-child, td:last-child { padding-right: 20px; }
 thead th { padding-top: 8px; padding-bottom: 8px; border-bottom-color: var(--line-strong); font-size: 13px; font-weight: 600; color: var(--quiet); vertical-align: bottom; overflow-wrap: normal; }
 tbody tr:hover > * { background: var(--hover); }
 tbody tr:last-child > * { border-bottom: 0; }
+/* More about the row above it */
+tbody tr:has(+ .below) > * { border-bottom: 0; }
+.plugin-details { padding: 6px 16px; background: var(--hover); border-radius: 6px; }
+.plugin-details dl + dl { border-top: 1px solid var(--line); }
 .number { text-align: right; font-variant-numeric: tabular-nums; }
 th.number, td.number { padding-right: 24px; }
 .big { font-size: 16px; }

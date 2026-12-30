@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
@@ -286,14 +287,16 @@ internal sealed class HubReader : IDisposable
         var fixes = ReadFixesAsync([.. sources.Where(x => x.HasFixes || x.IsDuplicate)], limits.FixesAge, cancellationToken);
         await Task.WhenAll(inventories, findings).ConfigureAwait(false);
 
-        foreach (var (source, answer, failure) in await inventories.ConfigureAwait(false))
+        foreach (var (source, answer, failure, note) in await inventories.ConfigureAwait(false))
         {
             (source.Builds, source.BuildsFailure) = (answer, failure);
+            source.Notes[PluginContent.Builds] = note;
         }
 
-        foreach (var (source, answer, failure) in await findings.ConfigureAwait(false))
+        foreach (var (source, answer, failure, note) in await findings.ConfigureAwait(false))
         {
             (source.Findings, source.FindingsFailure) = (answer, failure);
+            source.Notes[PluginContent.Findings] = note;
         }
 
         lock (_lock)
@@ -399,21 +402,24 @@ internal sealed class HubReader : IDisposable
         var dates = Task.WhenAll(sources.Where(x => x.HasSupport).Select(x => ReadAsync(x, x.Container.ReadSupportAsync(x.Plugin!, x.Failure, cancellationToken))));
         var platforms = Task.WhenAll(sources.Where(x => x.HasPlatform).Select(x => ReadAsync(x, x.Container.ReadPlatformAsync(x.Plugin!, x.Failure, cancellationToken))));
         await Task.WhenAll(dates, platforms).ConfigureAwait(false);
-        foreach (var (source, answer, failure) in await dates.ConfigureAwait(false))
+        foreach (var (source, answer, failure, note) in await dates.ConfigureAwait(false))
         {
-            (source.Support, source.SupportFailure, source.IsSupportRead) = (answer, failure, true);
+            (source.Support, source.SupportFailure) = (answer, failure);
+            source.Notes[PluginContent.SupportDates] = note;
         }
 
-        foreach (var (source, answer, failure) in await platforms.ConfigureAwait(false))
+        foreach (var (source, answer, failure, note) in await platforms.ConfigureAwait(false))
         {
             // The parts of one would be counted for the other
             if (answer != null && FindOverlap(sources, source.Plugin!.Id, answer.Content.Prefix) is { } other)
             {
-                (source.Platform, source.PlatformFailure, source.IsPlatformRead) = (null, $"Its parts cannot be told from those of {other}.", true);
+                (source.Platform, source.PlatformFailure) = (null, $"Its parts cannot be told from those of {other}.");
+                source.Notes[PluginContent.Retirements] = new SourceNote(source.PlatformFailure, [], IsAnswerMissing: false, IsRefused: true);
                 continue;
             }
 
-            (source.Platform, source.PlatformFailure, source.IsPlatformRead) = (answer, failure, true);
+            (source.Platform, source.PlatformFailure) = (answer, failure);
+            source.Notes[PluginContent.Retirements] = note;
         }
 
         return new SupportReading(
@@ -440,10 +446,11 @@ internal sealed class HubReader : IDisposable
 
     private async Task<FixesReading> ReadFixesAsync(IReadOnlyList<Source> sources, TimeSpan maximumAge, CancellationToken cancellationToken)
     {
-        foreach (var (source, answer, failure) in await Task.WhenAll(sources.Where(x => x.HasFixes).Select(x => ReadAsync(x, x.Container.ReadFixesAsync(x.Plugin!, maximumAge, x.Failure, cancellationToken)))).ConfigureAwait(false))
+        foreach (var (source, answer, failure, note) in await Task.WhenAll(sources.Where(x => x.HasFixes).Select(x => ReadAsync(x, x.Container.ReadFixesAsync(x.Plugin!, maximumAge, x.Failure, cancellationToken)))).ConfigureAwait(false))
         {
             source.AreFixesTooOld = (answer != null) && (_clock.GetUtcNow() - answer.ReadAt > maximumAge);
-            (source.Fixes, source.FixesFailure, source.AreFixesRead) = (answer, source.AreFixesTooOld ? $"{failure} Its fixes are older than {Text.Count(maximumAge.Days, "day")}, so they are not used.".TrimStart() : failure, true);
+            (source.Fixes, source.FixesFailure) = (answer, source.AreFixesTooOld ? $"{failure} Its fixes are older than {Text.Count(maximumAge.Days, "day")}, so they are not used.".TrimStart() : failure);
+            source.Notes[PluginContent.Fixes] = note with { Failure = source.FixesFailure, IsRefused = source.AreFixesTooOld };
         }
 
         var current = sources.Where(x => !x.AreFixesTooOld).Select(x => x.Fixes).OfType<Dated<FixesAnswer>>().ToList();
@@ -459,7 +466,7 @@ internal sealed class HubReader : IDisposable
 
     private static async Task<IEnumerable<Source>> DescribeAsync(PluginContainer container, CancellationToken cancellationToken)
     {
-        var (plugins, failure) = await container.DescribeAsync(cancellationToken).ConfigureAwait(false);
+        var (plugins, failure, _) = await container.DescribeAsync(cancellationToken).ConfigureAwait(false);
         return plugins != null
             ? plugins.Content.Select(x => new Source(container, x) { Failure = failure })
             : [new Source(container, null) { Failure = failure }];
@@ -516,11 +523,11 @@ internal sealed class HubReader : IDisposable
         }
     }
 
-    private static async Task<(Source Source, Dated<T>? Answer, string? Failure)> ReadAsync<T>(Source source, Task<CachedAnswer<T>> read)
+    private static async Task<(Source Source, Dated<T>? Answer, string? Failure, SourceNote Note)> ReadAsync<T>(Source source, Task<CachedAnswer<T>> read)
     {
-        var (answer, failure) = await read.ConfigureAwait(false);
+        var (answer, failure, causes) = await read.ConfigureAwait(false);
         // What another version of the contract would say is missing, also while the earlier answer is valid
-        return (source, answer, failure ?? (source.IsOtherVersion ? source.Failure : null));
+        return (source, answer, failure ?? (source.IsOtherVersion ? source.Failure : null), new SourceNote(failure, causes, (failure != null) && (causes.Count == 0)));
     }
 
     private static async Task<(T? Content, string? Failure)> TryAsync<T>(Func<Task<T>> read)
@@ -534,6 +541,12 @@ internal sealed class HubReader : IDisposable
             return (default, ex.Message);
         }
     }
+
+    /// <param name="Failure">Why the answer is not current, for people. Null when it is.</param>
+    /// <param name="Causes">Why the plugin could not read its own sources.</param>
+    /// <param name="IsAnswerMissing">The plugin gave no complete answer that makes sense, and no cause.</param>
+    /// <param name="IsRefused">Vardhall itself decided not to use the answer.</param>
+    private sealed record SourceNote(string? Failure, IReadOnlyList<PluginFailure> Causes, bool IsAnswerMissing, bool IsRefused = false);
 
     private sealed record Reading(Snapshot Snapshot, DateTimeOffset EndedAt);
 
@@ -558,6 +571,9 @@ internal sealed class HubReader : IDisposable
 
         public bool IsOtherVersion { get; set; }
 
+        /// <summary>What the page of the plugins says about each answer. It is written at once, because the page can read it meanwhile.</summary>
+        public ConcurrentDictionary<PluginContent, SourceNote> Notes { get; } = [];
+
         public bool HasBuilds { get; set; }
 
         public bool HasFindings { get; set; }
@@ -570,19 +586,13 @@ internal sealed class HubReader : IDisposable
 
         public string? SupportFailure { get; set; }
 
-        public bool IsSupportRead { get; set; }
-
         public bool HasPlatform { get; set; }
 
         public string? PlatformFailure { get; set; }
 
-        public bool IsPlatformRead { get; set; }
-
         public bool HasFixes { get; set; }
 
         public string? FixesFailure { get; set; }
-
-        public bool AreFixesRead { get; set; }
 
         public bool AreFixesTooOld { get; set; }
 
@@ -658,17 +668,30 @@ internal sealed class HubReader : IDisposable
 
         public PluginStatus CreateStatus()
         {
-            var reasons = new[] { Refusal, Failure, BuildsFailure, FindingsFailure, SupportFailure, PlatformFailure, FixesFailure }.OfType<string>().Distinct().ToList();
+            // A copy, because others can write meanwhile
+            var copy = Notes.ToArray().ToDictionary();
+            List<SourceNote> notes = [.. copy.OrderBy(x => x.Key).Select(x => x.Value)];
+            // Known before anything is asked
+            var badPlatform = HasPlatform ? null : PlatformFailure;
+            var reasons = new[] { Refusal, Failure, badPlatform }.Concat(notes.Select(x => x.Failure)).OfType<string>().Distinct().ToList();
+            // A kept answer can have a cause from before the container stopped, which says nothing about that
+            // The answers for the builds and for the vulnerabilities fail for the same reason
+            List<PluginFailure> causes = [.. notes.Where(_ => Failure == null).SelectMany(x => x.Causes).GroupBy(x => (x.Source, x.Kind, x.HttpStatus)).Select(x => x.MaxBy(f => f.AttemptedAt)!)];
 
             return new PluginStatus
             {
                 Name = plugin?.Name ?? container.Label,
                 Contents = [.. HasBuilds ? new[] { PluginContent.Builds } : [], .. HasFindings ? new[] { PluginContent.Findings } : [], .. HasSupport ? new[] { PluginContent.SupportDates } : [], .. HasPlatform ? new[] { PluginContent.Retirements } : [], .. HasFixes ? new[] { PluginContent.Fixes } : []],
-                State = (Refusal != null) || IsOtherVersion ? PluginState.NotUsed : reasons.Count > 0 ? PluginState.Failed : PluginState.Working,
+                State = (Refusal != null) || IsOtherVersion ? PluginState.NotUsed : reasons.Count > 0 ? PluginState.Failed : causes.Count > 0 ? PluginState.OldData : PluginState.Working,
+                Container = container.Label,
+                Id = plugin?.Id,
+                Failures = causes,
+                IsAnswerMissing = (Failure != null) || notes.Exists(x => x.IsAnswerMissing),
+                IsAnswerRefused = (badPlatform != null) || notes.Exists(x => x.IsRefused),
                 Reason = reasons.Count > 0 ? string.Join(' ', reasons)
-                    : HasSupport && !IsSupportRead ? "Its support dates are still being read."
-                    : HasPlatform && !IsPlatformRead ? "Its entries are still being read."
-                    : HasFixes && !AreFixesRead ? "Its fixes are still being read."
+                    : HasSupport && !copy.ContainsKey(PluginContent.SupportDates) ? "Its support dates are still being read."
+                    : HasPlatform && !copy.ContainsKey(PluginContent.Retirements) ? "Its entries are still being read."
+                    : HasFixes && !copy.ContainsKey(PluginContent.Fixes) ? "Its fixes are still being read."
                     : (Findings?.Content.Problems ?? []).Concat(Support?.Content.Problems ?? []).Concat(Platform?.Content.Problems ?? []).Concat(Fixes?.Content.Problems ?? []).ToList() is { Count: > 0 } problems ? string.Join(' ', problems) : null,
                 // The oldest one, because a page can need all of them
                 AnsweredAt = new[] { Builds?.ReadAt, Findings?.ReadAt, Support?.ReadAt, Platform?.ReadAt, Fixes?.ReadAt }.Min(),

@@ -116,8 +116,9 @@
         }
 
         _failedPlugins = answer.Content.Count(x => x.State == PluginState.Failed);
+        var old = answer.Content.Count(x => x.State == PluginState.OldData);
         var working = answer.Content.Count(x => x.State == PluginState.Working);
-        return $"{Text.Number(working)} {(working == 1 ? "works" : "work")}{Add(_failedPlugins, "failed")}";
+        return $"{Text.Number(working)} {(working == 1 ? "works" : "work")}{Add(old, old == 1 ? "has old data" : "have old data")}{Add(_failedPlugins, "failed")}";
     }
 
     private async Task<string?> DescribeAccountsAsync(CancellationToken token)

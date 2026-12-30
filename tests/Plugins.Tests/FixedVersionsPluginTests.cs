@@ -163,6 +163,8 @@ public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
         var text = Assert.Single(parts, x => x.PartCase == FixesPart.PartOneofCase.Problem).Problem;
         Assert.Contains("Ubuntu security data for noble", text, StringComparison.Ordinal);
         Assert.DoesNotContain("example.com", text, StringComparison.Ordinal);
+        var failure = Assert.Single(parts, x => x.PartCase == FixesPart.PartOneofCase.Failure).Failure;
+        Assert.Equal(("Ubuntu security data for noble", problem == "status" ? SourceFailureKind.HttpStatus : SourceFailureKind.UnusableAnswer), (failure.Source, failure.Kind));
         Assert.Equal("ubuntu-26.04", Assert.Single(parts, x => x.Package != null).Package.Release);
     }
 
@@ -201,10 +203,13 @@ public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
         Assert.Equal("ubuntu-26.04", Assert.Single(parts, x => x.Package != null).Package.Release);
         Assert.True(_clock.Now - parts[0].Validity.ConfirmedAt.ToDateTimeOffset() < DailySource.Lifetime);
         Assert.Contains("too old", parts[1].Problem, StringComparison.Ordinal);
+        Assert.Equal(503, parts[2].Failure.HttpStatus);
 
         _source.Failing = "oval";
         _clock.Now += FixesAge.Default + DailySource.Lifetime;
-        Assert.Equal(StatusCode.Unavailable, (await Assert.ThrowsAsync<RpcException>(() => ReadAsync(plugin))).StatusCode);
+        var all = await Assert.ThrowsAsync<RpcException>(() => ReadAsync(plugin));
+        Assert.Equal(StatusCode.Unavailable, all.StatusCode);
+        Assert.Equal(503, SourceFailures.Read(all.Trailers)!.HttpStatus);
     }
 
     [Theory]

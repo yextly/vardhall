@@ -1,0 +1,100 @@
+@inject TimeProvider Clock
+
+<div class="plugin-details" id="@Id">
+    @foreach (var failure in Plugin.Failures)
+    {
+        <dl class="facts">
+            <Fact Name="What failed">Vardhall reaches the plugin, but the plugin could not read @(failure.Source.Length == 0 ? "its source" : failure.Source)</Fact>
+            <Fact Name="Cause">@Explain(failure)</Fact>
+            @if (failure.HttpStatus is { } status)
+            {
+                <Fact Name="HTTP status">@status</Fact>
+            }
+            else if (failure.Kind is PluginFailureKind.NameNotFound or PluginFailureKind.NoConnection or PluginFailureKind.NoSecureConnection or PluginFailureKind.Timeout)
+            {
+                <Fact Name="HTTP status">None, because no complete answer arrived</Fact>
+            }
+            @if (failure.AttemptedAt is { } attempt)
+            {
+                <Fact Name="Last attempt"><Moment Value="attempt" /></Fact>
+            }
+            <Fact Name="Next attempt">
+                @if (failure.NextAttemptAt is { } next && (next > Clock.GetUtcNow()))
+                {
+                    <text><Moment Value="next" />, or later</text>
+                }
+                else
+                {
+                    <text>When somebody opens a page</text>
+                }
+            </Fact>
+            <Fact Name="What to do">@Advise(failure)</Fact>
+        </dl>
+    }
+    <dl class="facts">
+        @if (Plugin.IsAnswerMissing)
+        {
+            <Fact Name="What failed">Vardhall got no complete answer from the plugin, or could not use it</Fact>
+        }
+        @if (Plugin.IsAnswerRefused)
+        {
+            <Fact Name="What failed">Vardhall cannot use a part of what the plugin gives. The column "What it says" has the reason</Fact>
+        }
+        <Fact Name="Data from">
+            @if (Plugin.AnsweredAt is { } time)
+            {
+                <Moment Value="time" />
+            }
+            else
+            {
+                <text>No data</text>
+            }
+        </Fact>
+        <Fact Name="Where to look">
+            @if (Plugin.IsAnswerMissing)
+            {
+                <text>In the log of Vardhall, search for "@Plugin.Container". </text>
+            }
+            @if (Plugin.IsAnswerMissing || (Plugin.Failures.Count > 0))
+            {
+                <text>In the log of the plugin, search for "was not updated" or "failed". </text>
+            }
+            It is "@Plugin.Container", and the number is its place in --plugins
+        </Fact>
+    </dl>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public PluginStatus Plugin { get; set; } = null!;
+
+    /// <summary>For the button that opens it.</summary>
+    [Parameter, EditorRequired]
+    public string Id { get; set; } = "";
+
+    private static string Explain(PluginFailure failure) => failure.Kind switch
+    {
+        PluginFailureKind.NameNotFound => "The name of its server, or of the proxy, was not found",
+        PluginFailureKind.NoConnection => "There was no connection to its server, or to the proxy, or it ended too early",
+        PluginFailureKind.NoSecureConnection => "There was no secure connection. Mostly, its certificate is not trusted",
+        PluginFailureKind.Proxy => "A proxy on the way refused the request",
+        PluginFailureKind.Timeout => "It did not answer in time",
+        PluginFailureKind.HttpStatus => "It answered with a status that is no success",
+        PluginFailureKind.UnusableAnswer => "Its answer could not be used",
+        _ => "Not known. The log of the plugin can say more",
+    };
+
+    private static string Advise(PluginFailure failure) => failure switch
+    {
+        { Kind: PluginFailureKind.NameNotFound } => "Check the DNS of the container of the plugin, whether it needs a proxy, and the address of the proxy if it has one",
+        { Kind: PluginFailureKind.NoConnection } => "If it stays, check whether a firewall stops the container of the plugin, whether it needs a proxy, and the address of the proxy if it has one",
+        { Kind: PluginFailureKind.Timeout } => "It can pass by itself. If it stays, check whether a firewall stops the container of the plugin, and whether it needs a proxy",
+        { Kind: PluginFailureKind.NoSecureConnection } => "It does not pass by itself. If a proxy opens the traffic of your network, the container of the plugin needs its certificate",
+        { Kind: PluginFailureKind.Proxy } => "Check the proxy in the settings of the container of the plugin, and whether the proxy allows the source",
+        { HttpStatus: 408 or 429 or >= 500 } => "Nothing yet. It can pass by itself",
+        { HttpStatus: 401 or 403 } => "Check the key of the source, if it has one, and whether a proxy blocks the source",
+        { Kind: PluginFailureKind.HttpStatus } => "Check the address of the source in the settings of the plugin",
+        { Kind: PluginFailureKind.UnusableAnswer } => "Check whether a proxy answered instead of the source. Otherwise, the source may have changed, and the plugin needs an update",
+        _ => "Look in the log of the plugin",
+    };
+}

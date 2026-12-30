@@ -20,6 +20,11 @@ internal sealed class LifecycleService(DailySource<LifecycleProduct> products, P
             await WriteAsync(new LifecyclePart { Problem = problem }).ConfigureAwait(false);
         }
 
+        if (answer.Failure is { } failure)
+        {
+            await WriteAsync(new LifecyclePart { Failure = failure }).ConfigureAwait(false);
+        }
+
         foreach (var product in answer.Items)
         {
             await WriteAsync(new LifecyclePart { Product = product }).ConfigureAwait(false);

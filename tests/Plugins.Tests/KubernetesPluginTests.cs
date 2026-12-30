@@ -106,6 +106,7 @@ public sealed class KubernetesPluginTests : PluginContractTests, IDisposable
         var parts = await ReadAsync(plugin);
 
         Assert.EndsWith("This list is from 2026-01-01.", parts[2].Problem, StringComparison.Ordinal);
+        Assert.Equal(("The list of Pluto", SourceFailureKind.UnusableAnswer), (parts[3].Failure.Source, parts[3].Failure.Kind));
         Assert.Equal(2, parts.Count(x => x.Retirement != null));
     }
 

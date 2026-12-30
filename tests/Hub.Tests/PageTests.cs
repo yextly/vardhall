@@ -235,6 +235,40 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void AnAdministratorSeesWhyAPluginFails()
+    {
+        PluginFailure failure = new() { Source = "Invented source", Kind = PluginFailureKind.NoSecureConnection, AttemptedAt = _readAt };
+        Answer<IReadOnlyList<PluginStatus>>("plugins",
+        [
+            new() { Name = "Dates", Contents = [], State = PluginState.Failed, Container = "Plugin container 2", Failures = [failure] },
+            new() { Name = "Makers", Contents = [], State = PluginState.OldData, Container = "Plugin container 3", Failures = [failure with { Kind = PluginFailureKind.HttpStatus, HttpStatus = 503 }] },
+            new() { Name = "Unreachable", Contents = [], State = PluginState.Failed, Container = "Plugin container 4", IsAnswerMissing = true },
+            new() { Name = "Overlapping", Contents = [], State = PluginState.Failed, Container = "Plugin container 6", Id = "one", IsAnswerRefused = true, Failures = [failure with { Kind = PluginFailureKind.Timeout }] },
+            new() { Name = "Overlapping", Contents = [], State = PluginState.Failed, Container = "Plugin container 6", Id = "two", IsAnswerRefused = true },
+            new() { Name = "Fine", Contents = [], State = PluginState.Working, Container = "Plugin container 5" },
+        ]);
+
+        var page = Render<PluginsPage>();
+
+        // What failed is open at first, and what only has old data is not
+        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll(".plugin-details").Count));
+        Assert.Equal(4, page.FindAll(".plugin-details").Select(x => x.Id).Distinct().Count());
+        Assert.Contains("cannot use a part", page.FindAll(".plugin-details")[2].TextContent, StringComparison.Ordinal);
+        Assert.Matches("could not read Invented source.*certificate is not trusted.*no complete answer arrived.*Plugin container 2", page.FindAll(".plugin-details")[0].TextContent.ReplaceLineEndings(" "));
+        Assert.Contains("Vardhall got no complete answer from the plugin", page.FindAll(".plugin-details")[1].TextContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("log", page.FindAll(".plugin-details")[3].TextContent, StringComparison.Ordinal);
+        Assert.Equal(page.FindAll(".plugin-details")[0].Id, page.Find("button[aria-label='Details of Dates']").GetAttribute("aria-controls"));
+        Assert.Equal(["true", "false", "true", "true", "true"], page.FindAll("button[aria-expanded]").Select(x => x.GetAttribute("aria-expanded")));
+
+        page.Find("button[aria-label='Details of Makers']").Click();
+        Assert.Contains("Old data", page.Markup, StringComparison.Ordinal);
+        Assert.Matches("no success.*503.*It can pass by itself", page.FindAll(".plugin-details")[1].TextContent.ReplaceLineEndings(" "));
+
+        page.Find("button[aria-label='Details of Dates']").Click();
+        Assert.DoesNotContain("certificate", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ThePageOfTheRulesShowsTheChecks()
     {
         Answer<IReadOnlyList<RuleStatus>>("rules", []);
@@ -1652,7 +1686,7 @@ public sealed class PageTests : BunitContext
         Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [own, own with { HasEnded = true }, own with { Scope = null, Mode = null }]);
         var limits = CreateLimits("", (LimitNames.Expiry, 60));
         Answer("limits", limits with { Limits = [.. limits.Limits.Select(x => x.Name == LimitNames.Key ? x with { IsIgnored = true } : x)] });
-        Answer<IReadOnlyList<PluginStatus>>("plugins", [new() { Name = "Invented", Contents = [], State = PluginState.Working }, new() { Name = "Makers", Contents = [], State = PluginState.Failed }]);
+        Answer<IReadOnlyList<PluginStatus>>("plugins", [new() { Name = "Invented", Contents = [], State = PluginState.Working }, new() { Name = "Makers", Contents = [], State = PluginState.Failed }, new() { Name = "Dates", Contents = [], State = PluginState.OldData }]);
         var now = DateTimeOffset.UtcNow;
         KeyInfo key = new() { Id = Guid.NewGuid(), Name = "a", Purpose = KeyPurpose.Upload, ExpiresAt = now.AddDays(1), RevokedAt = null, LastUsedAt = null };
         _host.Answers["keys"] = (HttpStatusCode.OK, JsonSerializer.Serialize<IReadOnlyList<KeyInfo>>([key, key with { ExpiresAt = now.AddDays(-1) }, key with { RevokedAt = now }], ApiJsonContext.Default.IReadOnlyListKeyInfo));
@@ -1663,7 +1697,7 @@ public sealed class PageTests : BunitContext
 
         var page = Render<AdministrationPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(["1 on, 1 only counts, 1 ended, 1 cannot be used", "1 differs from the default, 1 with a stored value that does not count", "1 works, 1 failed", "2 accounts, 1 blocked", "1 active key", "Kept for 90 days"], page.FindAll("tbody td").Select(x => x.TextContent.Trim())));
+        page.WaitForAssertion(() => Assert.Equal(["1 on, 1 only counts, 1 ended, 1 cannot be used", "1 differs from the default, 1 with a stored value that does not count", "1 works, 1 has old data, 1 failed", "2 accounts, 1 blocked", "1 active key", "Kept for 90 days"], page.FindAll("tbody td").Select(x => x.TextContent.Trim())));
         Assert.Equal(["plugins", "rules"], page.FindAll(".notice a").Select(x => x.GetAttribute("href")));
     }
 

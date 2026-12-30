@@ -28,7 +28,7 @@ At the top, there are two areas. "Daily work" says what to look at now. "Adminis
 | Summary | The state of the pages below |
 | Rules | [Rules](Rules.md) that set vulnerabilities aside or mark them as urgent, and what the checks for [false alarms](False-alarms.md) found |
 | Limits | [Numbers](Limits.md) that an administrator can change, and what happens when something [expires](Expiry.md) |
-| Plugins | Whether each source of data works, and how old its data is |
+| Plugins | Whether each source of data works, how old its data is, and for administrators [why it fails](Plugins.md#when-a-plugin-fails) |
 | Accounts, Keys, Audit log | Only for administrators |
 
 A question mark on a page explains a word or a number. At the top right, choose the theme, and whether times are local or in UTC. The last day of a support or a decision counts in UTC.

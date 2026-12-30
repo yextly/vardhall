@@ -38,7 +38,7 @@ internal sealed class FixesService(ReleaseSources sources, PluginList plugins, T
         var answers = results.Where(x => x.Answer != null).Select(x => (x.Release, Answer: x.Answer!)).ToList();
         if (answers.Count == 0)
         {
-            throw new PluginException(results[0].Failure!, canPassByItself: true);
+            throw new PluginException(results[0].Failure!, canPassByItself: true) { Failure = results[0].Cause };
         }
 
         var confirmedAt = answers.Min(x => x.Answer.ConfirmedAt);
@@ -50,6 +50,11 @@ internal sealed class FixesService(ReleaseSources sources, PluginList plugins, T
             await WriteAsync(new FixesPart { Problem = failure }).ConfigureAwait(false);
         }
 
+        foreach (var cause in results.Select(x => x.Cause).OfType<SourceFailure>())
+        {
+            await WriteAsync(new FixesPart { Failure = cause }).ConfigureAwait(false);
+        }
+
         foreach (var package in answers.SelectMany(x => x.Answer.Items))
         {
             await WriteAsync(new FixesPart { Package = package }).ConfigureAwait(false);
@@ -57,7 +62,7 @@ internal sealed class FixesService(ReleaseSources sources, PluginList plugins, T
     }
 
     // One release that cannot be read must not hide the fixes of the others
-    private static async Task<(string Release, DailyAnswer<PackageFixes>? Answer, string? Failure)> TryReadAsync(ReleaseSource source, TimeSpan maximumAge, TimeProvider clock, CancellationToken cancellationToken)
+    private static async Task<(string Release, DailyAnswer<PackageFixes>? Answer, string? Failure, SourceFailure? Cause)> TryReadAsync(ReleaseSource source, TimeSpan maximumAge, TimeProvider clock, CancellationToken cancellationToken)
     {
         try
         {
@@ -66,14 +71,14 @@ internal sealed class FixesService(ReleaseSources sources, PluginList plugins, T
             // Only this release is left out. Its age would otherwise count for all of them
             if (clock.GetUtcNow() - answer.ConfirmedAt > maximumAge)
             {
-                return (source.Release, null, $"{answer.Problem} Its fixes are from {day}, which is too old to use them.".TrimStart());
+                return (source.Release, null, $"{answer.Problem} Its fixes are from {day}, which is too old to use them.".TrimStart(), answer.Failure);
             }
 
-            return (source.Release, answer, answer.Problem == null ? null : $"{answer.Problem} Its fixes are from {day}.");
+            return (source.Release, answer, answer.Problem == null ? null : $"{answer.Problem} Its fixes are from {day}.", answer.Failure);
         }
         catch (PluginException ex)
         {
-            return (source.Release, null, ex.Message);
+            return (source.Release, null, ex.Message, ex.Failure);
         }
     }
 }

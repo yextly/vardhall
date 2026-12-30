@@ -14,6 +14,10 @@ else
                 @foreach (var item in Items.Take(_shown))
                 {
                     <tr>@Row(item)</tr>
+                    @if (Below?.Invoke(item) is { } below)
+                    {
+                        <tr class="below">@below</tr>
+                    }
                 }
             </tbody>
         </table>
@@ -47,4 +51,8 @@ else
 
     [Parameter, EditorRequired]
     public RenderFragment<TItem> Row { get; set; } = _ => _ => { };
+
+    /// <summary>More about an item, in a row of its own. Null when there is nothing to show.</summary>
+    [Parameter]
+    public Func<TItem, RenderFragment?>? Below { get; set; }
 }
