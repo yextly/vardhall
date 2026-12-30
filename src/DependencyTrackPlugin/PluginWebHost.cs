@@ -53,5 +53,9 @@ internal static class PluginWebHost
     /// <param name="exception">What went wrong. Its address and the words of Dependency-Track go to the log only.</param>
     /// <param name="message">What went wrong, for people.</param>
     public static PluginException Explain(HubException exception, string message) =>
-        new(message, new HubException(DependencyTrackConnection.Redact(exception.Message)), exception.CanPassByItself);
+        new(message, new HubException(DependencyTrackConnection.Redact(exception.Message)), exception.CanPassByItself)
+        {
+            // Nothing is wrong with the source when a list changed while it was read
+            Failure = exception.IsIncomplete ? null : SourceFailures.Create(Description.Name, exception.InnerException, exception.StatusCode, TimeProvider.System.GetUtcNow()),
+        };
 }

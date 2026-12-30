@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using Google.Protobuf;
 using Yextly.Vardhall.Hub.SignIn;
+using Yextly.Vardhall.Web.Client.Contracts;
 using V1 = Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.Hub.Reading;
@@ -26,6 +27,9 @@ internal sealed record Question<TPart, T>
     /// <summary>Turns a complete answer into what the pages are made of. Fails when it makes no sense.</summary>
     public required Func<IReadOnlyList<TPart>, T> Create { get; init; }
 
+    /// <summary>Finds why a source of the plugin could not be read, although there is an answer.</summary>
+    public Func<TPart, PluginFailure?> FindCause { get; init; } = _ => null;
+
     /// <exception cref="PluginFailureException">There is no complete answer that makes sense.</exception>
     public required Func<CancellationToken, Task<PluginReply<TPart, T>>> AskAsync { get; init; }
 }
@@ -42,7 +46,8 @@ internal sealed record PluginReply<TPart, T>(IReadOnlyList<TPart> Parts, T Conte
 
 /// <param name="Answer">The last complete one. Null when there never was one.</param>
 /// <param name="Failure">Why it is not current, for people. Null when it is.</param>
-internal readonly record struct CachedAnswer<T>(Dated<T>? Answer, string? Failure);
+/// <param name="Causes">Why the sources of the plugin could not be read, for administrators.</param>
+internal readonly record struct CachedAnswer<T>(Dated<T>? Answer, string? Failure, IReadOnlyList<PluginFailure> Causes);
 
 /// <summary>Asks a plugin only when its last answer is not valid any more, and keeps that answer when the plugin fails.</summary>
 internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<AnswerCache> logger)
@@ -85,12 +90,12 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
             var stored = await FindAsync(question.Key, cancellationToken).ConfigureAwait(false);
             if (!question.IsChanged && IsValid(stored) && (Read(question, stored) is { } valid))
             {
-                return new CachedAnswer<T>(valid, null);
+                return new CachedAnswer<T>(valid.Answer, null, valid.Causes);
             }
 
             if (refusal != null)
             {
-                return new CachedAnswer<T>(Read(question, stored), refusal);
+                return new CachedAnswer<T>(Read(question, stored)?.Answer, refusal, []);
             }
 
             try
@@ -98,11 +103,11 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
                 // What changes while the plugin answers can be missing in the answer
                 var askedAt = clock.GetUtcNow();
                 var reply = await question.AskAsync(cancellationToken).ConfigureAwait(false);
-                return new CachedAnswer<T>(await SaveAsync(question, reply, askedAt, cancellationToken).ConfigureAwait(false), null);
+                return new CachedAnswer<T>(await SaveAsync(question, reply, askedAt, cancellationToken).ConfigureAwait(false), null, FindCauses(question, reply.Parts));
             }
             catch (PluginFailureException ex)
             {
-                return new CachedAnswer<T>(Read(question, stored), ex.Message);
+                return new CachedAnswer<T>(Read(question, stored)?.Answer, ex.Message, ex.Cause is { } cause ? [cause] : []);
             }
         }
         finally
@@ -135,7 +140,7 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
     }
 
     /// <returns>Null when there is none, or it cannot be used.</returns>
-    private Dated<T>? Read<TPart, T>(Question<TPart, T> question, StoredAnswer? stored)
+    private (Dated<T> Answer, IReadOnlyList<PluginFailure> Causes)? Read<TPart, T>(Question<TPart, T> question, StoredAnswer? stored)
         where TPart : IMessage<TPart>
     {
         var now = clock.GetUtcNow();
@@ -147,7 +152,8 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
 
         try
         {
-            return new Dated<T>(question.Create(Unpack(question.Parser, stored.Content)), stored.ConfirmedAt < now ? stored.ConfirmedAt : now);
+            var parts = Unpack(question.Parser, stored.Content);
+            return (new Dated<T>(question.Create(parts), stored.ConfirmedAt < now ? stored.ConfirmedAt : now), FindCauses(question, parts));
         }
         catch (Exception ex) when (ex is InvalidProtocolBufferException or InvalidDataException or InvalidOperationException or FormatException or KeyNotFoundException or ArgumentException)
         {
@@ -155,6 +161,9 @@ internal sealed partial class AnswerCache(IAnswerStore store, TimeProvider clock
             return null;
         }
     }
+
+    private static List<PluginFailure> FindCauses<TPart, T>(Question<TPart, T> question, IReadOnlyList<TPart> parts)
+        where TPart : IMessage<TPart> => [.. parts.Select(question.FindCause).OfType<PluginFailure>()];
 
     private async Task<Dated<T>> SaveAsync<TPart, T>(Question<TPart, T> question, PluginReply<TPart, T> reply, DateTimeOffset askedAt, CancellationToken cancellationToken)
         where TPart : IMessage<TPart>

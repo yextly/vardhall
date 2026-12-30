@@ -9,6 +9,8 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.Hub.FalseAlarms;
+using Yextly.Vardhall.Plugins;
+using Yextly.Vardhall.Web.Client.Contracts;
 using V1 = Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.Hub.Reading;
@@ -18,6 +20,9 @@ internal sealed partial class PluginContainer : IDisposable
 {
     private const int MaximumReason = 500;
     private const int MaximumId = 100;
+
+    // Enough to find the cause. The problems in the answer still name all of them
+    private const int MaximumCauses = 20;
 
     // A gRPC server takes messages up to 4 MB when nobody changes that
     private const int PartSize = 1024 * 1024;
@@ -107,7 +112,7 @@ internal sealed partial class PluginContainer : IDisposable
         // With the time of the import, because a new SBOM has other components. The old ones stay true for the old one, also when the plugin fails
         // The 2 is for what an answer has. One from before the operating systems would hide them for a month
         var question = $"components/2/{build.Uuid}/{build.LastImport?.UtcTicks}";
-        var (answer, failure) = await ReadAsync(
+        var (answer, failure, _) = await ReadAsync(
             plugin,
             question,
             null,
@@ -307,9 +312,11 @@ internal sealed partial class PluginContainer : IDisposable
             ReplacesNewer = question == Fixes,
             Parser = parser,
             Create = create,
+            FindCause = x => FindFailure(x) is { } failure ? CreateCause(failure) : null,
             AskAsync = x => AskAsync(plugin.Name, async () =>
             {
                 var parts = new List<TPart>();
+                var causes = 0;
                 using var call = ask(CreateOptions(_longWait, x));
                 await foreach (var part in call.ResponseStream.ReadAllAsync(x).ConfigureAwait(false))
                 {
@@ -332,6 +339,16 @@ internal sealed partial class PluginContainer : IDisposable
                     if (part is V1.FixesPart { PartCase: V1.FixesPart.PartOneofCase.Problem } fixes)
                     {
                         fixes.Problem = Clean(fixes.Problem);
+                    }
+
+                    if (FindFailure(part) is { } failure)
+                    {
+                        if (++causes > MaximumCauses)
+                        {
+                            continue;
+                        }
+
+                        failure.Source = Clean(failure.Source);
                     }
 
                     parts.Add(part);
@@ -362,12 +379,53 @@ internal sealed partial class PluginContainer : IDisposable
         catch (RpcException ex)
         {
             LogFailure(Label, ex.StatusCode, FindConnectionError(ex)?.ToString() ?? Clean(ex.Status.Detail));
-            throw new PluginFailureException(Explain(name, ex), CanPassByItself(ex));
+            throw new PluginFailureException(Explain(name, ex), CanPassByItself(ex)) { Cause = SourceFailures.Read(ex.Trailers) is { } failure ? CreateCause(failure) : null };
         }
         catch (Exception ex) when (ex is FormatException or KeyNotFoundException or ArgumentException or InvalidOperationException)
         {
             LogFailure(Label, StatusCode.DataLoss, ex.GetType().Name);
             throw new PluginFailureException($"The answer of {name} could not be used.");
+        }
+    }
+
+    private static V1.SourceFailure? FindFailure<TPart>(TPart part) => part switch
+    {
+        V1.LifecyclePart x => x.Failure,
+        V1.RetirementsPart x => x.Failure,
+        V1.FixesPart x => x.Failure,
+        _ => null,
+    };
+
+    private PluginFailure CreateCause(V1.SourceFailure failure) => new()
+    {
+        Source = Clean(failure.Source),
+        Kind = failure.Kind switch
+        {
+            V1.SourceFailureKind.NameNotFound => PluginFailureKind.NameNotFound,
+            V1.SourceFailureKind.NoConnection => PluginFailureKind.NoConnection,
+            V1.SourceFailureKind.NoSecureConnection => PluginFailureKind.NoSecureConnection,
+            V1.SourceFailureKind.Proxy => PluginFailureKind.Proxy,
+            V1.SourceFailureKind.Timeout => PluginFailureKind.Timeout,
+            V1.SourceFailureKind.HttpStatus => PluginFailureKind.HttpStatus,
+            V1.SourceFailureKind.UnusableAnswer => PluginFailureKind.UnusableAnswer,
+            // A newer plugin can say more
+            _ => PluginFailureKind.Unknown,
+        },
+        HttpStatus = failure.HasHttpStatus && (failure.HttpStatus is >= 100 and <= 599) ? failure.HttpStatus : null,
+        AttemptedAt = ReadTime(failure.AttemptedAt),
+        NextAttemptAt = ReadTime(failure.NextAttemptAt),
+    };
+
+    // A wrong time in a detail must not cost the whole answer
+    private static DateTimeOffset? ReadTime(Timestamp? time)
+    {
+        try
+        {
+            return time?.ToDateTimeOffset();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            return null;
         }
     }
 

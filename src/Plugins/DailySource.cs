@@ -14,7 +14,8 @@ namespace Yextly.Vardhall.Plugins;
 /// <param name="ConfirmedAt">When the source last said that these are current.</param>
 /// <param name="ValidFor">How long the source is not asked again.</param>
 /// <param name="Problem">Why they are not newer, for people. Null when they are current.</param>
-public sealed record DailyAnswer<T>(IReadOnlyList<T> Items, DateTimeOffset ConfirmedAt, TimeSpan ValidFor, string? Problem)
+/// <param name="Failure">The cause of the problem. Null when they are current.</param>
+public sealed record DailyAnswer<T>(IReadOnlyList<T> Items, DateTimeOffset ConfirmedAt, TimeSpan ValidFor, string? Problem, SourceFailure? Failure)
 {
     public Validity CreateValidity() => new() { ConfirmedAt = ConfirmedAt.ToTimestamp(), ValidFor = ValidFor.ToDuration() };
 
@@ -87,7 +88,7 @@ public sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadO
 {
     private readonly SemaphoreSlim _lock = new(1);
     private Download? _last;
-    private (string Reason, DateTimeOffset Time)? _failure;
+    private (string Reason, DateTimeOffset Time, SourceFailure Cause)? _failure;
 
     /// <exception cref="PluginException">The source was never read.</exception>
     public async Task<DailyAnswer<T>> GetAsync(CancellationToken cancellationToken)
@@ -102,8 +103,8 @@ public sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadO
             }
 
             return _last != null
-                ? new DailyAnswer<T>(_last.Items, _last.ConfirmedAt, GetNextTime() - clock.GetUtcNow(), _failure?.Reason)
-                : throw new PluginException(_failure!.Value.Reason, canPassByItself: true);
+                ? new DailyAnswer<T>(_last.Items, _last.ConfirmedAt, GetNextTime() - clock.GetUtcNow(), _failure?.Reason, _failure?.Cause)
+                : throw new PluginException(_failure!.Value.Reason, canPassByItself: true) { Failure = _failure.Value.Cause };
         }
         finally
         {
@@ -132,7 +133,9 @@ public sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadO
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (ex is HttpRequestException or OperationCanceledException or FormatException))
         {
             Log.NotUpdated(logger, name, ex.InnerException == null ? ex.Message : $"{ex.Message} {ex.InnerException.Message}");
-            _failure = (ex is FormatException ? $"The answer of {name} could not be used." : $"{name} did not answer as expected.", clock.GetUtcNow());
+            var now = clock.GetUtcNow();
+            var cause = SourceFailures.Create(name, ex, (ex as HttpRequestException)?.StatusCode, now, now + DailySource.PauseAfterFailure);
+            _failure = (ex is FormatException ? $"The answer of {name} could not be used." : $"{name} did not answer as expected.", now, cause);
         }
     }
 
@@ -153,7 +156,7 @@ public sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadO
 
         if (response.StatusCode != HttpStatusCode.OK)
         {
-            throw new HttpRequestException($"The answer was {(int)response.StatusCode}.");
+            throw new HttpRequestException($"The answer was {(int)response.StatusCode}.", null, response.StatusCode);
         }
 
         var items = read(await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false));
@@ -170,7 +173,7 @@ public sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadO
         }
         catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
         {
-            throw new HttpRequestException("The answer could not be unpacked.", ex);
+            throw new HttpRequestException(HttpRequestError.InvalidResponse, "The answer could not be unpacked.", ex);
         }
     }
 

@@ -117,7 +117,7 @@ internal static class Api
         pluginGroup.MapGet("/plugins", async (HubReader reader, ClaimsPrincipal user, TimeProvider clock, CancellationToken token) =>
         {
             var plugins = await reader.GetPluginsAsync(token).ConfigureAwait(false);
-            var shown = Access.MaySeeCauses(user, settings) ? plugins : [.. plugins.Select(x => x with { Reason = null, IsReasonHidden = x.Reason != null })];
+            var shown = Access.MaySeeCauses(user, settings) ? plugins : [.. plugins.Select(x => x with { Reason = null, IsReasonHidden = x.Reason != null, Failures = [], IsAnswerMissing = false, IsAnswerRefused = false, Container = null, Id = null })];
             return Results.Ok(new Answer<IReadOnlyList<PluginStatus>> { ReadAt = clock.GetUtcNow(), Problems = [], Content = shown });
         });
 

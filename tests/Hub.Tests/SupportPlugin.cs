@@ -24,6 +24,9 @@ internal sealed class SupportPlugin : IAsyncDisposable
 
     public bool IsFailing { get; set; }
 
+    /// <summary>The cause when it fails.</summary>
+    public SourceFailure? Failure { get; set; }
+
     /// <summary>The answer waits for this.</summary>
     public Task Gate { get; set; } = Task.CompletedTask;
 
@@ -63,6 +66,9 @@ internal sealed class SupportPlugin : IAsyncDisposable
         return product;
     }
 
+    /// <summary>Nothing answers at its address any more.</summary>
+    public Task StopAsync() => _app!.StopAsync(TestContext.Current.CancellationToken);
+
     public ValueTask DisposeAsync() => _app?.DisposeAsync() ?? ValueTask.CompletedTask;
 
     private sealed class Service(SupportPlugin plugin) : Lifecycle.LifecycleBase
@@ -73,7 +79,7 @@ internal sealed class SupportPlugin : IAsyncDisposable
             await plugin.Gate.WaitAsync(context.CancellationToken).ConfigureAwait(false);
             if (plugin.IsFailing)
             {
-                throw new PluginException("The source has a pause.", canPassByItself: true);
+                throw new PluginException("The source has a pause.", canPassByItself: true) { Failure = plugin.Failure };
             }
 
             await responseStream.WriteAsync(new LifecyclePart { Validity = plugin.Validity }).ConfigureAwait(false);

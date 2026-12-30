@@ -212,6 +212,57 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
         Assert.Equal(2, parts.Count(x => x.PartCase == LifecyclePart.PartOneofCase.Product));
     }
 
+    public static TheoryData<string, SourceFailureKind, int?> Causes => new()
+    {
+        { "name", SourceFailureKind.NameNotFound, null },
+        { "connection", SourceFailureKind.NoConnection, null },
+        { "end", SourceFailureKind.NoConnection, null },
+        { "certificate", SourceFailureKind.NoSecureConnection, null },
+        { "proxy", SourceFailureKind.Proxy, 403 },
+        { "timeout", SourceFailureKind.Timeout, null },
+        { "status", SourceFailureKind.HttpStatus, 503 },
+        { "content", SourceFailureKind.UnusableAnswer, null },
+    };
+
+    [Theory]
+    [MemberData(nameof(Causes))]
+    public async Task AFailureHasItsCauseWithOrWithoutOlderDates(string problem, SourceFailureKind kind, int? status)
+    {
+        await using var plugin = await StartAsync();
+        Break(problem);
+
+        var failure = SourceFailures.Read((await Assert.ThrowsAsync<RpcException>(() => ReadAsync(plugin))).Trailers)!;
+        Assert.Equal(("endoflife.date", kind, status), (failure.Source, failure.Kind, failure.HasHttpStatus ? failure.HttpStatus : null));
+        Assert.Equal((_clock.Now, _clock.Now + DailySource.PauseAfterFailure), (failure.AttemptedAt.ToDateTimeOffset(), failure.NextAttemptAt.ToDateTimeOffset()));
+        Assert.DoesNotContain("example.com", failure.ToString(), StringComparison.Ordinal);
+
+        _source.Reset();
+        _clock.Now += DailySource.PauseAfterFailure;
+        Assert.DoesNotContain(await ReadAsync(plugin), x => x.PartCase == LifecyclePart.PartOneofCase.Failure);
+
+        Break(problem);
+        _clock.Now += DailySource.Lifetime;
+        var parts = await ReadAsync(plugin);
+        Assert.Equal((kind, _clock.Now), (parts[2].Failure.Kind, parts[2].Failure.AttemptedAt.ToDateTimeOffset()));
+        Assert.Equal(2, parts.Count(x => x.PartCase == LifecyclePart.PartOneofCase.Product));
+    }
+
+    private void Break(string problem)
+    {
+        switch (problem)
+        {
+            case "name": _source.Error = new HttpRequestException(HttpRequestError.NameResolutionError, Address); break;
+            case "connection": _source.Error = new HttpRequestException(HttpRequestError.ConnectionError, Address); break;
+            case "end": _source.Error = new HttpRequestException(HttpRequestError.ResponseEnded, Address); break;
+            case "certificate": _source.Error = new HttpRequestException(HttpRequestError.SecureConnectionError, Address); break;
+            case "proxy": _source.Error = new HttpRequestException(HttpRequestError.ProxyTunnelError, Address, null, HttpStatusCode.Forbidden); break;
+            case "timeout": _source.Error = new TaskCanceledException(Address, new TimeoutException()); break;
+            case "status": _source.Status = HttpStatusCode.ServiceUnavailable; break;
+            case "content": _source.Content = "<html>"; break;
+            default: Assert.Fail("There is no such problem."); break;
+        }
+    }
+
     [Fact]
     public async Task WithoutAnyDatesItFailsAndDoesNotAskAllTheTime()
     {
@@ -271,6 +322,8 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
 
         public bool IsDown { get; set; }
 
+        public Exception? Error { get; set; }
+
         public int Requests { get; private set; }
 
         public List<HttpStatusCode> Answers { get; } = [];
@@ -283,7 +336,7 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
             _version++;
         }
 
-        public void Reset() => (Content, Status, IsDown, _version) = (Products, HttpStatusCode.OK, false, _version + 1);
+        public void Reset() => (Content, Status, IsDown, Error, _version) = (Products, HttpStatusCode.OK, false, null, _version + 1);
 
         public Task BlockAsync()
         {
@@ -299,6 +352,11 @@ public sealed class EndOfLifePluginTests : PluginContractTests, IDisposable
             {
                 await using var registration = cancellationToken.Register(() => _isGivenUp.TrySetResult());
                 await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+
+            if (Error != null)
+            {
+                throw Error;
             }
 
             if (IsDown)

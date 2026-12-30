@@ -3,6 +3,9 @@
 // Every call needs the metadata "authorization: Bearer <key of the plugin>".
 // A list is complete only when the call ends with the status OK. A plugin never
 // ends a list early without an error, because a short list looks like a good result.
+//
+// When a call fails because of the source of the plugin, the trailer
+// "vardhall-source-failure-bin" can have a SourceFailure, so that administrators see the cause.
 syntax = "proto3";
 
 package vardhall.plugins.v1;
@@ -68,6 +71,35 @@ message Validity {
   google.protobuf.Timestamp confirmed_at = 1;
   // From now on, and 30 days at most. Not a time, because the clocks of two computers can differ.
   google.protobuf.Duration valid_for = 2;
+}
+
+// Why the plugin could not read its source the last time. Only administrators see it. Without an address or a key.
+message SourceFailure {
+  // The name of the source, for people, such as "endoflife.date".
+  string source = 1;
+  SourceFailureKind kind = 2;
+  // What the source answered, such as 503. Missing when there was no answer.
+  optional int32 http_status = 3;
+  google.protobuf.Timestamp attempted_at = 4;
+  // The plugin does not ask its source again before this. Missing when it asks at every call.
+  google.protobuf.Timestamp next_attempt_at = 5;
+}
+
+enum SourceFailureKind {
+  SOURCE_FAILURE_KIND_UNSPECIFIED = 0;
+  // The name of its server was not found.
+  SOURCE_FAILURE_KIND_NAME_NOT_FOUND = 1;
+  // Or it ended before the answer was complete.
+  SOURCE_FAILURE_KIND_NO_CONNECTION = 2;
+  // Such as a certificate that is not trusted.
+  SOURCE_FAILURE_KIND_NO_SECURE_CONNECTION = 3;
+  // A proxy on the way refused.
+  SOURCE_FAILURE_KIND_PROXY = 4;
+  SOURCE_FAILURE_KIND_TIMEOUT = 5;
+  // It answered with a status that is no success.
+  SOURCE_FAILURE_KIND_HTTP_STATUS = 6;
+  // It answered, and the content was not what the plugin expects.
+  SOURCE_FAILURE_KIND_UNUSABLE_ANSWER = 7;
 }
 
 message DescribeRequest {}
@@ -413,6 +445,8 @@ message FixesPart {
     PackageFixes package = 2;
     // What is missing or old in this answer, in words for the reader of a page. Without an address or a key.
     string problem = 3;
+    // The cause of a problem. There can be one for each source.
+    SourceFailure failure = 4;
   }
 }
 
@@ -445,6 +479,8 @@ message LifecyclePart {
     LifecycleProduct product = 2;
     // What is missing or old in this answer, in words for the reader of a page. Without an address or a key.
     string problem = 3;
+    // The cause of a problem. There can be one for each source.
+    SourceFailure failure = 5;
   }
   // Was a list for Kubernetes, which is a platform now.
   reserved 4;
@@ -506,6 +542,8 @@ message RetirementsPart {
     Retirement retirement = 3;
     // What is missing or old in this answer, in words for the reader of a page. Without an address or a key.
     string problem = 4;
+    // The cause of a problem. There can be one for each source.
+    SourceFailure failure = 5;
   }
 }
 

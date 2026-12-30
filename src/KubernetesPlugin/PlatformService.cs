@@ -22,6 +22,11 @@ internal sealed class PlatformService(DailySource<Retirement> apis, PluginList p
             await WriteAsync(new RetirementsPart { Problem = problem }).ConfigureAwait(false);
         }
 
+        if (answer.Failure is { } failure)
+        {
+            await WriteAsync(new RetirementsPart { Failure = failure }).ConfigureAwait(false);
+        }
+
         foreach (var api in answer.Items)
         {
             await WriteAsync(new RetirementsPart { Retirement = api }).ConfigureAwait(false);

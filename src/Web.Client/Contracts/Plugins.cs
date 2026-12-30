@@ -4,6 +4,9 @@ public enum PluginState
 {
     Working,
 
+    /// <summary>It answers, but could not read a source of its own the last time. So a part of its data is old or missing.</summary>
+    OldData,
+
     /// <summary>Its last complete answer is still shown, when there is one.</summary>
     Failed,
 
@@ -36,6 +39,21 @@ public sealed record PluginStatus
 
     /// <summary>There is a reason, and only administrators get it.</summary>
     public bool IsReasonHidden { get; init; }
+
+    /// <summary>Why its own sources could not be read. Only administrators get it.</summary>
+    public IReadOnlyList<PluginFailure> Failures { get; init; } = [];
+
+    /// <summary>It gave no complete answer that makes sense, and no cause. Only administrators get it.</summary>
+    public bool IsAnswerMissing { get; init; }
+
+    /// <summary>Vardhall itself decided not to use a part of what it has from the plugin, and the reason says why. Only administrators get it.</summary>
+    public bool IsAnswerRefused { get; init; }
+
+    /// <summary>Null when it never said it. Only administrators get it.</summary>
+    public string? Id { get; init; }
+
+    /// <summary>The name of its container in the log of Vardhall, with its place in the settings. Only administrators get it.</summary>
+    public string? Container { get; init; }
 
     /// <summary>The time of the data that is shown. Null when there is none.</summary>
     public DateTimeOffset? AnsweredAt { get; init; }

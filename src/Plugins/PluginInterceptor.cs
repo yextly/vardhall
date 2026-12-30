@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Google.Protobuf;
 using Grpc.Core;
 using Grpc.Core.Interceptors;
 using Microsoft.Extensions.Logging;
@@ -73,9 +74,12 @@ internal sealed partial class PluginInterceptor(PluginKey key, ILogger<PluginInt
     {
         LogFailure(method, exception.InnerException?.Message ?? exception.Message);
         return exception is PluginException problem
-            ? new RpcException(new Status(problem.CanPassByItself ? StatusCode.Unavailable : StatusCode.FailedPrecondition, problem.Message))
+            ? new RpcException(new Status(problem.CanPassByItself ? StatusCode.Unavailable : StatusCode.FailedPrecondition, problem.Message), CreateTrailers(problem))
             : new RpcException(new Status(StatusCode.Internal, "The plugin failed. Its log says why."));
     }
+
+    private static Metadata CreateTrailers(PluginException exception) =>
+        exception.Failure is { } failure ? new Metadata { { SourceFailures.TrailerName, failure.ToByteArray() } } : [];
 
     [LoggerMessage(Level = LogLevel.Error, Message = "{Method} failed. {Reason}")]
     private partial void LogFailure(string method, string reason);

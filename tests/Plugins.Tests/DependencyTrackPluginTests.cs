@@ -446,6 +446,31 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         Assert.DoesNotContain(_log.All, x => x.Contains(SourceKey, StringComparison.Ordinal) || x.Contains(TestedPlugin.Key, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("status", SourceFailureKind.HttpStatus, 503)]
+    [InlineData("connection", SourceFailureKind.NameNotFound, null)]
+    [InlineData("content", SourceFailureKind.UnusableAnswer, null)]
+    public async Task AFailureHasItsCause(string problem, SourceFailureKind kind, int? status)
+    {
+        _source.Override = x => !x.RequestUri!.AbsolutePath.EndsWith("/finding", StringComparison.Ordinal) ? null : problem switch
+        {
+            "status" => FakeHub.Refuse(HttpStatusCode.ServiceUnavailable),
+            "connection" => throw new HttpRequestException(HttpRequestError.NameResolutionError, "No such host"),
+            _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") },
+        };
+        await using var plugin = await StartAsync();
+
+        var failure = SourceFailures.Read((await Assert.ThrowsAsync<RpcException>(() => GetFindingsAsync(plugin))).Trailers)!;
+
+        Assert.Equal(("Dependency-Track", kind, status), (failure.Source, failure.Kind, failure.HasHttpStatus ? failure.HttpStatus : null));
+        Assert.NotNull(failure.AttemptedAt);
+        Assert.Null(failure.NextAttemptAt);
+    }
+
+    [Fact]
+    public void AListThatChangedMeanwhileIsNoFailureOfTheSource() =>
+        Assert.Null(PluginWebHost.Explain(new HubException("Only 1 of 2 items could be read.") { IsIncomplete = true }, "Only a part was sent.").Failure);
+
     [Fact]
     public void WithoutAnAddressItDoesNotStart()
     {

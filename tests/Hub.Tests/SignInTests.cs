@@ -71,12 +71,15 @@ public sealed class SignInTests
         var (status, body) = await administrator.SendAsync("GET", address);
         Assert.Equal(expected, status);
         Assert.Contains("needs the permission", body, StringComparison.Ordinal);
+        Assert.Equal(address == "api/plugins", body.Contains("\"httpStatus\":403", StringComparison.Ordinal));
 
         foreach (var reader in new[] { viewer, editor, key })
         {
             (status, body) = await reader.SendAsync("GET", address);
             Assert.Equal(expected, status);
             Assert.DoesNotContain("permission", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("403", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("Plugin container", body, StringComparison.Ordinal);
             Assert.NotEmpty(body);
         }
     }
