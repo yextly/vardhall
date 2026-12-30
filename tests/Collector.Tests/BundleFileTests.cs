@@ -107,6 +107,32 @@ public sealed class BundleFileTests
         AssertRejected("cannot have control characters", x => x["components"]![2]![field] = value);
     }
 
+    /// <summary>A terminal would obey them.</summary>
+    [Theory]
+    [InlineData("of a container has to be its repository", """{ "type": "container", "bom-ref": "x", "name": "regis\u001btry.example.com/web/x", "version": "1" }""")]
+    [InlineData("of a container has to be its tag", """{ "type": "container", "bom-ref": "x", "name": "registry.example.com/web/x", "version": "1\u001b" }""")]
+    [InlineData("has no version", """{ "type": "application", "bom-ref": "x", "name": "x\u001b" }""")]
+    [InlineData("components of its own", """{ "type": "file", "name": "x\u001b", "components": [{}] }""")]
+    [InlineData("Two components", """{ "type": "application", "bom-ref": "cart\u001b", "name": "x", "version": "1" }""")]
+    [InlineData("not valid CycloneDX", """{ "type": "application", "x\u001b": 1, "x\u001b": 2 }""")]
+    public void NoMessageHasControlCharactersOfTheFile(string reason, string component)
+    {
+        var bom = Bundle();
+        bom["components"]![2]!["bom-ref"] = "cart\u001b";
+        bom["components"]!.AsArray().Add(JsonNode.Parse(component));
+
+        AssertHasNoControlCharacters(reason, bom);
+    }
+
+    [Fact]
+    public void NoMessageAboutWhatIsInsideHasControlCharactersOfTheFile()
+    {
+        var bom = Bundle();
+        bom["dependencies"]![1]!["dependsOn"] = new JsonArray("missing\u001b");
+
+        AssertHasNoControlCharacters("which is no application", bom);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(2)]
@@ -136,6 +162,13 @@ public sealed class BundleFileTests
         change(bom);
 
         Assert.Contains(reason, Assert.Throws<CollectionException>(() => Create(bom)).Message, StringComparison.Ordinal);
+    }
+
+    private static void AssertHasNoControlCharacters(string reason, JsonObject bom)
+    {
+        var message = Assert.Throws<CollectionException>(() => Create(bom)).Message;
+        Assert.Contains(reason, message, StringComparison.Ordinal);
+        Assert.DoesNotContain(message, char.IsControl);
     }
 
     private static SbomUpload Create(JsonObject bom) => SbomUpload.Create(bom.ToBytes(), "Suite", "7.0", isLatest: true, line: null);

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Uploads;
 
 namespace Yextly.Vardhall.Collector.Images;
 
@@ -32,7 +33,7 @@ internal static class ImageBomCompleter
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
             // A value has another type than CycloneDX allows, or is there twice
-            throw new CollectionException($"The SBOM is not valid CycloneDX: {ex.Message}", ex);
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {SbomUpload.Show(ex.Message)}", ex);
         }
     }
 
@@ -52,7 +53,7 @@ internal static class ImageBomCompleter
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
         {
-            throw new CollectionException($"The SBOM cannot be read: {ex.Message}", ex);
+            throw new CollectionException($"The SBOM cannot be read: {SbomUpload.Show(ex.Message)}", ex);
         }
 
         throw new CollectionException("The file is not a CycloneDX SBOM in JSON.");

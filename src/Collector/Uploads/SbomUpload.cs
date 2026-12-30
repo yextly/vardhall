@@ -132,7 +132,7 @@ internal sealed partial record SbomUpload
         {
             contents = type == Container
                 ? [new ContainerContent(new ContainerReference { Name = name, Version = version }, ReadApplications(applications))]
-                : throw new CollectionException($"Only the SBOM of a container can say which applications are inside, and this one describes: {type}.{(type == Bundle ? " A bundle lists them in its file." : "")}");
+                : throw new CollectionException($"Only the SBOM of a container can say which applications are inside, and this one describes: {Show(type)}.{(type == Bundle ? " A bundle lists them in its file." : "")}");
         }
 
         return new SbomUpload { Name = name, Version = version, Type = type, ComponentCount = count, IsLatest = isLatest, Line = line, Contents = contents, Content = content };
@@ -145,14 +145,17 @@ internal sealed partial record SbomUpload
     {
         if (!RepositoryName().IsMatch(name))
         {
-            throw new CollectionException($"The name of a container has to be its repository with the registry and without the tag, such as registry.example.com/web/shop. It is \"{name}\".");
+            throw new CollectionException($"The name of a container has to be its repository with the registry and without the tag, such as registry.example.com/web/shop. It is \"{Show(name)}\".");
         }
 
         if (!TagName().IsMatch(version))
         {
-            throw new CollectionException($"The version of a container has to be its tag, such as 1.4.0. It is \"{version}\".");
+            throw new CollectionException($"The version of a container has to be its tag, such as 1.4.0. It is \"{Show(version)}\".");
         }
     }
+
+    /// <summary>A part of the file as a message can have it. A terminal would obey the control characters.</summary>
+    public static string Show(string text) => string.Concat(text.Select(x => char.IsControl(x) ? '?' : x));
 
     private static HashSet<ApplicationReference> ReadApplications(IReadOnlyList<string> paths)
     {
@@ -208,7 +211,7 @@ internal sealed partial record SbomUpload
         }
         catch (JsonException ex)
         {
-            throw new CollectionException($"The SBOM cannot be read: {ex.Message}", ex);
+            throw new CollectionException($"The SBOM cannot be read: {Show(ex.Message)}", ex);
         }
     }
 
@@ -225,7 +228,7 @@ internal sealed partial record SbomUpload
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
         {
-            throw new CollectionException($"The SBOM is not valid CycloneDX: {ex.Message}", ex);
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {Show(ex.Message)}", ex);
         }
     }
 

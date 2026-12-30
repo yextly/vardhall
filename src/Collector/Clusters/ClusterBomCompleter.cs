@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.DotNet;
 using Yextly.Vardhall.Collector.Images;
+using Yextly.Vardhall.Collector.Uploads;
 
 namespace Yextly.Vardhall.Collector.Clusters;
 
@@ -18,7 +19,7 @@ internal static class ClusterBomCompleter
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
-            throw new CollectionException($"The SBOM is not valid CycloneDX: {ex.Message}", ex);
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {SbomUpload.Show(ex.Message)}", ex);
         }
     }
 
@@ -48,7 +49,7 @@ internal static class ClusterBomCompleter
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
             // A value has another type than CycloneDX allows, or is there twice
-            throw new CollectionException($"The SBOM is not valid CycloneDX: {ex.Message}", ex);
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {SbomUpload.Show(ex.Message)}", ex);
         }
     }
 
@@ -112,7 +113,7 @@ internal static class ClusterBomCompleter
         // Without it, the most important part of the cluster would look free of vulnerabilities
         return isKubernetesKnown
             ? new ClusterNames { Added = added, NotTranslated = [.. notTranslated] }
-            : throw new CollectionException($"The version of Kubernetes is not one that vulnerabilities are published for: {unknown}. EKS, GKE and OpenShift fix problems without changing it, so they are not supported.");
+            : throw new CollectionException($"The version of Kubernetes is not one that vulnerabilities are published for: {SbomUpload.Show(unknown)}. EKS, GKE and OpenShift fix problems without changing it, so they are not supported.");
     }
 
     // What Trivy writes about a cluster without its content: the system of a node, the images of Kubernetes, and runtimes other than containerd

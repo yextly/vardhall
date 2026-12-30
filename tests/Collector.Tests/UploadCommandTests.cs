@@ -89,6 +89,41 @@ public sealed class UploadCommandTests : IDisposable
         Assert.Contains(expected, _error.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>A terminal would obey them.</summary>
+    [Theory]
+    [InlineData("Only the SBOM of a container", """{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "x\u001b" } }, "components": [{}] }""")]
+    [InlineData("not valid CycloneDX", """{ "bomFormat": "CycloneDX", "metadata": { "x\u001b": 1, "x\u001b": 2 }, "components": [{}] }""")]
+    public async Task NoMessageHasControlCharactersOfTheFile(string expected, string content)
+    {
+        Assert.Equal(UploadCommand.Failed, await RunAsync(content, contains: ["applications/a/1"]));
+
+        Assert.Contains(expected, _error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain('\u001b', _error.ToString());
+    }
+
+    /// <summary>The first one is no JSON, and the reader repeats what it found.</summary>
+    [Theory]
+    [InlineData("invalid JSON literal", "{ \"a\": t\u001b[31mred, \"b\": 1 }")]
+    [InlineData("cannot be read", """{ "bomFormat": "CycloneDX", "x\u001b": 1, "x\u001b": 2, "components": [{}] }""")]
+    [InlineData("not valid CycloneDX", """{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "platform", "purl": "pkg:k8s/k8s.io%2Fkubernetes@1.35.6" } }, "components": [{ "type": "library", "name": "x", "y\u001b": 1, "y\u001b": 2 }] }""")]
+    [InlineData("The version of Kubernetes", """{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "platform", "purl": "pkg:k8s/k8s.io%2Fkubernetes@1.35.6-x\u001b" } }, "components": [{ "type": "library", "name": "x" }] }""")]
+    public async Task NoMessageAboutAnUnreadableFileHasItsControlCharacters(string expected, string content)
+    {
+        Assert.Equal(UploadCommand.Failed, await RunAsync(content));
+
+        Assert.Contains(expected, _error.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain('\u001b', _error.ToString());
+    }
+
+    [Fact]
+    public async Task TheMessageAfterAnUploadHasNoControlCharactersOfTheFile()
+    {
+        Assert.Equal(UploadCommand.Done, await RunAsync("""{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "x\u001b" } }, "components": [{ "type": "library", "name": "x" }] }"""));
+
+        Assert.Contains("Uploaded", _output.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain('\u001b', _output.ToString());
+    }
+
     [Fact]
     public async Task TheApplicationsInsideHaveToFitInAnAddress()
     {

@@ -34,7 +34,7 @@ internal static class BundleFile
 
             if (component!["components"] is JsonArray { Count: > 0 })
             {
-                throw new CollectionException($"{name} has components of its own. The hub would lose where they belong. List them all in \"components\", and link them in \"dependencies\".");
+                throw new CollectionException($"{SbomUpload.Show(name)} has components of its own. The hub would lose where they belong. List them all in \"components\", and link them in \"dependencies\".");
             }
 
             if (type is not ("container" or "application"))
@@ -42,7 +42,7 @@ internal static class BundleFile
                 continue;
             }
 
-            var version = GetText(component, "version") ?? throw new CollectionException($"{name} has no version.");
+            var version = GetText(component, "version") ?? throw new CollectionException($"{SbomUpload.Show(name)} has no version.");
             if (type == "container")
             {
 #pragma warning disable CA1308
@@ -68,7 +68,7 @@ internal static class BundleFile
             var reference = GetText(component, "bom-ref") ?? throw new CollectionException($"{name} has no \"bom-ref\".");
             if (!components.TryAdd(reference, (type, name, version)))
             {
-                throw new CollectionException($"Two components have the \"bom-ref\" {reference}.");
+                throw new CollectionException($"Two components have the \"bom-ref\" {SbomUpload.Show(reference)}.");
             }
         }
 
@@ -92,7 +92,7 @@ internal static class BundleFile
                 var application = item?.GetValue<string>() ?? "";
                 if (!components.TryGetValue(application, out var target) || (target.Type != "application"))
                 {
-                    throw new CollectionException($"{Describe(components[container])} depends on {application}, which is no application of the bundle.");
+                    throw new CollectionException($"{Describe(components[container])} depends on {SbomUpload.Show(application)}, which is no application of the bundle.");
                 }
 
                 delivered.Add(application);
@@ -115,7 +115,7 @@ internal static class BundleFile
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
-            throw new CollectionException($"The SBOM is not valid CycloneDX: {ex.Message}", ex);
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {SbomUpload.Show(ex.Message)}", ex);
         }
     }
 
