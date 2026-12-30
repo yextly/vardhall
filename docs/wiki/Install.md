@@ -67,6 +67,18 @@ These commands run it from the source, with the .NET 11 SDK. The [images](#conta
 - Restart the hub when `/alive` does not answer. Send it no requests while `/health` fails, which means that it does not reach its database. **Do not use `/health` for restarts,** because they do not help then. With `--AllowedHosts`, both
   need one of these names in the header `Host`
 
+## The command-line tool
+
+The [README](../../README.md#use-the-command-line-tool) says how to download `vardhall` and check it with `SHA256SUMS`.
+
+For releases after 0.1.0, the [GitHub CLI](https://cli.github.com) can also prove that the release workflow of this repository built a file. Sign in once with `gh auth login`:
+
+```bash
+gh attestation verify vardhall-linux-x64 --repo yextly/vardhall --signer-workflow yextly/vardhall/.github/workflows/release.yaml
+```
+
+The program for macOS is not notarized by Apple, so macOS can refuse to open it. Check the file as above, then [allow it](https://support.apple.com/en-us/102445) with "Open Anyway" in the settings "Privacy & Security".
+
 ## Update
 
 1. Update the hub, the plugins and the command `vardhall` together

@@ -31,14 +31,14 @@ docker compose up -d --build
 
 ## Use the command-line tool
 
-Download `vardhall` for Windows or Linux (x64), and `SHA256SUMS`, from the [releases](https://github.com/yextly/vardhall/releases). On Linux:
+Download `vardhall` for Windows or Linux (x64), and `SHA256SUMS`, from the [releases](https://github.com/yextly/vardhall/releases). Releases after 0.1.0 also have it for Linux and macOS on ARM64. On Linux:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
 install vardhall-linux-x64 /usr/local/bin/vardhall
 ```
 
-.NET does not have to be installed. On Linux, OpenSSL does. The release can be older than this page.
+.NET does not have to be installed. On Linux, OpenSSL does. The release can be older than this page. [Install](docs/wiki/Install.md#the-command-line-tool) says how to verify where a file was built, and how to allow the program on macOS.
 
 | Command | Does |
 | --- | --- |

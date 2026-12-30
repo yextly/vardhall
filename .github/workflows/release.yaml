@@ -24,6 +24,9 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+      # For the attestation
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout
@@ -112,6 +115,12 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Before the images, so a failure here does not leave a version half published
+      - name: Attest the files of the collector
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/collector/SHA256SUMS
 
       # Last, so nothing is published unless every image and SBOM was built
       - name: Push images

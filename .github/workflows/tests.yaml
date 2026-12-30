@@ -51,6 +51,47 @@ jobs:
           chmod +x scripts/publish-collector.sh
           ./scripts/publish-collector.sh "$RUNNER_TEMP/collector"
 
+      - name: Keep it for the job "binaries"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: collector
+          path: ${{ runner.temp }}/collector
+          if-no-files-found: error
+          retention-days: 1
+
+  # They are built on Linux x64, which cannot run them
+  binaries:
+    name: binaries (${{ matrix.file }})
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            file: vardhall-linux-arm64
+          - runner: macos-15
+            file: vardhall-osx-arm64
+
+    steps:
+      - name: Download the collector
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: collector
+
+      - name: Run it on itself
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          shasum -a 256 --check --ignore-missing SHA256SUMS
+          mkdir app
+          cp "$FILE" app/
+          chmod +x "$FILE"
+          "./$FILE" --version
+          "./$FILE" collect --dotnet app --out app.cdx.json
+          grep -q '"YamlDotNet"' app.cdx.json
+
   collectors:
     runs-on: ubuntu-latest
     timeout-minutes: 15
