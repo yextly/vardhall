@@ -275,7 +275,7 @@ internal static class SupportViews
             ExtendedLastDay = match.Release?.Extended?.LastDay,
             PolicyLink = match.Product.PolicyLink,
             SourceLink = match.Product.SourceLink,
-            Environments = used.SelectMany(snapshot.GetEnvironments).Where(counts ?? (_ => true)).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            Environments = used.SelectMany(snapshot.GetEnvironments).Where(counts ?? (_ => true)).Distinct(StringComparer.Ordinal).Count(),
             Products = FindingViews.GetProducts(snapshot, used.Count > 0 ? used : projects),
             Use = used.Count > 0 ? FindingUse.InUse : projects.Exists(x => x.IsLatest) ? FindingUse.Newest : FindingUse.Other,
             Newest = FindingViews.Summarize([.. GetNewest(snapshot, report, key, projects).Select(x => x.IsAffected)]),

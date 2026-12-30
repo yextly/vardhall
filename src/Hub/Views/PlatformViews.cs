@@ -78,7 +78,7 @@ internal static class PlatformViews
     private static RetirementSummary Summarize(Snapshot snapshot, SupportReport report, Retirement retirement, List<HubProject> projects, Version? lowest) => new()
     {
         Entry = CreateEntry(retirement, lowest, report.Today),
-        Environments = projects.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+        Environments = projects.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.Ordinal).Count(),
         Products = FindingViews.GetProducts(snapshot, projects),
         Use = FindingViews.GetUse(snapshot, projects),
         Newest = FindingViews.Summarize([.. projects

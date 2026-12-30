@@ -5,6 +5,12 @@ public sealed record Overview
     /// <summary>The open findings in builds that an environment uses. Null when the findings could not be read.</summary>
     public required int? FindingsInUse { get; init; }
 
+    /// <summary>How many of them are urgent. Null when the findings could not be read.</summary>
+    public int? UrgentInUse { get; init; }
+
+    /// <summary>How many of the others have no likelihood. They can be urgent, and nobody knows it. Null when the findings could not be read.</summary>
+    public int? WithoutLikelihoodInUse { get; init; }
+
     /// <summary>Whether something in use was not looked at by every source, so there can be more than this. False when nothing is known at all.</summary>
     public bool CanBeMore { get; init; }
 
@@ -28,8 +34,20 @@ public sealed record Overview
 
     public required int Environments { get; init; }
 
-    /// <summary>The ones whose data are so old that something else can run there now.</summary>
-    public IReadOnlyList<string> OldEnvironments { get; init; } = [];
+    /// <summary>The ones where a report ends soon.</summary>
+    public IReadOnlyList<string> EndingEnvironments { get; init; } = [];
+
+    /// <summary>The ones where a report is over, so something else can run there now.</summary>
+    public IReadOnlyList<string> OverEnvironments { get; init; } = [];
+
+    /// <summary>The active builds that end soon.</summary>
+    public int EndingBuilds { get; init; }
+
+    /// <summary>The active builds whose time is over.</summary>
+    public int OverBuilds { get; init; }
+
+    /// <summary>When the first of all that end soon does.</summary>
+    public DateTimeOffset? NextEnd { get; init; }
 
     /// <summary>For how many of them nobody knows how old the data are.</summary>
     public int EnvironmentsOfUnknownAge { get; init; }
@@ -63,6 +81,9 @@ public sealed record MissingBuild
     public required BuildLink Build { get; init; }
 
     public required IReadOnlyList<BuildLink> Bundles { get; init; }
+
+    /// <summary>The containers whose own upload says that it is inside.</summary>
+    public IReadOnlyList<BuildLink> Containers { get; init; } = [];
 
     /// <summary>Where it runs, or the containers that ship it.</summary>
     public required IReadOnlyList<string> Environments { get; init; }

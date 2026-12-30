@@ -1,0 +1,24 @@
+@* Nothing to look at behind a zero, or behind what is not known *@
+@if (Count is > 0)
+{
+    <a href="@Address" aria-label="@($"{Text.Number(Count)} {What}")" @onclick="Clicked">@Text.Number(Count)</a>
+}
+else
+{
+    @Text.Number(Count)
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public int? Count { get; set; }
+
+    [Parameter, EditorRequired]
+    public string Address { get; set; } = "";
+
+    /// <summary>What is counted. A screen reader says it after the number.</summary>
+    [Parameter, EditorRequired]
+    public string What { get; set; } = "";
+
+    [Parameter]
+    public EventCallback Clicked { get; set; }
+}

@@ -37,7 +37,7 @@ public sealed class UploadCommandTests : IDisposable
     [Fact]
     public void OnlyTheSettingsStillGoToDependencyTrackDirectly()
     {
-        foreach (var command in new[] { UploadCommand.Create(), MarkCommand.Create(), AffectedCommand.Create() })
+        foreach (var command in new[] { UploadCommand.Create(), LinkCommand.Create(), LinkCommand.CreateUnlink(), AffectedCommand.Create() })
         {
             Assert.Contains(command.Options, x => x.Name == "--hub");
             Assert.DoesNotContain(command.Options, x => x.Name == "--dependency-track");
@@ -57,6 +57,63 @@ public sealed class UploadCommandTests : IDisposable
         Assert.All(_server.Requests, x => Assert.Equal("Bearer invented-key", x.Headers.Authorization!.ToString()));
         Assert.Contains("registry.example.com/web/shop:2.0, container, 1 components", _output.ToString(), StringComparison.Ordinal);
         Assert.Empty(_waits);
+    }
+
+    [Fact]
+    public async Task AContainerSaysWhichApplicationsAreInside()
+    {
+        _server.Notes = ["A note"];
+
+        // The same one twice is one
+        Assert.Equal(UploadCommand.Done, await RunAsync(contains: ["applications/shop-cart/3.1.0", "Applications/Shop-Cart/3.1.0", "applications/tools/reports/1.0%2Fbeta"]));
+
+        Assert.Equal(
+            "/api/v1/uploads?name=registry.example.com%2Fweb%2Fshop&version=2.0&latest=false&contains=applications%2Fshop-cart%2F3.1.0&contains=applications%2Ftools%2Freports%2F1.0%252Fbeta",
+            _server.Requests[0].RequestUri!.PathAndQuery);
+        Assert.EndsWith($"A note{_output.NewLine}", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("container", "shop-cart/3.1.0", "A path starts with")]
+    [InlineData("container", "applications/shop-cart", "has no version")]
+    [InlineData("container", "applications/shop-cart/", "is not one application")]
+    [InlineData("container", "containers/registry.example.com/web/shop/1.4.0", "is not one application")]
+    [InlineData("container", "applications/shop-cart%0A/3.1.0", "cannot have control characters")]
+    [InlineData("container", "applications/shop-cart/3.1.0 ", "or start or end with a space")]
+    [InlineData("application", "applications/shop-cart/3.1.0", "Only the SBOM of a container")]
+    public async Task AWrongApplicationInsideIsRejected(string type, string path, string expected)
+    {
+        Assert.Equal(UploadCommand.Failed, await RunAsync(Sbom(type), contains: ["applications/a/1", path]));
+
+        Assert.Empty(_server.Requests);
+        Assert.Contains(expected, _error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheApplicationsInsideHaveToFitInAnAddress()
+    {
+        Assert.Equal(UploadCommand.Failed, await RunAsync(contains: [.. Enumerable.Range(0, 300).Select(x => $"applications/application-{x}/1.0")]));
+
+        Assert.Empty(_server.Requests);
+        Assert.Contains("List them in a bundle instead.", _error.ToString(), StringComparison.Ordinal);
+
+        // As many short ones as are accepted. A server refuses a first line above 8192 bytes
+        var count = Enumerable.Range(1, 400).Last(x => IsAccepted(Paths(x)));
+        Assert.Equal(UploadCommand.Done, await RunAsync(contains: Paths(count)));
+        Assert.InRange(_server.Requests[0].RequestUri!.PathAndQuery.Length, 5000, 7500);
+
+        static string[] Paths(int count) => [.. Enumerable.Range(0, count).Select(x => $"applications/a-{x}/1.0")];
+        static bool IsAccepted(string[] paths)
+        {
+            try
+            {
+                return SbomUpload.Create(Encoding.UTF8.GetBytes(Sbom()), "registry.example.com/web/shop", "1.4.0", false, null, paths).Contents.Count == 1;
+            }
+            catch (CollectionException)
+            {
+                return false;
+            }
+        }
     }
 
     [Theory]
@@ -123,7 +180,7 @@ public sealed class UploadCommandTests : IDisposable
     {
         _folder.Write("sbom.json", new byte[SbomUpload.MaximumSize + 1]);
 
-        Assert.Equal(UploadCommand.Failed, await UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("sbom.json")), "a", "1", false, null, WaitAsync, _output, _error, TestContext.Current.CancellationToken));
+        Assert.Equal(UploadCommand.Failed, await UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("sbom.json")), "a", "1", false, null, [], WaitAsync, _output, _error, TestContext.Current.CancellationToken));
 
         Assert.Empty(_server.Requests);
         Assert.Contains("larger than 100 MB", _error.ToString(), StringComparison.Ordinal);
@@ -238,6 +295,7 @@ public sealed class UploadCommandTests : IDisposable
             "2.0",
             false,
             null,
+            [],
             (_, token) =>
             {
                 source.Cancel();
@@ -333,13 +391,13 @@ public sealed class UploadCommandTests : IDisposable
     public async Task AnEnvironmentIsRejected()
     {
         await AssertRejectedAsync(EnvironmentFile.Create("cluster-a", null, (EnvironmentFile.Shop, "2.0")).ToJsonString(), "cluster-a", "1");
-        Assert.Contains("vardhall mark", _error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("vardhall link --from", _error.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task AMissingFileIsRejected()
     {
-        Assert.Equal(UploadCommand.Failed, await UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("missing.json")), "a", "1", false, null, WaitAsync, _output, _error, TestContext.Current.CancellationToken));
+        Assert.Equal(UploadCommand.Failed, await UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("missing.json")), "a", "1", false, null, [], WaitAsync, _output, _error, TestContext.Current.CancellationToken));
         Assert.Empty(_server.Requests);
     }
 
@@ -349,7 +407,7 @@ public sealed class UploadCommandTests : IDisposable
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKeyOrAProperAddress(string hub)
     {
         Assert.True(string.IsNullOrEmpty(Environment.GetEnvironmentVariable(VardhallConnection.KeyVariable)));
-        var result = UploadCommand.Create().Parse(["--sbom", "a.json", "--name", "a", "--version", "1", "--latest", "--line", "1.4", "--hub", hub]);
+        var result = UploadCommand.Create().Parse(["--sbom", "a.json", "--name", "a", "--version", "1", "--latest", "--line", "1.4", "--contains", "applications/a/1", "--contains", "applications/b/1", "--hub", hub]);
 
         Assert.Empty(result.Errors);
         Assert.Equal(UploadCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));
@@ -374,10 +432,10 @@ public sealed class UploadCommandTests : IDisposable
         Assert.StartsWith("Nothing was uploaded.", _error.ToString(), StringComparison.Ordinal);
     }
 
-    private Task<int> RunAsync(string? content = null, string name = EnvironmentFile.Shop, string version = "2.0", bool isLatest = false, string? line = null)
+    private Task<int> RunAsync(string? content = null, string name = EnvironmentFile.Shop, string version = "2.0", bool isLatest = false, string? line = null, params string[] contains)
     {
         _folder.Write("sbom.json", content ?? Sbom());
-        return UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("sbom.json")), name, version, isLatest, line, WaitAsync, _output, _error, TestContext.Current.CancellationToken);
+        return UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("sbom.json")), name, version, isLatest, line, contains, WaitAsync, _output, _error, TestContext.Current.CancellationToken);
     }
 
     private Task WaitAsync(TimeSpan time, CancellationToken cancellationToken)

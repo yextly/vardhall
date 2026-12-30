@@ -6,12 +6,13 @@ The pages show what is affected, what is in use, and what could **not** be check
 
 | Page | Shows |
 | --- | --- |
-| Overview | What to look at first, and how much could not be checked |
+| Overview | How much is urgent, what could not be checked, what to look at first, and how many products lose their support |
 | Search | Where a package, a vulnerability, a container, an application or a bundle is used |
 | Vulnerabilities | One line for each vulnerability in each version of a component. Filters choose what is in use, urgent, in one environment, or set aside. "By component" groups them |
 | Vulnerability | What each source says, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | Products in the builds that get no more security fixes, now or soon |
 | Exceptions | [Products without support](Decisions.md#exceptions-for-products-without-support) that have to stay |
+| Expiry | What [ends soon](Expiry.md) or is over, because nobody uploaded, reported or renewed it |
 | Rules | [Rules](Rules.md) that set vulnerabilities aside or mark them as urgent |
 | Limits | [Numbers](Limits.md) that an administrator can change |
 | Kubernetes | [APIs](#kubernetes) that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page |
@@ -35,7 +36,8 @@ A question mark on a page explains a word or a number. At the top right, choose 
 | Set aside by a rule | Not urgent, because of a [rule](Rules.md). It can still affect you |
 | False alarm | The maker [proves](False-alarms.md) that this version does not have it |
 | Probably a false alarm | The same proof, but it [stays open](False-alarms.md#what-always-stays-open), or the check only counts |
-| In use | [`vardhall mark`](Commands.md#mark) found the build, or a container that ships it, in an environment |
+| In use | [`vardhall link`](Commands.md#link) named the build, or something that contains it, for an environment |
+| Ends soon, over | Nobody repeated the upload or the report in [time](Expiry.md) |
 | Newest build | The build uploaded with `--latest` |
 | No SBOM | Vardhall knows of the build, but has no SBOM. It can contain anything |
 | Not checked | No source could look at the component or the build |
@@ -50,7 +52,7 @@ A question mark on a page explains a word or a number. At the top right, choose 
 
 - A CVE and a GHSA number of the same problem count as one, with the highest severity. The same CVE in two versions of a library counts as two
 - "Not found" in the newest build is no proof: it can be suppressed or not checked there
-- For a bundle, the pages count the environments that use **all** its containers
+- For a bundle, the pages count the environments that it is linked to, and those that use **all** its containers
 
 ## End of life
 
@@ -73,7 +75,7 @@ A question mark on a page explains a word or a number. At the top right, choose 
 
 It needs three things:
 
-- **An SBOM of each chart,** from [`vardhall apis`](Commands.md#apis). `vardhall mark` does not find charts, so the page starts with all builds
+- **An SBOM of each chart,** from [`vardhall apis`](Commands.md#apis). A chart is in use only when [`vardhall link`](Commands.md#link) named it, so the page starts with all builds
 - **The lowest release that you run,** from the [SBOMs of the clusters](Commands.md#a-kubernetes-cluster) or `--kubernetes-version`. The lower one counts. Without the option, nothing is called gone when no release is known, or when one cluster cannot be read
 - **The [plugin for Kubernetes](Plugins.md#the-plugin-for-kubernetes).** It knows only the APIs of Kubernetes itself. Others, such as those of cert-manager, are "not in the list"
 

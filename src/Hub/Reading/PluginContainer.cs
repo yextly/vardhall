@@ -550,7 +550,7 @@ internal sealed partial class PluginContainer : IDisposable
         LastAnalysis = build.CheckedAt?.ToDateTimeOffset(),
         Tags =
         [
-            .. build.Environments.Select(x => UsagePlanner.TagPrefix + x),
+            .. build.Environments.Select(x => EnvironmentTags.Prefix + x),
             .. build.VersionLines.Select(x => VersionLines.TagPrefix + x),
             .. build.IsClosed ? new[] { VersionLines.PruneTag } : [],
         ],

@@ -1,39 +1,73 @@
 @page "/"
-@inherits LimitsComponent
 
 <Loaded T="Overview" Address="overview" Title="Overview" Heading="GetHeading">
     <Lead Context="x">
-        @(x.Environments == 0
-            ? "The hub does not know which builds run somewhere. Run \"vardhall mark\" with the SBOMs of your environments first."
-            : "Counted only in builds that an environment uses.")
+        @if (x.Environments == 0)
+        {
+            <text>The hub does not know which builds run somewhere. Use "vardhall link" to report it.</text>
+        }
+        else
+        {
+            @if (x.UrgentInUse is { } urgent)
+            {
+                <b><a href="vulnerabilities?use=InUse&urgent=true">@Text.Number(urgent) @(urgent == 1 ? "is" : "are") urgent</a>.</b>
+                @if (x.WithoutLikelihoodInUse > 0)
+                {
+                    <text> For @Text.Number(x.WithoutLikelihoodInUse) @(x.WithoutLikelihoodInUse == 1 ? "other" : "others"), that is not known.</text>
+                }
+            }
+            <text>@(x.UrgentInUse == null ? "" : " ")Counted only in builds that an environment uses.@(x.CanBeMore ? " Not everything in use was looked at by every source, so there can be more." : "")</text>
+        }
     </Lead>
     <ChildContent Context="x">
+        @if (x.OverEnvironments.Count > 0)
+        {
+            <p class="notice">For <a href="expiry">@Text.Count(x.OverEnvironments.Count, "environment")</a>, nobody repeated in time what runs there, so something else can run there now: @Text.List(x.OverEnvironments, 5)</p>
+        }
+        @if ((x.EndingEnvironments.Count > 0) || (x.EndingBuilds > 0) || (x.OverBuilds > 0))
+        {
+            <p class="notice"><a href="expiry">What ends soon</a>: @string.Join(". ", DescribeEnds(x)).@if (x.NextEnd is { } next) { <text> The next one ends <Moment Value="next" WithSeconds="false" />.</text> }</p>
+        }
+        @if (x.EnvironmentsOfUnknownAge > 0)
+        {
+            <p class="notice">For <a href="environments">@Text.Count(x.EnvironmentsOfUnknownAge, "environment")</a>, nobody knows how old the data are, so something else can run there now.</p>
+        }
+        @if (x.NeedNewLookInUse > 0)
+        {
+            <p class="notice"><a href="vulnerabilities?use=InUse&lookAgain=true">Look again at @Text.Count(x.NeedNewLookInUse, "vulnerability", "vulnerabilities")</a>. Somebody decided "Not affected", and attackers use @(x.NeedNewLookInUse == 1 ? "it" : "them") since then.</p>
+        }
         <Card Title="What could not be checked" Note="It is shown here, never counted as safe." IsFlush="true">
             <dl class="tiles">
-                <Fact Name="Builds without an SBOM">@Text.Number(x.MissingTotal)</Fact>
-                <Fact Name="Failed uploads">@Text.Number(x.EmptyEntries.Count)</Fact>
+                <Fact Name="Builds without an SBOM"><CountLink Count="x.MissingTotal" Address="#missing" What="builds without an SBOM" Clicked="() => _missing.FocusAsync().AsTask()" /></Fact>
+                <Fact Name="Failed uploads"><CountLink Count="x.EmptyEntries.Count" Address="#failed" What="failed uploads" Clicked="() => _failed.FocusAsync().AsTask()" /></Fact>
                 <Fact Name="Components in use, not checked">@Text.Number(x.NotCheckedComponents)</Fact>
                 <Fact Name="Components in use, not identified">@Text.Number(x.NotIdentifiedComponents)</Fact>
             </dl>
-            <p class="card-foot">The components are reported by the policies of the recommended settings. Without those policies the hub reports none.</p>
+            <p class="card-foot">The page of each <a href="environments">environment</a> has its own numbers, and the page of a build lists the components. The policies of the recommended settings report what was not checked. Without those policies the hub reports none.</p>
         </Card>
         <div class="columns">
             <div class="wide-column">
                 <Card Title="Look at these first" Help="@($"What attackers use, or are likely to use, comes first. Then what is in the most environments. {NewestHead.Explain(isVulnerability: true)}")" IsFlush="true">
                     <Link><a href="vulnerabilities">All vulnerabilities</a></Link>
                     <ChildContent>
-                        @if (x.CanBeMore)
+                        @if (x.Top.Count == 0)
                         {
-                            <p class="summary">Not everything in use was looked at by every source, so there can be more.</p>
+                            <p class="empty">@(x.FindingsInUse == null ? "The vulnerabilities are not known." : x.Environments == 0 ? "No build is in use." : (x.DecidedInUse > 0) || (x.FalseAlarmsInUse > 0) || (x.CoveredInUse > 0) || (x.SetAsideInUse > 0) ? "No open vulnerability in the builds in use. What could not be checked is above." : "The hub reports no vulnerability in the builds in use. What it could not check is above.")</p>
                         }
-                        @if (x.OldEnvironments.Count > 0)
-                        {
-                            <p class="notice">The data of <a href="environments">@Text.Count(x.OldEnvironments.Count, "environment")</a> are from @Limits.Days(LimitNames.EnvironmentAge) ago or more, so something else can run there now: @Text.List(x.OldEnvironments, 5)</p>
-                        }
-                        @if (x.NeedNewLookInUse > 0)
-                        {
-                            <p class="notice"><a href="vulnerabilities?use=InUse&lookAgain=true">Look again at @Text.Count(x.NeedNewLookInUse, "vulnerability", "vulnerabilities")</a>. Somebody decided "Not affected", and attackers use @(x.NeedNewLookInUse == 1 ? "it" : "them") since then.</p>
-                        }
+                        <ul class="findings">
+                            @foreach (var finding in x.Top)
+                            {
+                                <li>
+                                    <div class="count"><b>@Text.Number(finding.Environments)</b> @(finding.Environments == 1 ? "environment" : "environments")</div>
+                                    <div class="what">
+                                        <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a> <RatingBadge Value="finding.Rating" /> <RiskText Finding="finding" /></div>
+                                        <div>@finding.Vulnerability <EntryLink Number="@finding.Vulnerability" />@(string.IsNullOrWhiteSpace(finding.Title) ? "" : $". {finding.Title}")</div>
+                                        <small><InProducts Items="finding.Products" /></small>
+                                    </div>
+                                    <div class="next"><NewestText Value="finding.Newest" IsLabelled="true" /></div>
+                                </li>
+                            }
+                        </ul>
                         @if (x.DecidedInUse > 0)
                         {
                             <p class="summary">Not counted: <a href="vulnerabilities?use=InUse&decided=true">@Text.Count(x.DecidedInUse, "vulnerability", "vulnerabilities") in use with a decision</a></p>
@@ -50,68 +84,80 @@
                         {
                             <p class="summary">Not counted: <a href="vulnerabilities?use=InUse&setAside=true">@Text.Count(x.SetAsideInUse, "vulnerability", "vulnerabilities") in use set aside by a rule</a></p>
                         }
-                        @if (x.Top.Count == 0)
-                        {
-                            <p class="empty">@(x.FindingsInUse == null ? "The vulnerabilities are not known." : x.Environments == 0 ? "No build is marked as in use." : (x.DecidedInUse > 0) || (x.FalseAlarmsInUse > 0) || (x.CoveredInUse > 0) || (x.SetAsideInUse > 0) ? "No open vulnerability in the builds in use. What could not be checked is above." : "The hub reports no vulnerability in the builds in use. What it could not check is above.")</p>
-                        }
-                        <ul class="findings">
-                            @foreach (var finding in x.Top)
-                            {
-                                <li>
-                                    <div class="count"><b>@Text.Number(finding.Environments)</b> @(finding.Environments == 1 ? "environment" : "environments")</div>
-                                    <div class="what">
-                                        <div class="name"><a href="@Text.FindingAddress(finding.Vulnerability, finding.Component)">@finding.ComponentName @finding.ComponentVersion</a> <RatingBadge Value="finding.Rating" /> <RiskText Finding="finding" /></div>
-                                        <div>@finding.Vulnerability <EntryLink Number="@finding.Vulnerability" />@(string.IsNullOrWhiteSpace(finding.Title) ? "" : $". {finding.Title}")</div>
-                                        <small><InProducts Items="finding.Products" /></small>
-                                    </div>
-                                    <div class="next"><NewestText Value="finding.Newest" IsLabelled="true" /></div>
-                                </li>
-                            }
-                        </ul>
                     </ChildContent>
                 </Card>
-                <Card Title="Builds without an SBOM" Help="A bundle lists them or an environment runs them, and the hub has nothing about their content. They can contain anything." IsFlush="true">
-                    <MissingTable Items="x.Missing" />
-                    @if (x.MissingTotal > x.Missing.Count)
-                    {
-                        <p class="empty">These are only the first @Text.Number(x.Missing.Count) of @Text.Number(x.MissingTotal). The page of a bundle shows all of its own.</p>
-                    }
-                </Card>
-                @if (x.EmptyEntries.Count > 0)
-                {
-                    <Card Title="Failed uploads" Note="The hub has an entry for them, but never imported an SBOM. Upload it again, or delete the entry.">
-                        <ul class="plain">
-                            @foreach (var entry in x.EmptyEntries.Take(20))
-                            {
-                                <li>@entry</li>
-                            }
-                        </ul>
-                        @if (x.EmptyEntries.Count > 20)
-                        {
-                            <p>And @Text.Number(x.EmptyEntries.Count - 20) more.</p>
-                        }
-                    </Card>
-                }
             </div>
             <div class="side-column">
+                <SupportCard NothingToCompare="@(x.Environments == 0 ? "No build is in use." : x.BuildsInUse == 0 ? "No build in use has an SBOM." : null)" HasMissing="x.Missing.Any(m => m.Environments.Count > 0)" />
                 <Card Title="Builds in the hub">
                     <dl class="facts">
                         <Fact Name="In use">@Text.Number(x.BuildsInUse)</Fact>
                         <Fact Name="Active">@Text.Number(x.ActiveBuilds)</Fact>
                         <Fact Name="Obsolete, not checked any more">@Text.Number(x.ObsoleteBuilds)</Fact>
                         <Fact Name="SBOMs imported in the last 24 hours">@Text.Number(x.ImportedInLastDay)</Fact>
-                        <Fact Name="Environments"><a href="environments">@Text.Number(x.Environments)</a>@(x.EnvironmentsOfUnknownAge > 0 ? $", {Text.Number(x.EnvironmentsOfUnknownAge)} without a known day of the last file" : "")</Fact>
+                        <Fact Name="Environments"><a href="environments">@Text.Number(x.Environments)</a></Fact>
                     </dl>
                 </Card>
             </div>
         </div>
+        @if (x.MissingTotal > 0)
+        {
+            <div id="missing" tabindex="-1" role="group" aria-label="Builds without an SBOM" @ref="_missing">
+                <Card Title="Builds without an SBOM" Help="A bundle or a container lists them, or an environment runs them, and the hub has nothing about their content. They can contain anything." IsFlush="true">
+                    <MissingTable Items="x.Missing" />
+                    @if (x.MissingTotal > x.Missing.Count)
+                    {
+                        <p class="empty">These are only the first @Text.Number(x.Missing.Count) of @Text.Number(x.MissingTotal). The page of a bundle or a container shows all of its own.</p>
+                    }
+                </Card>
+            </div>
+        }
+        @if (x.EmptyEntries.Count > 0)
+        {
+            <div id="failed" tabindex="-1" role="group" aria-label="Failed uploads" @ref="_failed">
+                <Card Title="Failed uploads" Note="The hub has an entry for them, but never imported an SBOM. Upload it again, or delete the entry.">
+                    <ul class="plain">
+                        @foreach (var entry in x.EmptyEntries.Take(20))
+                        {
+                            <li>@entry</li>
+                        }
+                    </ul>
+                    @if (x.EmptyEntries.Count > 20)
+                    {
+                        <p>And @Text.Number(x.EmptyEntries.Count - 20) more.</p>
+                    }
+                </Card>
+            </div>
+        }
     </ChildContent>
 </Loaded>
 
 @code {
+    // Blazor only scrolls to a place on the same page, and the next Tab would go on from the number
+    private ElementReference _missing;
+    private ElementReference _failed;
+
+    private static IEnumerable<string> DescribeEnds(Overview x)
+    {
+        if (x.EndingEnvironments.Count > 0)
+        {
+            yield return $"The reports of {Text.Count(x.EndingEnvironments.Count, "environment")}: {Text.List(x.EndingEnvironments, 5)}";
+        }
+
+        if (x.EndingBuilds > 0)
+        {
+            yield return Text.Count(x.EndingBuilds, "build");
+        }
+
+        if (x.OverBuilds > 0)
+        {
+            yield return $"The time of {Text.Count(x.OverBuilds, "build")} is over";
+        }
+    }
+
     // A zero is said only when there is something it was counted in
     private static string GetHeading(Overview x) =>
         x.FindingsInUse is not { } count ? "The vulnerabilities are not known"
-        : x.Environments == 0 ? "No build is marked as in use"
+        : x.Environments == 0 ? "No build is in use"
         : $"{Text.Count(count, "vulnerability", "vulnerabilities")} in use";
 }

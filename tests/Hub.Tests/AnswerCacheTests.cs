@@ -182,7 +182,10 @@ public sealed class AnswerCacheTests
         host.Time.Now += TimeSpan.FromHours(1);
         shop["lastBomImport"] = host.Time.Now.ToUnixTimeMilliseconds();
         host.Time.Now += TimeSpan.FromHours(1);
-        Assert.Null((await host.GetAsync<Overview>("overview")).Content.FindingsInUse);
+        var unknown = (await host.GetAsync<Overview>("overview")).Content;
+        Assert.Null(unknown.FindingsInUse);
+        Assert.Null(unknown.UrgentInUse);
+        Assert.Null(unknown.WithoutLikelihoodInUse);
 
         host.Time.Now += TimeSpan.FromHours(22);
         Assert.Equal(0, (await host.GetAsync<Overview>("overview")).Content.FindingsInUse);

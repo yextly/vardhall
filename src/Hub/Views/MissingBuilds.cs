@@ -5,13 +5,13 @@ using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Views;
 
-/// <summary>Finds what the active bundles list or the environments run, and the hub has no SBOM for. Nothing about it was checked.</summary>
+/// <summary>Finds what the active bundles list, the active containers have inside or the environments run, and the hub has no SBOM for. Nothing about it was checked.</summary>
 internal static class MissingBuilds
 {
     public static IReadOnlyList<MissingBuild> Find(Snapshot snapshot)
     {
-        var missing = snapshot.UncheckedContainers
-            .Select(x => (Build: snapshot.CreateLink(x.Container), Bundle: (HubProject?)null, Environments: (IReadOnlyList<string>)[x.Environment]))
+        var missing = snapshot.UncheckedItems
+            .Select(x => (Build: snapshot.CreateLink(x.Target), Bundle: (HubProject?)null, Container: (BuildLink?)null, Environments: (IReadOnlyList<string>)[x.Environment]))
             .ToList();
 
         foreach (var bundle in snapshot.Bundles.Where(x => x.Project.IsActive))
@@ -21,11 +21,21 @@ internal static class MissingBuilds
                 var link = snapshot.CreateLink(container);
                 if (link.Id == null)
                 {
-                    missing.Add((link, bundle.Project, []));
+                    missing.Add((link, bundle.Project, null, []));
                 }
 
-                var environments = snapshot.GetContainers(container).SelectMany(snapshot.GetEnvironments).ToList();
-                missing.AddRange(applications.Select(snapshot.CreateLink).Where(x => x.Id == null).Select(x => (x, (HubProject?)bundle.Project, (IReadOnlyList<string>)environments)));
+                var environments = snapshot.Usage.GetPlaces(container).ToList();
+                missing.AddRange(applications.Select(snapshot.CreateLink).Where(x => x.Id == null).Select(x => (x, (HubProject?)bundle.Project, (BuildLink?)null, (IReadOnlyList<string>)environments)));
+            }
+        }
+
+        var active = snapshot.Projects.Where(x => x.IsActive && x.IsContainer).Select(x => BundleLinks.GetKey(x.Name, x.Version)).ToHashSet();
+        foreach (var (container, applications) in snapshot.Contents)
+        {
+            var environments = snapshot.Usage.GetPlaces(container).ToList();
+            if (active.Contains(BundleLinks.GetKey(container.Name, container.Version)) || (environments.Count > 0))
+            {
+                missing.AddRange(applications.Select(snapshot.CreateLink).Where(x => x.Id == null).Select(x => (x, (HubProject?)null, (BuildLink?)snapshot.CreateLink(container), (IReadOnlyList<string>)environments)));
             }
         }
 
@@ -35,7 +45,8 @@ internal static class MissingBuilds
             {
                 Build = x.First().Build,
                 Bundles = snapshot.CreateLinks(x.Select(b => b.Bundle).OfType<HubProject>()),
-                Environments = [.. x.SelectMany(b => b.Environments).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)],
+                Containers = Snapshot.Sort(x.Select(b => b.Container).OfType<BuildLink>().Distinct()),
+                Environments = [.. x.SelectMany(b => b.Environments).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)],
             })
             .OrderByDescending(x => x.Environments.Count)
             .ThenBy(x => x.Build.Name, StringComparer.OrdinalIgnoreCase)

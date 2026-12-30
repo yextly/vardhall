@@ -1,6 +1,6 @@
 # Bundle SBOMs
 
-A bundle SBOM lists the containers that are delivered together, and the applications inside each of them. Vardhall cannot look into a container, so **without a bundle it does not know where an application runs.**
+A bundle SBOM lists the containers that are delivered together, and the applications inside each of them. A container can also say by itself [which applications are inside](Commands.md#which-applications-are-inside-a-container). That counts before the bundle, and the bundle then only says what is delivered together.
 
 | Level | What it is | Its SBOM comes from |
 | --- | --- | --- |
@@ -42,20 +42,20 @@ One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each version of the 
 | Each container | `components`, with type `container`, the repository with its registry as `name`, and the tag as `version` | Yes |
 | Digest of each container | `purl` of type `oci` | Recommended |
 | Each application | `components`, with type `application`, and the `name` and `version` of its upload | Yes |
-| Which applications a container ships | `dependencies`, from the container to its applications | Yes |
+| Which applications a container ships | `dependencies`, from the container to its applications | Yes, unless its own upload says it |
 
 - **Do not put the applications inside the `components` of their container.** Dependency-Track loses such links, so `vardhall upload` refuses the file
 - An application in two containers is listed once, and both depend on it. One without a container is refused
-- Write the containers exactly as in the [environment SBOMs](Environment-SBOMs.md)
+- Write the containers exactly as they were uploaded, and as in the [environment SBOMs](Environment-SBOMs.md)
 - Give the bundle a name that no application or container has
 
 [Upload](Commands.md#upload) it like every other SBOM. The order does not matter.
 
 ## What follows from it
 
+- Where the bundle is [linked](Commands.md#link), its containers are in use, and the applications inside them
 - An application is in use where a container that ships it is in use, also when that container has no SBOM
 - An application without an SBOM is shown as not checked, and never as safe
 - What the latest bundle, and the newest of each version line, deliver stays checked, also when nobody uses it yet
-- An application that no bundle lists is never changed
-- When the bundle of a container seems to be missing, `vardhall mark` names the container, and no application or bundle becomes inactive. It notices this only when a bundle lists applications for another version of the
-  container, or for one with a similar name
+- Which applications are inside is read each time. When a new list leaves one out, that application does not run there any more
+- When the applications of a container seem to be missing, `vardhall link` names the container. It notices this only when they are known for another version of the container, or for one with a similar name

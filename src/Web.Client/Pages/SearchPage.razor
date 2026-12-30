@@ -26,7 +26,7 @@
                     <div class="card-foot">
                         @if (hit.Unused.Count > 0)
                         {
-                            <div>In active builds that no environment is marked as using: <BuildRefs Builds="hit.Unused" /></div>
+                            <div>In active builds that no environment is known to use: <BuildRefs Builds="hit.Unused" /></div>
                         }
                         @if (hit.ObsoleteBuilds > 0)
                         {

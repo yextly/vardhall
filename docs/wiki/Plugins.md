@@ -51,7 +51,7 @@ Its key of Dependency-Track needs only these permissions:
 | --- | --- |
 | Reading | `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`. Without the last one, it says that the components that were not checked are not known |
 | `vardhall upload`, in addition | `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD` |
-| `vardhall mark`, in addition | `PORTFOLIO_MANAGEMENT_UPDATE` |
+| Vardhall, to say which builds are in use | `PORTFOLIO_MANAGEMENT_UPDATE` |
 
 Vulnerabilities that somebody suppressed in Dependency-Track are left out.
 

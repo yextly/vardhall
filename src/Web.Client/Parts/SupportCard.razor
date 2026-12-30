@@ -1,0 +1,98 @@
+@inherits LimitsComponent
+@inject HubApi Api
+
+@* A part of its own, because the hub can wait for the dates, and the rest of the page does not have to *@
+<Card Title="End of life" Note="Products in use, by their last day of security fixes.">
+    <Link><a href="support">All end-of-life dates</a></Link>
+    <ChildContent>
+        @if (NothingToCompare != null)
+        {
+            <p><b>Not known.</b> @NothingToCompare</p>
+        }
+        else if (_answer is { Content: { Counts: { } counts } list } answer)
+        {
+            <dl class="facts">
+                <Fact Name="Ended"><CountLink Count="counts[SupportState.Ended]" Address="support?use=InUse&state=Ended" What="ended" /></Fact>
+                <Fact Name="@($"Ends in {Limits.Days(LimitNames.SupportEndsSoon)}")"><CountLink Count="counts[SupportState.EndsSoon]" Address="support?use=InUse&state=EndsSoon" What="end soon" /></Fact>
+                <Fact Name="Not known"><CountLink Count="counts[SupportState.NotKnown]" Address="support?use=InUse&state=NotKnown" What="not known" /></Fact>
+                @if (list.Tolerated > 0)
+                {
+                    <Fact Name="Tolerated"><CountLink Count="list.Tolerated" Address="support?use=InUse&state=Tolerated" What="tolerated" /></Fact>
+                }
+            </dl>
+            @if (list.NotCovered > 0)
+            {
+                <p class="note">@Text.Count(list.NotCovered, "other component") @(list.NotCovered == 1 ? "has" : "have") no published dates, and @(list.NotCovered == 1 ? "is" : "are") not known to be supported.</p>
+            }
+            @if (HasMissing)
+            {
+                <p class="note"><b>Something in use has no SBOM,</b> so there can be more.</p>
+            }
+            @if (answer.Problems.Count > 0)
+            {
+                <p class="note"><b>Something is missing or old,</b> so there can be more. The page "End of life" says what.</p>
+            }
+        }
+        else if ((_answer != null) || (_failure != null))
+        {
+            <p><b>Not known.</b> This does not mean that everything is supported.</p>
+            @if (_failure != null)
+            {
+                <p><ZonedText Value="@_failure.Reason" /></p>
+            }
+            else if (_answer!.Problems.Count == 0)
+            {
+                <p>There are no support dates.</p>
+            }
+            else
+            {
+                @foreach (var problem in _answer.Problems)
+                {
+                    <p><ZonedText Value="@problem" /></p>
+                }
+            }
+            <button type="button" class="button" @onclick="LoadAsync">Try again</button>
+        }
+        else
+        {
+            <p role="status">Reading the dates…</p>
+        }
+    </ChildContent>
+</Card>
+
+@code {
+    private readonly CancellationTokenSource _left = new();
+    private Answer<SupportList>? _answer;
+    private Failure? _failure;
+
+    /// <summary>Why there is no build in use to compare with the dates. Null when there is one.</summary>
+    [Parameter, EditorRequired]
+    public string? NothingToCompare { get; set; }
+
+    /// <summary>Something runs that the hub has no SBOM for.</summary>
+    [Parameter, EditorRequired]
+    public bool HasMissing { get; set; }
+
+    protected override Task OnInitializedAsync() => NothingToCompare == null ? LoadAsync() : Task.CompletedTask;
+
+    private async Task LoadAsync()
+    {
+        (_answer, _failure) = (null, null);
+        try
+        {
+            // Only the numbers are needed
+            (_answer, _failure) = await Api.GetPartAsync<SupportList>("support?use=InUse&toFix=true&take=1", _left.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (_left.IsCancellationRequested)
+        {
+            // The reader went on to something else
+        }
+    }
+
+    public override void Dispose()
+    {
+        _left.Cancel();
+        _left.Dispose();
+        base.Dispose();
+    }
+}

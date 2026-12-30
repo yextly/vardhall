@@ -1,7 +1,7 @@
 # Hub
 
 The hub is the part of Vardhall that people and pipelines reach. It has the pages, the accounts and keys, and knows what is in use. The checking is done by [plugins](Plugins.md), and Dependency-Track is behind one of them.
-Nobody else needs an address or a key of Dependency-Track, except for [`vardhall configure`](Commands.md#configure), and for whoever [ends a version line](Environment-SBOMs.md#version-lines) there.
+Nobody else needs an address or a key of Dependency-Track, except for [`vardhall configure`](Commands.md#configure), and for whoever [ends a version line](Environment-SBOMs.md#what-stays-checked) there.
 
 ## Settings of Dependency-Track
 
@@ -14,7 +14,7 @@ Nobody else needs an address or a key of Dependency-Track, except for [`vardhall
 | Usage data | Off | |
 | Vulnerability sources | NVD, and OSV for NuGet, npm and Ubuntu with aliases | NVD alone does not know packages by their name |
 | Daily figures | Kept for 7 days | They are most of the storage. Trends are lost after that |
-| Obsolete entries | Deleted after 30 days | See [what `vardhall mark` does](Environment-SBOMs.md#what-vardhall-mark-does-with-it) |
+| Obsolete entries | Deleted after 30 days | See [what stays checked](Environment-SBOMs.md#what-stays-checked) |
 | Policies | Three with the state "warn", and one with "info" | Dependency-Track shows a component it could not check like a safe one. The three report it. The fourth names what no public source can know, such as your own projects. [Bundles](Bundle-SBOMs.md) are left out, because their content has SBOMs of its own |
 
 ### Which packages are compared
@@ -60,6 +60,7 @@ echo "$state"
 | `503` | A failure that can pass. Try again |
 
 - `wait` is optional. The answer then comes at the end of the import, or after that many seconds, 30 at most
+- For a container, `&contains=applications%2Fshop-cart%2F3.1.0` names an application inside, once for each. `notes` in the first answer then says where a bundle differs
 - Encode the name and the version for a URL, such as `%2F` for `/` and `%2B` for `+`
 - Most errors have their cause in `reason`
 - **Accepted is not imported.** Always ask for the state, and repeat an upload when the hub was not reachable
