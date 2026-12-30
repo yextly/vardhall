@@ -13,6 +13,9 @@ internal sealed partial class AuditLog(VardhallDbContext database, TimeProvider 
     /// <summary>The name that was typed is not kept, because people type a password there by mistake.</summary>
     public const string Unknown = "Unknown account";
 
+    /// <summary>How a key is named. No user name has a space, so a key cannot look like a person.</summary>
+    public static string GetActor(ClaimsPrincipal key) => $"Key {key.Identity?.Name}";
+
     public void Add(ClaimsPrincipal actor, string action, string? subject = null) => Add(actor.Identity?.Name ?? Unknown, action, subject);
 
     public void Add(string actor, string action, string? subject = null, string? provider = null) =>
@@ -26,14 +29,13 @@ internal sealed partial class AuditLog(VardhallDbContext database, TimeProvider 
 
     /// <summary>Records what a key did in another system. That is done already, so a failure here must not look like one there.</summary>
     /// <remarks>Without the token of the request, because the entry counts also when the sender is gone.</remarks>
-    public async Task SaveAsync(ClaimsPrincipal key, string action, string subject)
+    public async Task SaveAsync(ClaimsPrincipal key, string action, string subject, string? after = null)
     {
-        // No user name has a space, so a key cannot look like a person
-        var actor = $"Key {key.Identity?.Name}";
+        var actor = GetActor(key);
         subject = Clean(subject);
         try
         {
-            Add(actor, action, subject);
+            AddChange(actor, action, subject, before: null, after);
             await database.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex) when ((ex is DbUpdateException) || SignInSetup.IsFromDatabase(ex))

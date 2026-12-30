@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -172,6 +173,8 @@ internal sealed class SignInHost : IAsyncDisposable, ILoggerProvider, ILogger
             services.AddLogging(x => x.ClearProviders().AddProvider(this));
         });
         await _app.StartAsync(cancellationToken).ConfigureAwait(false);
+        // It would work in the middle of a test. A test asks for its rounds
+        await _app.Services.GetRequiredService<LinkWorker>().StopAsync(cancellationToken).ConfigureAwait(false);
         Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = new Uri(_app.Urls.Single()) };
     }
 }

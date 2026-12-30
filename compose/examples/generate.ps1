@@ -1,4 +1,4 @@
-# Makes many invented SBOMs, uploads them and marks what the invented environments use. It runs inside the Compose project, and docs/wiki/Try-it.md shows how.
+# Makes many invented SBOMs, uploads them and says what the invented environments run. It runs inside the Compose project, and docs/wiki/Try-it.md shows how.
 # The names of products and customers are invented. The packages are real and public, and the older ones have known vulnerabilities.
 # The same numbers always give the same content, so it can run again. With -FromOsv, the content depends on what OSV knows today.
 #Requires -Version 7.4
@@ -16,9 +16,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-foreach ($name in 'VARDHALL_HUB_KEY', 'VARDHALL_MARK_KEY') {
+foreach ($name in 'VARDHALL_HUB_KEY', 'VARDHALL_LINK_KEY') {
     if (-not [Environment]::GetEnvironmentVariable($name)) {
-        throw "Set $name first. The page ""Keys"" makes one key for uploading SBOMs, and one for marking builds in use."
+        throw "Set $name first. The page ""Keys"" makes one key for uploading SBOMs, and one for reporting what runs."
     }
 }
 
@@ -99,6 +99,7 @@ $folder = Join-Path ([IO.Path]::GetTempPath()) "vardhall-$(New-Guid)"
 $environmentFolder = Join-Path $folder 'environments'
 New-Item $environmentFolder -ItemType Directory | Out-Null
 $uploads = [Collections.Generic.List[object]]::new()
+$places = [Collections.Generic.List[object]]::new()
 
 # Which of the choices a version of a product has. Every fourth product is one step behind, so its newest build still has old packages
 function Get-Step([int] $version, [int] $count, [int] $product, [int] $index = 0) {
@@ -237,7 +238,9 @@ function Save-Environment([string] $name, [string] $kind, [string] $cluster, [ob
     $sbom = New-Sbom platform $name '' $containers $properties
     $sbom.dependencies = @(@{ ref = 'subject'; dependsOn = @($containers.'bom-ref') })
     $sbom.compositions = @(@{ aggregate = 'complete'; assemblies = @('subject') })
-    Save-Sbom $sbom (Join-Path $environmentFolder "$($name.Replace('/', '-')).cdx.json")
+    $file = Join-Path $environmentFolder "$($name.Replace('/', '-')).cdx.json"
+    Save-Sbom $sbom $file
+    $places.Add(@{ Path = "${kind}s/$name"; File = $file })
 }
 
 foreach ($cluster in 'cluster-1', 'cluster-2') {
@@ -276,11 +279,13 @@ if ($failures) {
     throw "$($failures.Count) of $($uploads.Count) uploads failed. It is safe to run this again."
 }
 
-"Marking what $Environments environments use."
-$env:VARDHALL_HUB_KEY = $env:VARDHALL_MARK_KEY
-vardhall mark --environments $environmentFolder --hub $Hub
-# 2 is done, but something needs attention
-if ($LASTEXITCODE -notin 0, 2) { throw 'The builds in use could not be marked.' }
+"Reporting what $Environments environments run."
+$env:VARDHALL_HUB_KEY = $env:VARDHALL_LINK_KEY
+foreach ($place in $places) {
+    vardhall link $place.Path --from $place.File --hub $Hub
+    # 2 is done, but something needs attention
+    if ($LASTEXITCODE -notin 0, 2) { throw "What $($place.Path) runs could not be saved." }
+}
 
 Remove-Item $folder -Recurse
 'Done. The pages show it after five minutes at most.'

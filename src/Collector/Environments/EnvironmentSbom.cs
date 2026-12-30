@@ -5,6 +5,9 @@ internal sealed record EnvironmentSbom
 {
     public required string Name { get; init; }
 
+    /// <summary>Whether it is what all environments of a cluster share.</summary>
+    public bool IsCluster { get; init; }
+
     /// <summary>The cluster of an environment. Null for a cluster, and for an environment without one.</summary>
     public string? Cluster { get; init; }
 

@@ -21,9 +21,6 @@ internal sealed class VardhallClient
     private static readonly TimeSpan _maximumUpload = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan _maximumSearch = TimeSpan.FromMinutes(5);
 
-    // The first run changes every build in use
-    private static readonly TimeSpan _maximumMark = TimeSpan.FromMinutes(30);
-
     private readonly HttpClient _client;
     private readonly string _root;
     private readonly string _key;
@@ -42,8 +39,8 @@ internal sealed class VardhallClient
     }
 
     /// <summary>Sends an SBOM. The import goes on after the answer.</summary>
-    /// <returns>The id to ask for the state of the import.</returns>
-    public async Task<Guid> UploadAsync(SbomUpload upload, CancellationToken cancellationToken)
+    /// <returns>With the id to ask for the state of the import.</returns>
+    public async Task<UploadReceipt> UploadAsync(SbomUpload upload, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(upload);
 
@@ -53,17 +50,30 @@ internal sealed class VardhallClient
         content.Headers.ContentEncoding.Add("gzip");
 
         var line = upload.Line == null ? "" : $"&line={Uri.EscapeDataString(upload.Line)}";
-        var path = $"/v1/uploads?name={Uri.EscapeDataString(upload.Name)}&version={Uri.EscapeDataString(upload.Version)}&latest={(upload.IsLatest ? "true" : "false")}{line}";
-        return (await SendAsync(HttpMethod.Post, path, content, VardhallJsonContext.Default.UploadReceipt, _maximumUpload, cancellationToken).ConfigureAwait(false)).Id;
+        // Only a container says it this way. A bundle has it in its file
+        var applications = upload.Type == SbomUpload.Container
+            ? string.Concat(upload.Contents.SelectMany(x => x.Applications).Select(x => $"&contains={Uri.EscapeDataString(ItemPath.Create(ItemKind.Application, x.Name, x.Version).ToString())}"))
+            : "";
+        var path = $"/v1/uploads?name={Uri.EscapeDataString(upload.Name)}&version={Uri.EscapeDataString(upload.Version)}&latest={(upload.IsLatest ? "true" : "false")}{line}{applications}";
+        return await SendAsync(HttpMethod.Post, path, content, VardhallJsonContext.Default.UploadReceipt, _maximumUpload, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ImportState> GetImportStateAsync(Guid id, CancellationToken cancellationToken) =>
         (await SendAsync(HttpMethod.Get, $"/v1/uploads/{id}?wait={ImportWait}", null, VardhallJsonContext.Default.UploadProgress, _maximumSearch, cancellationToken).ConfigureAwait(false)).State;
 
-    public async Task<MarkResult> MarkAsync(MarkRequest request, CancellationToken cancellationToken)
+    /// <param name="request">What runs somewhere, or does not any more.</param>
+    /// <param name="isLinking">False when it does not any more.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    public async Task<LinkResult> LinkAsync(LinkRequest request, bool isLinking, CancellationToken cancellationToken)
     {
-        using var content = JsonContent.Create(request, VardhallJsonContext.Default.MarkRequest);
-        return await SendAsync(HttpMethod.Post, "/v1/marks", content, VardhallJsonContext.Default.MarkResult, _maximumMark, cancellationToken).ConfigureAwait(false);
+        using var content = JsonContent.Create(request, VardhallJsonContext.Default.LinkRequest);
+        return await SendAsync(HttpMethod.Post, isLinking ? "/v1/links" : "/v1/links/remove", content, VardhallJsonContext.Default.LinkResult, _maximumSearch, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RenewResult> RenewAsync(RenewRequest request, CancellationToken cancellationToken)
+    {
+        using var content = JsonContent.Create(request, VardhallJsonContext.Default.RenewRequest);
+        return await SendAsync(HttpMethod.Post, "/v1/renewals", content, VardhallJsonContext.Default.RenewResult, _maximumSearch, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<AffectedResult> FindAffectedAsync(string number, CancellationToken cancellationToken) =>

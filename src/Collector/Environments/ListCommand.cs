@@ -64,10 +64,15 @@ internal static class ListCommand
             Write(entry, 0, output);
         }
 
+        foreach (var problem in result.Problems)
+        {
+            error.WriteLine($"Attention: {problem}");
+        }
+
         if (holders && result.Items.All(x => x.Items.Count == 0))
         {
             output.WriteLine(item.Kind == ItemKind.Application
-                ? "Nothing in the hub leads to it. An application can also be installed without a bundle, and the hub does not know where."
+                ? "Nothing in the hub leads to it. An application can also run outside of the containers that the hub knows."
                 : "Nothing in the hub leads to it.");
         }
 
@@ -76,11 +81,26 @@ internal static class ListCommand
 
     private static void Write(ItemEntry entry, int depth, TextWriter output)
     {
-        output.WriteLine($"{new string(' ', depth * 2)}{entry.Path}{(entry.Notes.Count == 0 ? "" : $"  ({string.Join(", ", entry.Notes.Select(Describe))})")}");
+        output.WriteLine($"{new string(' ', depth * 2)}{entry.Path}{Describe(entry)}");
         foreach (var item in entry.Items)
         {
             Write(item, depth + 1, output);
         }
+    }
+
+    private static string Describe(ItemEntry entry)
+    {
+        List<string> notes = [.. entry.Notes.Select(Describe)];
+        if (entry.Time is { } time)
+        {
+            notes.Add(time.Until is not { } until ? "stays" : time.IsOver ? $"over since {RenewCommand.FormatDay(until)}" : $"until {RenewCommand.FormatDay(until)}");
+            if (time.RenewedAt is { } renewed)
+            {
+                notes.Add($"renewed {RenewCommand.FormatDay(renewed)} by {time.RenewedBy}");
+            }
+        }
+
+        return notes.Count == 0 ? "" : $"  ({string.Join(", ", notes)})";
     }
 
     private static string Describe(ItemNote note) => note switch

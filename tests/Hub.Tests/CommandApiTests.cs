@@ -2,9 +2,11 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Tests;
 using Yextly.Vardhall.Collector.Uploads;
+using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Plugins.V1;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -15,7 +17,7 @@ public sealed class CommandApiTests
 {
     private const string UploadAddress = "api/v1/uploads?name=shop-service&version=2.0";
     private const string Sbom = """{ "bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": { "component": { "type": "application", "name": "a" } }, "components": [{ "type": "library", "name": "b" }] }""";
-    private const string Marks = """{ "environments": [{ "name": "test", "timestamp": "2026-01-01T00:00:00Z", "isComplete": true, "containers": [{ "name": "registry.example.com/shop", "version": "1" }] }], "removed": [], "maximumAgeDays": 2, "deactivateApplications": false, "isDryRun": false }""";
+    private const string Links = """{ "place": "environments/test", "paths": [], "file": { "name": "test", "isCluster": false, "timestamp": "2026-01-01T00:00:00Z", "isComplete": true, "containers": [{ "name": "registry.example.com/shop", "version": "1" }] }, "isDryRun": false }""";
 
     private static readonly string ImportAddress = $"api/v1/uploads/{FakeDependencyTrack.Token}";
 
@@ -31,7 +33,8 @@ public sealed class CommandApiTests
         {
             ("POST", UploadAddress, Sbom, KeyPurpose.Upload),
             ("GET", ImportAddress, null, KeyPurpose.Upload),
-            ("POST", "api/v1/marks", Marks, KeyPurpose.Mark),
+            ("POST", "api/v1/links", Links, KeyPurpose.Mark),
+            ("POST", "api/v1/links/remove", """{ "place": "environments/test", "paths": ["bundles/contoso-suite/7.1"] }""", KeyPurpose.Mark),
             ("GET", "api/v1/affected?number=CVE-2026-1", null, KeyPurpose.Read),
             ("GET", "api/v1/items?path=containers/", null, KeyPurpose.Read),
             ("GET", "api/overview", null, KeyPurpose.Read),
@@ -55,7 +58,7 @@ public sealed class CommandApiTests
 
         // A person has another way to do it, or none
         Assert.Equal(HttpStatusCode.Forbidden, (await administrator.SendAsync("POST", UploadAddress, new { })).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await administrator.SendAsync("POST", "api/v1/marks", new { })).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await administrator.SendAsync("POST", "api/v1/links", new { })).Status);
         Assert.Equal(HttpStatusCode.OK, (await administrator.SendAsync("GET", "api/v1/affected?number=CVE-2026-1")).Status);
         Assert.Single(host.Hub.Server.Uploads);
     }
@@ -71,18 +74,18 @@ public sealed class CommandApiTests
         var before = (await ReadAuditAsync(administrator)).Count;
 
         await SendAsync(host.Client, "POST", UploadAddress, upload, "{}");
-        await SendAsync(host.Client, "POST", "api/v1/marks", mark, Marks.Replace("\"isDryRun\": false", "\"isDryRun\": true", StringComparison.Ordinal));
+        await SendAsync(host.Client, "POST", "api/v1/links", mark, Links.Replace("\"isDryRun\": false", "\"isDryRun\": true", StringComparison.Ordinal));
         Assert.Equal(before, (await ReadAuditAsync(administrator)).Count);
 
         // The second one has nothing left to change
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/v1/marks", mark, Marks)).Status);
-        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/v1/marks", mark, Marks)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/v1/links", mark, Links)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/v1/links", mark, Links)).Status);
         Assert.Equal(HttpStatusCode.Accepted, (await SendAsync(host.Client, "POST", UploadAddress, upload, Sbom)).Status);
         host.Hub.Override = _ => FakeHub.Refuse(HttpStatusCode.BadRequest, "The schema is wrong");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await SendAsync(host.Client, "POST", UploadAddress, upload, Sbom)).Status);
 
         Assert.Equal(
-            ["Key pipeline Mark: Marked builds in use, 1 of 1 changed test", "Key pipeline Upload: Sent an SBOM shop-service:2.0"],
+            ["Key pipeline Mark: Changed what runs environments/test", "Key pipeline Upload: Sent an SBOM shop-service:2.0"],
             (await ReadAuditAsync(administrator)).Skip(before));
     }
 
@@ -139,13 +142,14 @@ public sealed class CommandApiTests
         var (administrator, _) = await host.SignInFirstAsync();
         host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1");
         var mark = (await CreateKeyAsync(administrator, KeyPurpose.Mark)).Key;
-        var name = $"a\\u0000\\ud83d\\ude00{new string('b', 400)}";
+        var name = $"a\\ud83d\\ude00{new string('b', 200)}{new string('%', 48)}";
 
-        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/marks", mark, Marks.Replace("\"name\": \"test\"", $"\"name\": \"{name}\"", StringComparison.Ordinal));
+        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/links", mark, Links.Replace("environments/test", $"environments/{name.Replace("%", "%25", StringComparison.Ordinal)}", StringComparison.Ordinal).Replace("\"name\": \"test\"", $"\"name\": \"{name}\"", StringComparison.Ordinal));
 
         Assert.True(status == HttpStatusCode.OK, $"{status} {body}");
         var entry = (await ReadAuditAsync(administrator))[^1];
-        Assert.EndsWith($" a???{new string('b', 295)}…", entry, StringComparison.Ordinal);
+        Assert.Contains(new string('b', 200), entry, StringComparison.Ordinal);
+        Assert.EndsWith("…", entry, StringComparison.Ordinal);
     }
 
     /// <summary>The SBOM is stored already, so the pipeline must not send it again.</summary>
@@ -170,18 +174,18 @@ public sealed class CommandApiTests
         await using var host = await SignInHost.StartAsync();
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(host.Client, "POST", UploadAddress, key, Sbom)).Status);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(host.Client, "POST", "api/v1/marks", key, Marks)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(host.Client, "POST", "api/v1/links", key, Links)).Status);
         Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(host.Client, "GET", "api/v1/affected?number=CVE-2026-1", key)).Status);
         Assert.Empty(host.Hub.Paths);
     }
 
     [Fact]
-    public async Task ATestInstallationWithoutASignInTakesNoUploadsAndNoMarks()
+    public async Task ATestInstallationWithoutASignInTakesNoUploadsAndNoLinks()
     {
         await using var host = await TestHost.StartAsync();
 
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(host.Client, "POST", UploadAddress, "x", Sbom)).Status);
-        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(host.Client, "POST", "api/v1/marks", "x", Marks)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(host.Client, "POST", "api/v1/links", "x", Links)).Status);
         Assert.Empty(host.Hub.Paths);
     }
 
@@ -281,6 +285,28 @@ public sealed class CommandApiTests
         Assert.Empty(host.Hub.Paths);
     }
 
+    /// <summary>The worker reads a build and writes it back, so an upload in between would lose that it is the latest.</summary>
+    [Fact]
+    public async Task AnUploadWaitsWhileABuildChanges()
+    {
+        await using var host = await CommandHost.StartAsync();
+        host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1", active: false);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(host.Client, "POST", "api/v1/links", "x", Links)).Status);
+        var turn = await host.Services.GetRequiredService<SbomReceiver>().WaitForUploadsAsync(Token);
+
+        // Both wait for the turn, so neither can come between the two steps of the other one
+        var round = Task.Run(() => host.Services.GetRequiredService<Links.LinkWorker>().RunOnceAsync(Token), Token);
+        var upload = Task.Run(() => SendAsync(host.Client, "POST", UploadAddress, "x", Sbom), Token);
+        await Task.Delay(TimeSpan.FromSeconds(1), Token);
+        Assert.False(upload.IsCompleted || round.IsCompleted);
+        Assert.False(host.Hub.Server.Projects.Single()["active"]!.GetValue<bool>());
+
+        turn.Dispose();
+        await round.WaitAsync(TimeSpan.FromSeconds(30), Token);
+        Assert.Equal(HttpStatusCode.Accepted, (await upload.WaitAsync(TimeSpan.FromSeconds(30), Token)).Status);
+        Assert.Contains(host.Hub.Server.Projects, x => (x["name"]!.GetValue<string>() == "registry.example.com/shop") && x["active"]!.GetValue<bool>());
+    }
+
     [Fact]
     public async Task ASlowSenderDoesNotKeepTheOthersWaiting()
     {
@@ -370,45 +396,6 @@ public sealed class CommandApiTests
         Assert.Empty(host.Hub.Paths);
     }
 
-    /// <summary>The rest would otherwise stay as it was, and nobody would know.</summary>
-    [Fact]
-    public async Task AMarkGoesOnWhenItsSenderIsGone()
-    {
-        await using var host = await CommandHost.StartAsync();
-        host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1");
-        var (started, gate) = (new TaskCompletionSource(), new ManualResetEventSlim());
-        host.Hub.Override = x =>
-        {
-            if (x.Method == HttpMethod.Patch)
-            {
-                started.TrySetResult();
-                gate.Wait(TimeSpan.FromSeconds(10), CancellationToken.None);
-            }
-
-            return null;
-        };
-        using var gone = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        using var request = CreateRequest("POST", "api/v1/marks", "x");
-        request.Content = new StringContent(Marks, Encoding.UTF8, "application/json");
-        var sending = host.Client.SendAsync(request, gone.Token);
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
-
-        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/marks", "x", Marks);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
-        Assert.Contains("still changing", GetReason(body), StringComparison.Ordinal);
-
-        await gone.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
-        gate.Set();
-
-        for (var i = 0; (i < 100) && !host.Lines.Any(x => x.Contains("1 of 1 builds were changed", StringComparison.Ordinal)); i++)
-        {
-            await Task.Delay(TimeSpan.FromMilliseconds(100), Token);
-        }
-
-        Assert.Contains(host.Lines, x => x.Contains("1 of 1 builds were changed", StringComparison.Ordinal));
-    }
-
     [Fact]
     public async Task ARequestThatIsTooLargeIsRefused()
     {
@@ -442,14 +429,16 @@ public sealed class CommandApiTests
     [InlineData("null")]
     [InlineData("{}")]
     [InlineData("not json")]
-    [InlineData("""{ "environments": null, "removed": [], "maximumAgeDays": 2, "deactivateApplications": false, "isDryRun": false }""")]
-    [InlineData("""{ "environments": [], "removed": [], "maximumAgeDays": 2, "deactivateApplications": false, "isDryRun": false }""")]
-    [InlineData("""{ "environments": [null], "removed": [], "maximumAgeDays": 2, "deactivateApplications": false, "isDryRun": false }""")]
-    public async Task AMarkThatIsNotCompleteChangesNothing(string content)
+    [InlineData("""{ "place": null, "paths": ["bundles/a/1"] }""")]
+    [InlineData("""{ "place": "environments/test", "paths": null }""")]
+    [InlineData("""{ "place": "environments/test", "paths": [] }""")]
+    [InlineData("""{ "place": "environments/test", "paths": [null] }""")]
+    [InlineData("""{ "place": "environments/test", "file": {} }""")]
+    public async Task ALinkThatIsNotCompleteChangesNothing(string content)
     {
         await using var host = await CommandHost.StartAsync();
 
-        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/marks", "x", content);
+        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/links", "x", content);
 
         Assert.True(status == HttpStatusCode.BadRequest, $"{status} {body}");
         Assert.NotEmpty(GetReason(body));
@@ -457,20 +446,22 @@ public sealed class CommandApiTests
     }
 
     [Theory]
-    [InlineData("\"maximumAgeDays\": 2", "\"maximumAgeDays\": 0")]
-    [InlineData("\"maximumAgeDays\": 2", "\"maximumAgeDays\": 366")]
-    [InlineData("\"removed\": []", "\"removed\": [null]")]
-    [InlineData("\"removed\": []", "\"removed\": [\" \"]")]
-    [InlineData("\"name\": \"test\"", "\"name\": \" \"")]
+    [InlineData("environments/test", "environments/")]
+    [InlineData("environments/test", "bundles/test/1")]
+    [InlineData("environments/test", "environments/other")]
+    [InlineData("environments/test", "clusters/test")]
+    [InlineData("environments/test", "environments/ ")]
+    [InlineData("\"paths\": []", "\"paths\": [\"bundles/a/1\"]")]
     [InlineData("\"version\": \"1\"", "\"version\": \"\"")]
+    [InlineData("\"version\": \"1\"", "\"version\": \"1\\u0000\"")]
+    [InlineData("\"version\": \"1\"", "\"version\": \"\\ud800\"")]
     [InlineData("\"containers\": [{", "\"containers\": [null, {")]
-    [InlineData("[{ \"name\": \"test\"", "[{ \"name\": \" TEST \", \"timestamp\": \"2026-01-01T00:00:00Z\", \"isComplete\": true, \"containers\": [] }, { \"name\": \"test\"")]
-    public async Task AMarkThatTheCommandWouldNotSendIsRefused(string part, string replacement)
+    public async Task ALinkThatTheCommandWouldNotSendIsRefused(string part, string replacement)
     {
         await using var host = await CommandHost.StartAsync();
-        Assert.Contains(part, Marks, StringComparison.Ordinal);
+        Assert.Contains(part, Links, StringComparison.Ordinal);
 
-        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/marks", "x", Marks.Replace(part, replacement, StringComparison.Ordinal));
+        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/links", "x", Links.Replace(part, replacement, StringComparison.Ordinal));
 
         Assert.True(status == HttpStatusCode.BadRequest, $"{status} {body}");
         Assert.Empty(host.Hub.Paths);
@@ -496,7 +487,7 @@ public sealed class CommandApiTests
         await using var host = await CommandHost.StartAsync();
         host.Hub.Override = _ => FakeHub.Refuse(answer, $"{SourcePlugin.SourceKey} was sent to {SourcePlugin.SourceAddress}");
 
-        foreach (var (method, address, content) in new[] { ("POST", UploadAddress, Sbom), ("GET", $"api/v1/uploads/{Guid.NewGuid()}", null), ("POST", "api/v1/marks", Marks), ("GET", "api/v1/affected?number=CVE-2026-1", null) })
+        foreach (var (method, address, content) in new[] { ("POST", UploadAddress, Sbom), ("GET", $"api/v1/uploads/{Guid.NewGuid()}", null), ("POST", "api/v1/links", Links), ("GET", "api/v1/affected?number=CVE-2026-1", null) })
         {
             var (status, body) = await SendAsync(host.Client, method, address, "x", content);
 
@@ -524,7 +515,7 @@ public sealed class CommandApiTests
         await using var host = await CommandHost.StartAsync();
         await host.Plugin.StopAsync();
 
-        foreach (var (method, address, content) in new[] { ("POST", UploadAddress, Sbom), ("GET", $"api/v1/uploads/{Guid.NewGuid()}", null), ("POST", "api/v1/marks", Marks), ("GET", "api/v1/affected?number=CVE-2026-1", null) })
+        foreach (var (method, address, content) in new[] { ("POST", UploadAddress, Sbom), ("GET", $"api/v1/uploads/{Guid.NewGuid()}", null), ("POST", "api/v1/links", Links), ("GET", "api/v1/affected?number=CVE-2026-1", null) })
         {
             var (status, body) = await SendAsync(host.Client, method, address, "x", content);
 
@@ -562,10 +553,10 @@ public sealed class CommandApiTests
         var shop = host.Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1");
         host.Hub.Vulnerabilities["NVD/CVE-2026-1"] = ([], [shop]);
 
-        var (_, marked) = await SendAsync(host.Client, "POST", "api/v1/marks", "x", Marks);
+        var (_, linked) = await SendAsync(host.Client, "POST", "api/v1/links", "x", Links);
         var (_, affected) = await SendAsync(host.Client, "GET", "api/v1/affected?number=CVE-2026-1", "x");
 
-        Assert.Single(JsonNode.Parse(marked)!["changes"]!.AsArray());
+        Assert.Empty(JsonNode.Parse(linked)!["notChecked"]!.AsArray());
         Assert.Equal("test", Assert.Single(Assert.Single(JsonNode.Parse(affected)!["builds"]!.AsArray())!["environments"]!.AsArray())!.GetValue<string>());
     }
 

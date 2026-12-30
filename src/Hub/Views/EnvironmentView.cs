@@ -1,5 +1,5 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
-using Yextly.Vardhall.Hub.Limits;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -7,9 +7,10 @@ namespace Yextly.Vardhall.Hub.Views;
 
 internal static class EnvironmentView
 {
-    public static IReadOnlyList<EnvironmentSummary> GetList(Snapshot snapshot, InstanceLimits limits, DateTimeOffset now)
+    public static IReadOnlyList<EnvironmentSummary> GetList(Snapshot snapshot)
     {
         var missing = MissingBuilds.Find(snapshot);
+        var worst = (snapshot.Expiry?.Links ?? []).GroupBy(x => x.Place.Name, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Max(l => l.State), StringComparer.Ordinal);
 
         return [.. snapshot.Environments.Select(name =>
         {
@@ -22,17 +23,18 @@ internal static class EnvironmentView
                 Applications = snapshot.CreateLinks(builds.Where(x => x.IsApplication)),
                 Containers = builds.Count(x => x.IsContainer),
                 Findings = CountFindings(snapshot, builds, name),
-                Missing = missing.Count(x => x.Environments.Contains(name, StringComparer.OrdinalIgnoreCase)),
+                Missing = missing.Count(x => x.Environments.Contains(name, StringComparer.Ordinal)),
                 UncheckedComponents = notChecked + notIdentified,
-                Age = GetAge(snapshot, limits, name, now),
+                Age = GetAge(snapshot, name),
+                Reports = worst.GetValueOrDefault(name),
             };
         })];
     }
 
     /// <returns>Null when nothing is known to run there.</returns>
-    public static EnvironmentDetail? GetDetail(Snapshot snapshot, InstanceLimits limits, string name, DateTimeOffset now)
+    public static EnvironmentDetail? GetDetail(Snapshot snapshot, string name)
     {
-        if (snapshot.Environments.FirstOrDefault(x => x.Equals(name, StringComparison.OrdinalIgnoreCase)) is not { } known)
+        if (snapshot.Environments.FirstOrDefault(x => x == EnvironmentTags.Normalize(name)) is not { } known)
         {
             return null;
         }
@@ -47,25 +49,31 @@ internal static class EnvironmentView
             Containers = CreateBuilds(snapshot, builds.Where(x => x.IsContainer), known),
             Clusters = CreateBuilds(snapshot, builds.Where(x => x.IsCluster), known),
             Findings = CountFindings(snapshot, builds, known),
-            Missing = [.. MissingBuilds.Find(snapshot).Where(x => x.Environments.Contains(known, StringComparer.OrdinalIgnoreCase))],
+            Missing = [.. MissingBuilds.Find(snapshot).Where(x => x.Environments.Contains(known, StringComparer.Ordinal))],
             Bundles = [.. snapshot.Bundles
-                .Where(x => x.Project.IsActive)
-                .Select(x => new BundleMatch(snapshot.CreateLink(x.Project), x.Containers.Keys.Count(c => snapshot.GetContainers(c).Any(p => snapshot.IsUsedIn(p, known))), x.Containers.Count))
-                .Where(x => x.Used > 0)
-                .OrderByDescending(x => (double)x.Used / x.Total)
+                .Select(x => (Bundle: x, IsLinked: snapshot.IsUsedIn(x.Project, known)))
+                .Where(x => x.Bundle.Project.IsActive || x.IsLinked)
+                .Select(x => new BundleMatch(snapshot.CreateLink(x.Bundle.Project), x.Bundle.Containers.Keys.Count(c => snapshot.Usage.GetPlaces(c).Contains(known, StringComparer.Ordinal)), x.Bundle.Containers.Count, x.IsLinked))
+                .Where(x => (x.Used > 0) || x.IsLinked)
+                .OrderByDescending(x => x.IsLinked)
+                .ThenByDescending(x => (double)x.Used / Math.Max(x.Total, 1))
                 .ThenBy(x => x.Bundle.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(x => x.Bundle.Version, StringComparer.OrdinalIgnoreCase)],
             NotCheckedComponents = notChecked,
             NotIdentifiedComponents = notIdentified,
-            Age = GetAge(snapshot, limits, known, now),
+            Age = GetAge(snapshot, known),
+            Reports = ExpiryView.GetReports(snapshot, known),
+            OldClusters = GetOldClusters(snapshot, known),
         };
     }
 
-    public static DataAge GetAge(Snapshot snapshot, InstanceLimits limits, string name, DateTimeOffset now)
-    {
-        ArgumentNullException.ThrowIfNull(limits);
+    public static DataAge GetAge(Snapshot snapshot, string name) => new(snapshot.GetDataTime(name));
 
-        return snapshot.GetDataTime(name) is { } from ? new(from, now - from >= limits.EnvironmentAge) : new(null, false);
+    // What it shares runs in the environment too, and is reported apart
+    private static List<string> GetOldClusters(Snapshot snapshot, string name)
+    {
+        var clusters = snapshot.Usage.Places.Where(x => x.Name == name).SelectMany(x => x.Links).Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => EnvironmentTags.Normalize(x.Target.Name)).ToHashSet(StringComparer.Ordinal);
+        return [.. (snapshot.Expiry?.Links ?? []).Where(x => (x.State == EndState.Over) && clusters.Contains(x.Place.Name)).Select(x => x.Place.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
     }
 
     private static List<HubProject> GetBuilds(Snapshot snapshot, string name) => [.. snapshot.Projects.Where(x => !x.IsBundle && snapshot.IsUsedIn(x, name))];

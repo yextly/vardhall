@@ -25,7 +25,7 @@ public sealed class ViewTests : IAsyncLifetime
     [Fact]
     public async Task AFindingReachesTheEnvironmentsThroughTheContainers()
     {
-        // The application has no tag of its own yet, because "vardhall mark" did not run after its upload
+        // The application has no tag of its own yet, because Dependency-Track was not told since its upload
         Hub.AddBuild("CONTAINER", Api, "4.2.96", tags: ["env:cluster-1/customer-a/production", "env:cluster-1", "line:4.2", "reviewed"]);
         var orders = Hub.AddBuild("APPLICATION", "Orders", "4.2.96");
         Hub.Server.AddBundle("Suite", "2026.1", (Api, "4.2.96", [("Orders", "4.2.96")]));
@@ -356,7 +356,7 @@ public sealed class ViewTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ABundleWithAnUnknownContainerCannotBeCounted()
+    public async Task ABundleRunsWhereAllItsContainersDoAlsoThoseWithoutAnSbom()
     {
         Hub.AddBuild("CONTAINER", Api, "1.0", tags: ["env:one", "env:two"]);
         Hub.AddBuild("CONTAINER", "registry.example.com/portal", "1.0", tags: "env:one");
@@ -365,7 +365,7 @@ public sealed class ViewTests : IAsyncLifetime
 
         var bundles = (await _host.GetAsync<ProductList>("products")).Content.Bundles;
 
-        Assert.Equal([("Complete", 1), ("Unknown", (int?)null)], bundles.Select(x => (x.Build.Name, x.Environments)));
+        Assert.Equal([("Complete", 1), ("Unknown", 0)], bundles.Select(x => (x.Build.Name, x.Environments)));
     }
 
     [Fact]

@@ -39,7 +39,10 @@
     <nav id="menu" class="@(_isOpen ? "menu open" : "menu")" aria-label="Main">
         @foreach (var group in State.Session?.Role == Role.Administrator ? Groups.Append(_administration) : Groups)
         {
-            <p>@group.Title</p>
+            @if (group.Title != null)
+            {
+                <p>@group.Title</p>
+            }
             @foreach (var item in group.Items)
             {
                 <a href="@item.Address" aria-current="@(item == Place ? "page" : null)"><Icon Name="item.Icon" />@item.Name</a>
@@ -103,12 +106,18 @@
 </div>
 
 @code {
-    private static readonly MenuGroup _risks = new("Risks",
+    private static readonly MenuGroup _start = new(null,
     [
         new("", "Overview", IconName.Overview),
+        new("search", "Search", IconName.Search),
+    ]);
+
+    private static readonly MenuGroup _risks = new("Risks",
+    [
         new("vulnerabilities", "Vulnerabilities", IconName.Vulnerabilities, "vulnerability"),
         new("support", "End of life", IconName.EndOfLife, "support-line"),
         new("exceptions", "Exceptions", IconName.Exceptions),
+        new("expiry", "Expiry", IconName.Time),
         new("rules", "Rules", IconName.Rules),
         new("limits", "Limits", IconName.Limits),
     ]);
@@ -117,7 +126,6 @@
     [
         new("Inventory",
         [
-            new("components", "Components", IconName.Components),
             new("applications", "Applications", IconName.Applications, "products"),
             new("containers", "Containers", IconName.Containers),
             new("bundles", "Bundles", IconName.Bundles),
@@ -138,6 +146,7 @@
 
     private IEnumerable<MenuGroup> Groups =>
     [
+        _start,
         _risks,
         .. Platforms.Platforms.Count == 0 ? Array.Empty<MenuGroup>() : [new("Platforms", [.. Platforms.Platforms.Select(CreateItem)])],
         .. _groups,
@@ -147,6 +156,7 @@
     {
         ["platform", var id, ..] => $"platform/{id}",
         ["kubernetes" or "kubernetes-apis"] => "platform/kubernetes",
+        ["components"] => "search",
         [var first, ..] => first,
         _ => "",
     };
@@ -189,7 +199,7 @@
     private static MenuItem CreateItem(PlatformLink platform) =>
         new($"platform/{Uri.EscapeDataString(platform.Id)}", platform.Name, platform.Id == "kubernetes" ? IconName.Kubernetes : IconName.Platform);
 
-    private sealed record MenuGroup(string Title, MenuItem[] Items);
+    private sealed record MenuGroup(string? Title, MenuItem[] Items);
 
     /// <param name="Address">Its page.</param>
     /// <param name="Name">For people.</param>

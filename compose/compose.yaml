@@ -133,7 +133,7 @@ services:
     networks: [pages]
     environment:
       VARDHALL_HUB_KEY:
-      VARDHALL_MARK_KEY:
+      VARDHALL_LINK_KEY:
       SSL_CERT_DIR: "/etc/ssl/certs:/certificates"
     working_dir: /work
     volumes: ["${VARDHALL_FILES:-./examples}:/work:ro", "./certificates:/certificates:ro"]

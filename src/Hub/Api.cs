@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
@@ -24,11 +25,7 @@ internal static class Api
         // Before the others, so no address can forget it
         group.AddEndpointFilter(async (context, next) => Hide(await HandleAsync(context, next).ConfigureAwait(false), context.HttpContext.User, settings));
 
-        group.MapGet("/overview", async (DecisionReader reader, RequestLimits limits, TimeProvider clock, CancellationToken token) =>
-        {
-            var current = await limits.GetAsync(token).ConfigureAwait(false);
-            return await AnswerAsync(reader, x => OverviewView.Create(x, current, clock.GetUtcNow()), token).ConfigureAwait(false);
-        });
+        group.MapGet("/overview", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, OverviewView.Create, token));
         group.MapGet("/vulnerabilities", (DecisionReader reader, FindingUse? use, Severity[] severity, bool? decided, bool? falseAlarms, bool? covered, bool? setAside, bool? wouldSetAside, bool? lookAgain, bool? urgent, string? environment, string? component, bool? byComponent, int? take, CancellationToken token) =>
             AnswerAsync(reader, x => FindingViews.GetList(x, use, severity, lookAgain == true ? FindingGroup.Decided : falseAlarms == true ? FindingGroup.FalseAlarm : decided == true ? FindingGroup.Decided : covered == true ? FindingGroup.Covered : setAside == true ? FindingGroup.SetAside : wouldSetAside == true ? FindingGroup.WouldSetAside : FindingGroup.Open, urgent == true, lookAgain == true, environment, component, byComponent == true, Math.Clamp(take ?? 50, 1, MaximumItems)), token));
         group.MapGet("/vulnerability", (DecisionReader reader, string vulnerability, string component, CancellationToken token) =>
@@ -40,15 +37,14 @@ internal static class Api
             var (build, problems) = await BuildView.CreateAsync(reader, support, await limits.GetAsync(token).ConfigureAwait(false), clock, await exceptions.GetActiveAsync(token).ConfigureAwait(false), snapshot, id, token).ConfigureAwait(false);
             return build == null ? FailNotFound(snapshot.Problems) : Results.Ok(CreateAnswer(snapshot, build, problems));
         });
-        group.MapGet("/environments", async (DecisionReader reader, RequestLimits limits, TimeProvider clock, CancellationToken token) =>
+        group.MapGet("/environments", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
+        group.MapGet("/environment", (DecisionReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
+        group.MapGet("/expiry", async (HubReader reader, IExpiryStore expiry, TimeProvider clock, CancellationToken token) =>
         {
-            var current = await limits.GetAsync(token).ConfigureAwait(false);
-            return await AnswerAsync(reader, x => EnvironmentView.GetList(x, current, clock.GetUtcNow()), token).ConfigureAwait(false);
-        });
-        group.MapGet("/environment", async (DecisionReader reader, RequestLimits limits, TimeProvider clock, string name, CancellationToken token) =>
-        {
-            var current = await limits.GetAsync(token).ConfigureAwait(false);
-            return await FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, current, name, clock.GetUtcNow())), token).ConfigureAwait(false);
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            // The mode as it is now, because whoever changed it looks at once
+            var record = await expiry.GetAsync(token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, ExpiryView.Create(snapshot, ExpiryPlan.Create(snapshot, record, snapshot.Limits, clock.GetUtcNow()))));
         });
         group.MapGet("/search", SearchAsync);
         group.MapGet("/support", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, FindingUse? use, SupportState? state, bool? toFix, bool? tolerated, int? take, CancellationToken token) =>

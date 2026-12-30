@@ -94,7 +94,7 @@ internal static class FindingViews
     }
 
     private static IEnumerable<Finding> Find(Snapshot snapshot, string? environment, FindingGroup group, bool needsNewLook) =>
-        snapshot.GetFindings(group).Where(x => (!needsNewLook || snapshot.NeedsNewLook(x)) && ((environment == null) || snapshot.GetEnvironments(x, group).Contains(environment, StringComparer.OrdinalIgnoreCase)));
+        snapshot.GetFindings(group).Where(x => (!needsNewLook || snapshot.NeedsNewLook(x)) && ((environment == null) || snapshot.GetEnvironments(x, group).Contains(EnvironmentTags.Normalize(environment), StringComparer.Ordinal)));
 
     // In the same order as the vulnerabilities, so what is urgent comes first
     private static IEnumerable<ComponentSummary> SummarizeComponents(Snapshot snapshot, string? environment, FindingGroup group, bool needsNewLook, IReadOnlyList<FindingSummary> summaries)
@@ -116,7 +116,7 @@ internal static class FindingViews
                     Urgent = x.Count(f => f.IsUrgent),
                     Exploited = x.Count(f => f.IsExploited),
                     Worst = x.Select(f => f.Rating).MaxBy(r => (r.Severity, r.Score ?? 0))!,
-                    Environments = environments.SelectMany(e => e).SelectMany(e => e).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    Environments = environments.SelectMany(e => e).SelectMany(e => e).Distinct(StringComparer.Ordinal).Count(),
                     Products = GetProducts(snapshot, GetProjects(snapshot, findings[x.Key]), p => environments[p.Uuid].Any(e => e.Count > 0)),
                 };
             })
@@ -259,7 +259,7 @@ internal static class FindingViews
             IsFalseAlarm = groups.Contains(FindingGroup.FalseAlarm) && !groups.Contains(FindingGroup.Open),
             Rules = rules,
             Title = findings.Select(x => x.Vulnerability.Title).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
-            Environments = environments.SelectMany(x => x).SelectMany(x => x).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            Environments = environments.SelectMany(x => x).SelectMany(x => x).Distinct(StringComparer.Ordinal).Count(),
             Products = GetProducts(snapshot, projects, IsInUse),
             Use = GetUse(snapshot, projects, IsInUse),
             Newest = Summarize(newest),

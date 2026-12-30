@@ -4,7 +4,8 @@ An administrator can change these numbers on the page "Limits". A change counts 
 
 | Limit | Default | Can be | Less strict is | What it does |
 | --- | --- | --- | --- | --- |
-| `environment-age-days` | 30 | 1 to 365 | Higher | After so many days without a new file for `vardhall mark`, the pages warn that [something else can run](Environment-SBOMs.md#how-old-the-data-is) in an environment |
+| `expiry-days` | 30 | 7 to 365 | Higher | An upload or a report of `vardhall link` [counts for so long](Expiry.md), unless somebody renews it. What has a time already keeps it |
+| `expiry-warning-days` | 7 | 1 to 30 | Lower | So many days before something ends, the pages say so |
 | `support-data-age-days` | 30 | 1 to 365 | Higher | Support dates, and entries of a platform, that no source confirmed for longer get a warning |
 | `support-ends-soon-days` | 90 | 1 to 730 | Lower | So many days before its last day with security fixes, the support of a product "ends soon", and it can get an [exception](Decisions.md#exceptions-for-products-without-support) |
 | `short-sbom-percent` | 50 | 10 to 90 | Higher | An SBOM with so many percent fewer components than the one before [can be incomplete](Web-UI.md#what-the-words-mean) |
@@ -22,7 +23,7 @@ An administrator can change these numbers on the page "Limits". A change counts 
 - **No rule and no exception hides what attackers use,** or what has no known likelihood, whatever the numbers are
 - **A higher `fixes-age-days` or `rule-source-age-days` trusts old answers for longer.** An old answer does not know when a maker took a fix back, or when attackers began to use something
 - With 1 day for `fixes-age-days`, false alarms can be open again for a short time each day
-- The two other likelihoods cannot be higher than `urgent-likelihood-percent`
+- The two other likelihoods cannot be higher than `urgent-likelihood-percent`, and `expiry-warning-days` has to be lower than `expiry-days`
 - A change of the last three counts only for what is new. Decisions, exceptions and keys that are there keep their day
 - A key for "Reading" can read them at `/api/limits`. No key can change them
 

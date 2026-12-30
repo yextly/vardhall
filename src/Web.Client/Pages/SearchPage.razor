@@ -1,6 +1,8 @@
+@page "/search"
+@* The address before there was a page of this name *@
 @page "/components"
 
-<Loaded T="SearchResult" Address="@Address" Title="Where is it used?" Intro="Search for a package, a vulnerability, a container, an application or a bundle.">
+<Loaded T="SearchResult" Address="@Address" Title="Search" Intro="Find out where a package, a vulnerability, a container, an application or a bundle is used.">
     <BeforeContent><SearchBox Query="@Query" /></BeforeContent>
     <ChildContent Context="x">
         @if (x.Vulnerability is { } hit)
@@ -24,7 +26,7 @@
                     <div class="card-foot">
                         @if (hit.Unused.Count > 0)
                         {
-                            <div>In active builds that no environment is marked as using: <BuildRefs Builds="hit.Unused" /></div>
+                            <div>In active builds that no environment is known to use: <BuildRefs Builds="hit.Unused" /></div>
                         }
                         @if (hit.ObsoleteBuilds > 0)
                         {

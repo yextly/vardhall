@@ -10,7 +10,19 @@
         {
             <text>No SBOM was ever imported. </text>
         }
-        @(x.Build.Kind == BuildKind.Bundle ? "" : x.Environments.Count == 0 ? "No environment is marked as using it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
+        @(x.Build.Kind == BuildKind.Bundle ? "" : x.Environments.Count == 0 ? "No environment is known to use it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
+        @if (x.Times is { EndsAt: { } end, State: not EndState.Live } times)
+        {
+            <text> Counts until: <EndText EndsAt="end" State="times.State" />.</text>
+        }
+        else if (x.Times is { EndsAt: { } later })
+        {
+            <text> Counts until <Moment Value="later" WithSeconds="false" />.</text>
+        }
+        else if (x.Times is { Reason: { } reason })
+        {
+            <text> Its time is over or ends soon, and it stays because of a doubt. @reason</text>
+        }
     </Lead>
     <Aside Context="x">
         @if (x.IsLatest)
@@ -132,7 +144,7 @@
                     {
                         <div class="side-column">
                             <Card Title="@(x.Build.Kind == BuildKind.Container ? "Applications inside" : "Containers that ship it")"><BuildRefs Builds="x.Related" Empty="None is known" /></Card>
-                            <Card Title="Bundles that deliver it" Help="@(x.Build.Kind == BuildKind.Application ? "An application can also be installed without a bundle. The hub does not know where." : null)"><BuildRefs Builds="x.Bundles" Empty="No bundle lists it" /></Card>
+                            <Card Title="Bundles that deliver it" Help="@(x.Build.Kind == BuildKind.Application ? "An application can also run outside of the containers that the hub knows." : null)"><BuildRefs Builds="x.Bundles" Empty="No bundle lists it" /></Card>
                         </div>
                     }
                 </div>

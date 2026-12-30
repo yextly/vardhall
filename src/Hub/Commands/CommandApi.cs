@@ -1,16 +1,19 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Expiry;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Views;
 
 namespace Yextly.Vardhall.Hub.Commands;
 
-/// <summary>What "vardhall upload", "vardhall mark", "vardhall ls" and "vardhall affected" ask.</summary>
+/// <summary>What "vardhall upload", "vardhall link", "vardhall unlink", "vardhall renew", "vardhall ls" and "vardhall affected" ask.</summary>
 internal static class CommandApi
 {
     private const int MaximumNumber = 200;
@@ -26,21 +29,26 @@ internal static class CommandApi
 
         group.MapPost("/uploads", UploadAsync).RequireAuthorization(Access.Upload);
         group.MapGet("/uploads/{id:guid}", GetUploadAsync).RequireAuthorization(Access.Upload);
-        group.MapPost("/marks", MarkAsync).RequireAuthorization(Access.Mark);
+        group.MapPost("/links", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: true, token)).RequireAuthorization(Access.Mark);
+        group.MapPost("/links/remove", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: false, token)).RequireAuthorization(Access.Mark);
+        group.MapPost("/renewals", RenewAsync).RequireAuthorization(Access.Mark);
         group.MapGet("/items", ListAsync);
         group.MapGet("/affected", FindAffectedAsync);
     }
 
-    private static async Task<IResult> UploadAsync(SbomReceiver receiver, HttpRequest request, string? name, string? version, bool? latest, string? line, CancellationToken token)
+    private static async Task<IResult> UploadAsync(SbomReceiver receiver, HttpRequest request, string? name, string? version, bool? latest, string? line, [FromQuery] string[]? contains, CancellationToken token)
     {
-        var (id, refusal) = await receiver.ReceiveAsync(request, name ?? "", version ?? "", latest == true, line, token).ConfigureAwait(false);
+        var (upload, id, refusal) = await receiver.ReceiveAsync(request, name ?? "", version ?? "", latest == true, line, contains ?? [], token).ConfigureAwait(false);
         if (id is not { } accepted)
         {
             return SignInApi.Fail(StatusCodes.Status422UnprocessableEntity, refusal);
         }
 
-        await RecordAsync(request.HttpContext, "Sent an SBOM", $"{name?.Trim()}:{version?.Trim()}").ConfigureAwait(false);
-        return Results.Json(new UploadReceipt { Id = accepted }, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted);
+        // At once, because the hub has the SBOM whatever happens next
+        await RecordAsync(request.HttpContext, "Sent an SBOM", $"{name?.Trim()}:{version?.Trim()}", contains is { Length: > 0 } ? string.Join('\n', contains) : null).ConfigureAwait(false);
+        var (path, until) = await receiver.StartTimeAsync(upload, AuditLog.GetActor(request.HttpContext.User)).ConfigureAwait(false);
+        var receipt = new UploadReceipt { Id = accepted, Path = path, Until = until, Notes = await receiver.KeepContentsAsync(upload).ConfigureAwait(false) };
+        return Results.Json(receipt, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted);
     }
 
     /// <param name="reader">Knows the plugin with the builds.</param>
@@ -77,43 +85,48 @@ internal static class CommandApi
         }
     }
 
-    private static async Task<IResult> MarkAsync(BuildMarker marker, HttpRequest request, CancellationToken token)
+    private static async Task<IResult> LinkAsync(LinkService service, HttpRequest request, bool isLinking, CancellationToken token)
     {
         if (!request.HasJsonContentType())
         {
-            return SignInApi.Fail(StatusCodes.Status415UnsupportedMediaType, "The environments have to be JSON.");
+            return SignInApi.Fail(StatusCodes.Status415UnsupportedMediaType, "What runs there has to be JSON.");
         }
 
-        var content = await request.ReadFromJsonAsync(VardhallJsonContext.Default.MarkRequest, token).ConfigureAwait(false) ?? throw new CollectionException("There is no environment.");
-        content.Check();
-        var result = await marker.MarkAsync(content, token).ConfigureAwait(false);
-        // Most of them change nothing, because they run every night
-        if (!content.IsDryRun && (result.Planned > 0))
+        var content = await request.ReadFromJsonAsync(VardhallJsonContext.Default.LinkRequest, token).ConfigureAwait(false) ?? throw new CollectionException("There is no environment.");
+        var result = await service.ChangeAsync(content, isLinking, AuditLog.GetActor(request.HttpContext.User), token).ConfigureAwait(false);
+        return Results.Json(result, VardhallJsonContext.Default.LinkResult);
+    }
+
+    private static async Task<IResult> RenewAsync(RenewService service, HttpRequest request, CancellationToken token)
+    {
+        if (!request.HasJsonContentType())
         {
-            var environments = content.Environments.Select(x => x.Name.Trim()).Concat(content.Removed.Select(x => $"{x.Trim()} (removed)"));
-            await RecordAsync(request.HttpContext, $"Marked builds in use, {result.Changes.Count} of {result.Planned} changed", string.Join(", ", environments)).ConfigureAwait(false);
+            return SignInApi.Fail(StatusCodes.Status415UnsupportedMediaType, "What to renew has to be JSON.");
         }
 
-        return Results.Json(result, VardhallJsonContext.Default.MarkResult);
+        var content = await request.ReadFromJsonAsync(VardhallJsonContext.Default.RenewRequest, token).ConfigureAwait(false) ?? throw new CollectionException("There is nothing to renew.");
+        var result = await service.RenewAsync(content, AuditLog.GetActor(request.HttpContext.User), token).ConfigureAwait(false);
+        return Results.Json(result, VardhallJsonContext.Default.RenewResult);
     }
 
     // Without a sign-in there is no audit log, and no key either
-    private static Task RecordAsync(HttpContext context, string action, string subject) =>
-        context.RequestServices.GetService<AuditLog>()?.SaveAsync(context.User, action, subject) ?? Task.CompletedTask;
+    private static Task RecordAsync(HttpContext context, string action, string subject, string? after = null) =>
+        context.RequestServices.GetService<AuditLog>()?.SaveAsync(context.User, action, subject, after) ?? Task.CompletedTask;
 
     private static async Task<IResult> ListAsync(HubReader reader, string? path, bool? holders, CancellationToken token)
     {
         var item = ItemPath.Parse(path ?? "");
-        var (list, reason) = new ItemView(await reader.ReadCurrentBuildsAsync(token).ConfigureAwait(false)).Find(item, holders == true);
-        return list == null ? SignInApi.Fail(StatusCodes.Status404NotFound, reason) : Results.Json(list, VardhallJsonContext.Default.ItemList);
+        var snapshot = await reader.ReadCurrentBuildsAsync(token).ConfigureAwait(false);
+        var (list, reason) = new ItemView(snapshot).Find(item, holders == true);
+        return list == null ? SignInApi.Fail(StatusCodes.Status404NotFound, reason) : Results.Json(list with { Problems = [.. snapshot.Problems.Select(x => x.Text)] }, VardhallJsonContext.Default.ItemList);
     }
 
-    private static async Task<IResult> FindAffectedAsync(HubReader reader, TimeProvider clock, string? number, CancellationToken token)
+    private static async Task<IResult> FindAffectedAsync(HubReader reader, string? number, CancellationToken token)
     {
         number = number?.Trim() ?? "";
         return number.Length is 0 or > MaximumNumber
             ? SignInApi.Fail(StatusCodes.Status400BadRequest, $"The number of the vulnerability needs 1 to {MaximumNumber} characters.")
-            : Results.Json(await AffectedView.CreateAsync(reader, clock, number, token).ConfigureAwait(false), VardhallJsonContext.Default.AffectedResult);
+            : Results.Json(await AffectedView.CreateAsync(reader, number, token).ConfigureAwait(false), VardhallJsonContext.Default.AffectedResult);
     }
 
     private static async ValueTask<object?> HandleAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
@@ -126,6 +139,12 @@ internal static class CommandApi
         {
             // The command tries again only when that can help
             return SignInApi.Fail(ex.CanPassByItself ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status424FailedDependency, ex.Message);
+        }
+        catch (UnknownOutcomeException ex)
+        {
+            Log.DatabaseFailed(context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(CommandApi)), ex);
+            // The command says for this one that it may have been saved
+            return SignInApi.Fail(StatusCodes.Status500InternalServerError, ex.Message);
         }
         catch (CollectionException ex)
         {

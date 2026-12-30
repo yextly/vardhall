@@ -1,5 +1,4 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
-using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -11,9 +10,10 @@ internal static class OverviewView
 
     private const int TopFindings = 5;
 
-    public static Overview Create(Snapshot snapshot, InstanceLimits limits, DateTimeOffset now)
+    public static Overview Create(Snapshot snapshot)
     {
-        var ages = snapshot.Environments.Select(x => (Name: x, Age: EnvironmentView.GetAge(snapshot, limits, x, now))).ToList();
+        var ends = (snapshot.Expiry?.Links ?? []).Select(x => (x.Place.Name, x.State)).Distinct().OrderBy(x => x.Name, StringComparer.Ordinal).ToList();
+        var ending = snapshot.Expiry == null ? [] : ExpiryView.FindEnding(snapshot.Expiry).ToList();
         // A bundle has no content of its own, and counting it would count its containers twice
         var builds = snapshot.Projects.Where(x => !x.IsBundle && Snapshot.HasSbom(x)).ToList();
         var used = builds.Where(snapshot.IsInUse).ToList();
@@ -28,6 +28,8 @@ internal static class OverviewView
         {
             // None is not zero while a build in use was not looked at
             FindingsInUse = isKnown ? findings.Count : null,
+            UrgentInUse = isKnown ? findings.Count(x => x.IsUrgent) : null,
+            WithoutLikelihoodInUse = isKnown ? findings.Count(x => !x.IsUrgent && (x.Likelihood == null)) : null,
             CanBeMore = isKnown && snapshot.CanHaveMoreInUse(),
             DecidedInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Decided).Count(x => x.Use == FindingUse.InUse),
             NeedNewLookInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Decided, needsNewLook: true).Count(x => x.Use == FindingUse.InUse),
@@ -36,8 +38,12 @@ internal static class OverviewView
             SetAsideInUse = FindingViews.Summarize(snapshot, group: FindingGroup.SetAside).Count(x => x.Use == FindingUse.InUse),
             Top = [.. findings.Take(TopFindings)],
             Environments = snapshot.Environments.Count,
-            OldEnvironments = [.. ages.Where(x => x.Age.IsOld).OrderBy(x => x.Age.From).Select(x => x.Name)],
-            EnvironmentsOfUnknownAge = ages.Count(x => x.Age.From == null),
+            EndingEnvironments = [.. ends.Where(x => x.State == EndState.Soon).Select(x => x.Name)],
+            OverEnvironments = [.. ends.Where(x => x.State == EndState.Over).Select(x => x.Name)],
+            EndingBuilds = ending.Count(x => x.State == EndState.Soon),
+            OverBuilds = ending.Count(x => x.State == EndState.Over),
+            NextEnd = (snapshot.Expiry?.Links ?? []).Where(x => x.State == EndState.Soon).Select(x => (DateTimeOffset?)x.EndsAt).Concat(ending.Where(x => x.State == EndState.Soon).Select(x => x.EndsAt)).Min(),
+            EnvironmentsOfUnknownAge = snapshot.Environments.Count(x => EnvironmentView.GetAge(snapshot, x).From == null),
             BuildsInUse = used.Count,
             ActiveBuilds = builds.Count(x => x.IsActive),
             ObsoleteBuilds = builds.Count(x => !x.IsActive),
