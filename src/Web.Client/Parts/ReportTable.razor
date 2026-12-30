@@ -1,0 +1,38 @@
+<LongTable Items="Items" Label="@Label" Empty="@Empty">
+    <Header>
+        @if (WithPlace)
+        {
+            <th scope="col">Environment or cluster</th>
+        }
+        <th scope="col" class="w45">What runs there</th><th scope="col">Counts until</th><th scope="col">Last reported or renewed</th>
+    </Header>
+    <Row Context="item">
+        @if (WithPlace)
+        {
+            <td><a href="@Text.EnvironmentAddress(item.Place)">@item.Place</a></td>
+        }
+        <th scope="row">
+            @if (item.Build is { } build)
+            {
+                <BuildRef Build="build" />
+            }
+            <small><code>@item.Path</code></small>
+        </th>
+        <td><EndText EndsAt="item.EndsAt" State="item.State" /></td>
+        <td><Moment Value="item.RenewedAt" WithSeconds="false" /><small>@item.RenewedBy</small></td>
+    </Row>
+</LongTable>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ReportedItem> Items { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string Empty { get; set; } = "";
+
+    [Parameter]
+    public bool WithPlace { get; set; }
+}

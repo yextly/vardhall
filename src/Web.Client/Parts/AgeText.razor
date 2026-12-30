@@ -5,18 +5,10 @@
 else
 {
     <Moment Value="time" />
-    @if (Value.IsOld)
-    {
-        <span class="badge unknown">Old</span>
-    }
 }
 
 @code {
-    public static string Explain(LimitTexts limits)
-    {
-        ArgumentNullException.ThrowIfNull(limits);
-        return $"The oldest report of something that runs there, or that its cluster shares. A list of containers counts from the time in the list, and a list with gaps does not make the data newer. After {limits.Days(LimitNames.EnvironmentAge)} without a new report, something else can run there. It is not known when a part was never reported completely, or nobody reported what the cluster runs.";
-    }
+    public const string Explanation = "The oldest report of something that runs there, or that its cluster shares. A list of containers counts from the time in the list, and a list with gaps does not make the data newer. It is not known when a part was never reported completely, or nobody reported what the cluster runs.";
 
     [Parameter, EditorRequired]
     public DataAge Value { get; set; } = null!;

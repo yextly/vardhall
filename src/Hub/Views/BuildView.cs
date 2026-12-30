@@ -46,6 +46,7 @@ internal static class BuildView
             IsAnalyzed = IsAnalyzed(snapshot, project),
             NotCheckedBy = snapshot.GetNotLooking(project),
             Environments = snapshot.GetEnvironments(project),
+            Times = ExpiryView.GetTimes(snapshot, project),
             Contents = [.. (bundle?.Containers ?? new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>())
                 .OrderBy(x => x.Key.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(x => new BundleContent { Container = snapshot.CreateLink(x.Key), Applications = Snapshot.Sort(x.Value.Select(snapshot.CreateLink)) })],

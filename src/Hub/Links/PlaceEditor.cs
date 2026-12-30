@@ -18,9 +18,6 @@ internal sealed record PlaceChange(Place? Place, IReadOnlyList<LinkTarget> Added
 /// <summary>Calculates what a call changes in one place. It never says anything about another one.</summary>
 internal static class PlaceEditor
 {
-    /// <summary>How long a link counts without a new report.</summary>
-    public static readonly TimeSpan Duration = TimeSpan.FromDays(30);
-
     // Clocks can differ
     private static readonly TimeSpan _tolerance = TimeSpan.FromHours(1);
 
@@ -29,10 +26,11 @@ internal static class PlaceEditor
     /// <param name="name">Its name in small letters.</param>
     /// <param name="targets">What runs there.</param>
     /// <param name="file">The list that this comes from. Null when each one was named.</param>
+    /// <param name="duration">For how long it counts.</param>
     /// <param name="now">The current time.</param>
     /// <param name="who">For who looks later.</param>
     /// <exception cref="CollectionException">The list does not count.</exception>
-    public static PlaceChange Link(Place? old, ItemKind kind, string name, IReadOnlyList<LinkTarget> targets, EnvironmentSbom? file, DateTimeOffset now, string who)
+    public static PlaceChange Link(Place? old, ItemKind kind, string name, IReadOnlyList<LinkTarget> targets, EnvironmentSbom? file, TimeSpan duration, DateTimeOffset now, string who)
     {
         ArgumentNullException.ThrowIfNull(targets);
 
@@ -65,8 +63,8 @@ internal static class PlaceEditor
         // With a gap, the list does not say that nothing else runs there. So the place does not look newer than before
         var isIncomplete = file?.IsComplete == false;
         var links = named.Select(x => known.GetValueOrDefault(x.Key) is { } link
-            ? link with { DataFrom = isIncomplete || (link.DataFrom > from) ? link.DataFrom : from, RenewedAt = now, RenewedBy = who, EndsAt = Max(link.EndsAt, now + Duration) }
-            : new PlaceLink { Target = x, DataFrom = isIncomplete && (old == null) ? null : from, RenewedAt = now, RenewedBy = who, EndsAt = now + Duration });
+            ? link with { DataFrom = isIncomplete || (link.DataFrom > from) ? link.DataFrom : from, RenewedAt = now, RenewedBy = who, EndsAt = Max(link.EndsAt, now + duration), AnnouncedAt = null }
+            : new PlaceLink { Target = x, DataFrom = isIncomplete && (old == null) ? null : from, RenewedAt = now, RenewedBy = who, EndsAt = now + duration });
 
         return new PlaceChange(
             new Place

@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Net;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
 
 namespace Yextly.Vardhall.Collector.Uploads;
 
@@ -137,6 +138,11 @@ internal static class UploadCommand
         {
             case ImportState.Completed:
                 output.WriteLine($"Uploaded {upload}, {upload.Type}, {upload.ComponentCount} components");
+                if (receipt.Path is { } path)
+                {
+                    output.WriteLine(receipt.Until is { } until ? $"{path} counts by itself until {RenewCommand.FormatDay(until)}. It counts longer while something that runs has it inside, and while it is the newest of its version line" : $"{path} stays while it is the latest");
+                }
+
                 foreach (var note in receipt.Notes)
                 {
                     output.WriteLine(note);

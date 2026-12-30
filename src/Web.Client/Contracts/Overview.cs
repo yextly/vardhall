@@ -34,8 +34,20 @@ public sealed record Overview
 
     public required int Environments { get; init; }
 
-    /// <summary>The ones whose data are so old that something else can run there now.</summary>
-    public IReadOnlyList<string> OldEnvironments { get; init; } = [];
+    /// <summary>The ones where a report ends soon.</summary>
+    public IReadOnlyList<string> EndingEnvironments { get; init; } = [];
+
+    /// <summary>The ones where a report is over, so something else can run there now.</summary>
+    public IReadOnlyList<string> OverEnvironments { get; init; } = [];
+
+    /// <summary>The active builds that end soon.</summary>
+    public int EndingBuilds { get; init; }
+
+    /// <summary>The active builds whose time is over.</summary>
+    public int OverBuilds { get; init; }
+
+    /// <summary>When the first of all that end soon does.</summary>
+    public DateTimeOffset? NextEnd { get; init; }
 
     /// <summary>For how many of them nobody knows how old the data are.</summary>
     public int EnvironmentsOfUnknownAge { get; init; }

@@ -1,5 +1,6 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.SignIn;
 
 namespace Yextly.Vardhall.Hub.Links;
 
@@ -48,6 +49,12 @@ internal sealed record PlaceLink
     /// <summary>The key, or Vardhall itself.</summary>
     public required string RenewedBy { get; init; }
 
+    /// <summary>Whether somebody reported it. Vardhall took over the first ones by itself.</summary>
+    public bool IsAskedFor => RenewedBy != AuditLog.System;
+
     /// <summary>Until when it counts without a new report.</summary>
     public required DateTimeOffset EndsAt { get; init; }
+
+    /// <summary>Since when the pages say that it ends. Null when they do not.</summary>
+    public DateTimeOffset? AnnouncedAt { get; init; }
 }

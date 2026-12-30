@@ -1,6 +1,7 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Links;
@@ -80,7 +81,7 @@ internal sealed class Snapshot
     {
         (ReadAt, Inventory, IsComplete, Problems, Support, Fixes, Links, Environments, UncheckedItems, WithoutDecisions) =
             (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedItems, reading);
-        (Contents, Usage) = (reading.Contents, reading.Usage);
+        (Contents, Usage, Expiry) = (reading.Contents, reading.Usage, reading.Expiry);
         (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
         Limits = reading.Limits;
@@ -164,6 +165,9 @@ internal sealed class Snapshot
     /// <summary>What the environments and clusters run.</summary>
     public PlaceUsage Usage { get; }
 
+    /// <summary>When each build and each link ends. Null when that could not be read.</summary>
+    public ExpiryPlan? Expiry { get; private set; }
+
     /// <summary>What the environments run and the hub has no SBOM for.</summary>
     public IReadOnlyList<UncheckedItem> UncheckedItems { get; }
 
@@ -172,6 +176,13 @@ internal sealed class Snapshot
 
     /// <summary>Never fails, for the same reason.</summary>
     public Task<FixesReading> Fixes { get; }
+
+    /// <summary>Right after it was made, because the calculation needs the rest of it.</summary>
+    public Snapshot AddExpiry(ExpiryRecord? record, DateTimeOffset now)
+    {
+        Expiry = record == null ? null : ExpiryPlan.Create(this, record, Limits, now);
+        return this;
+    }
 
     /// <summary>An entry without an import comes from a failed upload, and says nothing about the build.</summary>
     public static bool HasSbom(HubProject project) => project.LastImport != null;

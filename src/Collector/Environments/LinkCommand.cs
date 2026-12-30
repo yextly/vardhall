@@ -28,13 +28,14 @@ internal static class LinkCommand
         {
             Description = "The environment SBOM with all the containers there, instead of the paths",
         };
+        var days = CreateDaysOption();
         var hub = CreateHubOption();
         var dryRun = CreateDryRunOption();
 
-        var command = new Command("link", "Says what runs in an environment or a cluster") { place, paths, from, hub, dryRun };
+        var command = new Command("link", "Says what runs in an environment or a cluster") { place, paths, from, days, hub, dryRun };
         command.SetAction((result, cancellationToken) => RunAsync(
             result.GetRequiredValue(hub),
-            client => RunAsync(client, result.GetRequiredValue(place), result.GetValue(paths) ?? [], result.GetValue(from), result.GetValue(dryRun), Console.Out, Console.Error, cancellationToken)));
+            client => RunAsync(client, result.GetRequiredValue(place), result.GetValue(paths) ?? [], result.GetValue(from), result.GetValue(days), result.GetValue(dryRun), Console.Out, Console.Error, cancellationToken)));
         return command;
     }
 
@@ -60,11 +61,12 @@ internal static class LinkCommand
     /// <param name="place">The path of the environment or cluster.</param>
     /// <param name="paths">What runs there.</param>
     /// <param name="file">Null when the paths say it.</param>
+    /// <param name="days">For how long it counts. Null for the time that the instance has chosen.</param>
     /// <param name="dryRun">Whether to change nothing.</param>
     /// <param name="output">For what was done.</param>
     /// <param name="error">For what a person should look at.</param>
     /// <param name="cancellationToken">Stops it.</param>
-    public static async Task<int> RunAsync(VardhallClient hub, string place, IReadOnlyList<string> paths, FileInfo? file, bool dryRun, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(VardhallClient hub, string place, IReadOnlyList<string> paths, FileInfo? file, int? days, bool dryRun, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(error);
 
@@ -82,17 +84,19 @@ internal static class LinkCommand
             return Failed;
         }
 
-        return await SendAsync(hub, new LinkRequest { Place = place, Paths = paths, File = list, IsDryRun = dryRun }, isLinking: true, output, error, cancellationToken).ConfigureAwait(false);
+        return await SendAsync(hub, new LinkRequest { Place = place, Paths = paths, File = list, Days = days, IsDryRun = dryRun }, isLinking: true, output, error, cancellationToken).ConfigureAwait(false);
     }
 
     public static Task<int> RunUnlinkAsync(VardhallClient hub, string place, IReadOnlyList<string> paths, bool dryRun, TextWriter output, TextWriter error, CancellationToken cancellationToken) =>
         SendAsync(hub, new LinkRequest { Place = place, Paths = paths, IsDryRun = dryRun }, isLinking: false, output, error, cancellationToken);
 
+    internal static Option<int?> CreateDaysOption() => new("--days") { Description = $"For how many days it counts, 1 to {RenewRequest.MaximumDays}. Without it, the limit of the instance decides. It never becomes shorter" };
+
     private static Option<string> CreateHubOption() => VardhallConnection.CreateOption("Reporting what runs");
 
-    private static Option<bool> CreateDryRunOption() => new("--dry-run") { Description = "Shows what would change, and changes nothing" };
+    internal static Option<bool> CreateDryRunOption() => new("--dry-run") { Description = "Shows what would change, and changes nothing" };
 
-    private static async Task<int> RunAsync(string address, Func<VardhallClient, Task<int>> run)
+    internal static async Task<int> RunAsync(string address, Func<VardhallClient, Task<int>> run)
     {
         try
         {
@@ -120,8 +124,7 @@ internal static class LinkCommand
             (place, _) = request.Read();
             result = await hub.LinkAsync(request, isLinking, cancellationToken).ConfigureAwait(false);
         }
-        // The hub says 503 with a reason, and before it changes something. A proxy says it too, and then nobody knows how far the hub came
-        catch (HubException ex) when (!request.IsDryRun && ((ex.StatusCode is null or >= HttpStatusCode.InternalServerError) && !((ex.StatusCode == HttpStatusCode.ServiceUnavailable) && (ex.Reason.Length > 0))))
+        catch (HubException ex) when (!request.IsDryRun && CanBeSaved(ex))
         {
             error.WriteLine($"{ex.Message} It may have been saved. It is safe to run it again.");
             return Failed;
@@ -134,6 +137,10 @@ internal static class LinkCommand
 
         return Write(place, result, request.IsDryRun, output, error);
     }
+
+    // The hub says 503 with a reason, and before it changes something. A proxy says it too, and then nobody knows how far the hub came
+    internal static bool CanBeSaved(HubException exception) =>
+        (exception.StatusCode is null or >= HttpStatusCode.InternalServerError) && !((exception.StatusCode == HttpStatusCode.ServiceUnavailable) && (exception.Reason.Length > 0));
 
     private static int Write(ItemPath place, LinkResult result, bool isDryRun, TextWriter output, TextWriter error)
     {

@@ -390,14 +390,14 @@ public sealed class ListCommandTests : IAsyncLifetime
         _host.Time.Now = EnvironmentFile.Now;
         _folder.Write("test.json", EnvironmentFile.Create("contoso/test", "cluster-1", containers).ToJsonString());
         using var output = new StringWriter();
-        Assert.True(await LinkCommand.RunAsync(_host.CreateClient(), "environments/contoso/test", [], new FileInfo(_folder.GetPath("test.json")), false, output, output, TestContext.Current.CancellationToken) != LinkCommand.Failed, output.ToString());
+        Assert.True(await LinkCommand.RunAsync(_host.CreateClient(), "environments/contoso/test", [], new FileInfo(_folder.GetPath("test.json")), null, false, output, output, TestContext.Current.CancellationToken) != LinkCommand.Failed, output.ToString());
     }
 
     private async Task<string> ShowAsync(string path, bool holders = false)
     {
         _output.GetStringBuilder().Clear();
         Assert.True(await RunAsync(path, holders) == ListCommand.Done, _error.ToString());
-        return _output.ToString();
+        return TreeText.RemoveTimes(_output.ToString());
     }
 
     private Task<int> RunAsync(string path, bool holders = false) =>

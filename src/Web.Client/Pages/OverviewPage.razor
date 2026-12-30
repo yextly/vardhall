@@ -1,5 +1,4 @@
 @page "/"
-@inherits LimitsComponent
 
 <Loaded T="Overview" Address="overview" Title="Overview" Heading="GetHeading">
     <Lead Context="x">
@@ -21,9 +20,13 @@
         }
     </Lead>
     <ChildContent Context="x">
-        @if (x.OldEnvironments.Count > 0)
+        @if (x.OverEnvironments.Count > 0)
         {
-            <p class="notice">The data of <a href="environments">@Text.Count(x.OldEnvironments.Count, "environment")</a> are from @Limits.Days(LimitNames.EnvironmentAge) ago or more, so something else can run there now: @Text.List(x.OldEnvironments, 5)</p>
+            <p class="notice">For <a href="expiry">@Text.Count(x.OverEnvironments.Count, "environment")</a>, nobody repeated in time what runs there, so something else can run there now: @Text.List(x.OverEnvironments, 5)</p>
+        }
+        @if ((x.EndingEnvironments.Count > 0) || (x.EndingBuilds > 0) || (x.OverBuilds > 0))
+        {
+            <p class="notice"><a href="expiry">What ends soon</a>: @string.Join(". ", DescribeEnds(x)).@if (x.NextEnd is { } next) { <text> The next one ends <Moment Value="next" WithSeconds="false" />.</text> }</p>
         }
         @if (x.EnvironmentsOfUnknownAge > 0)
         {
@@ -133,6 +136,24 @@
     // Blazor only scrolls to a place on the same page, and the next Tab would go on from the number
     private ElementReference _missing;
     private ElementReference _failed;
+
+    private static IEnumerable<string> DescribeEnds(Overview x)
+    {
+        if (x.EndingEnvironments.Count > 0)
+        {
+            yield return $"The reports of {Text.Count(x.EndingEnvironments.Count, "environment")}: {Text.List(x.EndingEnvironments, 5)}";
+        }
+
+        if (x.EndingBuilds > 0)
+        {
+            yield return Text.Count(x.EndingBuilds, "build");
+        }
+
+        if (x.OverBuilds > 0)
+        {
+            yield return $"The time of {Text.Count(x.OverBuilds, "build")} is over";
+        }
+    }
 
     // A zero is said only when there is something it was counted in
     private static string GetHeading(Overview x) =>

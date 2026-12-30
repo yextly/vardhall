@@ -1,7 +1,7 @@
 # Hub
 
 The hub is the part of Vardhall that people and pipelines reach. It has the pages, the accounts and keys, and knows what is in use. The checking is done by [plugins](Plugins.md), and Dependency-Track is behind one of them.
-Nobody else needs an address or a key of Dependency-Track, except for [`vardhall configure`](Commands.md#configure), and for whoever [ends a version line](Environment-SBOMs.md#version-lines) there.
+Nobody else needs an address or a key of Dependency-Track, except for [`vardhall configure`](Commands.md#configure), and for whoever [ends a version line](Environment-SBOMs.md#what-stays-checked) there.
 
 ## Settings of Dependency-Track
 

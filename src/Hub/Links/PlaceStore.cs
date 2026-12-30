@@ -93,6 +93,17 @@ internal sealed class MemoryPlaceStore : IPlaceStore
         return Task.CompletedTask;
     }
 
+    /// <param name="change">Gets the name of the place, and what runs there.</param>
+    public void ChangeLinks(Func<string, PlaceLink, PlaceLink> change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        lock (_lock)
+        {
+            _places = _places?.Select(p => p with { Links = [.. p.Links.Select(x => change(p.Name, x))] }).ToList();
+        }
+    }
+
     public Task<PlaceChange> ChangeAsync(ItemKind kind, string name, string? cluster, Func<Place?, PlaceChange> change, string who, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(change);
@@ -247,7 +258,7 @@ internal sealed class DatabasePlaceStore(IServiceScopeFactory scopes, TimeProvid
         {
             if (wanted.Remove(Read(row).Target.Key, out var link))
             {
-                (row.DataFrom, row.RenewedAt, row.RenewedBy, row.EndsAt) = (ToUtc(link.DataFrom), link.RenewedAt.ToUniversalTime(), link.RenewedBy, link.EndsAt.ToUniversalTime());
+                (row.DataFrom, row.RenewedAt, row.RenewedBy, row.EndsAt, row.AnnouncedAt) = (ToUtc(link.DataFrom), link.RenewedAt.ToUniversalTime(), link.RenewedBy, link.EndsAt.ToUniversalTime(), ToUtc(link.AnnouncedAt));
             }
             else
             {
@@ -280,6 +291,7 @@ internal sealed class DatabasePlaceStore(IServiceScopeFactory scopes, TimeProvid
         RenewedAt = link.RenewedAt,
         RenewedBy = link.RenewedBy,
         EndsAt = link.EndsAt,
+        AnnouncedAt = link.AnnouncedAt,
     };
 
     private static StoredLink Create(PlaceLink link) => new()
@@ -292,6 +304,7 @@ internal sealed class DatabasePlaceStore(IServiceScopeFactory scopes, TimeProvid
         RenewedAt = link.RenewedAt.ToUniversalTime(),
         RenewedBy = link.RenewedBy,
         EndsAt = link.EndsAt.ToUniversalTime(),
+        AnnouncedAt = ToUtc(link.AnnouncedAt),
     };
 
     // The database takes only times in UTC

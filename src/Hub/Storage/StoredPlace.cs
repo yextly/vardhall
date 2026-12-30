@@ -44,4 +44,7 @@ internal sealed class StoredLink
     public required string RenewedBy { get; set; }
 
     public required DateTimeOffset EndsAt { get; set; }
+
+    /// <summary>Since when the pages say that it ends. Null when they do not.</summary>
+    public DateTimeOffset? AnnouncedAt { get; set; }
 }

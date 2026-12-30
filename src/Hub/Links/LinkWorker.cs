@@ -2,12 +2,13 @@ using System.Threading.Channels;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Commands;
+using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Reading;
 
 namespace Yextly.Vardhall.Hub.Links;
 
-/// <summary>Tells Dependency-Track which builds are in use: at once after a change, and every hour, because it can refuse one or be away. The commands never wait for it.</summary>
-internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, SbomReceiver uploads, LinkState state, ILogger<LinkWorker> logger) : BackgroundService
+/// <summary>Tells Dependency-Track which builds are in use, and looks at what ends: at once after a change, and every hour, because Dependency-Track can refuse a build or be away. The commands never wait for it.</summary>
+internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, SbomReceiver uploads, ExpiryRound expiry, LinkState state, ILogger<LinkWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan _interval = TimeSpan.FromHours(1);
 
@@ -28,8 +29,10 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, Sb
         await _place.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            await expiry.PrepareAsync(cancellationToken).ConfigureAwait(false);
             var snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
             await store.TakeOverAsync(snapshot.Usage.Places, snapshot.Projects.Count > 0, cancellationToken).ConfigureAwait(false);
+            await expiry.RunAsync(snapshot, cancellationToken).ConfigureAwait(false);
 
             var changes = ActivityPlanner.FindChanges(snapshot);
             var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);

@@ -92,7 +92,7 @@ public sealed class VardhallClientTests : IDisposable
         Assert.DoesNotContain("invented-key", _error.ToString(), StringComparison.Ordinal);
     }
 
-    private Task<int> LinkAsync(bool dryRun = false) => LinkCommand.RunAsync(_hub, "clusters/cluster-a", [], new FileInfo(_folder.GetPath("a.json")), dryRun, _output, _error, TestContext.Current.CancellationToken);
+    private Task<int> LinkAsync(bool dryRun = false) => LinkCommand.RunAsync(_hub, "clusters/cluster-a", [], new FileInfo(_folder.GetPath("a.json")), null, dryRun, _output, _error, TestContext.Current.CancellationToken);
 
     private Task<int> FindAsync() => AffectedCommand.RunAsync(_hub, "CVE-2026-1", _output, _error, TestContext.Current.CancellationToken);
 }

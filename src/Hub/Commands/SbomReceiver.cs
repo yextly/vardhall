@@ -1,12 +1,16 @@
 using System.IO.Compression;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
+using Yextly.Vardhall.Hub.Expiry;
+using Yextly.Vardhall.Hub.Limits;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 
 namespace Yextly.Vardhall.Hub.Commands;
 
 /// <summary>Reads an SBOM that somebody sent, and passes it on to the plugin that knows the builds.</summary>
-internal sealed class SbomReceiver(HubReader reader, IContainerContents contents, IHostApplicationLifetime lifetime) : IDisposable
+internal sealed class SbomReceiver(HubReader reader, IContainerContents contents, IExpiryStore expiry, LimitCache limits, TimeProvider clock, IHostApplicationLifetime lifetime) : IDisposable
 {
     // An SBOM needs several times its size in memory while it is checked, so the others wait
     private const int MaximumAtOnce = 2;
@@ -64,6 +68,31 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
         {
             turn.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>From now on, the build counts for some time by itself. The hub has the SBOM already, so this does not use the token of the request.</summary>
+    /// <returns>Its path, and until when. Null for the latest one, which stays.</returns>
+    /// <exception cref="PluginFailureException">It could not be kept, so the sender has to repeat all of it.</exception>
+    public async Task<(string Path, DateTimeOffset? Until)> StartTimeAsync(SbomUpload upload, string who)
+    {
+        ArgumentNullException.ThrowIfNull(upload);
+
+        if (upload.Type == SbomUpload.Cluster)
+        {
+            return (ItemPath.Create(ItemKind.Cluster, upload.Name).ToString(), null);
+        }
+
+        var build = new LinkTarget(upload.Type switch { SbomUpload.Bundle => ItemKind.Bundle, SbomUpload.Container => ItemKind.Container, _ => ItemKind.Application }, upload.Name, upload.Version);
+        try
+        {
+            var until = clock.GetUtcNow() + (await limits.GetAsync(lifetime.ApplicationStopping).ConfigureAwait(false)).Expiry;
+            var times = await expiry.RenewAsync([build], [], until, [], who, lifetime.ApplicationStopping).ConfigureAwait(false);
+            return (build.Path, upload.IsLatest ? null : times[0].EndsAt);
+        }
+        catch (Exception ex) when (SignInSetup.IsFromDatabase(ex) || (ex is UnknownOutcomeException))
+        {
+            throw new PluginFailureException("The SBOM was accepted, but the time that it counts could not be kept, because the database of Vardhall did not answer. Upload it again.", canPassByItself: true);
         }
     }
 

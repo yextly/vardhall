@@ -9,6 +9,7 @@
 | [Collecting SBOMs](Collecting-SBOMs.md) | Which tool to use for which build, and what makes an SBOM complete |
 | [Bundle SBOMs](Bundle-SBOMs.md) | What is delivered together, and which applications each container ships |
 | [Environment SBOMs](Environment-SBOMs.md) | What each environment runs |
+| [Expiry](Expiry.md) | How long an upload or a report counts |
 | **Use the pages** | |
 | [Web UI](Web-UI.md) | The pages, and what their words mean |
 | [Decisions and exceptions](Decisions.md) | What people decide about vulnerabilities and about products without support |

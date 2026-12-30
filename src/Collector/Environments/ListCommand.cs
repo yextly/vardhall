@@ -81,11 +81,26 @@ internal static class ListCommand
 
     private static void Write(ItemEntry entry, int depth, TextWriter output)
     {
-        output.WriteLine($"{new string(' ', depth * 2)}{entry.Path}{(entry.Notes.Count == 0 ? "" : $"  ({string.Join(", ", entry.Notes.Select(Describe))})")}");
+        output.WriteLine($"{new string(' ', depth * 2)}{entry.Path}{Describe(entry)}");
         foreach (var item in entry.Items)
         {
             Write(item, depth + 1, output);
         }
+    }
+
+    private static string Describe(ItemEntry entry)
+    {
+        List<string> notes = [.. entry.Notes.Select(Describe)];
+        if (entry.Time is { } time)
+        {
+            notes.Add(time.Until is not { } until ? "stays" : time.IsOver ? $"over since {RenewCommand.FormatDay(until)}" : $"until {RenewCommand.FormatDay(until)}");
+            if (time.RenewedAt is { } renewed)
+            {
+                notes.Add($"renewed {RenewCommand.FormatDay(renewed)} by {time.RenewedBy}");
+            }
+        }
+
+        return notes.Count == 0 ? "" : $"  ({string.Join(", ", notes)})";
     }
 
     private static string Describe(ItemNote note) => note switch

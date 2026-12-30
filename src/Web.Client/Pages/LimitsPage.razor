@@ -160,7 +160,8 @@
 
     private static (string Title, string Note) Describe(LimitInfo limit) => limit.Name switch
     {
-        LimitNames.EnvironmentAge => ("Old data of an environment", "After this time without a new report from \"vardhall link\", the pages warn that something else can run there."),
+        LimitNames.Expiry => ("Expiry", "For so long, an upload or a report of \"vardhall link\" counts, unless somebody repeats or renews it. What has a time already keeps it."),
+        LimitNames.ExpiryWarning => ("Warning before the expiry", "For so long, the pages say that something ends before it does. It has to be lower than the time above."),
         LimitNames.SupportDataAge => ("Old support dates", "The pages warn when no source confirmed its dates for longer than this."),
         LimitNames.SupportEndsSoon => ("Support ends soon", "So long before its last day with security fixes, a product is in the list to fix, and can get an exception."),
         LimitNames.ShortSbom => ("Short SBOM", "A build with this many fewer components than the one before gets a warning, because its SBOM can be incomplete."),

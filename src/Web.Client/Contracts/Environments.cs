@@ -17,7 +17,10 @@ public sealed record EnvironmentSummary
     public required int? UncheckedComponents { get; init; }
 
     /// <summary>How old what is said here can be.</summary>
-    public DataAge Age { get; init; } = new(null, false);
+    public DataAge Age { get; init; } = new(null);
+
+    /// <summary>The worst of what was reported there.</summary>
+    public EndState Reports { get; init; }
 }
 
 public sealed record EnvironmentDetail
@@ -42,12 +45,17 @@ public sealed record EnvironmentDetail
     public required int? NotIdentifiedComponents { get; init; }
 
     /// <summary>How old what is said here can be.</summary>
-    public DataAge Age { get; init; } = new(null, false);
+    public DataAge Age { get; init; } = new(null);
+
+    /// <summary>What was reported there, the first one that ends first. Null when the times are not known.</summary>
+    public IReadOnlyList<ReportedItem>? Reports { get; init; }
+
+    /// <summary>The clusters it is on where nobody repeated in time what they share.</summary>
+    public IReadOnlyList<string> OldClusters { get; init; } = [];
 }
 
 /// <param name="From">From when everything is that is shown for the environment: the oldest report of something that runs there or in its cluster. Null when that is not known.</param>
-/// <param name="IsOld">Whether that is longer ago than <see cref="LimitNames.EnvironmentAge"/> allows, so something else can run there now.</param>
-public sealed record DataAge(DateTimeOffset? From, bool IsOld);
+public sealed record DataAge(DateTimeOffset? From);
 
 public sealed record EnvironmentBuild
 {

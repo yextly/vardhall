@@ -11,6 +11,18 @@
             <text>No SBOM was ever imported. </text>
         }
         @(x.Build.Kind == BuildKind.Bundle ? "" : x.Environments.Count == 0 ? "No environment is known to use it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
+        @if (x.Times is { EndsAt: { } end, State: not EndState.Live } times)
+        {
+            <text> Counts until: <EndText EndsAt="end" State="times.State" />.</text>
+        }
+        else if (x.Times is { EndsAt: { } later })
+        {
+            <text> Counts until <Moment Value="later" WithSeconds="false" />.</text>
+        }
+        else if (x.Times is { Reason: { } reason })
+        {
+            <text> Its time is over or ends soon, and it stays because of a doubt. @reason</text>
+        }
     </Lead>
     <Aside Context="x">
         @if (x.IsLatest)

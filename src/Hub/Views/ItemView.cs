@@ -4,6 +4,7 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Views;
 
@@ -69,19 +70,48 @@ internal sealed class ItemView
                 throw new CollectionException($"{path} is a folder. Only one item can be asked for what leads to it.");
             }
 
-            var start = path.ToString();
-            List<Item> inside = [.. Sort(GetAll(path.Kind).Where(x => x.Path.StartsWith(start, StringComparison.OrdinalIgnoreCase)))];
+            var inside = FindInside(path);
             return inside.Count > 0
-                ? (new ItemList { Items = [.. inside.Select(x => CreateEntry(x, []))] }, "")
+                ? (new ItemList { Items = [.. inside.Select(x => CreateEntry(x, []) with { Time = GetTime(x) })] }, "")
                 : (null, $"There is nothing in {path}.");
         }
 
+        var found = FindExact(path);
+        return found.Count == 0
+            ? (null, Explain(path))
+            : (new ItemList { Items = [.. Sort(found).Select(x => CreateTree([x], holders ? GetHolders : GetContent) with { Time = GetTime(x) })] }, "");
+    }
+
+    /// <summary>The same items as <see cref="Find"/>, for a command that does something with them.</summary>
+    /// <returns>With the reason when there is none.</returns>
+    public (IReadOnlyList<(string Path, string Name, HubProject? Project)> Items, string Reason) Select(ItemPath path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        if (path.IsFolder)
+        {
+            var inside = FindInside(path);
+            return (Describe(inside), inside.Count > 0 ? "" : $"There is nothing in {path}.");
+        }
+
+        var found = FindExact(path);
+        return (Describe(found), found.Count > 0 ? "" : Explain(path));
+
+        static IReadOnlyList<(string, string, HubProject?)> Describe(List<Item> items) => [.. items.Select(x => (x.Path, x.Name, x.Project))];
+    }
+
+    private List<Item> FindInside(ItemPath path)
+    {
+        var start = path.ToString();
+        return [.. Sort(GetAll(path.Kind).Where(x => x.Path.StartsWith(start, StringComparison.OrdinalIgnoreCase)))];
+    }
+
+    private List<Item> FindExact(ItemPath path)
+    {
         var found = GetAll(path.Kind).Where(x => x.HasName(path.Name) && (x.Version == path.Version)).ToList();
         // Two can have names that differ only in their case
         var exact = found.Where(x => x.Name == path.Name).ToList();
-        return found.Count == 0
-            ? (null, Explain(path))
-            : (new ItemList { Items = [.. Sort(exact.Count > 0 ? exact : found).Select(x => CreateTree(x, holders ? GetHolders : GetContent))] }, "");
+        return exact.Count > 0 ? exact : found;
     }
 
     private string Explain(ItemPath path)
@@ -154,7 +184,23 @@ internal sealed class ItemView
             running);
     }
 
-    private ItemEntry CreateTree(Item item, Func<Item, IReadOnlyList<Item>> getNext) => CreateEntry(item, [.. Sort(getNext(item)).Select(x => CreateTree(x, getNext))]);
+    /// <param name="way">The item, and what leads to it here, the nearest one first.</param>
+    /// <param name="getNext">What comes below an item.</param>
+    private ItemEntry CreateTree(IReadOnlyList<Item> way, Func<Item, IReadOnlyList<Item>> getNext) =>
+        CreateEntry(way[0], [.. Sort(getNext(way[0])).Select(x => CreateTree([x, .. way], getNext) with { Time = way.Select(w => GetTime(w, x)).FirstOrDefault(t => t != null) })]);
+
+    /// <summary>The time of a build itself.</summary>
+    private ItemTime? GetTime(Item item) =>
+        (item.Project is { IsActive: true } project) && (_snapshot.Expiry?.Find(project) is { } end) ? new ItemTime(end.EndsAt, end.State == EndState.Over, end.Time is { IsAskedFor: true } time ? time.RenewedAt : null, end.Time is { IsAskedFor: true } ? end.Time.RenewedBy : null) : null;
+
+    /// <summary>The time of the report that one runs in the other.</summary>
+    private ItemTime? GetTime(Item one, Item other)
+    {
+        var (place, target) = one.Kind is ItemKind.Environment or ItemKind.Cluster && (other.Kind != ItemKind.Environment) ? (one, other) : (other, one);
+        return (place.Kind is ItemKind.Environment or ItemKind.Cluster) && (_snapshot.Expiry?.Find(EnvironmentTags.Normalize(place.Name), new LinkTarget(target.Kind, target.Name, target.Version)) is { } end)
+            ? new ItemTime(end.EndsAt, end.State == EndState.Over, end.Link.IsAskedFor ? end.Link.RenewedAt : null, end.Link.IsAskedFor ? end.Link.RenewedBy : null)
+            : null;
+    }
 
     private ItemEntry CreateEntry(Item item, IReadOnlyList<ItemEntry> items)
     {

@@ -47,6 +47,7 @@ install vardhall-linux-x64 /usr/local/bin/vardhall
 | [`vardhall apis`](docs/wiki/Commands.md#apis) | Lists the Kubernetes APIs that a Helm chart uses |
 | [`vardhall upload`](docs/wiki/Commands.md#upload) | Sends an SBOM to Vardhall |
 | [`vardhall link` and `unlink`](docs/wiki/Commands.md#link) | Tell Vardhall what an environment runs |
+| [`vardhall renew`](docs/wiki/Commands.md#renew) | Says that builds, or what an environment runs, still count |
 | [`vardhall ls`](docs/wiki/Commands.md#ls) | Shows what is inside an environment, a cluster, a bundle or a container |
 | [`vardhall affected`](docs/wiki/Commands.md#affected) | Shows where a vulnerability is |
 | [`vardhall configure`](docs/wiki/Commands.md#configure) | Applies safe settings to Dependency-Track. **Run it before the first upload** |

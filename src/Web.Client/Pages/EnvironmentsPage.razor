@@ -1,11 +1,10 @@
 @page "/environments"
-@inherits LimitsComponent
 
 <Loaded T="IReadOnlyList<EnvironmentSummary>" Address="environments" Title="Environments" Intro="What runs in each environment and cluster, as &quot;vardhall link&quot; reported it.">
     <ChildContent Context="x">
         <Card Title="@Text.Count(x.Count, "environment")" IsFlush="true">
             <LongTable Items="x" Label="Environments" Empty="Nobody reported what runs in an environment. Use &quot;vardhall link&quot;.">
-                <Header><th scope="col" class="w35">Environment</th><th scope="col" class="number">Vulnerabilities</th><th scope="col" class="number">Containers</th><th scope="col">Applications</th><th scope="col" class="w20">To check</th><th scope="col"><div class="title">Last report <Help About="Last report" Text="@AgeText.Explain(Limits)" /></div></th></Header>
+                <Header><th scope="col" class="w35">Environment</th><th scope="col" class="number">Vulnerabilities</th><th scope="col" class="number">Containers</th><th scope="col">Applications</th><th scope="col" class="w20">To check</th><th scope="col"><div class="title">Last report <Help About="Last report" Text="@AgeText.Explanation" /></div></th></Header>
                 <Row Context="environment">
                     <th scope="row"><a href="@Text.EnvironmentAddress(environment.Name)">@environment.Name</a></th>
                     <td class="number"><b class="big">@Text.Number(environment.Findings)</b></td>
@@ -25,7 +24,13 @@
                             <text>Nothing reported</text>
                         }
                     </td>
-                    <td><AgeText Value="environment.Age" /></td>
+                    <td>
+                        <AgeText Value="environment.Age" />
+                        @if (environment.Reports != EndState.Live)
+                        {
+                            <span class="badge @(environment.Reports == EndState.Over ? "medium" : "unknown")">@(environment.Reports == EndState.Over ? "Over" : "Ends soon")</span>
+                        }
+                    </td>
                 </Row>
             </LongTable>
         </Card>

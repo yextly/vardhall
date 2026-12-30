@@ -61,7 +61,7 @@ It lists containers only. Their applications come from [the uploads of the conta
 
 ## What stays checked
 
-Vardhall keeps a build active in Dependency-Track when it is in use, when it is the latest one or the newest of its version line, and when one of these [bundles](Bundle-SBOMs.md#what-follows-from-it) delivers it. A bundle stays active too while one of its containers is in use. An inactive one that is needed becomes active again.
+Vardhall keeps a build active in Dependency-Track when it is in use, when it is the latest one or the newest of its version line, and when one of these [bundles](Bundle-SBOMs.md#what-follows-from-it) delivers it. A bundle stays active too while one of its containers is in use. So does what somebody uploaded or renewed [lately](Expiry.md). An inactive one that is needed becomes active again.
 
 **It makes no build inactive.** When you do that by hand, Dependency-Track deletes the entry after 30 days, with the decisions made there. The build itself is never deleted.
 
@@ -70,8 +70,7 @@ Vardhall keeps a build active in Dependency-Track when it is in use, when it is 
 
 ## How old the data is
 
-The pages show the oldest report of something that runs in an environment, or that its cluster shares. A file counts from its `timestamp`, and an incomplete one does not make the data newer. **After 30 days without a new report they warn** ([by default](Limits.md)), because something else can run there now. So repeat `vardhall link` with
-everything that runs there, for example each week.
+The pages show the oldest report of something that runs in an environment, or that its cluster shares. A file counts from its `timestamp`, and an incomplete one does not make the data newer. Repeat `vardhall link` with everything that runs there, for example each week. **Without a new report, it is [over](Expiry.md) after 30 days** by default, and the pages say that something else can run there now.
 
 ## After an update from `vardhall mark`
 

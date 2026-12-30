@@ -70,6 +70,12 @@ internal sealed class VardhallClient
         return await SendAsync(HttpMethod.Post, isLinking ? "/v1/links" : "/v1/links/remove", content, VardhallJsonContext.Default.LinkResult, _maximumSearch, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<RenewResult> RenewAsync(RenewRequest request, CancellationToken cancellationToken)
+    {
+        using var content = JsonContent.Create(request, VardhallJsonContext.Default.RenewRequest);
+        return await SendAsync(HttpMethod.Post, "/v1/renewals", content, VardhallJsonContext.Default.RenewResult, _maximumSearch, cancellationToken).ConfigureAwait(false);
+    }
+
     public Task<AffectedResult> FindAffectedAsync(string number, CancellationToken cancellationToken) =>
         SendAsync(HttpMethod.Get, $"/v1/affected?number={Uri.EscapeDataString(number)}", null, VardhallJsonContext.Default.AffectedResult, _maximumSearch, cancellationToken);
 
