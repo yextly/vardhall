@@ -787,11 +787,12 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void TheOverviewSaysWhatEndsSoon()
     {
+        var next = _readAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
         Answer("overview", CreateOverview() with { EndingEnvironments = ["north"], EndingBuilds = 1200, OverBuilds = 1, NextEnd = _readAt });
 
         var page = Render<OverviewPage>();
 
-        page.WaitForAssertion(() => Assert.Equal("What ends soon: The reports of 1 environment: north. 1,200 builds. The time of 1 build is over. The next one ends 2026-01-01 13:00.", Normalize(page.Find(".notice").TextContent)));
+        page.WaitForAssertion(() => Assert.Equal($"What ends soon: The reports of 1 environment: north. 1,200 builds. The time of 1 build is over. The next one ends {next}.", Normalize(page.Find(".notice").TextContent)));
         Assert.Equal("expiry", page.Find(".notice a").GetAttribute("href"));
     }
 
