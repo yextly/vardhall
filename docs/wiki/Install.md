@@ -77,8 +77,6 @@ For releases after 0.1.0, the [GitHub CLI](https://cli.github.com) can also prov
 gh attestation verify vardhall-linux-x64 --repo yextly/vardhall --signer-workflow yextly/vardhall/.github/workflows/release.yaml
 ```
 
-The program for macOS is not notarized by Apple, so macOS can refuse to open it. Check the file as above, then [allow it](https://support.apple.com/en-us/102445) with "Open Anyway" in the settings "Privacy & Security".
-
 ## Update
 
 1. Update the hub, the plugins and the command `vardhall` together

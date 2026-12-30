@@ -59,7 +59,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # They are built on Linux x64, which cannot run them
+  # It is built on Linux x64, which cannot run it
   binaries:
     name: binaries (${{ matrix.file }})
     needs: test
@@ -71,8 +71,6 @@ jobs:
         include:
           - runner: ubuntu-24.04-arm
             file: vardhall-linux-arm64
-          - runner: macos-15
-            file: vardhall-osx-arm64
 
     steps:
       - name: Download the collector
