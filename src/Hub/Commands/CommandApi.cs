@@ -10,6 +10,7 @@ using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Views;
+using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Commands;
 
@@ -27,14 +28,14 @@ internal static class CommandApi
     {
         var group = api.MapGroup("/v1").AddEndpointFilter(HandleAsync);
 
-        group.MapPost("/uploads", UploadAsync).RequireAuthorization(Access.Upload);
-        group.MapGet("/uploads/{id:guid}", GetUploadAsync).RequireAuthorization(Access.Upload);
-        group.MapPost("/links", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: true, token)).RequireAuthorization(Access.Mark);
-        group.MapPost("/links/remove", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: false, token)).RequireAuthorization(Access.Mark);
-        group.MapPost("/renewals", RenewAsync).RequireAuthorization(Access.Mark);
-        group.MapPost("/retirements", RetireAsync).RequireAuthorization(Access.Retire);
-        group.MapGet("/items", ListAsync);
-        group.MapGet("/affected", FindAffectedAsync);
+        group.MapPost("/uploads", UploadAsync).RequireAuthorization(Permissions.SbomsUpload);
+        group.MapGet("/uploads/{id:guid}", GetUploadAsync).RequireAuthorization(Permissions.SbomsUpload);
+        group.MapPost("/links", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: true, token)).RequireAuthorization(Permissions.LinksWrite);
+        group.MapPost("/links/remove", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: false, token)).RequireAuthorization(Permissions.LinksWrite);
+        group.MapPost("/renewals", RenewAsync).RequireAuthorization(Permissions.LinksWrite);
+        group.MapPost("/retirements", RetireAsync).RequireAuthorization(Permissions.BuildsRetire);
+        group.MapGet("/items", ListAsync).RequireAuthorization(Permissions.InventoryRead);
+        group.MapGet("/affected", FindAffectedAsync).RequireAuthorization(Permissions.RisksRead);
     }
 
     private static async Task<IResult> UploadAsync(SbomReceiver receiver, HttpRequest request, string? name, string? version, bool? latest, string? line, [FromQuery] string[]? contains, CancellationToken token)

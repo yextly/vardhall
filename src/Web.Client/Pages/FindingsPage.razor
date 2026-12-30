@@ -256,7 +256,7 @@
     private bool IsByComponent => ShowsComponents && (Component == null);
 
     // The others have a decision, or need no decision
-    private bool CanChoose => (Component != null) && (CurrentGroup == Group.Open) && (State.Session?.Role is Role.Editor or Role.Administrator);
+    private bool CanChoose => (Component != null) && (CurrentGroup == Group.Open) && State.May(Permissions.DecisionsWrite);
 
     private enum Group
     {

@@ -53,37 +53,39 @@ internal static class SignInApi
             ? Fail(StatusCodes.Status400BadRequest, problem)
             : Results.Ok(new SignInAnswer(SignInStep.Done))));
 
-        MapAdministration(api.MapGroup("").RequireAuthorization(Access.Administrator), settings);
+        MapAdministration(api, settings);
     }
 
     public static IResult Fail(int status, string reason, IReadOnlyList<string>? details = null) => Results.Json(new Failure(reason, details), ApiJsonContext.Default.Failure, statusCode: status);
 
-    private static void MapAdministration(RouteGroupBuilder group, SignInSettings settings)
+    private static void MapAdministration(RouteGroupBuilder api, SignInSettings settings)
     {
-        group.MapGet("/accounts", async (AccountService accounts, CancellationToken token) => Results.Ok(await accounts.GetAllAsync(token).ConfigureAwait(false)));
-        group.MapPost("/accounts", async (AccountRequest request, ClaimsPrincipal user, AccountService accounts, CancellationToken token) =>
+        var accountGroup = api.MapGroup("/accounts").RequireAuthorization(Permissions.AccountsManage);
+        accountGroup.MapGet("", async (AccountService accounts, CancellationToken token) => Results.Ok(await accounts.GetAllAsync(token).ConfigureAwait(false)));
+        accountGroup.MapPost("", async (AccountRequest request, ClaimsPrincipal user, AccountService accounts, CancellationToken token) =>
         {
             var (link, problem) = await accounts.CreateAsync(user, request, token).ConfigureAwait(false);
             return link != null ? Results.Ok(link) : Fail(StatusCodes.Status400BadRequest, problem!);
         });
-        group.MapPatch("/accounts/{id:guid}", async (Guid id, AccountChange change, ClaimsPrincipal user, AccountService accounts, CancellationToken token) =>
+        accountGroup.MapPatch("/{id:guid}", async (Guid id, AccountChange change, ClaimsPrincipal user, AccountService accounts, CancellationToken token) =>
         {
             var (isFound, problem) = await accounts.ChangeAsync(user, id, change, token).ConfigureAwait(false);
             return !isFound ? NotFound() : problem == null ? Results.NoContent() : Fail(StatusCodes.Status409Conflict, problem);
         });
-        group.MapPost("/accounts/{id:guid}/link", async (Guid id, ClaimsPrincipal user, AccountService accounts, CancellationToken token) =>
+        accountGroup.MapPost("/{id:guid}/link", async (Guid id, ClaimsPrincipal user, AccountService accounts, CancellationToken token) =>
             await accounts.CreateLinkAsync(user, id, token).ConfigureAwait(false) is { } link ? Results.Ok(link) : NotFound());
 
-        group.MapGet("/keys", async (KeyService keys, CancellationToken token) => Results.Ok(await keys.GetAllAsync(token).ConfigureAwait(false)));
-        group.MapPost("/keys", async (KeyRequest request, ClaimsPrincipal user, KeyService keys, CancellationToken token) =>
+        var keyGroup = api.MapGroup("/keys").RequireAuthorization(Permissions.KeysManage);
+        keyGroup.MapGet("", async (KeyService keys, CancellationToken token) => Results.Ok(await keys.GetAllAsync(token).ConfigureAwait(false)));
+        keyGroup.MapPost("", async (KeyRequest request, ClaimsPrincipal user, KeyService keys, CancellationToken token) =>
         {
             var (key, problem) = await keys.CreateAsync(user, request, token).ConfigureAwait(false);
             return key != null ? Results.Ok(key) : Fail(StatusCodes.Status400BadRequest, problem!);
         });
-        group.MapDelete("/keys/{id:guid}", async (Guid id, ClaimsPrincipal user, KeyService keys, CancellationToken token) =>
+        keyGroup.MapDelete("/{id:guid}", async (Guid id, ClaimsPrincipal user, KeyService keys, CancellationToken token) =>
             await keys.RevokeAsync(user, id, token).ConfigureAwait(false) ? Results.NoContent() : NotFound());
 
-        group.MapGet("/audit", async (long? before, VardhallDbContext database, CancellationToken token) =>
+        api.MapGet("/audit", async (long? before, VardhallDbContext database, CancellationToken token) =>
         {
             var entries = await database.AuditEntries.AsNoTracking()
                 .Where(x => (before == null) || (x.Id < before))
@@ -93,7 +95,7 @@ internal static class SignInApi
                 .ToListAsync(token)
                 .ConfigureAwait(false);
             return Results.Ok(new AuditPage([.. entries.Take(AuditPageSize)], settings.AuditDays, entries.Count > AuditPageSize));
-        });
+        }).RequireAuthorization(Permissions.AuditRead);
     }
 
     private static async Task<IResult> GetSessionAsync(ClaimsPrincipal user, HttpContext context, SignInSettings settings)
@@ -105,7 +107,7 @@ internal static class SignInApi
             expiresAt = await context.RequestServices.GetRequiredService<VardhallDbContext>().Sessions.Where(x => x.TokenHash == hash).Select(x => (DateTimeOffset?)x.ExpiresAt).SingleOrDefaultAsync(context.RequestAborted).ConfigureAwait(false);
         }
 
-        return Results.Ok(new SessionInfo(user.Identity!.Name!, Enum.Parse<Role>(user.FindFirstValue(ClaimTypes.Role)!), expiresAt, settings.IsOn));
+        return Results.Ok(new SessionInfo(user.Identity!.Name!, expiresAt, settings.IsOn) { Permissions = [.. user.FindAll(Access.PermissionClaim).Select(x => x.Value)] });
     }
 
     private static IResult NotFound() => Fail(StatusCodes.Status404NotFound, "There is no such entry.");

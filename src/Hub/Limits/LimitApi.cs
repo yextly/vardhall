@@ -16,7 +16,7 @@ internal static class LimitApi
         {
             var limits = await reader.GetAsync(token).ConfigureAwait(false);
             return Results.Ok(new Answer<LimitList> { ReadAt = clock.GetUtcNow(), Problems = [.. limits.All.Where(x => x.IsIgnored).Select(limits.DescribeIgnored)], Content = new LimitList(limits.Version, limits.All) });
-        });
+        }).RequireAuthorization(Access.Reader);
 
         // Nobody is known by name, and there is no place to keep them
         if (!settings.IsOn)
@@ -28,6 +28,6 @@ internal static class LimitApi
             await LimitRequest.ReadAsync(request, token).ConfigureAwait(false) is not { } change
                 ? SignInApi.Fail(StatusCodes.Status400BadRequest, "The change says something that this version of Vardhall does not know, or says it twice.")
                 : await limits.ChangeAsync(user, change, token).ConfigureAwait(false) is var (status, reason) ? SignInApi.Fail(status, reason) : Results.NoContent())
-            .RequireAuthorization(Access.Administrator);
+            .RequireAuthorization(Permissions.LimitsWrite);
     }
 }

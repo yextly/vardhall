@@ -28,7 +28,7 @@
                     <td>
                         <ExceptionText Value="item" />
                         @* Also here, because an exception that counts can be left without the page of its release line *@
-                        @if ((item.State == ExceptionState.Active) && (State.Session?.Role is Role.Editor or Role.Administrator))
+                        @if ((item.State == ExceptionState.Active) && State.May(Permissions.ExceptionsWrite))
                         {
                             <button type="button" class="button" disabled="@_isBusy" aria-label="End the exception for @item.Name" @onclick="() => EndAsync(item)">End it</button>
                         }

@@ -13,7 +13,7 @@
             <p role="status">@_done</p>
         }
         <Card Title="What happens at the end" Note="A build that is inactive is not checked for new vulnerabilities, and Dependency-Track deletes it later, with the decisions about it. Until then, &quot;vardhall renew&quot; brings it back.">
-            @if (IsAdministrator)
+            @if (CanChange)
             {
                 <div role="group" aria-label="What the expiry does" class="segments">
                     @foreach (var mode in _modes)
@@ -30,7 +30,7 @@
                     <button type="button" class="button" @onclick="() => _isAsking = false">Cancel</button>
                 </div>
             }
-            @if (!IsAdministrator)
+            @if (!CanChange)
             {
                 <p>The expiry: <b>@Text.RuleMode(x.Mode)</b></p>
             }
@@ -73,7 +73,7 @@
     private bool _isBusy;
     private bool _isAsking;
 
-    private bool IsAdministrator => State.Session?.Role == Role.Administrator;
+    private bool CanChange => State.May(Permissions.ExpiryWrite);
 
     private string Explain() => $"An upload counts for {Limits.Days(LimitNames.Expiry)}, and so does a report of \"vardhall link\". Each new one, and \"vardhall renew\", starts the time again. What is inside of something counts as long as that does. The newest builds stay without a time.";
 

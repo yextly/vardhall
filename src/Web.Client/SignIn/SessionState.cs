@@ -26,6 +26,10 @@ public sealed class SessionState(HttpClient client)
 
     public event Action? Changed;
 
+    /// <param name="permission">One of <see cref="Permissions"/>.</param>
+    /// <returns>Only for what the pages show. The host checks every request itself.</returns>
+    public bool May(string permission) => Session?.Permissions.Contains(permission) == true;
+
     public async Task LoadAsync()
     {
         var (session, failure, status) = await SendAsync<SessionInfo>(HttpMethod.Get, "session").ConfigureAwait(true);

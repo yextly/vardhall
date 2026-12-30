@@ -37,7 +37,7 @@
 </div>
 <div class="shell">
     <nav id="menu" class="@(_isOpen ? "menu open" : "menu")" aria-label="Main">
-        @foreach (var group in State.Session?.Role == Role.Administrator ? Groups.Append(_administration) : Groups)
+        @foreach (var group in Groups.Select(x => x with { Items = [.. x.Items.Where(i => State.May(i.Permission))] }).Where(x => x.Items.Length > 0))
         {
             @if (group.Title != null)
             {
@@ -108,38 +108,38 @@
 @code {
     private static readonly MenuGroup _start = new(null,
     [
-        new("", "Overview", IconName.Overview),
-        new("search", "Search", IconName.Search),
+        new("", "Overview", IconName.Overview, Permissions.RisksRead),
+        new("search", "Search", IconName.Search, Permissions.InventoryRead),
     ]);
 
     private static readonly MenuGroup _risks = new("Risks",
     [
-        new("vulnerabilities", "Vulnerabilities", IconName.Vulnerabilities, "vulnerability"),
-        new("support", "End of life", IconName.EndOfLife, "support-line"),
-        new("exceptions", "Exceptions", IconName.Exceptions),
-        new("expiry", "Expiry", IconName.Time),
-        new("rules", "Rules", IconName.Rules),
-        new("limits", "Limits", IconName.Limits),
+        new("vulnerabilities", "Vulnerabilities", IconName.Vulnerabilities, Permissions.RisksRead, "vulnerability"),
+        new("support", "End of life", IconName.EndOfLife, Permissions.RisksRead, "support-line"),
+        new("exceptions", "Exceptions", IconName.Exceptions, Permissions.RisksRead),
+        new("expiry", "Expiry", IconName.Time, Permissions.RisksRead),
+        new("rules", "Rules", IconName.Rules, Permissions.RulesRead),
+        new("limits", "Limits", IconName.Limits, Permissions.LimitsRead),
     ]);
 
     private static readonly MenuGroup[] _groups =
     [
         new("Inventory",
         [
-            new("applications", "Applications", IconName.Applications, "products"),
-            new("containers", "Containers", IconName.Containers),
-            new("bundles", "Bundles", IconName.Bundles),
-            new("clusters", "Clusters", IconName.Clusters),
-            new("environments", "Environments", IconName.Environments, "environment"),
+            new("applications", "Applications", IconName.Applications, Permissions.InventoryRead, "products"),
+            new("containers", "Containers", IconName.Containers, Permissions.InventoryRead),
+            new("bundles", "Bundles", IconName.Bundles, Permissions.InventoryRead),
+            new("clusters", "Clusters", IconName.Clusters, Permissions.InventoryRead),
+            new("environments", "Environments", IconName.Environments, Permissions.InventoryRead, "environment"),
         ]),
-        new("Sources", [new("plugins", "Plugins", IconName.Plugins)]),
+        new("Sources", [new("plugins", "Plugins", IconName.Plugins, Permissions.PluginsRead)]),
     ];
 
     private static readonly MenuGroup _administration = new("Administration",
     [
-        new("accounts", "Accounts", IconName.Accounts),
-        new("keys", "Keys", IconName.Keys),
-        new("audit", "Audit log", IconName.AuditLog),
+        new("accounts", "Accounts", IconName.Accounts, Permissions.AccountsManage),
+        new("keys", "Keys", IconName.Keys, Permissions.KeysManage),
+        new("audit", "Audit log", IconName.AuditLog, Permissions.AuditRead),
     ]);
 
     private bool _isOpen;
@@ -150,6 +150,7 @@
         _risks,
         .. Platforms.Platforms.Count == 0 ? Array.Empty<MenuGroup>() : [new("Platforms", [.. Platforms.Platforms.Select(CreateItem)])],
         .. _groups,
+        _administration,
     ];
 
     private string Current => Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].Split('/') switch
@@ -162,7 +163,7 @@
     };
 
     // Null on a page that does not exist, and until a build says what it is
-    private MenuItem? Place => Groups.Append(_administration).SelectMany(x => x.Items).FirstOrDefault(x => Current == "build" ? x.Address == PagePlace.Menu : (x.Address == Current) || (x.Below == Current));
+    private MenuItem? Place => Groups.SelectMany(x => x.Items).FirstOrDefault(x => Current == "build" ? x.Address == PagePlace.Menu : (x.Address == Current) || (x.Below == Current));
 
     protected override void OnInitialized()
     {
@@ -197,13 +198,14 @@
     }
 
     private static MenuItem CreateItem(PlatformLink platform) =>
-        new($"platform/{Uri.EscapeDataString(platform.Id)}", platform.Name, platform.Id == "kubernetes" ? IconName.Kubernetes : IconName.Platform);
+        new($"platform/{Uri.EscapeDataString(platform.Id)}", platform.Name, platform.Id == "kubernetes" ? IconName.Kubernetes : IconName.Platform, Permissions.RisksRead);
 
     private sealed record MenuGroup(string? Title, MenuItem[] Items);
 
     /// <param name="Address">Its page.</param>
     /// <param name="Name">For people.</param>
     /// <param name="Icon">In front of the name.</param>
+    /// <param name="Permission">Without it, the menu does not show the page.</param>
     /// <param name="Below">The first part of the address of the pages below it.</param>
-    private sealed record MenuItem(string Address, string Name, IconName Icon, string? Below = null);
+    private sealed record MenuItem(string Address, string Name, IconName Icon, string Permission, string? Below = null);
 }

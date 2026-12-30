@@ -14,7 +14,7 @@
             <p role="status">@_done</p>
         }
         <form @onsubmit="() => SaveAsync(x)" novalidate>
-            <Card Title="@Text.Count(x.Limits.Count, "limit")" Note="@(IsAdministrator ? null : State.Session?.IsSignInOn == false ? "Without the sign-in, the defaults count and nobody can change them." : "Only an administrator can change them.")" IsFlush="true">
+            <Card Title="@Text.Count(x.Limits.Count, "limit")" Note="@(CanChange ? null : State.Session?.IsSignInOn == false ? "Without the sign-in, the defaults count and nobody can change them." : "Only an administrator can change them.")" IsFlush="true">
                 <LongTable Items="x.Limits" Label="Limits" Empty="This version has no limits.">
                     <Header><th scope="col" class="w45">Limit</th><th scope="col">Value</th><th scope="col">Default</th><th scope="col">Can be</th><th scope="col">Last change</th></Header>
                     <Row Context="limit">
@@ -24,7 +24,7 @@
                             <small><code>@limit.Name</code></small>
                         </th>
                         <td>
-                            @if (IsAdministrator)
+                            @if (CanChange)
                             {
                                 <div class="form">
                                     <label>
@@ -59,7 +59,7 @@
                         </td>
                     </Row>
                 </LongTable>
-                @if (IsAdministrator)
+                @if (CanChange)
                 {
                     <div class="card-foot">
                         @if (FindLessStrict(x) is { Count: > 0 } less)
@@ -83,7 +83,7 @@
     private string? _done;
     private bool _isBusy;
 
-    private bool IsAdministrator => State.Session?.Role == Role.Administrator;
+    private bool CanChange => State.May(Permissions.LimitsWrite);
 
     // Somebody else changed them. What was typed for the old ones would hide the new ones, and the next click would overwrite them
     private void ForgetOld(LimitList list)

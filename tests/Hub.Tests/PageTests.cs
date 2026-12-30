@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Hub.Limits;
+using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Client.Layout;
@@ -1395,8 +1396,9 @@ public sealed class PageTests : BunitContext
     [InlineData("platform/invented-cloud", "Invented Cloud")]
     [InlineData("environment?name=a", "Environments")]
     [InlineData("support-line?product=a&line=1", "End of life")]
-    public void TheMenuShowsWhereTheReaderIs(string address, string expected)
+    public async Task TheMenuShowsWhereTheReaderIs(string address, string expected)
     {
+        await SignInAsync(Role.Viewer);
         Answer<IReadOnlyList<PlatformLink>>("platforms", [new("kubernetes", "Kubernetes"), new("invented-cloud", "Invented Cloud")]);
         Go(address);
 
@@ -1407,8 +1409,21 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
-    public void AMenuWithoutAnAnswerAsksAgainOnTheNextPage()
+    public async Task TheMenuShowsOnlyWhatTheClaimsOpen()
     {
+        _host.Answers["session"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new SessionInfo("ada", null, true) { Permissions = [Permissions.InventoryRead, Permissions.AuditRead] }, ApiJsonContext.Default.SessionInfo));
+        await Services.GetRequiredService<SessionState>().LoadAsync();
+
+        var layout = Render<MainLayout>();
+
+        Assert.Equal(["Search", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Audit log"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Inventory", "Administration"], layout.FindAll("#menu > p").Select(x => x.TextContent));
+    }
+
+    [Fact]
+    public async Task AMenuWithoutAnAnswerAsksAgainOnTheNextPage()
+    {
+        await SignInAsync(Role.Viewer);
         var layout = Render<MainLayout>();
         layout.WaitForAssertion(() => Assert.Equal(["Risks", "Inventory", "Sources"], layout.FindAll("#menu > p").Select(x => x.TextContent)));
 
@@ -1419,8 +1434,9 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
-    public void AMenuWithAMissingPluginAsksAgainOnTheNextPage()
+    public async Task AMenuWithAMissingPluginAsksAgainOnTheNextPage()
     {
+        await SignInAsync(Role.Viewer);
         PlatformLink cloud = new("invented-cloud", "Invented Cloud");
         Answer<IReadOnlyList<PlatformLink>>("platforms", [cloud], "A plugin has not answered yet.");
         var layout = Render<MainLayout>();
@@ -1473,8 +1489,9 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
-    public void WithoutAPlatformTheMenuHasNoPartForThem()
+    public async Task WithoutAPlatformTheMenuHasNoPartForThem()
     {
+        await SignInAsync(Role.Viewer);
         Answer<IReadOnlyList<PlatformLink>>("platforms", []);
 
         Assert.Equal(["Risks", "Inventory", "Sources"], Render<MainLayout>().FindAll("#menu > p").Select(x => x.TextContent));
@@ -2712,7 +2729,7 @@ public sealed class PageTests : BunitContext
 
     private async Task SignInAsync(Role role)
     {
-        _host.Answers["session"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new SessionInfo("ada", role, null, true), ApiJsonContext.Default.SessionInfo));
+        _host.Answers["session"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new SessionInfo("ada", null, true) { Permissions = Access.GetPermissions(role) }, ApiJsonContext.Default.SessionInfo));
         await Services.GetRequiredService<SessionState>().LoadAsync();
     }
 

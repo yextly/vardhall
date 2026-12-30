@@ -18,7 +18,7 @@ internal static class DecisionApi
             return;
         }
 
-        var group = api.MapGroup("/decisions").RequireAuthorization(Access.Decide);
+        var group = api.MapGroup("/decisions").RequireAuthorization(Permissions.DecisionsWrite);
         group.MapPost("", (DecisionRequest request, ClaimsPrincipal user, DecisionService decisions, CancellationToken token) => AnswerAsync(user, () => decisions.MakeAsync(user, request, token)));
         group.MapPost("/several", (SeveralDecisionsRequest request, ClaimsPrincipal user, DecisionService decisions, CancellationToken token) => AnswerAsync(user, () => decisions.MakeAsync(user, request, token)));
         group.MapDelete("/{id:guid}", async (Guid id, ClaimsPrincipal user, DecisionService decisions, CancellationToken token) =>

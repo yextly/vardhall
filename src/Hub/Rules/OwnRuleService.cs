@@ -106,7 +106,7 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
                 return refusal;
             }
 
-            if ((mode == CheckMode.On) && !actor.IsInRole(nameof(Role.Administrator)))
+            if ((mode == CheckMode.On) && !Access.May(actor, Permissions.RulesActivate))
             {
                 return (StatusCodes.Status403Forbidden, "Only an administrator can turn a rule on.");
             }
@@ -184,7 +184,7 @@ internal sealed class OwnRuleService(VardhallDbContext database, AuditLog audit,
             return (null, (StatusCodes.Status409Conflict, $"This rule comes from the file {file}. Change it there."));
         }
 
-        return rule.IsOn && !actor.IsInRole(nameof(Role.Administrator))
+        return rule.IsOn && !Access.May(actor, Permissions.RulesActivate)
             ? (null, (StatusCodes.Status403Forbidden, "Only an administrator can change, turn off or delete a rule that is on."))
             : (rule, null);
     }

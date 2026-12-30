@@ -15,10 +15,10 @@
         @foreach (var rule in x)
         {
             <Card Title="@Text.Rule(rule.Rule)" Note="@($"For a vulnerability of low or medium severity with a likelihood below {Limits.Percent(LimitNames.LowRiskLikelihood)} that attackers are not known to use. Every source has to agree.")">
-                @if (IsAdministrator || (IsEditor && (rule.Mode != CheckMode.On)))
+                @if (CanWrite && (CanActivate || (rule.Mode != CheckMode.On)))
                 {
                     <div role="group" aria-label="What the rule does" class="segments">
-                        @foreach (var mode in IsAdministrator ? _modes : _modes.Where(m => m != CheckMode.On))
+                        @foreach (var mode in CanActivate ? _modes : _modes.Where(m => m != CheckMode.On))
                         {
                             <button type="button" aria-pressed="@(rule.Mode == mode ? "true" : "false")" disabled="@_isBusy" @onclick="() => ChangeAsync(rule, mode)">@Text.RuleMode(mode)</button>
                         }
@@ -28,7 +28,7 @@
                 {
                     <p>The rule: <b>@Text.RuleMode(rule.Mode)</b></p>
                 }
-                @if (IsEditor)
+                @if (CanWrite && !CanActivate)
                 {
                     <p><small>@(rule.Mode == CheckMode.On ? "Only an administrator can change a rule that is on." : "Only an administrator can turn it on.")</small></p>
                 }
@@ -72,9 +72,9 @@
     private string? _done;
     private bool _isBusy;
 
-    private bool IsAdministrator => State.Session?.Role == Role.Administrator;
+    private bool CanActivate => State.May(Permissions.RulesActivate);
 
-    private bool IsEditor => State.Session?.Role == Role.Editor;
+    private bool CanWrite => State.May(Permissions.RulesWrite);
 
     private async Task ChangeAsync(RuleStatus rule, CheckMode mode)
     {
