@@ -1,0 +1,144 @@
+using System.Threading.Channels;
+using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Commands;
+using Yextly.Vardhall.Hub.Reading;
+
+namespace Yextly.Vardhall.Hub.Links;
+
+/// <summary>Tells Dependency-Track which builds are in use: at once after a change, and every hour, because it can refuse one or be away. The commands never wait for it.</summary>
+internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, SbomReceiver uploads, LinkState state, ILogger<LinkWorker> logger) : BackgroundService
+{
+    private static readonly TimeSpan _interval = TimeSpan.FromHours(1);
+
+    // Not at once, because the plugins often start together with this
+    private static readonly TimeSpan _firstWait = TimeSpan.FromMinutes(5);
+
+    private readonly SemaphoreSlim _place = new(1);
+
+    // Many calls arrive together, and one more round is enough for all of them
+    private readonly Channel<bool> _signals = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
+
+    public void Signal() => _signals.Writer.TryWrite(true);
+
+    /// <summary>One round. Another one at the same time waits for it.</summary>
+    /// <exception cref="PluginFailureException">The builds could not be read.</exception>
+    public async Task RunOnceAsync(CancellationToken cancellationToken)
+    {
+        await _place.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
+            await store.TakeOverAsync(snapshot.Usage.Places, snapshot.Projects.Count > 0, cancellationToken).ConfigureAwait(false);
+
+            var changes = ActivityPlanner.FindChanges(snapshot);
+            var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
+            var (changed, failures) = await ApplyAsync(source, changes, cancellationToken).ConfigureAwait(false);
+            state.Failures = failures;
+            if (changes.Count > 0)
+            {
+                LogChanged(changed, changes.Count, failures);
+            }
+        }
+        finally
+        {
+            _place.Release();
+        }
+    }
+
+    public override void Dispose()
+    {
+        _place.Dispose();
+        base.Dispose();
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        var wait = _firstWait;
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
+            {
+                limit.CancelAfter(wait);
+                try
+                {
+                    await _signals.Reader.ReadAsync(limit.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Nobody changed anything for an hour, or the hub stops
+                }
+            }
+
+            if (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+
+            wait = _interval;
+            try
+            {
+                await RunOnceAsync(stoppingToken).ConfigureAwait(false);
+            }
+            // An error that leaves this method would stop the whole hub
+            catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+            {
+                state.Failures = [ex is PluginFailureException ? ex.Message : "The builds could not be read."];
+                LogFailure(ex);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task<(int Changed, IReadOnlyList<string> Failures)> ApplyAsync(InventorySource source, IReadOnlyList<ProjectChange> changes, CancellationToken cancellationToken)
+    {
+        var changed = 0;
+        var failures = new List<string>();
+        foreach (var change in changes)
+        {
+            try
+            {
+                // It reads a build and writes it back. An upload of a newer one in between would lose that it is the latest
+                using var turn = await uploads.WaitForUploadsAsync(cancellationToken).ConfigureAwait(false);
+                var refusal = await source.Container.MarkBuildAsync(source.Plugin, change.Project.Uuid, change.Tags.Order(StringComparer.Ordinal), change.IsActive, cancellationToken).ConfigureAwait(false);
+                if (refusal == null)
+                {
+                    changed++;
+                }
+                else
+                {
+                    failures.Add($"{change.Project}: {refusal}");
+                }
+            }
+            catch (PluginFailureException ex)
+            {
+                // The others would fail too
+                failures.Add($"{change.Project}: {ex.Message}");
+                break;
+            }
+        }
+
+        return (changed, failures);
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Changed} of {Planned} builds were changed in Dependency-Track to say where they are in use. {Failures}")]
+    private partial void LogChanged(int changed, int planned, IReadOnlyList<string> failures);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Dependency-Track was not told which builds are in use. It is tried again in an hour.")]
+    private partial void LogFailure(Exception exception);
+}
+
+/// <summary>What the last round of <see cref="LinkWorker"/> could not do.</summary>
+internal sealed class LinkState
+{
+    private volatile IReadOnlyList<string> _failures = [];
+
+    public IReadOnlyList<string> Failures
+    {
+        get => _failures;
+        set => _failures = value;
+    }
+}

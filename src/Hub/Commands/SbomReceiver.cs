@@ -45,6 +45,28 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
 
     public void Dispose() => _places.Dispose();
 
+    /// <summary>Waits until no SBOM is passed on. The next ones wait until the result is disposed.</summary>
+    /// <remarks>Only one caller at a time, because two could each wait for what the other one has.</remarks>
+    public async Task<IDisposable> WaitForUploadsAsync(CancellationToken cancellationToken)
+    {
+        var turn = new Turn(_places);
+        try
+        {
+            for (var i = 0; i < MaximumAtOnce; i++)
+            {
+                await _places.WaitAsync(cancellationToken).ConfigureAwait(false);
+                turn.Count++;
+            }
+
+            return turn;
+        }
+        catch
+        {
+            turn.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>Keeps what a container says about itself. The hub has the SBOM already, so this does not use the token of the request.</summary>
     /// <returns>Where a bundle says something different.</returns>
     /// <exception cref="PluginFailureException">It could not be kept, so the sender has to repeat all of it.</exception>
@@ -162,5 +184,19 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
         }
 
         return content.ToArray();
+    }
+
+    private sealed class Turn(SemaphoreSlim places) : IDisposable
+    {
+        public int Count { get; set; }
+
+        public void Dispose()
+        {
+            if (Count > 0)
+            {
+                places.Release(Count);
+                Count = 0;
+            }
+        }
     }
 }

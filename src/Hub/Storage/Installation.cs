@@ -8,4 +8,7 @@ internal sealed class Installation
     public int Id { get; init; } = OnlyId;
 
     public required DateTimeOffset CompletedAt { get; init; }
+
+    /// <summary>When the tags that say where a build is in use became links. After that, nothing reads them any more. Null before.</summary>
+    public DateTimeOffset? LinksTakenOverAt { get; set; }
 }

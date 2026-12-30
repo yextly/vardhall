@@ -34,7 +34,7 @@ var sbomOption = new Option<FileInfo>("--sbom")
 var complete = new Command("complete", "Adds the names under which vulnerabilities are published to the SBOM of a container, a server or a cluster") { sbomOption, outputOption };
 complete.SetAction(result => Complete(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
 
-return await new RootCommand("Vardhall") { collect, complete, ApisCommand.Create(), ConfigureCommand.Create(), UploadCommand.Create(), MarkCommand.Create(), ListCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
+return await new RootCommand("Vardhall") { collect, complete, ApisCommand.Create(), ConfigureCommand.Create(), UploadCommand.Create(), LinkCommand.Create(), LinkCommand.CreateUnlink(), ListCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
 
 static int Collect(DirectoryInfo folder, FileInfo output)
 {

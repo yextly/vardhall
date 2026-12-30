@@ -11,38 +11,6 @@ internal static class EnvironmentSbomReader
     private const string ClusterProperty = "vardhall:environment:cluster";
     private const string GapProperty = "vardhall:gap";
 
-    /// <summary>Reads every JSON file of a folder. One bad file fails them all, because the rest is not the whole picture.</summary>
-    public static IReadOnlyList<EnvironmentSbom> ReadFolder(DirectoryInfo folder)
-    {
-        ArgumentNullException.ThrowIfNull(folder);
-
-        if (!folder.Exists)
-        {
-            throw new CollectionException($"The folder {folder.FullName} does not exist.");
-        }
-
-        var result = new Dictionary<string, EnvironmentSbom>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in folder.EnumerateFiles("*.json", SearchOption.AllDirectories).OrderBy(x => x.FullName, StringComparer.Ordinal))
-        {
-            EnvironmentSbom environment;
-            try
-            {
-                environment = Read(File.ReadAllBytes(file.FullName));
-            }
-            catch (CollectionException ex)
-            {
-                throw new CollectionException($"{Path.GetRelativePath(folder.FullName, file.FullName)}: {ex.Message}", ex);
-            }
-
-            if (!result.TryAdd(environment.Name, environment))
-            {
-                throw new CollectionException($"Two files describe the environment {environment.Name}.");
-            }
-        }
-
-        return result.Count > 0 ? [.. result.Values] : throw new CollectionException($"The folder {folder.FullName} has no environment SBOM.");
-    }
-
     public static EnvironmentSbom Read(byte[] content)
     {
         try
@@ -82,6 +50,7 @@ internal static class EnvironmentSbomReader
         return new EnvironmentSbom
         {
             Name = name,
+            IsCluster = isCluster,
             Cluster = isCluster ? null : properties[ClusterProperty].SingleOrDefault(),
             Timestamp = timestamp,
             // Only a clear statement counts. Everything else means that something can be missing

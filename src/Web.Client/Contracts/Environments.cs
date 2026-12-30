@@ -45,7 +45,7 @@ public sealed record EnvironmentDetail
     public DataAge Age { get; init; } = new(null, false);
 }
 
-/// <param name="From">From when everything is that is shown for the environment: the time of its last trusted file, or of the one of its cluster when that is older. Null when that is not known.</param>
+/// <param name="From">From when everything is that is shown for the environment: the oldest report of something that runs there or in its cluster. Null when that is not known.</param>
 /// <param name="IsOld">Whether that is longer ago than <see cref="LimitNames.EnvironmentAge"/> allows, so something else can run there now.</param>
 public sealed record DataAge(DateTimeOffset? From, bool IsOld);
 
@@ -64,4 +64,5 @@ public sealed record EnvironmentBuild
 /// <param name="Bundle">A bundle that lists containers in use here.</param>
 /// <param name="Used">How many of its containers are in use here.</param>
 /// <param name="Total">How many containers it has.</param>
-public sealed record BundleMatch(BuildLink Bundle, int Used, int Total);
+/// <param name="IsLinked">Whether somebody said that this bundle runs here. Otherwise only its containers do.</param>
+public sealed record BundleMatch(BuildLink Bundle, int Used, int Total, bool IsLinked);

@@ -37,7 +37,7 @@ internal static class ProductView
             Name = name,
             Newest = newest == null ? null : snapshot.CreateLink(newest),
             NewestImportedAt = newest?.LastImport,
-            Environments = used.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            Environments = used.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.Ordinal).Count(),
             VersionsInUse = used.Count,
             MostUsed = used.MaxBy(x => snapshot.GetEnvironments(x).Count) is { } most ? snapshot.CreateLink(most) : null,
             // One build that is not known makes the whole number unknown
@@ -48,15 +48,20 @@ internal static class ProductView
 
     private static BundleSummary CreateBundle(Snapshot snapshot, Bundle bundle)
     {
-        var containers = bundle.Containers.Keys.Select(x => snapshot.GetContainers(x).FirstOrDefault()).ToList();
+        // A bundle also runs where all its containers do, although nobody named it
+        var places = bundle.Containers.Keys.Select(x => snapshot.Usage.GetPlaces(x)).ToList();
+        var environments = snapshot.GetEnvironments(bundle.Project)
+            .Concat(places.Count == 0 ? [] : places.Skip(1).Aggregate(places[0], (x, next) => x.Intersect(next, StringComparer.Ordinal)))
+            .Distinct(StringComparer.Ordinal)
+            .Count();
 
         return new BundleSummary
         {
             Build = snapshot.CreateLink(bundle.Project),
             IsLatest = bundle.Project.IsLatest,
             Applications = Snapshot.Sort(bundle.Containers.Values.SelectMany(x => x).Distinct().Select(snapshot.CreateLink)),
-            Containers = containers.Count,
-            Environments = (containers.Count == 0) || containers.Contains(null) ? null : snapshot.Environments.Count(e => containers.TrueForAll(c => snapshot.IsUsedIn(c!, e))),
+            Containers = places.Count,
+            Environments = (places.Count == 0) && (environments == 0) ? null : environments,
         };
     }
 }

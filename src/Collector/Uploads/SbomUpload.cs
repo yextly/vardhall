@@ -113,7 +113,7 @@ internal sealed partial record SbomUpload
         {
             contents = BundleFile.IsBundle(bom)
                 ? BundleFile.Check(bom)
-                : throw new CollectionException($"This SBOM describes an environment, or it is a bundle without the property {BundleFile.MarkProperty}. Environments are used with \"vardhall mark\".");
+                : throw new CollectionException($"This SBOM describes an environment, or it is a bundle without the property {BundleFile.MarkProperty}. Environments are used with \"vardhall link --from\".");
         }
 
         if (type == Container)

@@ -10,7 +10,7 @@
         {
             <text>No SBOM was ever imported. </text>
         }
-        @(x.Build.Kind == BuildKind.Bundle ? "" : x.Environments.Count == 0 ? "No environment is marked as using it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
+        @(x.Build.Kind == BuildKind.Bundle ? "" : x.Environments.Count == 0 ? "No environment is known to use it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
     </Lead>
     <Aside Context="x">
         @if (x.IsLatest)

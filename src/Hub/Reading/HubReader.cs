@@ -4,6 +4,7 @@ using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Kubernetes;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Limits;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Web.Client;
@@ -27,9 +28,10 @@ internal sealed class HubReader : IDisposable
     private readonly PluginSettings _settings;
     private readonly TimeProvider _clock;
     private readonly IHostApplicationLifetime _lifetime;
-    private readonly IRunningContainers _running;
+    private readonly IPlaceStore _places;
+    private readonly IEarlierEnvironments _earlier;
+    private readonly LinkState _linkState;
     private readonly IContainerContents _contents;
-    private readonly IEnvironmentFiles _files;
     private readonly LimitCache _limits;
     private readonly List<PluginContainer> _containers;
     private readonly Lock _lock = new();
@@ -39,13 +41,14 @@ internal sealed class HubReader : IDisposable
     private volatile IReadOnlyList<Source> _sources = [];
     private volatile Task _support = Task.CompletedTask;
 
-    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IRunningContainers running, IContainerContents contents, IEnvironmentFiles files, LimitCache limits, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
+    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IPlaceStore places, IEarlierEnvironments earlier, LinkState linkState, IContainerContents contents, LimitCache limits, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
     {
         _settings = settings;
         _clock = clock;
-        _running = running;
+        _places = places;
+        _earlier = earlier;
+        _linkState = linkState;
         _contents = contents;
-        _files = files;
         _limits = limits;
         _lifetime = lifetime;
         _containers = [.. settings.Addresses.Select((x, i) => new PluginContainer(x, settings.Key, i + 1, cache, logger))];
@@ -243,9 +246,9 @@ internal sealed class HubReader : IDisposable
     {
         var source = await GetInventoryAsync(cancellationToken).ConfigureAwait(false);
         var inventory = await source.Container.ReadCurrentBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
-        var running = await _running.GetAsync(cancellationToken).ConfigureAwait(false);
         var contents = await _contents.GetAsync(cancellationToken).ConfigureAwait(false);
-        return new Snapshot(_clock.GetUtcNow(), inventory, [], isComplete: false, [], running, contents);
+        var places = await _places.GetAsync(cancellationToken).ConfigureAwait(false) ?? ReadTags(inventory, contents, await _earlier.GetAsync(cancellationToken).ConfigureAwait(false));
+        return new Snapshot(_clock.GetUtcNow(), inventory, [], isComplete: false, [.. DescribeLinkFailures()], places, contents);
     }
 
     public void Dispose()
@@ -270,8 +273,6 @@ internal sealed class HubReader : IDisposable
 
     private async Task<Reading> ReadAsync(InstanceLimits limits, CancellationToken cancellationToken)
     {
-        // Before the builds. The other way round, old builds could get the time of a file that came meanwhile
-        var files = await ReadFilesAsync(cancellationToken).ConfigureAwait(false);
         var sources = await DescribeAsync(cancellationToken).ConfigureAwait(false);
         var inventories = Task.WhenAll(sources.Where(x => x.HasBuilds).Select(x => ReadAsync(x, x.Container.ReadBuildsAsync(x.Plugin!, x.Failure, cancellationToken))));
         var findings = Task.WhenAll(sources.Where(x => x.HasFindings).Select(x => ReadAsync(x, x.Container.ReadFindingsAsync(x.Plugin!, x.Failure, cancellationToken))));
@@ -322,42 +323,41 @@ internal sealed class HubReader : IDisposable
             problems.Add(new($"The vulnerabilities of {Text.Count(other, "build")} are missing here until the next reading, because the list of builds changed meanwhile."));
         }
 
-        if (files == null)
-        {
-            problems.Add(new("How old the data of the environments are could not be read.", "The database of Vardhall did not answer."));
-        }
-
-        // Builds from an older answer do not have what a later file says
-        var times = (files ?? new Dictionary<string, FileAge>()).Where(x => x.Value.SavedAt <= builds.ReadAt).ToDictionary(x => x.Key, x => x.Value.DataFrom, StringComparer.OrdinalIgnoreCase);
-        var running = await ReadRunningAsync(problems, cancellationToken).ConfigureAwait(false);
+        problems.AddRange(DescribeLinkFailures());
         var contents = await ReadContentsAsync(problems, cancellationToken).ConfigureAwait(false);
-        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, contents, support, fixes, times, limits), _clock.GetUtcNow());
+        var places = await ReadPlacesAsync(builds, contents, problems, cancellationToken).ConfigureAwait(false);
+        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, places, contents, support, fixes, limits), _clock.GetUtcNow());
     }
 
-    /// <returns>Null when the database did not answer.</returns>
-    private async Task<IReadOnlyDictionary<string, FileAge>?> ReadFilesAsync(CancellationToken cancellationToken)
+    private IEnumerable<Problem> DescribeLinkFailures() => _linkState.Failures is { Count: > 0 } failures
+        ? [new Problem("Dependency-Track could not be told about all the builds that are in use, so it may not look for new vulnerabilities in some of them. Vardhall tries it again every hour.", $"{failures[0]}{(failures.Count > 1 ? $" And {Text.Count(failures.Count - 1, "more failure")}." : "")}")]
+        : [];
+
+    private async Task<IReadOnlyList<Place>> ReadPlacesAsync(Dated<InventoryAnswer> builds, IReadOnlyList<ContainerContent> contents, List<Problem> problems, CancellationToken cancellationToken)
     {
         try
         {
-            return await _files.GetAsync(cancellationToken).ConfigureAwait(false);
+            if (await _places.GetAsync(cancellationToken).ConfigureAwait(false) is { } places)
+            {
+                return places;
+            }
+
+            var (running, files) = await _earlier.GetAsync(cancellationToken).ConfigureAwait(false);
+            // Builds from an older answer do not have what a later file says
+            return ReadTags(builds.Content, contents, (running, files.Where(x => x.Value.SavedAt <= builds.ReadAt).ToDictionary(StringComparer.OrdinalIgnoreCase)));
         }
         catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
         {
-            return null;
+            // The tags say the same, apart from what has no SBOM and what changed in the last minutes
+            problems.Add(new("What the environments run is from the tags in Dependency-Track, so builds without an SBOM and the last changes can be missing here.", "The database of Vardhall did not answer."));
+            return ReadTags(builds.Content, contents, ([], new Dictionary<string, FileAge>()));
         }
     }
 
-    private async Task<IReadOnlyList<UncheckedContainer>> ReadRunningAsync(List<Problem> problems, CancellationToken cancellationToken)
+    private IReadOnlyList<Place> ReadTags(InventoryAnswer inventory, IReadOnlyList<ContainerContent> contents, (IReadOnlyList<UncheckedContainer> Running, IReadOnlyDictionary<string, FileAge> Files) earlier)
     {
-        try
-        {
-            return await _running.GetAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
-        {
-            problems.Add(new("The containers that run without an SBOM could not be read, so they are missing here.", "The database of Vardhall did not answer."));
-            return [];
-        }
+        var current = ContainerContent.FindCurrent(contents, inventory.Projects, inventory.Bundles, earlier.Running.Select(x => x.Container));
+        return TagReader.Read(inventory.Projects, new BundleLinks(inventory.Projects, inventory.Bundles, current), earlier.Running, earlier.Files, _clock.GetUtcNow());
     }
 
     private async Task<IReadOnlyList<ContainerContent>> ReadContentsAsync(List<Problem> problems, CancellationToken cancellationToken)

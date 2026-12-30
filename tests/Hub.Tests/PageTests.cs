@@ -210,8 +210,8 @@ public sealed class PageTests : BunitContext
 
         var page = Render<OverviewPage>();
 
-        page.WaitForAssertion(() => Assert.Equal("No build is marked as in use", page.Find("h1").TextContent));
-        Assert.Contains("vardhall mark", page.Markup, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Equal("No build is in use", page.Find("h1").TextContent));
+        Assert.Contains("vardhall link", page.Markup, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -867,7 +867,7 @@ public sealed class PageTests : BunitContext
     }
 
     [Theory]
-    [InlineData(0, 0, "Not known. No build is marked as in use.")]
+    [InlineData(0, 0, "Not known. No build is in use.")]
     [InlineData(1, 0, "Not known. No build in use has an SBOM.")]
     public void WithoutABuildInUseThereAreNoCountsOfSupport(int environments, int builds, string expected)
     {
@@ -1225,7 +1225,7 @@ public sealed class PageTests : BunitContext
 
         var page = Render<EnvironmentPage>();
 
-        page.WaitForAssertion(() => Assert.Contains("Last file:", page.Find(".head p").TextContent, StringComparison.Ordinal));
+        page.WaitForAssertion(() => Assert.Contains("Last report:", page.Find(".head p").TextContent, StringComparison.Ordinal));
         Assert.Equal(isOld, page.Markup.Contains("something else can run there now", StringComparison.Ordinal));
         Assert.DoesNotContain("Not known", page.Find(".head p").TextContent, StringComparison.Ordinal);
     }
@@ -1233,16 +1233,17 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void AnEnvironmentSaysOnItsFirstTabWhatIsMissing()
     {
-        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = null, Missing = [new MissingBuild { Build = _orders with { Id = null }, Bundles = [], Environments = ["test"] }], Bundles = [new BundleMatch(_orders, 1, 3)], NotCheckedComponents = 4, NotIdentifiedComponents = null });
+        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = null, Missing = [new MissingBuild { Build = _orders with { Id = null }, Bundles = [], Environments = ["test"] }], Bundles = [new BundleMatch(_orders, 1, 3, false)], NotCheckedComponents = 4, NotIdentifiedComponents = null });
         Go("environment?name=test");
 
         var page = Render<EnvironmentPage>();
 
         page.WaitForAssertion(() => Assert.Equal(["Applications 0", "Containers 0", "Cluster 0", "Bundles 1", "Not checked"], GetTabs(page)));
-        Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known. Last file: Not known.", string.Join(' ', page.Find(".head p").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+        Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known. Last report: Not known.", string.Join(' ', page.Find(".head p").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
 
         page.Render(x => x.Add(p => p.TabId, "bundles"));
-        Assert.Equal("1 of 3", page.Find("tbody td").TextContent);
+        Assert.Equal("1 of 3", page.Find("tbody td").FirstChild!.TextContent.Trim());
+        Assert.Equal("Not linked", page.Find("tbody td small").TextContent);
 
         page.Render(x => x.Add(p => p.TabId, "not-checked"));
         Assert.Equal(["1", "4", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
@@ -1274,7 +1275,7 @@ public sealed class PageTests : BunitContext
         var page = Render<EnvironmentPage>();
 
         page.WaitForAssertion(() => Assert.Equal("Not checked 502", GetTabs(page).Last()));
-        Assert.Equal("0 open vulnerabilities. 502 components not checked. Last file: Not known.", Normalize(page.Find(".head p").TextContent));
+        Assert.Equal("0 open vulnerabilities. 502 components not checked. Last report: Not known.", Normalize(page.Find(".head p").TextContent));
     }
 
     [Fact]
@@ -1369,7 +1370,7 @@ public sealed class PageTests : BunitContext
 
     [Theory]
     [InlineData("kubernetes", PlatformUse.Nowhere, "", "No active build has the SBOM of a chart, so nothing was checked. This does not mean that your charts can stay as they are. To add a chart, render it with helm template, make its SBOM with vardhall apis, and send it with vardhall upload.", "vardhall apis")]
-    [InlineData("kubernetes", PlatformUse.OnlyInOthers, "InUse", "No chart was found in these builds, so nothing was checked here. vardhall mark finds containers and not charts, so a chart is in use only when somebody marked its build. Show all builds", "vardhall mark")]
+    [InlineData("kubernetes", PlatformUse.OnlyInOthers, "InUse", "No chart was found in these builds, so nothing was checked here. The list of the containers of an environment has no charts, so a chart is in use only when vardhall link named it. Show all builds", "vardhall link")]
     [InlineData("kubernetes", PlatformUse.OnlyInOthers, "Newest", "No chart was found in these builds, so nothing was checked here. Show all builds", null)]
     [InlineData("kubernetes", PlatformUse.NotKnown, "", "No chart was found in the builds that could be read. The others are not known yet.", null)]
     [InlineData("invented-cloud", PlatformUse.Nowhere, "", "No SBOM of an active build names anything of Invented. This does not mean that nothing you use goes away.", null)]
@@ -1679,7 +1680,7 @@ public sealed class PageTests : BunitContext
         var overview = Render<OverviewPage>();
         overview.WaitForAssertion(() => Assert.Contains("are from 60 days ago or more", overview.Markup, StringComparison.Ordinal));
         var environments = Render<EnvironmentsPage>();
-        environments.WaitForAssertion(() => Assert.Contains("After 60 days without a new one", environments.Markup, StringComparison.Ordinal));
+        environments.WaitForAssertion(() => Assert.Contains("After 60 days without a new report", environments.Markup, StringComparison.Ordinal));
         var support = Render<SupportPage>();
         support.WaitForAssertion(() => Assert.Contains("in the next 1 day.", support.Markup, StringComparison.Ordinal));
         Assert.Contains("Ends in 1 day:", support.Markup, StringComparison.Ordinal);

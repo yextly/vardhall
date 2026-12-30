@@ -10,6 +10,7 @@ using Yextly.Vardhall.Collector.Tests;
 using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.Collector.Vulnerabilities;
 using Yextly.Vardhall.Hub.Commands;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -54,7 +55,7 @@ public sealed class ContainerContentTests : IAsyncLifetime
         Hub.AddFinding(cart, Hub.AddComponent(cart, "Quill", "1.0", "pkg:nuget/Quill@1.0"), "CVE-2026-1");
         Hub.Vulnerabilities["NVD/CVE-2026-1"] = ([], [cart]);
         await UploadAsync(contains: [Cart, Reports]);
-        await MarkAsync("cluster-1");
+        await LinkAsync("cluster-1");
 
         const string Expected = $"clusters/cluster-1\n  {ShopPath}\n    {Cart}\n    {Reports}  (no SBOM)\n";
         Assert.Equal(Expected, await ShowAsync("clusters/cluster-1"));
@@ -297,12 +298,13 @@ public sealed class ContainerContentTests : IAsyncLifetime
         return UploadCommand.RunAsync(_host.CreateClient(), new FileInfo(_folder.GetPath("sbom.json")), name, version, false, null, contains, (_, _) => Task.CompletedTask, _output, _error, Token);
     }
 
-    private async Task MarkAsync(string environment)
+    private async Task LinkAsync(string environment)
     {
         _host.Time.Now = EnvironmentFile.Now;
         using var folder = new TemporaryFolder();
         folder.Write("test.json", EnvironmentFile.Create(environment, null, (Shop, "1.4.0")).ToJsonString());
-        await MarkCommand.RunAsync(_host.CreateClient(), folder.Directory, [], 2, false, false, _output, _error, Token);
+        Assert.True(await LinkCommand.RunAsync(_host.CreateClient(), $"clusters/{environment}", [], new FileInfo(folder.GetPath("test.json")), false, _output, _error, Token) != LinkCommand.Failed, _error.ToString());
+        await _host.Services.GetRequiredService<LinkWorker>().RunOnceAsync(Token);
     }
 
     private async Task<string> ShowAsync(string path, bool holders = false)

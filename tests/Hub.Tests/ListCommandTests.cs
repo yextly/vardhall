@@ -117,11 +117,12 @@ public sealed class ListCommandTests : IAsyncLifetime
         Assert.Equal("environments/contoso/test\n  containers/registry.example.com/web/shop/1.4.0\n    applications/shop-cart/3.1.0  (no SBOM)\n", await ShowAsync("environments/contoso/test"));
 
         // The other container is known only from the file of the environment
-        await MarkAsync((Shop, "1.4.0"), (Reports, "2.0"));
+        await LinkAsync((Shop, "1.4.0"), (Reports, "2.0"));
 
         Assert.Equal(
             """
             environments/contoso/test
+              clusters/cluster-1  (no SBOM)
               bundles/contoso-suite/7.1
                 containers/registry.example.com/web/reports/2.0  (no SBOM)
                 containers/registry.example.com/web/shop/1.4.0
@@ -384,12 +385,12 @@ public sealed class ListCommandTests : IAsyncLifetime
         Hub.Server.AddBundle("contoso-suite", "7.1", (Shop, "1.4.0", [("shop-cart", "3.1.0"), ("shop-reports", "2.0.0")]));
     }
 
-    private async Task MarkAsync(params (string Name, string Version)[] containers)
+    private async Task LinkAsync(params (string Name, string Version)[] containers)
     {
         _host.Time.Now = EnvironmentFile.Now;
-        _folder.Write("test.json", EnvironmentFile.Create("contoso/test", null, containers).ToJsonString());
+        _folder.Write("test.json", EnvironmentFile.Create("contoso/test", "cluster-1", containers).ToJsonString());
         using var output = new StringWriter();
-        await MarkCommand.RunAsync(_host.CreateClient(), _folder.Directory, [], 2, false, false, output, output, TestContext.Current.CancellationToken);
+        Assert.True(await LinkCommand.RunAsync(_host.CreateClient(), "environments/contoso/test", [], new FileInfo(_folder.GetPath("test.json")), false, output, output, TestContext.Current.CancellationToken) != LinkCommand.Failed, output.ToString());
     }
 
     private async Task<string> ShowAsync(string path, bool holders = false)
