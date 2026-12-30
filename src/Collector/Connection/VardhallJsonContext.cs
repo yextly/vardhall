@@ -7,8 +7,10 @@ namespace Yextly.Vardhall.Collector.Connection;
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, UseStringEnumConverter = true, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(AffectedResult))]
 [JsonSerializable(typeof(ItemList))]
-[JsonSerializable(typeof(MarkRequest))]
-[JsonSerializable(typeof(MarkResult))]
+[JsonSerializable(typeof(LinkRequest))]
+[JsonSerializable(typeof(LinkResult))]
+[JsonSerializable(typeof(RenewRequest))]
+[JsonSerializable(typeof(RenewResult))]
 [JsonSerializable(typeof(UploadProgress))]
 [JsonSerializable(typeof(UploadReceipt))]
 internal sealed partial class VardhallJsonContext : JsonSerializerContext;

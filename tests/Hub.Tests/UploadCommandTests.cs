@@ -183,10 +183,10 @@ public sealed class UploadCommandTests : IAsyncLifetime
         }
     }
 
-    private Task<int> RunAsync(string? content = null, string name = EnvironmentFile.Shop, string version = "2.0", bool isLatest = false, string? line = null)
+    private Task<int> RunAsync(string? content = null, string name = EnvironmentFile.Shop, string version = "2.0", bool isLatest = false, string? line = null, params string[] contains)
     {
         _folder.Write("sbom.json", content ?? Sbom());
-        return UploadCommand.RunAsync(_host.CreateClient(), new FileInfo(_folder.GetPath("sbom.json")), name, version, isLatest, line, WaitAsync, _output, _error, TestContext.Current.CancellationToken);
+        return UploadCommand.RunAsync(_host.CreateClient(), new FileInfo(_folder.GetPath("sbom.json")), name, version, isLatest, line, contains, WaitAsync, _output, _error, TestContext.Current.CancellationToken);
     }
 
     private Task WaitAsync(TimeSpan time, CancellationToken cancellationToken)

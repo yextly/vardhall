@@ -63,6 +63,8 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal("1 vulnerability in use", page.Find("h1").TextContent));
         Assert.Equal("Newtonsoft.Json 12.0.1", page.Find(".findings a").TextContent);
+        // The search has a page of its own
+        Assert.Empty(page.FindAll("input, [role=search]"));
         Assert.Equal("High 7.5", page.Find(".findings .badge").TextContent);
         Assert.Equal("Not found", page.Find(".findings .next .badge").TextContent);
         Assert.Equal("https://www.cve.org/CVERecord?id=CVE-2026-1234", page.Find(".findings .outside").GetAttribute("href"));
@@ -208,8 +210,8 @@ public sealed class PageTests : BunitContext
 
         var page = Render<OverviewPage>();
 
-        page.WaitForAssertion(() => Assert.Equal("No build is marked as in use", page.Find("h1").TextContent));
-        Assert.Contains("vardhall mark", page.Markup, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Equal("No build is in use", page.Find("h1").TextContent));
+        Assert.Contains("vardhall link", page.Markup, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -452,27 +454,51 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void AnEmptySearchAsksNothing()
     {
-        Go("components");
+        Go("search");
 
-        var page = Render<ComponentsPage>();
+        var page = Render<SearchPage>();
+        Assert.False(page.Find("input").HasAttribute("aria-invalid"));
+        Assert.False(page.Find("input").HasAttribute("aria-describedby"));
         page.Find("input").Input("ab");
         page.Find("form").Submit();
 
         Assert.Empty(_host.Paths);
-        Assert.Contains("at least 3", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
+        var problem = page.Find("[role=alert]");
+        Assert.Contains("at least 3", problem.TextContent, StringComparison.Ordinal);
+        Assert.Equal(problem.Id, page.Find("input").GetAttribute("aria-describedby"));
+        Assert.Equal("true", page.Find("input").GetAttribute("aria-invalid"));
+
+        // The message is about the text that was there
+        Answer("search?q=quill", new SearchResult { Query = "quill", Components = [], Builds = [] });
+        Go("search?q=quill");
+        page.WaitForAssertion(() => Assert.Empty(page.FindAll("[role=alert]")));
+        Assert.False(page.Find("input").HasAttribute("aria-invalid"));
+    }
+
+    [Fact]
+    public void AnOldAddressOfTheSearchStillWorks()
+    {
+        Assert.Equal(["/components", "/search"], typeof(SearchPage).GetCustomAttributes(typeof(RouteAttribute), inherit: false).Cast<RouteAttribute>().Select(x => x.Template).Order(StringComparer.Ordinal));
+        Go("components?q=quill");
+
+        var layout = Render<MainLayout>();
+
+        layout.WaitForAssertion(() => Assert.Equal(["Overview", "Search"], layout.FindAll(".crumbs li").Select(x => x.TextContent.Trim())));
+        // A link would lose what was searched
+        Assert.Equal([""], layout.FindAll(".crumbs a").Select(x => x.GetAttribute("href")));
     }
 
     [Fact]
     public void ASearchGoesToItsOwnAddress()
     {
         Answer("search?q=a%26b%20c", new SearchResult { Query = "a&b c", Components = [], Builds = [] });
-        Go("components");
-        var page = Render<ComponentsPage>();
+        Go("search");
+        var page = Render<SearchPage>();
 
         page.Find("input").Input(" a&b c ");
         page.Find("form").Submit();
 
-        Assert.EndsWith("components?q=a%26b%20c", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
+        Assert.EndsWith("search?q=a%26b%20c", Services.GetRequiredService<NavigationManager>().Uri, StringComparison.Ordinal);
         page.WaitForAssertion(() => Assert.Contains("No active build lists a component with \"a&b c\"", page.Find(".empty").TextContent, StringComparison.Ordinal));
     }
 
@@ -497,8 +523,8 @@ public sealed class PageTests : BunitContext
                 },
             ],
         });
-        Go("components?q=quill");
-        var page = Render<ComponentsPage>();
+        Go("search?q=quill");
+        var page = Render<SearchPage>();
         page.WaitForAssertion(() => Assert.Contains("1 environment", page.Find(".summary").TextContent, StringComparison.Ordinal));
 
         page.FindAll(".segments button")[1].Click();
@@ -511,9 +537,9 @@ public sealed class PageTests : BunitContext
     public void AnUnknownVulnerabilityIsNotCalledSafe()
     {
         Answer("search?q=CVE-2026-404", new SearchResult { Query = "CVE-2026-404", Components = [], Builds = [], Vulnerability = new VulnerabilityHit { IsKnown = false, Names = [], Usage = [], Unused = [], ObsoleteBuilds = 0 } });
-        Go("components?q=CVE-2026-404");
+        Go("search?q=CVE-2026-404");
 
-        var page = Render<ComponentsPage>();
+        var page = Render<SearchPage>();
 
         page.WaitForAssertion(() => Assert.Contains("does not mean that nothing is affected", page.Markup, StringComparison.Ordinal));
     }
@@ -745,28 +771,222 @@ public sealed class PageTests : BunitContext
     }
 
     [Theory]
-    [InlineData(true, 0, true, "The data of 2 environments are from 30 days ago or more")]
-    [InlineData(false, 1, false, "1 without a known day of the last file")]
-    public void TheOverviewSaysWhichEnvironmentsHaveOldData(bool isOld, int unknown, bool isNotice, string expected)
+    [InlineData(true, 0, true, "For 2 environments, nobody repeated in time what runs there")]
+    [InlineData(false, 1, false, "For 1 environment, nobody knows how old the data are")]
+    public void TheOverviewSaysWhereSomethingElseCanRun(bool isOver, int unknown, bool isNamed, string expected)
     {
-        Answer("overview", CreateOverview() with { OldEnvironments = isOld ? ["north", "south"] : [], EnvironmentsOfUnknownAge = unknown });
+        Answer("overview", CreateOverview() with { OverEnvironments = isOver ? ["north", "south"] : [], EnvironmentsOfUnknownAge = unknown });
 
         var page = Render<OverviewPage>();
 
-        page.WaitForAssertion(() => Assert.Contains(expected, string.Join(' ', page.Find("section, .columns").Parent!.TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal));
-        Assert.Equal(isNotice, page.Markup.Contains("north, south", StringComparison.Ordinal));
+        page.WaitForAssertion(() => Assert.Contains(expected, Normalize(page.Find(".notice").TextContent), StringComparison.Ordinal));
+        Assert.Equal(isNamed, page.Markup.Contains("north, south", StringComparison.Ordinal));
+        Assert.Single(page.FindAll(".notice"));
+    }
+
+    [Fact]
+    public void TheOverviewSaysWhatEndsSoon()
+    {
+        var next = _readAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        Answer("overview", CreateOverview() with { EndingEnvironments = ["north"], EndingBuilds = 1200, OverBuilds = 1, NextEnd = _readAt });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal($"What ends soon: The reports of 1 environment: north. 1,200 builds. The time of 1 build is over. The next one ends {next}.", Normalize(page.Find(".notice").TextContent)));
+        Assert.Equal("expiry", page.Find(".notice a").GetAttribute("href"));
+    }
+
+    [Theory]
+    [InlineData(Role.Viewer)]
+    [InlineData(Role.Editor)]
+    [InlineData(Role.Administrator)]
+    public async Task OnlyAnAdministratorCanTurnOffTheExpiry(Role role)
+    {
+        await SignInAsync(role);
+        Answer("expiry", CreateExpiry());
+
+        var page = Render<ExpiryPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(role == Role.Administrator ? ["Off", "Only count"] : (string[])[], page.FindAll(".segments button").Select(x => x.TextContent)));
+        Assert.Contains("Nothing becomes inactive by itself in this version.", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheExpiryShowsWhatEndsAndWhatStaysBecauseOfADoubt()
+    {
+        await SignInAsync(Role.Administrator);
+        var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Bundle, Name = "contoso-suite", Version = "7.1" };
+        Answer("expiry", CreateExpiry() with { Reports = [CreateReport(EndState.Over), CreateReport(EndState.Soon)], Builds = [new(build, _readAt, EndState.Over)], Kept = [new(build with { Version = "7.0" }, "Nothing says it.")] });
+
+        var page = Render<ExpiryPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("table").Count));
+        Assert.Equal(["Over", "Ends soon", "Over"], page.FindAll("td .badge").Select(x => x.TextContent));
+        Assert.Contains("Nothing says it.", page.FindAll("table")[2].TextContent, StringComparison.Ordinal);
+
+        _host.Answers["PUT expiry"] = (HttpStatusCode.NoContent, "");
+        Answer("expiry", CreateExpiry() with { Mode = CheckMode.Off });
+        await page.FindAll(".segments button")[0].ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("The pages do not say what ends.", page.Markup, StringComparison.Ordinal));
+        Assert.Empty(page.FindAll("table"));
+        Assert.Equal("""{"mode":"Off"}""", Assert.Single(_host.Bodies));
+    }
+
+    private static ExpiryInfo CreateExpiry() => new() { Mode = CheckMode.Count, HasStarted = true, Reports = [], Builds = [], Kept = [] };
+
+    private static ReportedItem CreateReport(EndState state) => new("test", "containers/registry.example/shop/1.0", null, _readAt, state, _readAt, "Key a");
+
+    [Fact]
+    public void TheOverviewSaysHowMuchIsUrgent()
+    {
+        Answer("overview", CreateOverview() with { FindingsInUse = 1200, UrgentInUse = 24, WithoutLikelihoodInUse = 3, CanBeMore = true, NotCheckedComponents = 7, NotIdentifiedComponents = null });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("24 are urgent. For 3 others, that is not known. Counted only in builds that an environment uses. Not everything in use was looked at by every source, so there can be more.", Normalize(page.Find(".head p").TextContent)));
+        Assert.Equal("vulnerabilities?use=InUse&urgent=true", page.Find(".head a").GetAttribute("href"));
+        // Only a number with something behind it is a link
+        Assert.Equal(["0", "0", "7", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
+        Assert.Empty(page.FindAll(".tiles a"));
+    }
+
+    [Fact]
+    public void AnUnknownNumberOfUrgentOnesIsNotZero()
+    {
+        Answer("overview", CreateOverview() with { FindingsInUse = null, UrgentInUse = null });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("The vulnerabilities are not known", page.Find("h1").TextContent));
+        Assert.DoesNotContain("urgent", page.Find(".head").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheNumbersOfTheOverviewLeadToTheirLists()
+    {
+        Answer("overview", CreateOverview() with { EmptyEntries = ["shop 1.0"], MissingTotal = 1, Missing = [new MissingBuild { Build = _orders with { Id = null }, Bundles = [], Environments = [] }] });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["#missing", "#failed"], page.FindAll(".tiles a").Select(x => x.GetAttribute("href"))));
+        Assert.Contains("shop 1.0", page.Find("#failed").TextContent, StringComparison.Ordinal);
+        Assert.Single(page.FindAll("#missing tbody tr"));
+
+        // The next Tab goes on from there
+        foreach (var (link, target) in new[] { (0, "#missing"), (1, "#failed") })
+        {
+            page.FindAll(".tiles a")[link].Click();
+            var focused = Assert.IsType<ElementReference>(JSInterop.Invocations["Blazor._internal.domWrapper.focus"][link].Arguments[0]);
+            Assert.Equal(page.Find(target).GetAttribute("blazor:elementReference"), focused.Id);
+        }
+
+        Assert.All(page.FindAll("#missing, #failed"), x => Assert.Equal("-1", x.GetAttribute("tabindex")));
+    }
+
+    [Fact]
+    public void TheOverviewShowsWhatLosesItsSupport()
+    {
+        Answer("overview", CreateOverview());
+        Answer("support?use=InUse&toFix=true&take=1", new SupportList { Counts = new Dictionary<SupportState, int> { [SupportState.Ended] = 0, [SupportState.EndsSoon] = 3, [SupportState.NotKnown] = 5, [SupportState.Supported] = 9 }, Items = [], Total = 5, NotCovered = 40, FromDistribution = 0, Tolerated = 4 }, "A plugin has not answered.");
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["Ended0", "Ends in 90 days3", "Not known5", "Tolerated4"], page.FindAll(".side-column .facts")[0].QuerySelectorAll(".fact").Select(x => Normalize(x.TextContent))));
+        // Behind a zero there is nothing to look at
+        Assert.Equal(["EndsSoon", "NotKnown", "Tolerated"], page.FindAll(".side-column .facts")[0].QuerySelectorAll("a").Select(x => x.GetAttribute("href")!.Split("state=")[1]));
+        var text = page.Find(".side-column section").TextContent;
+        Assert.Contains("40 other components have no published dates", text, StringComparison.Ordinal);
+        Assert.Contains("Something is missing or old", text, StringComparison.Ordinal);
+        // A small part of the page must not interrupt a screen reader
+        Assert.Empty(page.FindAll("[role=alert]"));
+    }
+
+    [Theory]
+    [InlineData(null, "There are no support dates.")]
+    [InlineData("The support dates are still being read.", "The support dates are still being read.")]
+    public void UnknownSupportSaysWhy(string? problem, string expected)
+    {
+        Answer("overview", CreateOverview());
+        Answer("support?use=InUse&toFix=true&take=1", new SupportList { Counts = null, Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 }, problem == null ? [] : [problem]);
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["Not known. This does not mean that everything is supported.", expected], page.FindAll(".side-column section")[0].QuerySelectorAll("p:not(.note)").Select(x => Normalize(x.TextContent)).Where(x => !x.StartsWith("Products in use", StringComparison.Ordinal))));
+
+        Answer("support?use=InUse&toFix=true&take=1", new SupportList { Counts = new Dictionary<SupportState, int> { [SupportState.Ended] = 2, [SupportState.EndsSoon] = 0, [SupportState.NotKnown] = 0, [SupportState.Supported] = 0 }, Items = [], Total = 2, NotCovered = 0, FromDistribution = 0 });
+        page.Find(".side-column button").Click();
+        page.WaitForAssertion(() => Assert.Equal("2", page.Find(".side-column .facts a").TextContent));
+    }
+
+    [Theory]
+    [InlineData(0, 0, "Not known. No build is in use.")]
+    [InlineData(1, 0, "Not known. No build in use has an SBOM.")]
+    public void WithoutABuildInUseThereAreNoCountsOfSupport(int environments, int builds, string expected)
+    {
+        Answer("overview", CreateOverview() with { Environments = environments, BuildsInUse = builds });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, Normalize(page.Find(".side-column section").TextContent), StringComparison.Ordinal));
+        Assert.Empty(page.Find(".side-column section").QuerySelectorAll(".fact"));
+        Assert.DoesNotContain(_host.Paths, x => x.Contains("support?", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WhatRunsWithoutAnSbomCanLoseItsSupportToo()
+    {
+        Answer("overview", CreateOverview() with { MissingTotal = 1, Missing = [new MissingBuild { Build = _orders with { Id = null }, Bundles = [], Environments = ["test"] }] });
+        Answer("support?use=InUse&toFix=true&take=1", new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 0), Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Something in use has no SBOM, so there can be more.", Normalize(page.Find(".side-column section").TextContent), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheOverviewDoesNotWaitForTheSupportDates()
+    {
+        Answer("overview", CreateOverview());
+        _host.Gate = new TaskCompletionSource();
+        _host.GatedPath = "support?";
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal("Reading the dates…", page.Find(".side-column [role=status]").TextContent));
+        Assert.Equal("0 vulnerabilities in use", page.Find("h1").TextContent);
+
+        // Leaving meanwhile stops the request, and is no error
+        await DisposeComponentsAsync();
+        Assert.True(_host.LastToken.IsCancellationRequested);
+        _host.Gate.SetResult();
+        Assert.False(Renderer.UnhandledException.IsCompleted);
+    }
+
+    [Fact]
+    public void UnknownSupportOnTheOverviewIsNotZero()
+    {
+        Answer("overview", CreateOverview());
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Not known.", page.Find(".side-column section").TextContent, StringComparison.Ordinal));
+        Assert.Empty(page.Find(".side-column section").QuerySelectorAll(".fact"));
+        // The rest of the page does not depend on it
+        Assert.Equal("0 vulnerabilities in use", page.Find("h1").TextContent);
+        Assert.Empty(page.FindAll("[role=alert]"));
     }
 
     [Fact]
     public void AnEnvironmentSaysHowOldItsDataAre()
     {
-        EnvironmentSummary Create(string name, DataAge age) => new() { Name = name, Applications = [], Containers = 1, Findings = 0, Missing = 0, UncheckedComponents = 0, Age = age };
-        Answer("environments", (IReadOnlyList<EnvironmentSummary>)[Create("old", new(_readAt, true)), Create("new", new(_readAt, false)), Create("unknown", new(null, false))]);
+        EnvironmentSummary Create(string name, DataAge age, EndState reports) => new() { Name = name, Applications = [], Containers = 1, Findings = 0, Missing = 0, UncheckedComponents = 0, Age = age, Reports = reports };
+        Answer("environments", (IReadOnlyList<EnvironmentSummary>)[Create("over", new(_readAt), EndState.Over), Create("soon", new(_readAt), EndState.Soon), Create("new", new(_readAt), EndState.Live), Create("unknown", new(null), EndState.Live)]);
         var page = Render<EnvironmentsPage>();
-        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("tbody tr").Count));
+        page.WaitForAssertion(() => Assert.Equal(4, page.FindAll("tbody tr").Count));
 
-        var cells = page.FindAll("tbody tr td:last-child").Select(x => (x.QuerySelector("time") != null, x.TextContent.Contains("Old", StringComparison.Ordinal), x.TextContent.Contains("Not known", StringComparison.Ordinal)));
-        Assert.Equal([(true, true, false), (true, false, false), (false, false, true)], cells);
+        var cells = page.FindAll("tbody tr td:last-child").Select(x => (x.QuerySelector("time") != null, x.QuerySelector(".badge.medium, .badge.unknown")?.TextContent, x.TextContent.Contains("Not known", StringComparison.Ordinal)));
+        Assert.Equal([(true, "Over", false), (true, "Ends soon", false), (true, null, false), (false, null, true)], cells);
     }
 
     [Fact]
@@ -819,7 +1039,7 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Equal("Orders 4.2.96", page.Find("h1").TextContent));
         Assert.Contains("The hub never checked this build.", page.Markup, StringComparison.Ordinal);
         Assert.Equal(["Line 4.2", "Line closed"], page.FindAll(".head .badge").Select(x => x.TextContent));
-        Assert.Equal(["Not known", "Not known", "0", "1"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+        Assert.Equal(["Not known", "Not known", "0", "1"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
         Assert.Equal($"build/{_orders.Id}/components?show=NotChecked", page.Find(".tiles a").GetAttribute("href"));
         Assert.Equal("applications", Services.GetRequiredService<PagePlace>().Menu);
 
@@ -874,7 +1094,7 @@ public sealed class PageTests : BunitContext
         var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
 
         page.WaitForAssertion(() => Assert.Equal(["Summary", "Components 1", "End of life 1", "Where it is used 1"], GetTabs(page)));
-        Assert.Equal(["1", "1", "1", "0"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+        Assert.Equal(["1", "1", "1", "0"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
 
         page.Render(x => x.Add(p => p.TabId, "end-of-life"));
         Assert.Equal("https://quill.example.com/support", page.Find("tbody .outside").GetAttribute("href"));
@@ -893,7 +1113,7 @@ public sealed class PageTests : BunitContext
 
         var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value));
 
-        page.WaitForAssertion(() => Assert.Equal(["Not known", "Not known", "0", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent)));
+        page.WaitForAssertion(() => Assert.Equal(["Not known", "Not known", "0", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim())));
         Assert.Contains("It can contain anything.", page.Markup, StringComparison.Ordinal);
     }
 
@@ -1049,36 +1269,39 @@ public sealed class PageTests : BunitContext
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void AnEnvironmentWithOldDataWarns(bool isOld)
+    [InlineData(EndState.Over, "something else can run there now")]
+    [InlineData(EndState.Soon, "1 report ends soon")]
+    [InlineData(EndState.Live, null)]
+    public void AnEnvironmentWarnsBeforeAReportEnds(EndState state, string? expected)
     {
-        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 0, NotIdentifiedComponents = 0, Age = new(_readAt, isOld) });
+        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 0, NotIdentifiedComponents = 0, Age = new(_readAt), Reports = [CreateReport(state)] });
         Go("environment?name=test");
 
         var page = Render<EnvironmentPage>();
 
-        page.WaitForAssertion(() => Assert.Contains("Last file:", page.Find(".head p").TextContent, StringComparison.Ordinal));
-        Assert.Equal(isOld, page.Markup.Contains("something else can run there now", StringComparison.Ordinal));
+        page.WaitForAssertion(() => Assert.Contains("Last report:", page.Find(".head p").TextContent, StringComparison.Ordinal));
+        var notices = page.FindAll(".notice").Select(x => Normalize(x.TextContent)).ToList();
+        Assert.True(expected == null ? notices.Count == 0 : notices.Single().Contains(expected, StringComparison.Ordinal), string.Join(" | ", notices));
         Assert.DoesNotContain("Not known", page.Find(".head p").TextContent, StringComparison.Ordinal);
     }
 
     [Fact]
     public void AnEnvironmentSaysOnItsFirstTabWhatIsMissing()
     {
-        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = null, Missing = [new MissingBuild { Build = _orders with { Id = null }, Bundles = [], Environments = ["test"] }], Bundles = [new BundleMatch(_orders, 1, 3)], NotCheckedComponents = 4, NotIdentifiedComponents = null });
+        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = null, Missing = [new MissingBuild { Build = _orders with { Id = null }, Bundles = [], Environments = ["test"] }], Bundles = [new BundleMatch(_orders, 1, 3, false)], NotCheckedComponents = 4, NotIdentifiedComponents = null });
         Go("environment?name=test");
 
         var page = Render<EnvironmentPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(["Applications 0", "Containers 0", "Cluster 0", "Bundles 1", "Not checked"], GetTabs(page)));
-        Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known. Last file: Not known.", string.Join(' ', page.Find(".head p").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+        page.WaitForAssertion(() => Assert.Equal(["Applications 0", "Containers 0", "Cluster 0", "Bundles 1", "Not checked", "Reported"], GetTabs(page)));
+        Assert.Equal("The number of vulnerabilities is not known. 1 build without an SBOM. The number of components that were not checked is not known. Last report: Not known.", string.Join(' ', page.Find(".head p").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
 
         page.Render(x => x.Add(p => p.TabId, "bundles"));
-        Assert.Equal("1 of 3", page.Find("tbody td").TextContent);
+        Assert.Equal("1 of 3", page.Find("tbody td").FirstChild!.TextContent.Trim());
+        Assert.Equal("Not linked", page.Find("tbody td small").TextContent);
 
         page.Render(x => x.Add(p => p.TabId, "not-checked"));
-        Assert.Equal(["1", "4", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent));
+        Assert.Equal(["1", "4", "Not known"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
     }
 
     [Fact]
@@ -1106,8 +1329,8 @@ public sealed class PageTests : BunitContext
 
         var page = Render<EnvironmentPage>();
 
-        page.WaitForAssertion(() => Assert.Equal("Not checked 502", GetTabs(page).Last()));
-        Assert.Equal("0 open vulnerabilities. 502 components not checked. Last file: Not known.", Normalize(page.Find(".head p").TextContent));
+        page.WaitForAssertion(() => Assert.Equal("Not checked 502", GetTabs(page).SkipLast(1).Last()));
+        Assert.Equal("0 open vulnerabilities. 502 components not checked. Last report: Not known.", Normalize(page.Find(".head p").TextContent));
     }
 
     [Fact]
@@ -1140,6 +1363,8 @@ public sealed class PageTests : BunitContext
     [InlineData("", "Overview")]
     [InlineData("vulnerability?vulnerability=a", "Vulnerabilities")]
     [InlineData("environment/bundles?name=a", "Environments")]
+    [InlineData("search?q=quill", "Search")]
+    [InlineData("components?q=quill", "Search")]
     [InlineData("products", "Applications")]
     [InlineData("kubernetes-apis", "Kubernetes")]
     [InlineData("platform/kubernetes?use=InUse", "Kubernetes")]
@@ -1154,7 +1379,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         layout.WaitForAssertion(() => Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent));
-        Assert.Equal(["Overview", "Vulnerabilities", "End of life", "Exceptions", "Rules", "Limits", "Kubernetes", "Invented Cloud", "Components", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Search", "Vulnerabilities", "End of life", "Exceptions", "Expiry", "Rules", "Limits", "Kubernetes", "Invented Cloud", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -1200,7 +1425,7 @@ public sealed class PageTests : BunitContext
 
     [Theory]
     [InlineData("kubernetes", PlatformUse.Nowhere, "", "No active build has the SBOM of a chart, so nothing was checked. This does not mean that your charts can stay as they are. To add a chart, render it with helm template, make its SBOM with vardhall apis, and send it with vardhall upload.", "vardhall apis")]
-    [InlineData("kubernetes", PlatformUse.OnlyInOthers, "InUse", "No chart was found in these builds, so nothing was checked here. vardhall mark finds containers and not charts, so a chart is in use only when somebody marked its build. Show all builds", "vardhall mark")]
+    [InlineData("kubernetes", PlatformUse.OnlyInOthers, "InUse", "No chart was found in these builds, so nothing was checked here. The list of the containers of an environment has no charts, so a chart is in use only when vardhall link named it. Show all builds", "vardhall link")]
     [InlineData("kubernetes", PlatformUse.OnlyInOthers, "Newest", "No chart was found in these builds, so nothing was checked here. Show all builds", null)]
     [InlineData("kubernetes", PlatformUse.NotKnown, "", "No chart was found in the builds that could be read. The others are not known yet.", null)]
     [InlineData("invented-cloud", PlatformUse.Nowhere, "", "No SBOM of an active build names anything of Invented. This does not mean that nothing you use goes away.", null)]
@@ -1277,6 +1502,7 @@ public sealed class PageTests : BunitContext
         var page = Render<PlatformPage>();
 
         page.WaitForAssertion(() => Assert.Equal(["All 1", "Gone 1", "Goes away 0", "No end announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
+        Assert.Equal("search?q=PodDisruptionBudget", page.Find("tbody th a").GetAttribute("href"));
         Assert.Equal("https://guide.example.com/#v1-25", page.Find("tbody .outside").GetAttribute("href"));
         Assert.Equal("Gone since 1.25", page.Find("tbody .badge").TextContent);
         Assert.Contains("policy/v1, since 1.21", page.Find("tbody").TextContent, StringComparison.Ordinal);
@@ -1498,18 +1724,16 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
-    public void ThePagesNameTheLimitsOfThisInstance()
+    public async Task ThePagesNameTheLimitsOfThisInstance()
     {
-        UseLimits((LimitNames.EnvironmentAge, 60), (LimitNames.SupportEndsSoon, 1));
-        Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 0, NotIdentifiedComponents = 0, Age = new(_readAt, true) });
-        Answer("overview", CreateOverview() with { OldEnvironments = ["north"] });
-        Answer("environments", (IReadOnlyList<EnvironmentSummary>)[new EnvironmentSummary { Name = "test", Applications = [], Containers = 1, Findings = 0, Missing = 0, UncheckedComponents = 0 }]);
+        UseLimits((LimitNames.Expiry, 60), (LimitNames.ExpiryWarning, 12), (LimitNames.SupportEndsSoon, 1));
+        Answer("expiry", CreateExpiry());
         Answer("support?use=InUse&toFix=true&take=50", new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 0), Items = [], Total = 0, NotCovered = 0, FromDistribution = 0 });
 
-        var overview = Render<OverviewPage>();
-        overview.WaitForAssertion(() => Assert.Contains("are from 60 days ago or more", overview.Markup, StringComparison.Ordinal));
-        var environments = Render<EnvironmentsPage>();
-        environments.WaitForAssertion(() => Assert.Contains("After 60 days without a new one", environments.Markup, StringComparison.Ordinal));
+        await SignInAsync(Role.Viewer);
+        var expiry = Render<ExpiryPage>();
+        expiry.WaitForAssertion(() => Assert.Contains("An upload counts for 60 days", expiry.Markup, StringComparison.Ordinal));
+        Assert.Contains("No report ends in the next 12 days.", expiry.Markup, StringComparison.Ordinal);
         var support = Render<SupportPage>();
         support.WaitForAssertion(() => Assert.Contains("in the next 1 day.", support.Markup, StringComparison.Ordinal));
         Assert.Contains("Ends in 1 day:", support.Markup, StringComparison.Ordinal);
@@ -1517,9 +1741,6 @@ public sealed class PageTests : BunitContext
         Go("support-line?product=quill&line=1%2B");
         var line = Render<SupportLinePage>();
         line.WaitForAssertion(() => Assert.Contains("Security fixes end within 1 day.", line.Markup, StringComparison.Ordinal));
-        Go("environment?name=test");
-        var environment = Render<EnvironmentPage>();
-        environment.WaitForAssertion(() => Assert.Contains("is from 60 days ago or more", environment.Markup, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1530,12 +1751,12 @@ public sealed class PageTests : BunitContext
         await limits.LoadAsync();
 
         Assert.True(limits.IsAnswered);
-        Assert.Equal("some days (the limit could not be read)", limits.Days(LimitNames.EnvironmentAge));
+        Assert.Equal("some days (the limit could not be read)", limits.Days(LimitNames.Expiry));
 
         // The next page asks again
         UseLimits();
         await limits.LoadAsync();
-        Assert.Equal("30 days", limits.Days(LimitNames.EnvironmentAge));
+        Assert.Equal("30 days", limits.Days(LimitNames.Expiry));
     }
 
     [Fact]
@@ -1573,14 +1794,14 @@ public sealed class PageTests : BunitContext
         var limits = new LimitTexts(new HttpClient(_host, disposeHandler: false) { BaseAddress = new Uri("http://localhost/") });
         _ = limits.LoadAsync();
         Services.AddSingleton(limits);
-        Answer("overview", CreateOverview() with { OldEnvironments = ["north"] });
-        var page = Render<OverviewPage>();
-        page.WaitForAssertion(() => Assert.Contains("are from some days (the limit could not be read) ago", page.Markup, StringComparison.Ordinal));
+        Answer("expiry", CreateExpiry());
+        var page = Render<ExpiryPage>();
+        page.WaitForAssertion(() => Assert.Contains("An upload counts for some days (the limit could not be read)", page.Markup, StringComparison.Ordinal));
 
         Answer("limits", new LimitList("", InstanceLimits.Default.All));
         _ = limits.LoadAsync();
 
-        page.WaitForAssertion(() => Assert.Contains("are from 30 days ago", page.Markup, StringComparison.Ordinal));
+        page.WaitForAssertion(() => Assert.Contains("An upload counts for 30 days", page.Markup, StringComparison.Ordinal));
     }
 
     /// <summary>The first page gets the focus on its heading only when the heading is there at once.</summary>
@@ -1604,15 +1825,15 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(13, page.FindAll("input").Count));
         page.FindAll("button").Single(x => x.TextContent == "Fill in the defaults").Click();
         page.FindAll("input")[0].Input("60");
         _host.Answers["PUT limits"] = (HttpStatusCode.Conflict, """{"reason":"Somebody else changed the limits."}""");
-        Answer("limits", CreateLimits("b", (LimitNames.EnvironmentAge, 90), (LimitNames.SupportEndsSoon, 180)));
+        Answer("limits", CreateLimits("b", (LimitNames.Expiry, 90), (LimitNames.SupportEndsSoon, 180)));
 
         await page.Find("form").SubmitAsync();
 
-        page.WaitForAssertion(() => Assert.Equal(["90", "30", "180", "50"], page.FindAll("input").Take(4).Select(x => x.GetAttribute("value"))));
+        page.WaitForAssertion(() => Assert.Equal(["90", "7", "30", "180"], page.FindAll("input").Take(4).Select(x => x.GetAttribute("value"))));
         Assert.Contains("Somebody else changed the limits.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
     }
 
@@ -1624,9 +1845,9 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(13, page.FindAll("input").Count));
 
-        page.FindAll("input")[text.StartsWith('-') ? 2 : 0].Input(text);
+        page.FindAll("input")[text.StartsWith('-') ? 3 : 0].Input(text);
 
         Assert.Contains($"({text} days, default", page.Find(".card-foot .notice").TextContent, StringComparison.Ordinal);
     }
@@ -1638,7 +1859,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(13, page.FindAll("input").Count));
 
         page.FindAll("input")[0].Input(text);
         await page.Find("form").SubmitAsync();
@@ -1654,14 +1875,14 @@ public sealed class PageTests : BunitContext
     public async Task ThePageOfTheLimitsMarksWhatIsLessStrict(Role role)
     {
         await SignInAsync(role);
-        UseLimits((LimitNames.EnvironmentAge, 200), (LimitNames.SupportEndsSoon, 180));
+        UseLimits((LimitNames.Expiry, 200), (LimitNames.SupportEndsSoon, 180));
 
         var page = Render<LimitsPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("tbody tr").Count));
-        Assert.Equal([LimitNames.EnvironmentAge], page.FindAll("tbody tr").Where(x => x.TextContent.Contains("Less strict", StringComparison.Ordinal)).Select(x => x.QuerySelector("code")!.TextContent));
-        Assert.Equal((role == Role.Administrator ? 12 : 0, role == Role.Administrator ? 2 : 0), (page.FindAll("input").Count, page.FindAll("form button.button").Count));
-        Assert.Contains("1 to 365 days", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Equal(13, page.FindAll("tbody tr").Count));
+        Assert.Equal([LimitNames.Expiry], page.FindAll("tbody tr").Where(x => x.TextContent.Contains("Less strict", StringComparison.Ordinal)).Select(x => x.QuerySelector("code")!.TextContent));
+        Assert.Equal((role == Role.Administrator ? 13 : 0, role == Role.Administrator ? 2 : 0), (page.FindAll("input").Count, page.FindAll("form button.button").Count));
+        Assert.Contains("7 to 365 days", page.FindAll("tbody tr")[0].TextContent, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1669,21 +1890,21 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Administrator);
         var page = Render<LimitsPage>();
-        page.WaitForAssertion(() => Assert.Equal(12, page.FindAll("input").Count));
+        page.WaitForAssertion(() => Assert.Equal(13, page.FindAll("input").Count));
 
         page.FindAll("input")[0].Input("60");
-        page.FindAll("input")[2].Input("180");
-        Assert.Contains("Old data of an environment (60 days, default 30 days).", page.Find(".card-foot .notice").TextContent, StringComparison.Ordinal);
+        page.FindAll("input")[3].Input("180");
+        Assert.Contains("Expiry (60 days, default 30 days).", page.Find(".card-foot .notice").TextContent, StringComparison.Ordinal);
         Assert.DoesNotContain("Support ends soon", page.Find(".card-foot .notice").TextContent, StringComparison.Ordinal);
 
-        page.FindAll("input")[3].Input("many");
+        page.FindAll("input")[4].Input("many");
         await page.Find("form").SubmitAsync();
         Assert.Contains("\"many\" is no number", page.Find("[role=alert]").TextContent, StringComparison.Ordinal);
         Assert.Empty(_host.Bodies);
 
-        page.FindAll("input")[3].Input("50");
+        page.FindAll("input")[4].Input("50");
         await page.Find("form").SubmitAsync();
-        Assert.Equal("""{"version":"","limits":{"environment-age-days":60,"support-ends-soon-days":180}}""", Assert.Single(_host.Bodies));
+        Assert.Equal("""{"version":"","limits":{"expiry-days":60,"support-ends-soon-days":180}}""", Assert.Single(_host.Bodies));
     }
 
     [Fact]
@@ -2711,6 +2932,12 @@ public sealed class PageTests : BunitContext
         /// <summary>The answers wait for it.</summary>
         public TaskCompletionSource? Gate { get; set; }
 
+        /// <summary>Only the answers for paths that start with it wait.</summary>
+        public string GatedPath { get; set; } = "";
+
+        /// <summary>Of the last request that had to wait.</summary>
+        public CancellationToken LastToken { get; private set; }
+
         public List<string> Bodies { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -2722,8 +2949,9 @@ public sealed class PageTests : BunitContext
                 Bodies.Add(await request.Content.ReadAsStringAsync(cancellationToken));
             }
 
-            if (Gate != null)
+            if ((Gate != null) && path.StartsWith(GatedPath, StringComparison.Ordinal))
             {
+                LastToken = cancellationToken;
                 await Gate.Task.WaitAsync(cancellationToken);
             }
 

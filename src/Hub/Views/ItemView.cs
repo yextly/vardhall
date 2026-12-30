@@ -2,21 +2,23 @@ using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Views;
 
 /// <summary>What is inside an item, and what leads to it.</summary>
-/// <remarks>An environment lists containers. A bundle counts as running there when all its containers do, because nothing names it.</remarks>
+/// <remarks>A bundle that nobody linked counts as running in an environment when all its containers do, and nobody linked another version of it.</remarks>
 internal sealed class ItemView
 {
     private readonly Snapshot _snapshot;
     private readonly List<HubProject> _clusters;
-    private readonly HashSet<string> _clusterNames;
+    private readonly List<string> _otherClusters;
     private readonly List<Item> _known;
     private readonly ILookup<(ItemKind Kind, (string Name, string? Version) Key), Item> _builds;
     private readonly ILookup<Guid, Bundle> _bundles;
-    private readonly Dictionary<string, Place> _places = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Place> _places = new(StringComparer.Ordinal);
     private readonly Lazy<ILookup<string, Item>> _holders;
 
     public ItemView(Snapshot snapshot)
@@ -26,13 +28,19 @@ internal sealed class ItemView
         _snapshot = snapshot;
         // It has one version at a time
         _clusters = [.. snapshot.Projects.Where(x => x.IsCluster).GroupBy(x => x.Name, StringComparer.Ordinal).Select(x => x.OrderByDescending(p => p.IsLatest).ThenByDescending(p => p.LastImport).First())];
-        // The tag of a cluster is the same as the one of an environment, so only its SBOM says what it is
-        _clusterNames = _clusters.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var linked = snapshot.Usage.Places.SelectMany(x => x.Links).Select(x => x.Target).ToList();
+        var clusterNames = _clusters.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // As an environment names it, because the hub keeps the name of the cluster itself in small letters
+        _otherClusters = [.. linked.Where(x => x.Kind == ItemKind.Cluster).Select(x => x.Name)
+            .Concat(snapshot.Usage.Places.Where(x => x.Kind == ItemKind.Cluster).Select(x => x.Name))
+            .Where(x => !clusterNames.Contains(x))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
         _bundles = snapshot.Bundles.ToLookup(x => x.Project.Uuid);
 
         List<Item> listed = [.. snapshot.Bundles.SelectMany(x => x.Containers)
             .SelectMany(x => x.Value.Select(CreateItem).Prepend(CreateItem(x.Key)))
-            .Concat(snapshot.UncheckedContainers.Select(x => CreateItem(x.Container)))
+            .Concat(linked.Where(x => x.Kind != ItemKind.Cluster).Select(CreateItem))
+            .Concat(snapshot.Contents.SelectMany(x => x.Applications.Select(CreateItem).Prepend(CreateItem(x.Container))))
             .DistinctBy(x => x.Key)];
         var containers = listed.Where(x => x.Kind == ItemKind.Container).Select(x => x.Key).ToHashSet();
         // After a failed upload the hub does not know what a build is, but a bundle or an environment can
@@ -62,19 +70,48 @@ internal sealed class ItemView
                 throw new CollectionException($"{path} is a folder. Only one item can be asked for what leads to it.");
             }
 
-            var start = path.ToString();
-            List<Item> inside = [.. Sort(GetAll(path.Kind).Where(x => x.Path.StartsWith(start, StringComparison.OrdinalIgnoreCase)))];
+            var inside = FindInside(path);
             return inside.Count > 0
-                ? (new ItemList { Items = [.. inside.Select(x => CreateEntry(x, []))] }, "")
+                ? (new ItemList { Items = [.. inside.Select(x => CreateEntry(x, []) with { Time = GetTime(x) })] }, "")
                 : (null, $"There is nothing in {path}.");
         }
 
+        var found = FindExact(path);
+        return found.Count == 0
+            ? (null, Explain(path))
+            : (new ItemList { Items = [.. Sort(found).Select(x => CreateTree([x], holders ? GetHolders : GetContent) with { Time = GetTime(x) })] }, "");
+    }
+
+    /// <summary>The same items as <see cref="Find"/>, for a command that does something with them.</summary>
+    /// <returns>With the reason when there is none.</returns>
+    public (IReadOnlyList<(string Path, string Name, HubProject? Project)> Items, string Reason) Select(ItemPath path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        if (path.IsFolder)
+        {
+            var inside = FindInside(path);
+            return (Describe(inside), inside.Count > 0 ? "" : $"There is nothing in {path}.");
+        }
+
+        var found = FindExact(path);
+        return (Describe(found), found.Count > 0 ? "" : Explain(path));
+
+        static IReadOnlyList<(string, string, HubProject?)> Describe(List<Item> items) => [.. items.Select(x => (x.Path, x.Name, x.Project))];
+    }
+
+    private List<Item> FindInside(ItemPath path)
+    {
+        var start = path.ToString();
+        return [.. Sort(GetAll(path.Kind).Where(x => x.Path.StartsWith(start, StringComparison.OrdinalIgnoreCase)))];
+    }
+
+    private List<Item> FindExact(ItemPath path)
+    {
         var found = GetAll(path.Kind).Where(x => x.HasName(path.Name) && (x.Version == path.Version)).ToList();
         // Two can have names that differ only in their case
         var exact = found.Where(x => x.Name == path.Name).ToList();
-        return found.Count == 0
-            ? (null, Explain(path))
-            : (new ItemList { Items = [.. Sort(exact.Count > 0 ? exact : found).Select(x => CreateTree(x, holders ? GetHolders : GetContent))] }, "");
+        return exact.Count > 0 ? exact : found;
     }
 
     private string Explain(ItemPath path)
@@ -95,8 +132,8 @@ internal sealed class ItemView
 
     private IEnumerable<Item> GetAll(ItemKind kind) => kind switch
     {
-        ItemKind.Environment => _snapshot.Environments.Where(x => !_clusterNames.Contains(x)).Select(x => new Item(ItemKind.Environment, x, null, null)),
-        ItemKind.Cluster => _clusters.Select(CreateCluster),
+        ItemKind.Environment => _snapshot.Usage.Places.Where(x => x.Kind == ItemKind.Environment).Select(x => new Item(ItemKind.Environment, x.Name, null, null)),
+        ItemKind.Cluster => _clusters.Select(CreateCluster).Concat(_otherClusters.Select(CreateCluster)),
         _ => _builds.Where(x => x.Key.Kind == kind).SelectMany(x => x),
     };
 
@@ -113,42 +150,57 @@ internal sealed class ItemView
 
     private Place GetPlace(string name)
     {
-        if (_places.TryGetValue(name, out var known))
+        var normalized = EnvironmentTags.Normalize(name);
+        if (_places.TryGetValue(normalized, out var known))
         {
             return known;
         }
 
-        List<Item> used = [.. _known.Where(x => _snapshot.IsUsedIn(x.Project!, name))];
-        List<Item> containers = [.. used.Where(x => x.Kind == ItemKind.Container)
-            .Concat(_snapshot.UncheckedContainers.Where(x => x.Environment.Equals(name, StringComparison.OrdinalIgnoreCase)).SelectMany(x => _builds[CreateItem(x.Container).Key]))
-            .DistinctBy(x => x.Path)];
+        var links = _snapshot.Usage.Places.Where(x => x.Name == normalized).SelectMany(x => x.Links).Select(x => x.Target).ToLookup(x => x.Kind);
+        List<Item> Find(ItemKind kind) => [.. links[kind].SelectMany(x => _builds[x.Key]).DistinctBy(x => x.Path)];
+        var linkedBundles = Find(ItemKind.Bundle);
+        var containers = Find(ItemKind.Container);
 
-        // A cluster has the tag of each environment on it, and its own. After an update of Kubernetes, only the entry of the earlier release has them until somebody marks it again
-        var usedClusters = _snapshot.Projects.Where(x => x.IsCluster && _snapshot.IsUsedIn(x, name)).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
-        List<HubProject> clusters = _clusterNames.Contains(name) ? [] : [.. _clusters.Where(x => usedClusters.Contains(x.Name))];
+        var on = links[ItemKind.Cluster].Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        List<Item> clusters = [.. GetAll(ItemKind.Cluster).Where(x => on.Contains(x.Name))];
         var shared = clusters.Select(x => GetPlace(x.Name)).ToList();
-        // What runs in the cluster can have only its tag
-        var running = containers.Select(x => x.Key).Concat(shared.SelectMany(x => x.Containers)).ToHashSet();
-        List<Item> bundles = [.. _snapshot.Bundles
-            .Where(x => x.Project.IsActive && (x.Containers.Count > 0) && x.Containers.Keys.All(c => running.Contains(CreateItem(c).Key)))
+        var running = containers.Concat(linkedBundles.SelectMany(GetContent)).Select(x => x.Key).Concat(shared.SelectMany(x => x.Containers)).ToHashSet();
+        var linkedNames = linkedBundles.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        List<Item> bundles = [.. linkedBundles, .. _snapshot.Bundles
+            .Where(x => !linkedNames.Contains(x.Project.Name) && x.Project.IsActive && (x.Containers.Count > 0) && x.Containers.Keys.All(c => running.Contains(CreateItem(c).Key)))
             .Select(x => new Item(ItemKind.Bundle, x.Project.Name, x.Project.Version, x.Project))
             .Where(x => !shared.Exists(s => s.Content.Contains(x)))];
 
         var delivered = bundles.SelectMany(GetContent).Select(x => x.Key).Concat(shared.SelectMany(x => x.Containers)).ToHashSet();
-        // Without its bundle, nothing says which container ships it
         var shipped = running.SelectMany(x => _builds[x]).SelectMany(GetContent).Select(x => x.Key).ToHashSet();
 
-        return _places[name] = new Place(
+        return _places[normalized] = new Place(
             [
-                .. clusters.Select(CreateCluster),
+                .. clusters,
                 .. bundles,
                 .. containers.Where(x => !delivered.Contains(x.Key)),
-                .. used.Where(x => (x.Kind == ItemKind.Application) && !shipped.Contains(x.Key) && !shared.Exists(s => s.Content.Contains(x))),
+                .. Find(ItemKind.Application).Where(x => !shipped.Contains(x.Key) && !shared.Exists(s => s.Content.Contains(x))),
             ],
             running);
     }
 
-    private ItemEntry CreateTree(Item item, Func<Item, IReadOnlyList<Item>> getNext) => CreateEntry(item, [.. Sort(getNext(item)).Select(x => CreateTree(x, getNext))]);
+    /// <param name="way">The item, and what leads to it here, the nearest one first.</param>
+    /// <param name="getNext">What comes below an item.</param>
+    private ItemEntry CreateTree(IReadOnlyList<Item> way, Func<Item, IReadOnlyList<Item>> getNext) =>
+        CreateEntry(way[0], [.. Sort(getNext(way[0])).Select(x => CreateTree([x, .. way], getNext) with { Time = way.Select(w => GetTime(w, x)).FirstOrDefault(t => t != null) })]);
+
+    /// <summary>The time of a build itself.</summary>
+    private ItemTime? GetTime(Item item) =>
+        (item.Project is { IsActive: true } project) && (_snapshot.Expiry?.Find(project) is { } end) ? new ItemTime(end.EndsAt, end.State == EndState.Over, end.Time is { IsAskedFor: true } time ? time.RenewedAt : null, end.Time is { IsAskedFor: true } ? end.Time.RenewedBy : null) : null;
+
+    /// <summary>The time of the report that one runs in the other.</summary>
+    private ItemTime? GetTime(Item one, Item other)
+    {
+        var (place, target) = one.Kind is ItemKind.Environment or ItemKind.Cluster && (other.Kind != ItemKind.Environment) ? (one, other) : (other, one);
+        return (place.Kind is ItemKind.Environment or ItemKind.Cluster) && (_snapshot.Expiry?.Find(EnvironmentTags.Normalize(place.Name), new LinkTarget(target.Kind, target.Name, target.Version)) is { } end)
+            ? new ItemTime(end.EndsAt, end.State == EndState.Over, end.Link.IsAskedFor ? end.Link.RenewedAt : null, end.Link.IsAskedFor ? end.Link.RenewedBy : null)
+            : null;
+    }
 
     private ItemEntry CreateEntry(Item item, IReadOnlyList<ItemEntry> items)
     {
@@ -183,6 +235,10 @@ internal sealed class ItemView
         items.OrderBy(x => x.Kind).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Version, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Path, StringComparer.Ordinal);
 
     private static ItemKind GetKind(HubProject project) => project.IsBundle ? ItemKind.Bundle : project.IsContainer ? ItemKind.Container : ItemKind.Application;
+
+    private static Item CreateCluster(string name) => new(ItemKind.Cluster, name, null, null);
+
+    private static Item CreateItem(LinkTarget target) => new(target.Kind, target.Name, target.Version, null);
 
     private static Item CreateCluster(HubProject project) => new(ItemKind.Cluster, project.Name, null, project);
 

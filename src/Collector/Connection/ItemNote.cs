@@ -9,7 +9,7 @@ internal enum ItemNote
     /// <summary>It is not checked for new vulnerabilities any more.</summary>
     Inactive,
 
-    /// <summary>No bundle lists applications for this container, and one does for another version of it. Another registry or folder is the same container here.</summary>
+    /// <summary>The applications of this container are not known, but those of another version of it are. Another registry or folder is the same container here.</summary>
     ApplicationsNotKnown,
 
     /// <summary>The path is a folder, because the entry in the hub has no version.</summary>

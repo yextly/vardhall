@@ -101,7 +101,7 @@
     private static string Describe(KeyPurpose purpose) => purpose switch
     {
         KeyPurpose.Upload => "Uploading SBOMs",
-        KeyPurpose.Mark => "Marking builds in use",
+        KeyPurpose.Mark => "Reporting what runs",
         _ => "Reading",
     };
 

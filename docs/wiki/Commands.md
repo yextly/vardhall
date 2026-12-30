@@ -1,0 +1,219 @@
+# Commands
+
+`vardhall <command> --help` lists all options.
+
+- The commands that talk to Vardhall need `--hub` and a [key](Sign-in.md#keys) in `VARDHALL_HUB_KEY`. Each says below which key
+- They end with 0 when all went well, and with 1 when they failed. `link` and `affected` can also end with 2
+
+## collect
+
+Makes the SBOM of a .NET application from the output of `dotnet publish`. Single-file executables work too:
+
+```bash
+vardhall collect --dotnet ./publish --out app.cdx.json
+```
+
+- A library that is no known package is listed as **not identified**, and never left out
+- A shared runtime is listed with the lowest version that the application accepts. The installed one is in the SBOM of the container
+- **Limit:** files are compared with `deps.json` by their path. A library that was replaced or removed after the publish is still listed as the original package
+
+## complete
+
+Some tools use names under which nobody publishes vulnerabilities. Then nothing is found, and the build looks safe. This command adds the published names.
+
+### A container
+
+```bash
+export SYFT_FILE_METADATA_SELECTION=none
+syft my-image --output cyclonedx-json=image.cdx.json
+vardhall complete --sbom image.cdx.json --out image.cdx.json
+```
+
+- It adds the nuget.org name of a .NET runtime that a Linux distribution built, and the source packages of Ubuntu and Debian. The original entries stay
+- It removes NuGet names that cannot exist, which Syft guesses from the product name of a file. These libraries count as not identified
+- `SYFT_FILE_METADATA_SELECTION=none` leaves out the list of every single file. Nothing is found in it, and it takes a lot of storage
+- The [recommended settings](#configure) load the vulnerabilities of Ubuntu, which is about 1 GB the first time. For Debian, add `Debian` to `ecosystems` there. Do not name a single release, such as
+  `Ubuntu:24.04:LTS`: those files are old or missing, and a missing one stops Dependency-Track 5.2.3 from loading the rest
+
+### A Kubernetes cluster
+
+```bash
+trivy k8s cluster-1 --format cyclonedx --skip-images --disable-node-collector --output cluster.cdx.json
+vardhall complete --sbom cluster.cdx.json --out cluster.cdx.json
+vardhall upload --sbom cluster.cdx.json --name cluster-1 --version 1.33.4 --latest --hub https://vardhall.example.com
+```
+
+`cluster-1` after `trivy k8s` is a context of your kubeconfig. With these two options, [Trivy](https://github.com/aquasecurity/trivy) only reads. The images need SBOMs of their own.
+
+- **Use the name of the cluster in the [environment SBOMs](Environment-SBOMs.md) as `--name`,** the version of Kubernetes as `--version`, and always `--latest`. `vardhall link` then connects it with
+  its environments
+- Upload it again when nodes change, such as every night. After an update of Kubernetes, only the new version counts
+- What has no published name, such as etcd or the operating system of a node, is shown as not checked
+- **EKS, GKE and OpenShift are not supported,** because they fix problems without changing the version. On AKS, a problem that a hotfix solved can still be reported
+
+## apis
+
+Kubernetes removes old APIs, and a chart that still uses one can no longer be installed. This lists the APIs of a rendered chart:
+
+```bash
+helm template shop ./charts/shop > rendered.yaml
+vardhall apis --manifests rendered.yaml --name shop --version 1.4.0 --out shop-chart.cdx.json
+```
+
+- Upload the file like any other SBOM. The page [Kubernetes](Web-UI.md#kubernetes) then says which APIs go away
+- **It sees only what was rendered.** Give `helm template` the values and the `--kube-version` that you install with
+
+## configure
+
+Applies the [recommended settings](Hub.md#settings-of-dependency-track) to Dependency-Track, 5.1 or later. It is the only command that talks to Dependency-Track itself.
+
+**Run it before the first upload.** With its default settings, Dependency-Track asks public registries such as nuget.org about every package, and so sends them the names of your internal ones.
+
+```bash
+export VARDHALL_DEPENDENCY_TRACK_KEY=...
+vardhall configure --settings config/dependency-track.json --dependency-track https://dependency-track.example.com --dry-run
+```
+
+- Remove `--dry-run` to apply them. A second run changes only what is different
+- **Run it again after every upgrade of Dependency-Track,** before the next upload. A new version can add a registry that is on
+- **Obsolete entries are deleted after 30 days** with these settings. On a Dependency-Track that is in use, look at its inactive entries first
+- Copy [the file](../../config/dependency-track.json) and change it. `registries` lists the package registries that may be asked, and all others are switched off. The rest changes only what it names
+- It does not look at notifications or other programs that are connected to Dependency-Track. They can send names too
+- The key needs `SYSTEM_CONFIGURATION_READ`, `SYSTEM_CONFIGURATION_UPDATE`, `POLICY_MANAGEMENT_READ`, `POLICY_MANAGEMENT_CREATE` and `POLICY_MANAGEMENT_UPDATE`. Use it for nothing else
+
+## upload
+
+Sends the SBOM of a build. The key is for "Uploading SBOMs":
+
+```bash
+vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest --hub https://vardhall.example.com
+```
+
+| Option | Use |
+| --- | --- |
+| `--name`, `--version` | For a container, the repository **with its registry**, and the tag. Otherwise Vardhall does not know that it is the one that an environment runs |
+| `--latest` | This is the newest build of that name. Leave it out for a fix of an older version. It counts only the first time a version is uploaded |
+| `--line 1.4` | The version line of the build. The newest build of each line stays checked, also when nobody uses it yet. It counts only the first time too |
+| `--contains applications/shop-cart/3.1.0` | Only for a container: an application inside, by the [path](#ls) of its name and version. Repeat it for each one |
+
+- It ends with 0 only when Dependency-Track has imported the SBOM, which it waits for, about ten minutes at most
+- **A failed upload can leave an empty entry, which looks safe.** The message says so. Upload a valid SBOM under the same version
+- It says until when the build [counts by itself](Expiry.md). The same upload again starts the time again
+- An SBOM without components is refused
+- The limit is 100 MB, and 30 MB when it is compressed for the way to Vardhall. A proxy in between can allow less
+
+### Which applications are inside a container
+
+Vardhall cannot look into a container, so somebody has to say it. **Without that, it does not know where an application runs.** The build of the container knows it best:
+
+```bash
+vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest \
+  --contains applications/shop-cart/3.1.0 --contains applications/shop-reports/2.0.0 --hub https://vardhall.example.com
+```
+
+- Each application is uploaded by its own build, with an SBOM of its own. Until then it is shown as not checked. The order does not matter
+- **Give all of them each time.** The last list replaces the one before. An upload without `--contains` changes nothing
+- A [bundle SBOM](Bundle-SBOMs.md) can say it too, for all its containers. When both say something, the container counts, and the later upload names the difference
+
+## link
+
+Says what runs in **one** environment or cluster, and nothing about the others. So each deployment can report for itself. The key is for "Reporting what runs":
+
+```bash
+vardhall link environments/contoso/test clusters/cluster-1 bundles/contoso-suite/7.1 --hub https://vardhall.example.com
+vardhall link environments/contoso/test --from contoso-test.cdx.json --hub https://vardhall.example.com
+```
+
+- The first [path](#ls) is the environment or cluster. A new one is created. The others say what runs there: bundles, containers, applications such as Helm charts, and for an environment its cluster
+- **A bundle brings its containers and their applications.** What a cluster runs counts for each environment on it
+- **A new version of a bundle replaces the old one,** and a new cluster the old cluster. Everything else stays, also another version of the same container, until `unlink` takes it away
+- `--from` reads an [environment SBOM](Environment-SBOMs.md) with all containers. When it is complete, containers that it does not list are not there any more. Bundles and applications stay
+- What it names counts there [for 30 days](Expiry.md) by default, so repeat it, for example each week. `--days 90` gives more time
+- `--dry-run` shows what would change
+- **Look at what it lists as not checked.** That runs there and has no SBOM. One that was uploaded under another name is named too
+- When one path is wrong, nothing is saved. It is safe to repeat, and calls for different environments can run at the same time
+- It ends with 2 when something needs attention, such as an incomplete file or a similar name
+- `vardhall ls` shows the change at once, and the pages after five minutes at most. Vardhall then tells Dependency-Track which builds need checks, and tries it again every hour when that fails
+- **Limit:** a container is found by its tag, and its digest is not compared. When a tag is pushed again with other content, upload its SBOM again, or the pages show the old content
+
+## unlink
+
+Says that something does not run there any more. The key is the same:
+
+```bash
+vardhall unlink environments/contoso/test containers/registry.example.com/web/shop/1.4.0 --hub https://vardhall.example.com
+```
+
+An environment without anything is gone. The builds stay, and stay checked.
+
+## renew
+
+Starts the [time](Expiry.md) of something again, 30 days by default. The key is for "Reporting what runs":
+
+```bash
+vardhall renew environments/contoso/test --hub https://vardhall.example.com
+vardhall renew bundles/contoso-suite/7.1 --days 90 --hub https://vardhall.example.com
+```
+
+- For a build, that is its own time. Everything inside stays as long
+- For an environment or a cluster, it is all that was reported there. **Use it only when that still runs.** What its cluster shares has to be renewed with the path of the cluster
+- A [path](#ls) with a `/` at the end renews everything that starts with it
+- What is over in an environment is not renewed. The command names it, and ends with 2. When it still runs, use `vardhall link`
+- An inactive build becomes active again when its own path is given. A folder leaves it out, and names it
+- A build without an SBOM, or with the tag `prune` in Dependency-Track, is refused
+- `--days` can be 1 to 365. The time never becomes shorter
+- `--dry-run` shows what would change. When one path is wrong, nothing is saved
+
+## ls
+
+Shows an environment, a cluster, a bundle or a container with everything inside. The key is for "Reading":
+
+```bash
+vardhall ls environments/contoso/test --hub https://vardhall.example.com
+```
+
+```text
+environments/contoso/test
+  clusters/cluster-1  (until 2027-01-29, renewed 2026-12-30 by Key test pipeline)
+    containers/registry.example.com/ingress/4.2.0  (until 2027-01-29, renewed 2026-12-30 by Key cluster pipeline)
+  bundles/contoso-suite/7.1  (until 2027-01-29, renewed 2026-12-30 by Key test pipeline)
+    containers/registry.example.com/web/shop/1.4.0
+      applications/shop-cart/3.1.0
+      applications/shop-reports/2.0.0  (no SBOM)
+```
+
+Everything has one path:
+
+| Path | Names |
+| --- | --- |
+| `environments/<name>` | An environment |
+| `clusters/<name>` | A cluster |
+| `bundles/<name>/<version>` | A bundle |
+| `containers/<registry and repository>/<tag>` | A container |
+| `applications/<name>/<version>` | An application, or a chart |
+
+- With a `/` at the end, a path is a folder: `environments/contoso/` lists all environments of Contoso, and `bundles/contoso-suite/` all versions of that bundle
+- `--holders` shows the other direction: what leads to an item, up to the environments
+- Upper and lower case are the same in a name, and different in a version
+- In a version, write `%2F` for `/`. Everywhere, write `%25` for `%`. The command prints paths as it accepts them
+- `no SBOM` means that nothing about it was ever checked, and `inactive` that nobody looks for new vulnerabilities in it. `applications not known` means that nothing says what this container ships, but something does for
+  another version of it, also from another registry. `no version` means that Dependency-Track has an entry without one, so its path is a folder
+- A bundle is shown in an environment when it is active and **all** its containers run there, or in its cluster. The containers of the others are shown without a bundle
+- A bundle that was [linked](#link) is shown always, and one that was not only as the line above says
+- `until` is the last day that a report counts, or a build that you asked for, and `over` that it is [over](Expiry.md). `stays` means that a build has no last day. The rest counts as long as what holds it. Days are in UTC
+- It reads the builds as they are now, so a page can be up to five minutes behind
+
+## affected
+
+Shows the active builds that have a vulnerability, and the environments where they run. The key is for "Reading":
+
+```bash
+vardhall affected CVE-2026-1000 --hub https://vardhall.example.com
+```
+
+- It also searches the other numbers of the same problem, such as its GHSA number, when Dependency-Track [knows them](Hub.md#which-packages-are-compared). JVN never names a CVE number, so search for both
+- **It ends with 2 when nobody knows the number.** That does not mean that nothing is affected
+- When a plugin does not answer, the search fails, because a short list would look complete
+- A container that no environment runs is not shown as in use
+- Obsolete builds are listed apart. They are not checked any more, so there can be others
+- What was suppressed in Dependency-Track, or could not be checked, is left out

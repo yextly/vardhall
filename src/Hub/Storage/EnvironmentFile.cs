@@ -1,6 +1,6 @@
 namespace Yextly.Vardhall.Hub.Storage;
 
-/// <summary>From when the data of an environment are, as "vardhall mark" got them.</summary>
+/// <summary>From when the data of an environment are, as the version before the links kept it. It is only read, once.</summary>
 internal sealed class EnvironmentFile
 {
     /// <summary>In small letters, as in the tags of the builds.</summary>

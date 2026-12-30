@@ -1,0 +1,21 @@
+@* Until when something counts without a new report *@
+@switch (State)
+{
+    case EndState.Over:
+        <span class="badge medium">Over</span> <small>Since <Moment Value="EndsAt" WithSeconds="false" /></small>
+        break;
+    case EndState.Soon:
+        <span class="badge unknown">Ends soon</span> <small><Moment Value="EndsAt" WithSeconds="false" /></small>
+        break;
+    default:
+        <Moment Value="EndsAt" WithSeconds="false" />
+        break;
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public DateTimeOffset EndsAt { get; set; }
+
+    [Parameter, EditorRequired]
+    public EndState State { get; set; }
+}

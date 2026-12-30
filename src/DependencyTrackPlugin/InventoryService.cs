@@ -201,8 +201,8 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
 
         try
         {
-            var tags = request.Environments.Select(x => UsagePlanner.TagPrefix + x).ToHashSet(StringComparer.Ordinal);
-            await hub.UpdateAsync(id, tags, UsagePlanner.IsEnvironmentTag, request.IsActive, context.CancellationToken).ConfigureAwait(false);
+            var tags = request.Environments.Select(x => EnvironmentTags.Prefix + x).ToHashSet(StringComparer.Ordinal);
+            await hub.UpdateAsync(id, tags, EnvironmentTags.IsTag, request.IsActive, context.CancellationToken).ConfigureAwait(false);
             return new MarkBuildResult();
         }
         catch (HubException ex) when (ex.ConcernsOneProject)
@@ -230,7 +230,7 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
             IsActive = project.IsActive,
             SbomImportedAt = project.LastImport?.ToTimestamp(),
             CheckedAt = project.LastAnalysis?.ToTimestamp(),
-            Environments = { GetTags(project, UsagePlanner.TagPrefix) },
+            Environments = { GetTags(project, EnvironmentTags.Prefix) },
             VersionLines = { GetTags(project, VersionLines.TagPrefix) },
             IsClosed = VersionLines.IsMarkedForPruning(project),
         };
