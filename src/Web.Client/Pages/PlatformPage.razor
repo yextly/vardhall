@@ -4,7 +4,7 @@
 @page "/kubernetes-apis"
 @inject NavigationManager Navigation
 
-<Loaded @key="Platform" T="RetirementList" KeepsContent="true" Address="@($"platforms/{Uri.EscapeDataString(Platform)}{(CurrentUse == null ? "" : $"?use={CurrentUse}")}")" Title="@(IsKubernetes ? "Kubernetes" : "Platform")" Heading="x => x.Platform" Intro="What the builds use and the platform removes." Help="@(IsKubernetes ? KubernetesHelp : "Its plugin says what goes away. What a build uses comes from its SBOM.")">
+<Loaded @key="Platform" T="RetirementList" KeepsContent="true" Address="@($"platforms/{Uri.EscapeDataString(Platform)}{(CurrentUse == null ? "" : $"?use={CurrentUse}")}")" Title="@(IsKubernetes ? "Kubernetes" : "Platform")" Heading="x => x.Platform" Intro="What the builds use and the platform retires." Help="@(IsKubernetes ? KubernetesHelp : "Its plugin says what the platform retires. What a build uses comes from its SBOM.")">
     <BeforeContent>
         <div class="filters">
             <div role="group" aria-label="Which builds" class="segments">
@@ -16,10 +16,14 @@
         </div>
     </BeforeContent>
     <ChildContent Context="x">
+        @if (IsKubernetes && (x.Counts != null) && (x.Use == PlatformUse.Found))
+        {
+            <p class="note">When an API is retired, installing or updating a chart that uses it fails. What already runs usually keeps running.</p>
+        }
         <section class="card">
             @if (x.Counts == null)
             {
-                <p class="empty">What @x.Platform removes is not known. This does not mean that everything stays.</p>
+                <p class="empty">What @x.Platform retires is not known. This does not mean that everything stays.</p>
             }
             else if (x.Use == PlatformUse.NotKnown)
             {
@@ -45,7 +49,7 @@
                     }
                     else
                     {
-                        <text>No SBOM of an active build names anything of @x.Platform. This does not mean that nothing you use goes away.</text>
+                        <text>No SBOM of an active build names anything of @x.Platform. This does not mean that the platform retires nothing that you use.</text>
                     }
                 </p>
             }
@@ -61,19 +65,14 @@
                     <span class="unseen" role="status">@Text.Count(x.Items.Count(i => (GetState(x) == null) || (i.Entry.State == GetState(x))), "entry", "entries")</span>
                     @if (x.LowestRelease != null)
                     {
-                        <span class="count">Your lowest release: <b>@x.LowestRelease</b></span>
+                        <span class="count">Your oldest @x.Platform: <b>@x.LowestRelease</b></span>
                     }
                 </div>
-                <LongTable @key="CurrentUse" Items="@([.. x.Items.Where(i => (GetState(x) == null) || (i.Entry.State == GetState(x)))])" Label="@x.Platform" Empty="@(x.Items.Count == 0 ? $"No build here uses anything that {x.Platform} removes." : "Nothing here has this state.")">
-                    <Header><th scope="col" class="w30">@(IsKubernetes ? "API" : "What")</th><th scope="col">Goes away</th><th scope="col">Use instead</th><th scope="col" class="number">Environments</th><th scope="col"><NewestHead /></th><th scope="col">More</th></Header>
+                <LongTable @key="CurrentUse" Items="@([.. x.Items.Where(i => (GetState(x) == null) || (i.Entry.State == GetState(x)))])" Label="@x.Platform" Empty="@(x.Items.Count == 0 ? $"No build here uses anything that {x.Platform} retires." : "Nothing here has this state.")">
+                    <Header><th scope="col" class="w30">@(IsKubernetes ? "API" : "What")</th><th scope="col">Retirement</th><th scope="col">Use instead</th><th scope="col" class="number">Environments</th><th scope="col"><NewestHead /></th><th scope="col">More</th></Header>
                     <Row Context="item">
                         <th scope="row"><a href="search?q=@Uri.EscapeDataString(item.Entry.Search)">@item.Entry.Name</a><small><InProducts Items="item.Products" /></small></th>
-                        <td><RetirementBadge Value="item.Entry" />
-                            @if (item.Entry.Deprecated is { } start)
-                            {
-                                <small>Deprecated @(start.IsDay ? "after" : "in") @start.Value</small>
-                            }
-                        </td>
+                        <td><RetirementBadge Value="item.Entry" /></td>
                         <td>@Text.Replacement(item.Entry)</td>
                         <td class="number"><b class="big">@Text.Number(item.Environments)</b></td>
                         <td><NewestText Value="item.Newest" /></td>
@@ -84,20 +83,20 @@
         </section>
         @if ((x.Counts != null) && (x.Use != PlatformUse.Found) && (x.LowestRelease != null))
         {
-            <p class="note">Your lowest release: <b>@x.LowestRelease</b></p>
+            <p class="note">Your oldest @x.Platform: <b>@x.LowestRelease</b></p>
         }
         @if ((x.Counts != null) && (x.Use == PlatformUse.Found))
         {
             <p class="note">
                 @if (!x.IsGoneKnown)
                 {
-                    <text>Vardhall does not know which release you run, so it cannot say what is gone already. </text>
+                    <text>Vardhall does not know which release you run, so it cannot say what is retired already. </text>
                     @if (IsKubernetes)
                     {
                         <text>The SBOMs of your clusters say it, or <code>--kubernetes-version</code> of the hub. </text>
                     }
                 }
-                <b>@Text.Count(x.NotListed, IsKubernetes ? "other API" : "other part") @(x.NotListed == 1 ? "is" : "are") not in the list.</b> No removal is known for @(x.NotListed == 1 ? "it" : "them").
+                <b>@Text.Count(x.NotListed, IsKubernetes ? "other API" : "other part") @(x.NotListed == 1 ? "is" : "are") not in the list.</b> No retirement is known for @(x.NotListed == 1 ? "it" : "them").
             </p>
         }
     </ChildContent>
@@ -108,7 +107,7 @@
     private const string KubernetesHelp = "Only charts with an SBOM from \"vardhall apis\" are here. A chart counts as in use only when somebody linked it to an environment. APIs of other programs, such as cert-manager, are not in the list.";
 
     private static readonly (FindingUse? Use, string Name)[] _uses = [(null, "All builds"), (FindingUse.InUse, "In use"), (FindingUse.Newest, "Newest builds only"), (FindingUse.Other, "Other builds")];
-    private static readonly (RetirementState? State, string Name)[] _states = [(null, "All"), (RetirementState.Gone, "Gone"), (RetirementState.Leaving, "Goes away"), (RetirementState.Deprecated, "No end announced")];
+    private static readonly (RetirementState? State, string Name)[] _states = [(null, "All"), (RetirementState.Gone, "Retired"), (RetirementState.Leaving, "Retirement planned"), (RetirementState.Deprecated, "No retirement date")];
 
     [Parameter]
     public string? Id { get; set; }

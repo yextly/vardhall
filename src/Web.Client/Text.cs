@@ -93,10 +93,20 @@ public static partial class Text
     public static string State(RetirementEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return entry.Retired is not { } end ? entry.IsOnlyPossible ? "May be affected" : "Deprecated"
-            : entry.State == RetirementState.Gone ? end.IsDay ? $"Gone after {end.Value}" : $"Gone since {end.Value}"
+        return entry.Retired is not { } end ? entry.IsOnlyPossible ? "May be affected" : "No retirement date"
+            : entry.State == RetirementState.Gone ? end.IsDay ? $"Retired after {end.Value}" : $"Retired in {end.Value}"
             : entry.IsOnlyPossible ? end.IsDay ? $"May be affected after {end.Value}" : $"May be affected from {end.Value}"
-            : end.IsDay ? $"Until {end.Value}" : $"Removed in {end.Value}";
+            : end.IsDay ? $"Retires after {end.Value}" : $"Retires in {end.Value}";
+    }
+
+    /// <returns>Null when there is nothing to add to the state.</returns>
+    public static string? Deprecation(RetirementEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        // Without a date, the state alone would not say that it should not be used any more
+        return entry.Deprecated is { } start ? $"Deprecated {(start.IsDay ? "after" : "since")} {start.Value}"
+            : (entry.State == RetirementState.Deprecated) && !entry.IsOnlyPossible ? "Deprecated"
+            : null;
     }
 
     public static string Replacement(RetirementEntry entry)
@@ -104,7 +114,7 @@ public static partial class Text
         ArgumentNullException.ThrowIfNull(entry);
         return entry.Replacement == null ? "No replacement is known"
             : entry.ReplacementSince is not { } start ? entry.Replacement
-            : $"{entry.Replacement}, {(start.IsDay ? "after" : "since")} {start.Value}";
+            : $"{entry.Replacement}, available {(start.IsDay ? "after" : "since")} {start.Value}";
     }
 
     public static string Check(FalseAlarmCheck check) => check switch

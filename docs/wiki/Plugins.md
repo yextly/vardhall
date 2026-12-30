@@ -145,10 +145,10 @@ In .NET, start with `PluginServer` in `src/Plugins`, and add a class to `tests/P
 
 ### A platform of your own
 
-A plugin of the kind "platform" adds a page to the menu, with its name. It gives the start of the package URLs of its platform, such as `pkg:generic/my-cloud/`, and everything that goes away.
+A plugin of the kind "platform" adds a page to the menu, with its name. It gives the start of the package URLs of its platform, such as `pkg:generic/my-cloud/`, and everything that is deprecated, retired or will be retired.
 
 - Its id is in the address of the page, so it has only small letters, digits, points and hyphens
-- The end is a **release** or a **day**. Only for Kubernetes does Vardhall know which release you run, so for another platform with releases nothing is called gone
+- The end is a **release** or a **day**. Only for Kubernetes does Vardhall know which release you run, so for another platform with releases nothing is called retired
 - When only a part of the users is affected, say so. The page then writes "may be affected"
 - An answer with a mistake is not used at all, and the last good one stays
 - When two platforms claim the same package URLs, the first one in `--plugins` gets them. The ones of Kubernetes are reserved

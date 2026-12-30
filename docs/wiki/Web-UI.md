@@ -77,16 +77,16 @@ A question mark on a page explains a word or a number. At the top right, choose 
 
 | State | Means |
 | --- | --- |
-| Gone since 1.25 | The lowest release that you run does not have the API. The chart cannot be installed there |
-| Removed in 1.36 | Change the chart before the update to this release |
-| Deprecated | Do not use it. No end is announced |
-| Until 2028-09-30 | For a platform with days: the last day |
+| Retired in 1.25 | The oldest release that you run does not have the API. Installing or updating the chart fails there. What already runs usually keeps running |
+| Retires in 1.36 | The oldest release that you run still has the API. Change the chart before the update to 1.36. When no release is known, the API can be retired already |
+| No retirement date | The API is deprecated: do not use it for anything new. No release is known that retires it |
+| Retires after 2028-09-30 | For a platform with days: the last day |
 | May be affected | Only a part of the users is, and the SBOM cannot say who |
 
 It needs three things:
 
 - **An SBOM of each chart,** from [`vardhall apis`](Commands.md#apis). A chart is in use only when [`vardhall link`](Commands.md#link) named it, so the page starts with all builds
-- **The lowest release that you run,** from the [SBOMs of the clusters](Commands.md#a-kubernetes-cluster) or `--kubernetes-version`. The lower one counts. Without the option, nothing is called gone when no release is known, or when one cluster cannot be read
+- **The oldest release that you run,** from the [SBOMs of the clusters](Commands.md#a-kubernetes-cluster) or `--kubernetes-version`. The older one counts. Without the option, nothing is called retired when no release is known, or when one cluster cannot be read
 - **The [plugin for Kubernetes](Plugins.md#the-plugin-for-kubernetes).** It knows only the APIs of Kubernetes itself. Others, such as those of cert-manager, are "not in the list"
 
 A cluster whose very first upload failed is not noticed. Name its release with `--kubernetes-version`.

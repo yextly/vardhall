@@ -7,7 +7,7 @@ Vardhall shows which of your products and environments contain a vulnerable or u
 > **Status:** a first version. The command-line tool can be downloaded. The web pages run from the source or with Docker Compose.
 
 - **Vulnerabilities**, with those that attackers use first
-- **End of life:** products that get no more security fixes, and Kubernetes APIs that go away
+- **End of life:** products that get no more security fixes, and Kubernetes APIs that are retired
 - **Where it runs:** which environments, clusters and bundles (what you deliver together) are affected
 - **What could not be checked** is listed apart, and not counted as safe. This needs [sources for the kinds of packages](docs/wiki/Hub.md#which-packages-are-compared) that you use
 

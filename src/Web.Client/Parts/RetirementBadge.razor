@@ -1,4 +1,8 @@
 <span class="badge @(Value.State switch { RetirementState.Gone => "high", RetirementState.Leaving => "medium", _ => "low" })">@Text.State(Value)</span>
+@if (Text.Deprecation(Value) is { } deprecation)
+{
+    <small>@deprecation</small>
+}
 
 @code {
     [Parameter, EditorRequired]

@@ -60,7 +60,7 @@ helm template shop ./charts/shop > rendered.yaml
 vardhall apis --manifests rendered.yaml --name shop --version 1.4.0 --out shop-chart.cdx.json
 ```
 
-- Upload the file like any other SBOM. The page [Kubernetes](Web-UI.md#kubernetes) then says which APIs go away
+- Upload the file like any other SBOM. The page [Kubernetes](Web-UI.md#kubernetes) then says which APIs Kubernetes retires
 - **It sees only what was rendered.** Give `helm template` the values and the `--kube-version` that you install with
 
 ## configure

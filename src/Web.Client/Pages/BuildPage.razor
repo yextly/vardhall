@@ -124,7 +124,7 @@
                 {
                     <section class="card">
                         <LongTable Items="platform.Entries" Label="@platform.Name" Empty="">
-                            <Header><th scope="col" class="w45">@platform.Name</th><th scope="col">Goes away</th><th scope="col">Use instead</th><th scope="col">More</th></Header>
+                            <Header><th scope="col" class="w45">@platform.Name</th><th scope="col">Retirement</th><th scope="col">Use instead</th><th scope="col">More</th></Header>
                             <Row Context="entry"><th scope="row">@entry.Name</th><td><RetirementBadge Value="entry" /></td><td>@Text.Replacement(entry)</td><td><RetirementLink Value="entry" /></td></Row>
                         </LongTable>
                     </section>
