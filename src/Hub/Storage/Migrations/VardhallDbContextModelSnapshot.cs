@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229173601_StoredLimits";
+    public override string LastMigrationId => "20261230050000_Links";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -401,6 +401,9 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("CompletedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<DateTimeOffset?>("LinksTakenOverAt")
+                    .HasColumnType("timestamp with time zone");
+
                 b.HasKey("Id");
 
                 b.ToTable("installation");
@@ -564,6 +567,75 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Name");
 
                 b.ToTable("limits");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredLink", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("DataFrom")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("EndsAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<Guid>("PlaceId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("RenewedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("RenewedBy")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<string>("Version")
+                    .HasColumnType("text");
+
+                b.HasKey("Id");
+
+                b.HasIndex("PlaceId");
+
+                b.ToTable("links");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredPlace", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<bool>("IsKindKnown")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)");
+
+                b.Property<DateTimeOffset?>("LastFile")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Name")
+                    .IsUnique();
+
+                b.ToTable("places");
             });
 
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredRule", b =>
@@ -736,6 +808,20 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Account");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredLink", b =>
+            {
+                b.HasOne("Yextly.Vardhall.Hub.Storage.StoredPlace", null)
+                    .WithMany("Links")
+                    .HasForeignKey("PlaceId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredPlace", b =>
+            {
+                b.Navigation("Links");
             });
 #pragma warning restore 612, 618
     }

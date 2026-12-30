@@ -2,26 +2,26 @@
 @inherits LimitsComponent
 
 <Loaded T="EnvironmentDetail" Address="@GetAddress("")" Title="@(Name ?? "Environment")" Heading="@(x => x.Name)" IsBelow="true" Tabs="GetTabs" TabId="@TabId">
-    <Lead Context="x">@(x.Findings is { } count ? Text.Count(count, "open vulnerability", "open vulnerabilities") : "The number of vulnerabilities is not known"). @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM. " : "")@(CountUnchecked(x) switch { null => "The number of components that were not checked is not known. ", 0 => "", var missing => $"{Text.Count(missing.Value, "component")} not checked. " })Last file: <AgeText Value="x.Age" />.</Lead>
+    <Lead Context="x">@(x.Findings is { } count ? Text.Count(count, "open vulnerability", "open vulnerabilities") : "The number of vulnerabilities is not known"). @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM. " : "")@(CountUnchecked(x) switch { null => "The number of components that were not checked is not known. ", 0 => "", var missing => $"{Text.Count(missing.Value, "component")} not checked. " })Last report: <AgeText Value="x.Age" />.</Lead>
     <Aside Context="x"><a class="button" href="vulnerabilities?use=InUse&environment=@Uri.EscapeDataString(x.Name)">See vulnerabilities</a></Aside>
     <ChildContent Context="x">
         @if (x.Age.IsOld)
         {
-            <p class="notice">What is shown here, or a part of it, is from @Limits.Days(LimitNames.EnvironmentAge) ago or more, so something else can run there now. Look whether "vardhall mark" still runs, and what it reports about this environment and its cluster. An environment that is gone has to be removed with "--remove".</p>
+            <p class="notice">What is shown here, or a part of it, is from @Limits.Days(LimitNames.EnvironmentAge) ago or more, so something else can run there now. Look whether "vardhall link" still runs for this environment and its cluster. What does not run any more has to be taken away with "vardhall unlink".</p>
         }
         @switch (Tab.Find(GetTabs(x), TabId).Id)
         {
             case Containers:
-                <section class="card"><EnvironmentBuilds Items="x.Containers" Label="Containers" Empty="No container is marked as in use here." /></section>
+                <section class="card"><EnvironmentBuilds Items="x.Containers" Label="Containers" Empty="No container with an SBOM is known to run here." /></section>
                 break;
             case Clusters:
                 <section class="card"><EnvironmentBuilds Items="x.Clusters" Label="Cluster" Empty="No SBOM of its cluster is known, so nothing about Kubernetes and the nodes was checked." /></section>
                 break;
             case Bundles:
                 <section class="card">
-                    <LongTable Items="x.Bundles" Label="Bundles" Empty="No active bundle lists these containers.">
-                        <Header><th scope="col" class="w45">Bundle</th><th scope="col"><div class="title">Its containers here <Help About="Its containers here" Text="How many containers of the bundle are in use here. The hub does not know which bundle was installed." /></div></th></Header>
-                        <Row Context="match"><th scope="row"><BuildRef Build="match.Bundle" /></th><td>@match.Used of @Text.Number(match.Total)</td></Row>
+                    <LongTable Items="x.Bundles" Label="Bundles" Empty="No bundle was linked, and no active one lists these containers.">
+                        <Header><th scope="col" class="w45">Bundle</th><th scope="col"><div class="title">Its containers here <Help About="Its containers here" Text="How many containers of the bundle are in use here. A bundle that nobody linked is here only because of its containers." /></div></th></Header>
+                        <Row Context="match"><th scope="row"><BuildRef Build="match.Bundle" /></th><td>@match.Used of @Text.Number(match.Total)@if (!match.IsLinked) { <small>Not linked</small> }</td></Row>
                     </LongTable>
                 </section>
                 break;
@@ -36,7 +36,7 @@
                 <Card Title="Builds without an SBOM" Note="They run here, and nothing about their content was checked." IsFlush="true"><MissingTable Items="x.Missing" /></Card>
                 break;
             default:
-                <section class="card"><EnvironmentBuilds Items="x.Applications" Label="Applications" Empty="No application is known. The upload of a container, or a bundle, has to say which ones are inside." /></section>
+                <section class="card"><EnvironmentBuilds Items="x.Applications" Label="Applications" Empty="No application is known. The upload of a container, or a bundle, has to say which ones are inside, or somebody has to link them." /></section>
                 break;
         }
     </ChildContent>

@@ -91,13 +91,13 @@ docker exec <container> dotnet vardhall-hub.dll recover --account admin    # in 
 dotnet run --project src/Hub -- recover --account admin                    # from the source
 ```
 
-For a look without accounts and a database, `--environment Development --sign-in none` works on your own computer only. Nobody can upload or mark there.
+For a look without accounts and a database, `--environment Development --sign-in none` works on your own computer only. Nobody can upload or link there.
 
 ## Something is missing on the pages
 
 | What you see | Cause |
 | --- | --- |
-| Nothing is in use | Run [`vardhall mark`](Commands.md#mark) |
+| Nothing is in use | Run [`vardhall link`](Commands.md#link) |
 | Builds are missing | When access to projects is limited in Dependency-Track, its key needs access to all of them. Nothing else says so |
 | Nothing is "not checked" | The policies of the [recommended settings](Hub.md#settings-of-dependency-track) are missing |
 | Data are old or missing | The page "Plugins" shows the state of each plugin. Pages are read again after 5 minutes |

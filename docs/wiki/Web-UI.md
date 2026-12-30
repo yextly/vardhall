@@ -35,7 +35,7 @@ A question mark on a page explains a word or a number. At the top right, choose 
 | Set aside by a rule | Not urgent, because of a [rule](Rules.md). It can still affect you |
 | False alarm | The maker [proves](False-alarms.md) that this version does not have it |
 | Probably a false alarm | The same proof, but it [stays open](False-alarms.md#what-always-stays-open), or the check only counts |
-| In use | [`vardhall mark`](Commands.md#mark) found the build, or a container that ships it, in an environment |
+| In use | [`vardhall link`](Commands.md#link) named the build, or something that contains it, for an environment |
 | Newest build | The build uploaded with `--latest` |
 | No SBOM | Vardhall knows of the build, but has no SBOM. It can contain anything |
 | Not checked | No source could look at the component or the build |
@@ -50,7 +50,7 @@ A question mark on a page explains a word or a number. At the top right, choose 
 
 - A CVE and a GHSA number of the same problem count as one, with the highest severity. The same CVE in two versions of a library counts as two
 - "Not found" in the newest build is no proof: it can be suppressed or not checked there
-- For a bundle, the pages count the environments that use **all** its containers
+- For a bundle, the pages count the environments that it is linked to, and those that use **all** its containers
 
 ## End of life
 
@@ -73,7 +73,7 @@ A question mark on a page explains a word or a number. At the top right, choose 
 
 It needs three things:
 
-- **An SBOM of each chart,** from [`vardhall apis`](Commands.md#apis). `vardhall mark` does not find charts, so the page starts with all builds
+- **An SBOM of each chart,** from [`vardhall apis`](Commands.md#apis). A chart is in use only when [`vardhall link`](Commands.md#link) named it, so the page starts with all builds
 - **The lowest release that you run,** from the [SBOMs of the clusters](Commands.md#a-kubernetes-cluster) or `--kubernetes-version`. The lower one counts. Without the option, nothing is called gone when no release is known, or when one cluster cannot be read
 - **The [plugin for Kubernetes](Plugins.md#the-plugin-for-kubernetes).** It knows only the APIs of Kubernetes itself. Others, such as those of cert-manager, are "not in the list"
 

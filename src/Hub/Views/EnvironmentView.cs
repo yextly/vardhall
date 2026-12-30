@@ -1,4 +1,5 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -22,7 +23,7 @@ internal static class EnvironmentView
                 Applications = snapshot.CreateLinks(builds.Where(x => x.IsApplication)),
                 Containers = builds.Count(x => x.IsContainer),
                 Findings = CountFindings(snapshot, builds, name),
-                Missing = missing.Count(x => x.Environments.Contains(name, StringComparer.OrdinalIgnoreCase)),
+                Missing = missing.Count(x => x.Environments.Contains(name, StringComparer.Ordinal)),
                 UncheckedComponents = notChecked + notIdentified,
                 Age = GetAge(snapshot, limits, name, now),
             };
@@ -32,7 +33,7 @@ internal static class EnvironmentView
     /// <returns>Null when nothing is known to run there.</returns>
     public static EnvironmentDetail? GetDetail(Snapshot snapshot, InstanceLimits limits, string name, DateTimeOffset now)
     {
-        if (snapshot.Environments.FirstOrDefault(x => x.Equals(name, StringComparison.OrdinalIgnoreCase)) is not { } known)
+        if (snapshot.Environments.FirstOrDefault(x => x == EnvironmentTags.Normalize(name)) is not { } known)
         {
             return null;
         }
@@ -47,12 +48,14 @@ internal static class EnvironmentView
             Containers = CreateBuilds(snapshot, builds.Where(x => x.IsContainer), known),
             Clusters = CreateBuilds(snapshot, builds.Where(x => x.IsCluster), known),
             Findings = CountFindings(snapshot, builds, known),
-            Missing = [.. MissingBuilds.Find(snapshot).Where(x => x.Environments.Contains(known, StringComparer.OrdinalIgnoreCase))],
+            Missing = [.. MissingBuilds.Find(snapshot).Where(x => x.Environments.Contains(known, StringComparer.Ordinal))],
             Bundles = [.. snapshot.Bundles
-                .Where(x => x.Project.IsActive)
-                .Select(x => new BundleMatch(snapshot.CreateLink(x.Project), x.Containers.Keys.Count(c => snapshot.GetContainers(c).Any(p => snapshot.IsUsedIn(p, known))), x.Containers.Count))
-                .Where(x => x.Used > 0)
-                .OrderByDescending(x => (double)x.Used / x.Total)
+                .Select(x => (Bundle: x, IsLinked: snapshot.IsUsedIn(x.Project, known)))
+                .Where(x => x.Bundle.Project.IsActive || x.IsLinked)
+                .Select(x => new BundleMatch(snapshot.CreateLink(x.Bundle.Project), x.Bundle.Containers.Keys.Count(c => snapshot.Usage.GetPlaces(c).Contains(known, StringComparer.Ordinal)), x.Bundle.Containers.Count, x.IsLinked))
+                .Where(x => (x.Used > 0) || x.IsLinked)
+                .OrderByDescending(x => x.IsLinked)
+                .ThenByDescending(x => (double)x.Used / Math.Max(x.Total, 1))
                 .ThenBy(x => x.Bundle.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(x => x.Bundle.Version, StringComparer.OrdinalIgnoreCase)],
             NotCheckedComponents = notChecked,

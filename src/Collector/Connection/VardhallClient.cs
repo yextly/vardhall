@@ -21,9 +21,6 @@ internal sealed class VardhallClient
     private static readonly TimeSpan _maximumUpload = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan _maximumSearch = TimeSpan.FromMinutes(5);
 
-    // The first run changes every build in use
-    private static readonly TimeSpan _maximumMark = TimeSpan.FromMinutes(30);
-
     private readonly HttpClient _client;
     private readonly string _root;
     private readonly string _key;
@@ -64,10 +61,13 @@ internal sealed class VardhallClient
     public async Task<ImportState> GetImportStateAsync(Guid id, CancellationToken cancellationToken) =>
         (await SendAsync(HttpMethod.Get, $"/v1/uploads/{id}?wait={ImportWait}", null, VardhallJsonContext.Default.UploadProgress, _maximumSearch, cancellationToken).ConfigureAwait(false)).State;
 
-    public async Task<MarkResult> MarkAsync(MarkRequest request, CancellationToken cancellationToken)
+    /// <param name="request">What runs somewhere, or does not any more.</param>
+    /// <param name="isLinking">False when it does not any more.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    public async Task<LinkResult> LinkAsync(LinkRequest request, bool isLinking, CancellationToken cancellationToken)
     {
-        using var content = JsonContent.Create(request, VardhallJsonContext.Default.MarkRequest);
-        return await SendAsync(HttpMethod.Post, "/v1/marks", content, VardhallJsonContext.Default.MarkResult, _maximumMark, cancellationToken).ConfigureAwait(false);
+        using var content = JsonContent.Create(request, VardhallJsonContext.Default.LinkRequest);
+        return await SendAsync(HttpMethod.Post, isLinking ? "/v1/links" : "/v1/links/remove", content, VardhallJsonContext.Default.LinkResult, _maximumSearch, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<AffectedResult> FindAffectedAsync(string number, CancellationToken cancellationToken) =>

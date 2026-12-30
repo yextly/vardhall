@@ -3,6 +3,7 @@ using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Decisions;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Limits;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -28,20 +29,18 @@ internal sealed class Snapshot
     private readonly CoverSet _coverSet = CoverSet.Empty;
     private readonly QuietSet _quietSet = QuietSet.Off;
     private readonly OwnRuleSet _ownRules = OwnRuleSet.Empty;
-    private readonly IReadOnlyDictionary<string, DateTimeOffset?> _times;
 
     /// <param name="readAt">When the builds were read.</param>
     /// <param name="inventory">The builds.</param>
     /// <param name="answers">One for each plugin that ever told its findings.</param>
     /// <param name="isComplete">Whether that is every plugin that has findings.</param>
     /// <param name="problems">What is missing or old, in words for the reader of a page.</param>
-    /// <param name="running">What the environments run without an SBOM, as the last "vardhall mark" found it.</param>
+    /// <param name="places">What the environments and clusters run.</param>
     /// <param name="contents">What the containers say about themselves.</param>
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
     /// <param name="fixes">What the makers fixed, which no page waits long for. Null when nobody asks for it.</param>
-    /// <param name="times">From when the data of the environments are.</param>
     /// <param name="limits">The limits that it was made with. Null for the defaults.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, IReadOnlyList<ContainerContent> contents, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null, IReadOnlyDictionary<string, DateTimeOffset?>? times = null, InstanceLimits? limits = null)
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<Place> places, IReadOnlyList<ContainerContent> contents, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null, InstanceLimits? limits = null)
     {
         var projects = inventory.Projects;
         ReadAt = readAt;
@@ -51,10 +50,10 @@ internal sealed class Snapshot
         Problems = problems;
         Support = support ?? Task.FromResult(new SupportReading([], [], null, [], []));
         Fixes = fixes ?? Task.FromResult(FixesReading.None);
-        _times = times ?? new Dictionary<string, DateTimeOffset?>();
         _answers = answers;
-        Contents = ContainerContent.FindCurrent(contents, projects, inventory.Bundles, running.Select(x => x.Container));
+        Contents = ContainerContent.FindCurrent(contents, projects, inventory.Bundles, places.SelectMany(x => x.Links).Select(x => x.Target).Where(x => x.Kind == ItemKind.Container).Select(x => x.Container));
         Links = new BundleLinks(projects, inventory.Bundles, Contents);
+        Usage = new PlaceUsage(projects, Links, places);
 
         _byId = projects.ToDictionary(x => x.Uuid);
         _byName = projects.Where(x => !x.IsBundle && HasSbom(x)).ToLookup(x => x.ProductKey);
@@ -72,36 +71,21 @@ internal sealed class Snapshot
         _shared = new(() => LinkedNumbers.FindShared(AllFindings ?? []));
         (Findings, _findings, Decided, FalseAlarms, Covered, SetAside, WouldSetAside) = (AllFindings, _allFindings, [], [], [], [], []);
 
-        // An application gets the tags of its containers only at the next "vardhall mark"
-        _environments = projects.ToDictionary(
-            x => x.Uuid,
-            x => (IReadOnlyList<string>)[.. _containersOf[x.Uuid].Prepend(x)
-                .SelectMany(p => p.Tags)
-                .Where(UsagePlanner.IsEnvironmentTag)
-                .Select(t => t[UsagePlanner.TagPrefix.Length..].Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Order(StringComparer.OrdinalIgnoreCase)]);
-        // An SBOM can have come since then. The next "vardhall mark" says that its build is in use
-        UncheckedContainers = [.. running.Where(x => !GetContainers(x.Container).Any())];
-        Environments = _environments.Values
-            .SelectMany(x => x)
-            .Concat(running.Select(x => x.Environment))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        _environments = projects.ToDictionary(x => x.Uuid, x => (IReadOnlyList<string>)[.. Usage.GetPlaces(x).Order(StringComparer.OrdinalIgnoreCase)]);
+        UncheckedItems = Usage.Unchecked;
+        Environments = [.. Usage.Places.Select(x => x.Name).Order(StringComparer.OrdinalIgnoreCase)];
     }
 
     private Snapshot(Snapshot reading, DecisionSet? decisions, FalseAlarmSet falseAlarms, CoverSet covers, QuietSet quiet, OwnRuleSet own, IReadOnlyList<Problem> problems)
     {
-        (ReadAt, Inventory, IsComplete, Problems, Support, Fixes, Links, Environments, UncheckedContainers, WithoutDecisions) =
-            (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
-        Contents = reading.Contents;
+        (ReadAt, Inventory, IsComplete, Problems, Support, Fixes, Links, Environments, UncheckedItems, WithoutDecisions) =
+            (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedItems, reading);
+        (Contents, Usage) = (reading.Contents, reading.Usage);
         (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
         Limits = reading.Limits;
         (AllFindings, _allFindings, _exploited, _shared) = (reading.AllFindings, reading._allFindings, reading._exploited, reading._shared);
 
-        _times = reading._times;
         (_decisions, _falseAlarmSet, _coverSet, _quietSet, _ownRules) = (decisions, falseAlarms, covers, quiet, own);
         var sorted = AllFindings?.ToLookup(GetGroup);
         Findings = sorted == null ? null : [.. sorted[FindingGroup.Open]];
@@ -177,8 +161,11 @@ internal sealed class Snapshot
     /// <summary>Also those that run nothing the hub knows.</summary>
     public IReadOnlyList<string> Environments { get; }
 
+    /// <summary>What the environments and clusters run.</summary>
+    public PlaceUsage Usage { get; }
+
     /// <summary>What the environments run and the hub has no SBOM for.</summary>
-    public IReadOnlyList<UncheckedContainer> UncheckedContainers { get; }
+    public IReadOnlyList<UncheckedItem> UncheckedItems { get; }
 
     /// <summary>Never fails. A source outside can be slow, and most pages do not need it.</summary>
     public Task<SupportReading> Support { get; }
@@ -306,7 +293,21 @@ internal sealed class Snapshot
     private bool IsForgotten(Finding finding) => (GetGroup(finding) == FindingGroup.Open) && !IsExploited(finding);
 
     /// <summary>From when everything is that is said about an environment. Null when that is not known.</summary>
-    public DateTimeOffset? GetDataTime(string environment) => _times.GetValueOrDefault(DatabaseRunningContainers.Clean(environment));
+    public DateTimeOffset? GetDataTime(string environment)
+    {
+        var name = EnvironmentTags.Normalize(environment);
+        var own = Usage.Places.Where(x => x.Name == name).SelectMany(x => x.Links).ToList();
+        // What a cluster shares runs in the environment too, so the oldest of all counts
+        var clusters = own.Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => EnvironmentTags.Normalize(x.Target.Name)).ToHashSet(StringComparer.Ordinal);
+        if (clusters.Any(x => !Usage.Places.Any(p => p.Name == x)))
+        {
+            // Nobody reported what the cluster shares
+            return null;
+        }
+
+        var times = own.Concat(Usage.Places.Where(x => clusters.Contains(x.Name)).SelectMany(x => x.Links)).Select(x => x.DataFrom).ToList();
+        return times.Contains(null) ? null : times.Min();
+    }
 
     public HubProject? Find(Guid id) => _byId.GetValueOrDefault(id);
 
@@ -315,7 +316,7 @@ internal sealed class Snapshot
 
     public bool IsInUse(HubProject project) => _environments[project.Uuid].Count > 0;
 
-    public bool IsUsedIn(HubProject project, string environment) => _environments[project.Uuid].Contains(environment, StringComparer.OrdinalIgnoreCase);
+    public bool IsUsedIn(HubProject project, string environment) => _environments[project.Uuid].Contains(EnvironmentTags.Normalize(environment), StringComparer.Ordinal);
 
     /// <summary>The containers that ship an application.</summary>
     public IEnumerable<HubProject> GetContainers(HubProject application) => _containersOf[application.Uuid];
@@ -338,7 +339,7 @@ internal sealed class Snapshot
     /// <param name="environment">Null for all of them.</param>
     public bool HasUnknownInUse(string? environment = null) =>
         !IsComplete
-        || UncheckedContainers.Any(x => (environment == null) || x.Environment.Equals(environment, StringComparison.OrdinalIgnoreCase))
+        || UncheckedItems.Any(x => (environment == null) || (x.Environment == EnvironmentTags.Normalize(environment)))
         || Projects.Any(x => !x.IsBundle && (environment == null ? IsInUse(x) : IsUsedIn(x, environment)) && (!HasSbom(x) || !KnowsFindings(x)));
 
     /// <summary>The plugins that did not look at a build, while another one did. Its findings are known, but there can be more.</summary>
@@ -368,7 +369,7 @@ internal sealed class Snapshot
 
     /// <summary>The ones that are open in this environment, by the same rules.</summary>
     public IReadOnlyList<Finding>? GetFindings(HubProject project, string environment) =>
-        GetFindings(project) is { } findings ? [.. findings.Where(x => GetEnvironments(x, FindingGroup.Open).Contains(environment, StringComparer.OrdinalIgnoreCase))] : null;
+        GetFindings(project) is { } findings ? [.. findings.Where(x => GetEnvironments(x, FindingGroup.Open).Contains(EnvironmentTags.Normalize(environment), StringComparer.Ordinal))] : null;
 
     /// <summary>The same with those that somebody decided about.</summary>
     public IReadOnlyList<Finding>? GetAllFindings(HubProject project) => GetFindings(_allFindings, project);
@@ -418,6 +419,19 @@ internal sealed class Snapshot
         Version = project.Version ?? "",
         IsActive = project.IsActive,
     };
+
+    /// <summary>For something that runs somewhere, or should. Without an id when it has no SBOM.</summary>
+    public BuildLink CreateLink(LinkTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        return target.Kind switch
+        {
+            ItemKind.Container => CreateLink(target.Container),
+            ItemKind.Application => CreateLink(new ApplicationReference { Name = target.Name, Version = target.Version ?? "" }),
+            _ => new BuildLink { Kind = BuildKind.Bundle, Name = target.Name, Version = target.Version ?? "" },
+        };
+    }
 
     public BuildLink CreateLink(ContainerReference container) =>
         GetContainers(container).FirstOrDefault() is { } project ? CreateLink(project) : new BuildLink { Kind = BuildKind.Container, Name = container.Name, Version = container.Version };

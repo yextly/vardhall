@@ -27,11 +27,11 @@ docker compose run --rm --no-deps --entrypoint rm prepare /keys/first/first-pass
 
 ## Add the examples
 
-The examples are invented. Make two keys on the page "Keys": one for "Uploading SBOMs", and one for "Marking builds in use". Then, in Bash:
+The examples are invented. Make two keys on the page "Keys": one for "Uploading SBOMs", and one for "Reporting what runs". Then, in Bash:
 
 ```bash
 VARDHALL_HUB_KEY=<key for uploading> docker compose run --rm --entrypoint sh vardhall upload.sh
-VARDHALL_HUB_KEY=<key for marking> docker compose run --rm --entrypoint sh vardhall mark.sh
+VARDHALL_HUB_KEY=<key for reporting> docker compose run --rm --entrypoint sh vardhall link.sh
 ```
 
 In PowerShell:
@@ -39,8 +39,8 @@ In PowerShell:
 ```powershell
 $env:VARDHALL_HUB_KEY = '<key for uploading>'
 docker compose run --rm --entrypoint sh vardhall upload.sh
-$env:VARDHALL_HUB_KEY = '<key for marking>'
-docker compose run --rm --entrypoint sh vardhall mark.sh
+$env:VARDHALL_HUB_KEY = '<key for reporting>'
+docker compose run --rm --entrypoint sh vardhall link.sh
 ```
 
 After five minutes at most, "End of life" shows that .NET 6, Node.js 18 and Ubuntu 20.04 in the environment `contoso/test` get no more security fixes.
@@ -48,14 +48,14 @@ After five minutes at most, "End of life" shows that .NET 6, Node.js 18 and Ubun
 ## Add many more
 
 The examples are few. `generate.ps1` makes about 130 invented builds: 10 products with 4 versions each, their applications and Helm charts, 3 bundles, and 8 environments on 2 clusters. It
-uploads them and marks what is in use, which takes some minutes. In Bash, with the same two keys:
+uploads them and reports what is in use, which takes some minutes. In Bash, with the same two keys:
 
 ```bash
-export VARDHALL_HUB_KEY=<key for uploading> VARDHALL_MARK_KEY=<key for marking>
+export VARDHALL_HUB_KEY=<key for uploading> VARDHALL_LINK_KEY=<key for reporting>
 docker compose run --rm --entrypoint pwsh vardhall -File generate.ps1
 ```
 
-In PowerShell, set `$env:VARDHALL_HUB_KEY` and `$env:VARDHALL_MARK_KEY` first. The second command is the same.
+In PowerShell, set `$env:VARDHALL_HUB_KEY` and `$env:VARDHALL_LINK_KEY` first. The second command is the same.
 
 - `-Products 50 -Versions 6 -Environments 20` changes how much there is
 - The names of products and customers are invented. **The packages are real,** and the older ones have known vulnerabilities. They appear after you [load them](#load-the-vulnerabilities)

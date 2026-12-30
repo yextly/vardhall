@@ -48,8 +48,8 @@ internal sealed class DependencyTrackHub : IHub
         ArgumentNullException.ThrowIfNull(tags);
         ArgumentNullException.ThrowIfNull(ownsTag);
 
-        // Read again, because a tag or a newer build can have been added since the list was read. An upload in the moment between
-        // this and the change is still possible, so uploads and this command must not run at the same time
+        // Read again, because a tag or a newer build can have been added since the list was read. Vardhall
+        // passes on no upload meanwhile. One that goes to Dependency-Track directly is still possible in the moment between this and the change
         var (body, _) = await _client.SendAsync(HttpMethod.Get, $"/v1/project/{project}", null, cancellationToken).ConfigureAwait(false);
         var current = Parse(body);
 

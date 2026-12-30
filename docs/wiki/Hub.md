@@ -14,7 +14,7 @@ Nobody else needs an address or a key of Dependency-Track, except for [`vardhall
 | Usage data | Off | |
 | Vulnerability sources | NVD, and OSV for NuGet, npm and Ubuntu with aliases | NVD alone does not know packages by their name |
 | Daily figures | Kept for 7 days | They are most of the storage. Trends are lost after that |
-| Obsolete entries | Deleted after 30 days | See [what `vardhall mark` does](Environment-SBOMs.md#what-vardhall-mark-does-with-it) |
+| Obsolete entries | Deleted after 30 days | See [what stays checked](Environment-SBOMs.md#what-stays-checked) |
 | Policies | Three with the state "warn", and one with "info" | Dependency-Track shows a component it could not check like a safe one. The three report it. The fourth names what no public source can know, such as your own projects. [Bundles](Bundle-SBOMs.md) are left out, because their content has SBOMs of its own |
 
 ### Which packages are compared

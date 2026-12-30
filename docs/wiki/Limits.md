@@ -4,7 +4,7 @@ An administrator can change these numbers on the page "Limits". A change counts 
 
 | Limit | Default | Can be | Less strict is | What it does |
 | --- | --- | --- | --- | --- |
-| `environment-age-days` | 30 | 1 to 365 | Higher | After so many days without a new file for `vardhall mark`, the pages warn that [something else can run](Environment-SBOMs.md#how-old-the-data-is) in an environment |
+| `environment-age-days` | 30 | 1 to 365 | Higher | After so many days without a new report from `vardhall link`, the pages warn that [something else can run](Environment-SBOMs.md#how-old-the-data-is) in an environment |
 | `support-data-age-days` | 30 | 1 to 365 | Higher | Support dates, and entries of a platform, that no source confirmed for longer get a warning |
 | `support-ends-soon-days` | 90 | 1 to 730 | Lower | So many days before its last day with security fixes, the support of a product "ends soon", and it can get an [exception](Decisions.md#exceptions-for-products-without-support) |
 | `short-sbom-percent` | 50 | 10 to 90 | Higher | An SBOM with so many percent fewer components than the one before [can be incomplete](Web-UI.md#what-the-words-mean) |

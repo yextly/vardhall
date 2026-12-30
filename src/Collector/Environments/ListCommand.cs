@@ -64,6 +64,11 @@ internal static class ListCommand
             Write(entry, 0, output);
         }
 
+        foreach (var problem in result.Problems)
+        {
+            error.WriteLine($"Attention: {problem}");
+        }
+
         if (holders && result.Items.All(x => x.Items.Count == 0))
         {
             output.WriteLine(item.Kind == ItemKind.Application

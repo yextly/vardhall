@@ -16,10 +16,10 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     private const long AccountsLock = 7_305_811;
     private const long TablesLock = 7_305_812;
     private const int NamesLock = 7_305_813;
-    private const long RunningContainersLock = 7_305_814;
     private const long DecisionsLock = 7_305_815;
     private const long LimitsLock = 7_305_816;
     private const long ContainerApplicationsLock = 7_305_817;
+    private const int PlacesLock = 7_305_818;
 
     private static readonly TimeSpan _longestUpdate = TimeSpan.FromMinutes(10);
 
@@ -52,6 +52,10 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public DbSet<ContainerApplication> ContainerApplications => Set<ContainerApplication>();
 
     public DbSet<EnvironmentFile> EnvironmentFiles => Set<EnvironmentFile>();
+
+    public DbSet<StoredPlace> Places => Set<StoredPlace>();
+
+    public DbSet<StoredLink> Links => Set<StoredLink>();
 
     /// <summary>Brings the tables up to date, one set-up at a time. The lock of the framework ends after each step, so two of them could do the next one twice.</summary>
     public async Task UpdateTablesAsync(CancellationToken cancellationToken)
@@ -89,9 +93,21 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public Task LockAccountsAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({AccountsLock})", cancellationToken);
 
-    /// <summary>Lets one transaction at a time change what is known about the environments. Two of them could otherwise add the same twice.</summary>
-    public Task LockRunningContainersAsync(CancellationToken cancellationToken) =>
-        Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({RunningContainersLock})", cancellationToken);
+    /// <summary>Lets one transaction at a time do what is done once for the whole installation.</summary>
+    public Task LockInstallationAsync(CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"SELECT 1 FROM installation FOR UPDATE", cancellationToken);
+
+    /// <summary>Lets one transaction at a time change these environments or clusters, also when they are not there yet. The others do not wait.</summary>
+    /// <param name="names">Always in the same order.</param>
+    /// <param name="cancellationToken">Stops the waiting.</param>
+    public async Task LockPlacesAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
+    {
+        // By their numbers, because two names can have the same one
+        foreach (var number in names.Select(GetNumber).Distinct().Order())
+        {
+            await Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({PlacesLock}, {number})", cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>Lets one transaction at a time change what is inside of the containers.</summary>
     public Task LockContainerApplicationsAsync(CancellationToken cancellationToken) =>
@@ -114,10 +130,12 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public async Task LockAccountAsync(string normalizedName, CancellationToken cancellationToken)
     {
         // Two names can have the same number. Then they only wait for each other
-        var number = BinaryPrimitives.ReadInt32BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedName)));
+        var number = GetNumber(normalizedName);
         await Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({NamesLock}, {number})", cancellationToken).ConfigureAwait(false);
         await Database.ExecuteSqlAsync($"""SELECT 1 FROM accounts WHERE "NormalizedUserName" = {normalizedName} FOR UPDATE""", cancellationToken).ConfigureAwait(false);
     }
+
+    private static int GetNumber(string name) => BinaryPrimitives.ReadInt32BigEndian(SHA256.HashData(Encoding.UTF8.GetBytes(name)));
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -247,6 +265,21 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
         {
             x.ToTable("environment_files");
             x.HasKey(f => f.Environment);
+        });
+        builder.Entity<StoredPlace>(x =>
+        {
+            x.ToTable("places");
+            x.Property(p => p.Id).ValueGeneratedNever();
+            x.Property(p => p.Kind).HasConversion<string>().HasMaxLength(20);
+            x.HasIndex(p => p.Name).IsUnique();
+            x.HasMany(p => p.Links).WithOne().HasForeignKey(l => l.PlaceId).OnDelete(DeleteBehavior.Cascade);
+        });
+        builder.Entity<StoredLink>(x =>
+        {
+            x.ToTable("links");
+            x.Property(l => l.Id).ValueGeneratedNever();
+            x.Property(l => l.Kind).HasConversion<string>().HasMaxLength(20);
+            x.Property(l => l.RenewedBy).HasMaxLength(300);
         });
     }
 }

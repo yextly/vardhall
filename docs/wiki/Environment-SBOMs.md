@@ -48,30 +48,38 @@ One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each environment, an
 
 It lists containers only. Their applications come from [the uploads of the containers](Commands.md#which-applications-are-inside-a-container) or from the [bundle SBOMs](Bundle-SBOMs.md).
 
-## What `vardhall mark` does with it
+## What `vardhall link` does with it
 
-[`vardhall mark`](Commands.md#mark) reads all files together. **Supply every environment.** Vardhall does not notice when one is missing that it never knew, and the containers that run only there can become inactive.
+[`vardhall link --from`](Commands.md#link) reads one file, for one environment or cluster. The name and the kind in the file have to be the same as in the path. When you have the bundles, linking them needs no file.
 
-- **In use:** a build gets the tag `env:<name>` for each environment that runs it. What a cluster shares counts for every environment on it
-- **Active:** what is in use, the latest build of each container, the newest build of each version line, and what the newest [bundles](Bundle-SBOMs.md#what-follows-from-it) deliver
-- **Inactive:** all other containers. They are not checked any more, and Dependency-Track deletes their entries after 30 days, with the decisions made there. The build itself is never deleted
+- **In use:** each container is in use there, with [the applications inside](Commands.md#which-applications-are-inside-a-container). What a cluster shares counts for every environment on it
+- **Not there any more:** the containers that a complete file does not list. An incomplete file takes nothing away
 - A container without an SBOM is shown as not checked where it runs, and never as safe
+- A file that is empty, from the future, or older than the last one is refused, and nothing changes
+- What somebody reported after a file was made stays, although the file does not list it. The command says so
+- When nobody reported what the cluster runs, `vardhall link` says so, and the age of the data is "Not known"
 
-A build in use must not lose its checks because of a mistake. So **no build becomes inactive** when:
+## What stays checked
 
-- an environment that Vardhall knows has no file
-- a file is empty, incomplete, from the future, too old, or older than the last one. It can then add builds to an environment, and takes none away
-- a container seems to be there under another name, or the latest build has no SBOM
+Vardhall keeps a build active in Dependency-Track when it is in use, when it is the latest one or the newest of its version line, and when one of these [bundles](Bundle-SBOMs.md#what-follows-from-it) delivers it. A bundle stays active too while one of its containers is in use. An inactive one that is needed becomes active again.
 
-An unreadable file stops the run before anything is changed. Only `--remove` removes an environment. Run one `vardhall mark` at a time.
+**It makes no build inactive.** When you do that by hand, Dependency-Track deletes the entry after 30 days, with the decisions made there. The build itself is never deleted.
 
-## Version lines
-
-- `vardhall upload --line 1.4` puts a build in a line. The newest build is the one with the highest version. The one uploaded last stays active too
-- The tag `prune` in Dependency-Track, on the newest build of a line, ends the line. A build in use stays active anyway, and a later build opens the line again
-- When an older build of an ended line is still there after the deletion, it becomes the newest. Give it the tag too
+- `vardhall upload --line 1.4` puts a build in a version line. The newest build is the one with the highest version. The one uploaded last counts too
+- With the tag `prune` in Dependency-Track, a build counts neither as the latest nor as the newest, so it stays inactive when you make it so. A build in use becomes active anyway
 
 ## How old the data is
 
-The pages show the time of the last file of each environment, or of its cluster when that is older. **After 30 days without a new file they warn** ([by default](Limits.md)), because something else can run there now. A file that
-does not count, or a run that could not change everything, leaves the time as it was. "Not known" means that no file counted yet.
+The pages show the oldest report of something that runs in an environment, or that its cluster shares. A file counts from its `timestamp`, and an incomplete one does not make the data newer. **After 30 days without a new report they warn** ([by default](Limits.md)), because something else can run there now. So repeat `vardhall link` with
+everything that runs there, for example each week.
+
+## After an update from `vardhall mark`
+
+Earlier versions had the command `vardhall mark`, with a folder of files for all environments. The hub takes over what it found, by itself and once. After that, it does not read the tags `env:` any more. It only writes them, so that you can go back to the version before.
+
+- Replace `mark` with one `link` for each environment and cluster. The key stays the same
+- `--remove` is now `unlink`, and `--deactivate-applications` and `--max-age-days` are gone
+- What was taken over stays until a complete file replaces it or `unlink` takes it away. So when you link a bundle now, take the old containers and applications away once: `vardhall ls environments/contoso/test` shows them
+- A container that the cluster shares is taken over for the cluster only. When an environment runs one of its own too, report it again
+- "Not known" as the age means that the earlier version did not know it either, or that nobody reported the cluster
+- When you go back to the version before and update again later, what `mark` found in between is not taken over. Report each environment and cluster again

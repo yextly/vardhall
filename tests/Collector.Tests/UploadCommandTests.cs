@@ -37,7 +37,7 @@ public sealed class UploadCommandTests : IDisposable
     [Fact]
     public void OnlyTheSettingsStillGoToDependencyTrackDirectly()
     {
-        foreach (var command in new[] { UploadCommand.Create(), MarkCommand.Create(), AffectedCommand.Create() })
+        foreach (var command in new[] { UploadCommand.Create(), LinkCommand.Create(), LinkCommand.CreateUnlink(), AffectedCommand.Create() })
         {
             Assert.Contains(command.Options, x => x.Name == "--hub");
             Assert.DoesNotContain(command.Options, x => x.Name == "--dependency-track");
@@ -391,7 +391,7 @@ public sealed class UploadCommandTests : IDisposable
     public async Task AnEnvironmentIsRejected()
     {
         await AssertRejectedAsync(EnvironmentFile.Create("cluster-a", null, (EnvironmentFile.Shop, "2.0")).ToJsonString(), "cluster-a", "1");
-        Assert.Contains("vardhall mark", _error.ToString(), StringComparison.Ordinal);
+        Assert.Contains("vardhall link --from", _error.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
