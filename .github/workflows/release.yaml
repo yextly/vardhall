@@ -80,6 +80,9 @@ jobs:
 
       # src/Hub/Dockerfile is published as yextly/vardhall-hub
       - name: Find images
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           chmod +x scripts/find-images.sh
           ./scripts/find-images.sh "$REGISTRY_NAMESPACE" "$VARDHALL_VERSION" > "$RUNNER_TEMP/images.txt"

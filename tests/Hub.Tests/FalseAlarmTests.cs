@@ -43,6 +43,17 @@ public sealed class FalseAlarmTests : IAsyncLifetime
 
     private Task<Answer<FindingList>> GetListAsync(string group = "") => Host.GetAsync<FindingList>($"vulnerabilities?use=InUse{group}");
 
+    /// <summary>A page waits only a second for the fixes. On a busy computer they can come later.</summary>
+    private static async Task WaitForFixesAsync(Func<Task<Answer<IReadOnlyList<PluginStatus>>>> readPlugins)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        while ((await readPlugins()).Content.Any(x => x.Reason?.Contains("still being read", StringComparison.Ordinal) == true))
+        {
+            await Task.Delay(50, limit.Token);
+        }
+    }
+
     private async Task<(int Open, int False)> CountAsync()
     {
         var list = (await GetListAsync()).Content;
@@ -403,11 +414,14 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         host.Time.Now += TimeSpan.FromDays(days);
         administrator = host.CreateVisitor();
         await administrator.SignInAsync("admin", SignInHost.Password, app.GetCode());
-        await administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
 
         Assert.Equal(expected, await CountAsync());
 
-        async Task<int> CountAsync() => (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content.FalseAlarms;
+        async Task<int> CountAsync()
+        {
+            await WaitForFixesAsync(() => administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins"));
+            return (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content.FalseAlarms;
+        }
     }
 
     /// <summary>The fixes are new, but nobody knows whether attackers use it since the last answer about vulnerabilities.</summary>

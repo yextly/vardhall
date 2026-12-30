@@ -17,8 +17,8 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
     // Not at once, because the plugins often start together with this
     private static readonly TimeSpan _firstWait = TimeSpan.FromMinutes(5);
 
-    /// <summary>How long one end can go on when the hub stops. The host waits for 30 seconds, and the entry in the audit log needs some of it.</summary>
-    private static readonly TimeSpan _lastWait = TimeSpan.FromSeconds(10);
+    /// <summary>How long one end can go on when the hub stops. The host waits for 30 seconds, and the entry in the audit log needs some of it. Tests make it shorter.</summary>
+    public TimeSpan LastWait { get; set; } = TimeSpan.FromSeconds(10);
 
     private readonly SemaphoreSlim _place = new(1);
 
@@ -140,7 +140,7 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
         var failures = new List<string>();
         var isMissing = false;
         using var last = new CancellationTokenSource();
-        using var stop = cancellationToken.Register(() => last.CancelAfter(_lastWait));
+        using var stop = cancellationToken.Register(() => last.CancelAfter(LastWait));
         foreach (var change in changes)
         {
             // These come last. When something that is needed stayed inactive, too much is better than too little

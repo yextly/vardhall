@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Google.Protobuf.WellKnownTypes;
+using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Plugins.V1;
@@ -607,16 +608,22 @@ public sealed class SupportTests : IAsyncLifetime
         _dates.Gate = gate.Task;
         var shop = FakeHub.GetId(AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0"));
 
-        Assert.Empty((await Host.GetAsync<Overview>("overview").WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Problems);
+        // The list waits for the source. A page that waited for so long too would never answer here, however slow the computer is
+        Host.Services.GetRequiredService<SupportReader>().LongestWait = TimeSpan.FromMinutes(10);
+        var limit = TimeSpan.FromSeconds(60);
+        var list = Host.GetAsync<SupportList>("support");
+        Assert.Empty((await Host.GetAsync<Overview>("overview").WaitAsync(limit, TestContext.Current.CancellationToken)).Problems);
 
         // These two need it, and say that it is missing
         var build = Host.GetAsync<BuildDetail>($"builds/{shop}");
         var plugins = Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
-        await Task.WhenAll(build, plugins).WaitAsync(TimeSpan.FromSeconds(8), TestContext.Current.CancellationToken);
+        await Task.WhenAll(build, plugins).WaitAsync(limit, TestContext.Current.CancellationToken);
         Assert.Null((await build).Content.Support);
         Assert.Contains("still being read", Assert.Single((await build).Problems), StringComparison.Ordinal);
         Assert.Contains("still being read", (await plugins).Content.Single(x => x.Name == "Invented dates").Reason, StringComparison.Ordinal);
+        Assert.False(list.IsCompleted);
         gate.SetResult();
+        Assert.Empty((await list.WaitAsync(limit, TestContext.Current.CancellationToken)).Problems);
     }
 
     [Theory]
