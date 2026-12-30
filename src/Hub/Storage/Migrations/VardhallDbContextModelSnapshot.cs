@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230050000_Links";
+    public override string LastMigrationId => "20261230060000_Expiry";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -546,6 +546,69 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("sessions");
             });
 
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredBuild", b =>
+            {
+                b.Property<string>("Kind")
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)");
+
+                b.Property<string>("Key")
+                    .HasColumnType("text");
+
+                b.Property<string>("Version")
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset?>("AnnouncedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("EndsAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<DateTimeOffset>("RenewedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("RenewedBy")
+                    .IsRequired()
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.HasKey("Kind", "Key", "Version");
+
+                b.ToTable("builds");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredExpiry", b =>
+            {
+                b.Property<int>("Id")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset?>("ChangedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("ChangedBy")
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<DateTimeOffset?>("LastRoundAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)");
+
+                b.Property<DateTimeOffset?>("StartedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Id");
+
+                b.ToTable("expiry");
+            });
+
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredLimit", b =>
             {
                 b.Property<string>("Name")
@@ -573,6 +636,9 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
             {
                 b.Property<Guid>("Id")
                     .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("AnnouncedAt")
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("DataFrom")
                     .HasColumnType("timestamp with time zone");

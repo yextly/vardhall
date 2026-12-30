@@ -12,8 +12,9 @@ internal static class TagReader
     /// <param name="links">What is inside of the bundles and containers.</param>
     /// <param name="running">The containers without an SBOM.</param>
     /// <param name="times">From when the data of the environments are.</param>
+    /// <param name="duration">For how long each link counts.</param>
     /// <param name="now">The current time.</param>
-    public static IReadOnlyList<Place> Read(IReadOnlyList<HubProject> projects, BundleLinks links, IReadOnlyList<UncheckedContainer> running, IReadOnlyDictionary<string, FileAge> times, DateTimeOffset now)
+    public static IReadOnlyList<Place> Read(IReadOnlyList<HubProject> projects, BundleLinks links, IReadOnlyList<UncheckedContainer> running, IReadOnlyDictionary<string, FileAge> times, TimeSpan duration, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(projects);
         ArgumentNullException.ThrowIfNull(links);
@@ -62,7 +63,7 @@ internal static class TagReader
                 Name = name,
                 IsKindKnown = isCluster,
                 LastFile = file?.Timestamp,
-                Links = [.. targets.DistinctBy(x => x.Key).Select(x => new PlaceLink { Target = x, DataFrom = file?.DataFrom, RenewedAt = now, RenewedBy = AuditLog.System, EndsAt = now + PlaceEditor.Duration })],
+                Links = [.. targets.DistinctBy(x => x.Key).Select(x => new PlaceLink { Target = x, DataFrom = file?.DataFrom, RenewedAt = now, RenewedBy = AuditLog.System, EndsAt = now + duration })],
             };
         }
     }

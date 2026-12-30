@@ -7,16 +7,17 @@ namespace Yextly.Vardhall.Hub.Limits;
 internal sealed class InstanceLimits
 {
     private readonly Dictionary<string, LimitInfo> _limits;
+    private readonly List<LimitGroup> _conflicts;
 
     private InstanceLimits(IReadOnlyCollection<StoredLimit> rows)
     {
         var stored = rows.ToDictionary(x => x.Name, StringComparer.Ordinal);
         All = [.. LimitCatalog.All.Select(x => Create(x, stored.GetValueOrDefault(x.Name)))];
         // The defaults of all of them, because nobody knows which one is wrong
-        HasConflict = LimitCatalog.FindConflict(name => All.First(x => x.Name == name).Value) != null;
-        if (HasConflict)
+        _conflicts = [.. LimitCatalog.Groups.Where(x => x.FindConflict(name => All.First(l => l.Name == name).Value) != null)];
+        if (_conflicts.Count > 0)
         {
-            All = [.. All.Select(x => LimitCatalog.IsLikelihood(x.Name) ? x with { Value = x.Default, IsIgnored = stored.ContainsKey(x.Name) } : x)];
+            All = [.. All.Select(x => FindConflict(x.Name) != null ? x with { Value = x.Default, IsIgnored = stored.ContainsKey(x.Name) } : x)];
         }
 
         _limits = All.ToDictionary(x => x.Name, StringComparer.Ordinal);
@@ -27,13 +28,14 @@ internal sealed class InstanceLimits
 
     public IReadOnlyList<LimitInfo> All { get; }
 
-    /// <summary>The stored likelihoods do not fit together, so all of them have their defaults.</summary>
-    public bool HasConflict { get; }
-
     /// <summary>The same for the same values.</summary>
     public string Version { get; }
 
-    public TimeSpan EnvironmentAge => GetDays(LimitNames.EnvironmentAge);
+    /// <summary>For so long a build or a link counts, unless somebody renews it.</summary>
+    public TimeSpan Expiry => GetDays(LimitNames.Expiry);
+
+    /// <summary>For so long the pages announce it before.</summary>
+    public TimeSpan ExpiryWarning => GetDays(LimitNames.ExpiryWarning);
 
     public TimeSpan SupportDataAge => GetDays(LimitNames.SupportDataAge);
 
@@ -66,12 +68,15 @@ internal sealed class InstanceLimits
 
     public int KeyMonths => (int)Get(LimitNames.Key);
 
+    /// <returns>The limits that it does not fit to, so all of them have their defaults. Null when it fits.</returns>
+    public LimitGroup? FindConflict(string name) => _conflicts.Find(x => x.Contains(name));
+
     /// <summary>Why a value that is stored does not count, for people.</summary>
     public string DescribeIgnored(LimitInfo limit)
     {
         ArgumentNullException.ThrowIfNull(limit);
 
-        var reason = HasConflict && LimitCatalog.IsLikelihood(limit.Name) ? $"The stored value of the limit {limit.Name} does not count, because the likelihoods do not fit together" : $"The stored value of the limit {limit.Name} is not accepted by this version of Vardhall";
+        var reason = FindConflict(limit.Name) is { } group ? $"The stored value of the limit {limit.Name} does not count, because {group.Name} do not fit together" : $"The stored value of the limit {limit.Name} is not accepted by this version of Vardhall";
         return $"{reason}, so its default of {LimitDefinition.Write(limit.Default)} counts.";
     }
 

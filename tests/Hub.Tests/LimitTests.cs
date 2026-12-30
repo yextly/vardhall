@@ -4,7 +4,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Limits;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Timestamp = Google.Protobuf.WellKnownTypes.Timestamp;
@@ -44,24 +46,22 @@ public sealed class LimitTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(59, true)]
-    [InlineData(60, true)]
-    [InlineData(61, false)]
-    public async Task AnEnvironmentIsOldFromTheChosenDayOn(int days, bool isOld)
+    [InlineData(8, 7, EndState.Live)]
+    [InlineData(8, 8, EndState.Soon)]
+    [InlineData(7, 7, EndState.Soon)]
+    public async Task AReportEndsSoonFromTheChosenDayOn(int left, int warning, EndState expected)
     {
-        _host.Hub.AddBuild("CONTAINER", "registry.example/shop", "1.0", tags: "env:test");
+        await SetAsync((LimitNames.Expiry, 60), (LimitNames.ExpiryWarning, warning));
+        await _host.UseAsync(x => x.GetRequiredService<LinkWorker>().RunOnceAsync(Token));
         await _host.UseAsync(async x =>
         {
-            var database = x.GetRequiredService<VardhallDbContext>();
-            database.EnvironmentFiles.Add(new EnvironmentFile { Environment = "test", Timestamp = _host.Time.Now.AddDays(-60), DataFrom = _host.Time.Now.AddDays(-60), SavedAt = _host.Time.Now.AddDays(-60) });
-            await database.SaveChangesAsync(Token).ConfigureAwait(false);
+            var target = new LinkTarget(ItemKind.Container, "registry.example/shop", "1.0");
+            await x.GetRequiredService<IPlaceStore>().ChangeAsync(ItemKind.Environment, "test", null, old => PlaceEditor.Link(old, ItemKind.Environment, "test", [target], null, TimeSpan.FromDays(left), _host.Time.Now, "Key a"), "Key a", Token).ConfigureAwait(false);
         });
 
-        await SetAsync((LimitNames.EnvironmentAge, days));
-
-        Assert.Equal(isOld, (await ReadAsync<EnvironmentDetail>("environment?name=test")).Age.IsOld);
-        Assert.Equal(isOld, Assert.Single(await ReadAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Age.IsOld);
-        Assert.Equal(isOld ? ["test"] : [], (await ReadAsync<Overview>("overview")).OldEnvironments);
+        Assert.Equal(expected, Assert.Single((await ReadAsync<EnvironmentDetail>("environment?name=test")).Reports!).State);
+        Assert.Equal(expected, Assert.Single(await ReadAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Reports);
+        Assert.Equal(expected == EndState.Live ? [] : ["test"], (await ReadAsync<Overview>("overview")).EndingEnvironments);
     }
 
     [Theory]
@@ -106,7 +106,7 @@ public sealed class LimitTests : IAsyncLifetime
     [Fact]
     public async Task AChangeThatNobodySawCountsAfterAMinuteAndTheLastValuesStayWithoutADatabase()
     {
-        await _host.Database.ReadAsync<int>("""INSERT INTO limits VALUES ('environment-age-days', 60, 'ada', now()); SELECT 1""");
+        await _host.Database.ReadAsync<int>("""INSERT INTO limits VALUES ('expiry-days', 60, 'ada', now()); SELECT 1""");
         Assert.Equal(30, await ReadLimitAsync());
 
         _host.Time.Now += LimitCache.Lifetime;
@@ -126,7 +126,7 @@ public sealed class LimitTests : IAsyncLifetime
         async Task<int> ReadLimitAsync()
         {
             var days = 0;
-            await _host.UseAsync(async x => days = (await x.GetRequiredService<LimitCache>().GetAsync(Token).ConfigureAwait(false)).EnvironmentAge.Days);
+            await _host.UseAsync(async x => days = (await x.GetRequiredService<LimitCache>().GetAsync(Token).ConfigureAwait(false)).Expiry.Days);
             return days;
         }
     }
@@ -159,29 +159,29 @@ public sealed class LimitTests : IAsyncLifetime
     [Fact]
     public async Task AChangeStaysAfterARestartAndIsInTheLog()
     {
-        await SetAsync((LimitNames.EnvironmentAge, 200), (LimitNames.SupportEndsSoon, 180));
+        await SetAsync((LimitNames.Expiry, 200), (LimitNames.SupportEndsSoon, 180));
 
         await RestartAsync();
 
         var limits = (await GetAsync()).Limits.ToDictionary(x => x.Name);
-        Assert.Equal((200, true, "admin"), (limits[LimitNames.EnvironmentAge].Value, limits[LimitNames.EnvironmentAge].IsLessStrict(200), limits[LimitNames.EnvironmentAge].ChangedBy));
+        Assert.Equal((200, true, "admin"), (limits[LimitNames.Expiry].Value, limits[LimitNames.Expiry].IsLessStrict(200), limits[LimitNames.Expiry].ChangedBy));
         Assert.Equal((180, false), (limits[LimitNames.SupportEndsSoon].Value, limits[LimitNames.SupportEndsSoon].IsLessStrict(180)));
         Assert.Equal(_host.Time.Now, limits[LimitNames.SupportEndsSoon].ChangedAt);
-        Assert.Contains(_host.Lines, x => x.Contains("The limit environment-age-days is 200. Its default is 30.", StringComparison.Ordinal));
+        Assert.Contains(_host.Lines, x => x.Contains("The limit expiry-days is 200. Its default is 30.", StringComparison.Ordinal));
         Assert.DoesNotContain(_host.Lines, x => x.Contains("The limit short-sbom-percent", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task EachChangeHasItsOwnEntryInTheAuditLog()
     {
-        await SetAsync((LimitNames.EnvironmentAge, 60), (LimitNames.ShortSbom, 40));
-        await SetAsync((LimitNames.EnvironmentAge, 30), (LimitNames.ShortSbom, 40));
+        await SetAsync((LimitNames.Expiry, 60), (LimitNames.ShortSbom, 40));
+        await SetAsync((LimitNames.Expiry, 30), (LimitNames.ShortSbom, 40));
 
         Assert.Equal(
         [
-            ("admin", "Changed a limit", LimitNames.EnvironmentAge, "30 (default)", "60"),
+            ("admin", "Changed a limit", LimitNames.Expiry, "30 (default)", "60"),
             ("admin", "Changed a limit", LimitNames.ShortSbom, "50 (default)", "40"),
-            ("admin", "Set a limit back to its default", LimitNames.EnvironmentAge, "60", "30 (default)"),
+            ("admin", "Set a limit back to its default", LimitNames.Expiry, "60", "30 (default)"),
         ], await GetEntriesAsync());
         // Set back is the same as never set, so a later version can bring another default
         Assert.Equal(1L, await _host.Database.ReadAsync<long>("SELECT count(*) FROM limits"));
@@ -192,7 +192,7 @@ public sealed class LimitTests : IAsyncLifetime
     {
         await _host.Database.ReadAsync<int>("ALTER TABLE audit_entries ADD CONSTRAINT full_disk CHECK (false) NOT VALID; SELECT 1");
 
-        var (status, _) = await SendAsync(_administrator, (await GetAsync()).Version, """{"environment-age-days":60}""");
+        var (status, _) = await SendAsync(_administrator, (await GetAsync()).Version, """{"expiry-days":60}""");
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
         Assert.All((await GetAsync()).Limits, x => Assert.Equal(x.Default, x.Value));
@@ -205,20 +205,21 @@ public sealed class LimitTests : IAsyncLifetime
         // One host for all of them, because each one takes seconds to start
         foreach (var (limits, reason) in new[]
         {
-            ("""{"environment-age-days":60,"enviroment-age-days":60}""", "enviroment-age-days"),
-            ("""{"environment-age-days":60,"support-data-age-days":0}""", "support-data-age-days has to be a whole number from 1 to 365."),
-            ("""{"environment-age-days":60,"support-data-age-days":366}""", "support-data-age-days has to be a whole number from 1 to 365."),
-            ("""{"environment-age-days":60,"support-data-age-days":"week"}""", "support-data-age-days has to be a whole number from 1 to 365."),
-            ("""{"environment-age-days":60,"support-data-age-days":"30"}""", "support-data-age-days has to be a whole number from 1 to 365."),
-            ("""{"environment-age-days":60,"support-data-age-days":1.5}""", "support-data-age-days has to be a whole number from 1 to 365."),
-            ("""{"environment-age-days":60,"support-data-age-days":1e400}""", "support-data-age-days has to be a whole number from 1 to 365."),
-            ("""{"environment-age-days":60,"support-data-age-days":null}""", "support-data-age-days has to be a whole number from 1 to 365."),
-            ("""{"environment-age-days":60,"environment-age-days":61}""", "says it twice"),
-            ("""{"environment-age-days":60,"urgent-likelihood-percent":0.09}""", "urgent-likelihood-percent has to be a number from 0.1 to 20, with two decimals at most."),
-            ("""{"environment-age-days":60,"urgent-likelihood-percent":20.01}""", "urgent-likelihood-percent has to be a number from 0.1 to 20, with two decimals at most."),
-            ("""{"environment-age-days":60,"urgent-likelihood-percent":5.125}""", "urgent-likelihood-percent has to be a number from 0.1 to 20, with two decimals at most."),
-            ("""{"environment-age-days":60,"urgent-likelihood-percent":0.5}""", "urgent-likelihood-severe-percent would be 1, and urgent-likelihood-percent 0.5."),
-            ("""{"environment-age-days":60,"urgent-likelihood-percent":5,"low-risk-likelihood-percent":5.01}""", "low-risk-likelihood-percent would be 5.01, and urgent-likelihood-percent 5."),
+            ("""{"expiry-days":60,"expiri-days":60}""", "expiri-days"),
+            ("""{"expiry-days":60,"support-data-age-days":0}""", "support-data-age-days has to be a whole number from 1 to 365."),
+            ("""{"expiry-days":60,"support-data-age-days":366}""", "support-data-age-days has to be a whole number from 1 to 365."),
+            ("""{"expiry-days":60,"support-data-age-days":"week"}""", "support-data-age-days has to be a whole number from 1 to 365."),
+            ("""{"expiry-days":60,"support-data-age-days":"30"}""", "support-data-age-days has to be a whole number from 1 to 365."),
+            ("""{"expiry-days":60,"support-data-age-days":1.5}""", "support-data-age-days has to be a whole number from 1 to 365."),
+            ("""{"expiry-days":60,"support-data-age-days":1e400}""", "support-data-age-days has to be a whole number from 1 to 365."),
+            ("""{"expiry-days":60,"support-data-age-days":null}""", "support-data-age-days has to be a whole number from 1 to 365."),
+            ("""{"expiry-days":60,"expiry-days":61}""", "says it twice"),
+            ("""{"expiry-days":60,"urgent-likelihood-percent":0.09}""", "urgent-likelihood-percent has to be a number from 0.1 to 20, with two decimals at most."),
+            ("""{"expiry-days":60,"urgent-likelihood-percent":20.01}""", "urgent-likelihood-percent has to be a number from 0.1 to 20, with two decimals at most."),
+            ("""{"expiry-days":60,"urgent-likelihood-percent":5.125}""", "urgent-likelihood-percent has to be a number from 0.1 to 20, with two decimals at most."),
+            ("""{"expiry-days":60,"urgent-likelihood-percent":0.5}""", "urgent-likelihood-severe-percent would be 1, and urgent-likelihood-percent 0.5."),
+            ("""{"expiry-days":60,"urgent-likelihood-percent":5,"low-risk-likelihood-percent":5.01}""", "low-risk-likelihood-percent would be 5.01, and urgent-likelihood-percent 5."),
+            ("""{"expiry-days":7}""", "expiry-warning-days would be 7, and expiry-days 7. The first one has to be lower than the second one."),
             ("null", "does not know"),
         })
         {
@@ -248,11 +249,11 @@ public sealed class LimitTests : IAsyncLifetime
     [Fact]
     public async Task StoredLikelihoodsThatDoNotFitHaveTheirDefaults()
     {
-        await _host.Database.ReadAsync<int>("INSERT INTO limits VALUES ('urgent-likelihood-percent', 2, 'ada', now()), ('low-risk-likelihood-percent', 5, 'ada', now()), ('environment-age-days', 60, 'ada', now()); SELECT 1");
+        await _host.Database.ReadAsync<int>("INSERT INTO limits VALUES ('urgent-likelihood-percent', 2, 'ada', now()), ('low-risk-likelihood-percent', 5, 'ada', now()), ('expiry-days', 60, 'ada', now()); SELECT 1");
         await RestartAsync();
 
         var limits = (await GetAsync()).Limits.ToDictionary(x => x.Name);
-        Assert.Equal((10m, 1m, 1m, 60m), (limits[LimitNames.UrgentLikelihood].Value, limits[LimitNames.SevereLikelihood].Value, limits[LimitNames.LowRiskLikelihood].Value, limits[LimitNames.EnvironmentAge].Value));
+        Assert.Equal((10m, 1m, 1m, 60m), (limits[LimitNames.UrgentLikelihood].Value, limits[LimitNames.SevereLikelihood].Value, limits[LimitNames.LowRiskLikelihood].Value, limits[LimitNames.Expiry].Value));
         Assert.Equal((true, true), (limits[LimitNames.UrgentLikelihood].IsIgnored, limits[LimitNames.LowRiskLikelihood].IsIgnored));
 
         Assert.Contains("The stored value of the limit low-risk-likelihood-percent does not count, because the likelihoods do not fit together, so its default of 1 counts.", (await _administrator.GetAsync<Answer<LimitList>>("GET", "api/limits")).Problems);
@@ -264,6 +265,20 @@ public sealed class LimitTests : IAsyncLifetime
         // The other one counts again too, although nobody named it
         const string Unused = " (not used, because the likelihoods did not fit together)";
         Assert.Equal([("urgent-likelihood-percent", $"2{Unused}", "2"), ("low-risk-likelihood-percent", $"5{Unused}", "2")], (await GetEntriesAsync()).Select(x => (x.Item3, x.Item4, x.Item5)));
+    }
+
+    /// <summary>One pair that does not fit says nothing about the other limits.</summary>
+    [Fact]
+    public async Task AStoredExpiryThatDoesNotFitItsWarningHasItsDefault()
+    {
+        await _host.Database.ReadAsync<int>("INSERT INTO limits VALUES ('expiry-days', 10, 'ada', now()), ('expiry-warning-days', 10, 'ada', now()), ('urgent-likelihood-percent', 5, 'ada', now()); SELECT 1");
+        await RestartAsync();
+
+        var limits = (await GetAsync()).Limits.ToDictionary(x => x.Name);
+
+        Assert.Equal((30m, 7m, 5m), (limits[LimitNames.Expiry].Value, limits[LimitNames.ExpiryWarning].Value, limits[LimitNames.UrgentLikelihood].Value));
+        Assert.Equal((true, true, false), (limits[LimitNames.Expiry].IsIgnored, limits[LimitNames.ExpiryWarning].IsIgnored, limits[LimitNames.UrgentLikelihood].IsIgnored));
+        Assert.Contains("The stored value of the limit expiry-days does not count, because the expiry and its warning do not fit together, so its default of 30 counts.", (await _administrator.GetAsync<Answer<LimitList>>("GET", "api/limits")).Problems);
     }
 
     [Fact]
@@ -294,11 +309,11 @@ public sealed class LimitTests : IAsyncLifetime
 
         foreach (var other in others)
         {
-            Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(other, version, """{"environment-age-days":60}""")).Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(other, version, """{"expiry-days":60}""")).Status);
         }
 
-        Assert.Equal(30, (await viewer.GetAsync<Answer<LimitList>>("GET", "api/limits")).Content.Limits.Single(x => x.Name == LimitNames.EnvironmentAge).Value);
-        Assert.Equal(30, (await editor.GetAsync<Answer<LimitList>>("GET", "api/limits")).Content.Limits.Single(x => x.Name == LimitNames.EnvironmentAge).Value);
+        Assert.Equal(30, (await viewer.GetAsync<Answer<LimitList>>("GET", "api/limits")).Content.Limits.Single(x => x.Name == LimitNames.Expiry).Value);
+        Assert.Equal(30, (await editor.GetAsync<Answer<LimitList>>("GET", "api/limits")).Content.Limits.Single(x => x.Name == LimitNames.Expiry).Value);
     }
 
     [Fact]
@@ -307,11 +322,11 @@ public sealed class LimitTests : IAsyncLifetime
         var version = (await GetAsync()).Version;
 
         var answers = await Task.WhenAll(
-            SendAsync(_administrator, version, """{"environment-age-days":60}"""),
-            SendAsync(_administrator, version, """{"environment-age-days":90}"""));
+            SendAsync(_administrator, version, """{"expiry-days":60}"""),
+            SendAsync(_administrator, version, """{"expiry-days":90}"""));
 
         Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.Conflict], answers.Select(x => x.Status).Order());
-        var value = (await GetAsync()).Limits.Single(x => x.Name == LimitNames.EnvironmentAge).Value;
+        var value = (await GetAsync()).Limits.Single(x => x.Name == LimitNames.Expiry).Value;
         Assert.Equal(answers[0].Status == HttpStatusCode.NoContent ? 60 : 90, value);
         Assert.Single(await GetEntriesAsync());
     }
@@ -319,16 +334,16 @@ public sealed class LimitTests : IAsyncLifetime
     [Fact]
     public async Task AStoredValueThatDoesNotCountAnyMoreCanBeCorrected()
     {
-        await _host.Database.ReadAsync<int>("""INSERT INTO limits VALUES ('environment-age-days', 4000, 'ada', now()), ('from-a-later-version', 1, 'ada', now()); SELECT 1""");
+        await _host.Database.ReadAsync<int>("""INSERT INTO limits VALUES ('expiry-days', 4000, 'ada', now()), ('from-a-later-version', 1, 'ada', now()); SELECT 1""");
         await RestartAsync();
 
         var answer = await _administrator.GetAsync<Answer<LimitList>>("GET", "api/limits");
-        var limit = answer.Content.Limits.Single(x => x.Name == LimitNames.EnvironmentAge);
+        var limit = answer.Content.Limits.Single(x => x.Name == LimitNames.Expiry);
         Assert.Equal((30, true), (limit.Value, limit.IsIgnored));
-        Assert.Contains("environment-age-days", Assert.Single(answer.Problems), StringComparison.Ordinal);
-        Assert.Contains(_host.Lines, x => x.Contains("The stored value of the limit environment-age-days", StringComparison.Ordinal));
+        Assert.Contains("expiry-days", Assert.Single(answer.Problems), StringComparison.Ordinal);
+        Assert.Contains(_host.Lines, x => x.Contains("The stored value of the limit expiry-days", StringComparison.Ordinal));
 
-        await SetAsync((LimitNames.EnvironmentAge, 30));
+        await SetAsync((LimitNames.Expiry, 30));
 
         Assert.Empty((await _administrator.GetAsync<Answer<LimitList>>("GET", "api/limits")).Problems);
         Assert.Equal("from-a-later-version", await _host.Database.ReadAsync<string>("SELECT \"Name\" FROM limits"));

@@ -1,13 +1,20 @@
 @page "/environment/{TabId?}"
-@inherits LimitsComponent
 
 <Loaded T="EnvironmentDetail" Address="@GetAddress("")" Title="@(Name ?? "Environment")" Heading="@(x => x.Name)" IsBelow="true" Tabs="GetTabs" TabId="@TabId">
     <Lead Context="x">@(x.Findings is { } count ? Text.Count(count, "open vulnerability", "open vulnerabilities") : "The number of vulnerabilities is not known"). @(x.Missing.Count > 0 ? $"{Text.Count(x.Missing.Count, "build")} without an SBOM. " : "")@(CountUnchecked(x) switch { null => "The number of components that were not checked is not known. ", 0 => "", var missing => $"{Text.Count(missing.Value, "component")} not checked. " })Last report: <AgeText Value="x.Age" />.</Lead>
     <Aside Context="x"><a class="button" href="vulnerabilities?use=InUse&environment=@Uri.EscapeDataString(x.Name)">See vulnerabilities</a></Aside>
     <ChildContent Context="x">
-        @if (x.Age.IsOld)
+        @if (x.Reports?.Count(r => r.State == EndState.Over) is > 0 and var over)
         {
-            <p class="notice">What is shown here, or a part of it, is from @Limits.Days(LimitNames.EnvironmentAge) ago or more, so something else can run there now. Look whether "vardhall link" still runs for this environment and its cluster. What does not run any more has to be taken away with "vardhall unlink".</p>
+            <p class="notice"><a href="@GetAddress(Reported)">@Text.Count(over, "report") @(over == 1 ? "is" : "are") over</a>, so something else can run there now. Look whether "vardhall link" still runs for this environment. What does not run any more has to be taken away with "vardhall unlink".</p>
+        }
+        @if (x.Reports?.Where(r => r.State == EndState.Soon).ToList() is { Count: > 0 } soon)
+        {
+            <p class="notice"><a href="@GetAddress(Reported)">@Text.Count(soon.Count, "report") @(soon.Count == 1 ? "ends" : "end") soon</a>, the first one <Moment Value="soon[0].EndsAt" WithSeconds="false" />. A new "vardhall link" or "vardhall renew" starts the time again.</p>
+        }
+        @if (x.OldClusters.Count > 0)
+        {
+            <p class="notice">For its cluster @foreach (var cluster in x.OldClusters) { <a href="environment?name=@Uri.EscapeDataString(cluster)">@cluster</a> }, nobody repeated in time what it shares, so something else can run there now.</p>
         }
         @switch (Tab.Find(GetTabs(x), TabId).Id)
         {
@@ -23,6 +30,11 @@
                         <Header><th scope="col" class="w45">Bundle</th><th scope="col"><div class="title">Its containers here <Help About="Its containers here" Text="How many containers of the bundle are in use here. A bundle that nobody linked is here only because of its containers." /></div></th></Header>
                         <Row Context="match"><th scope="row"><BuildRef Build="match.Bundle" /></th><td>@match.Used of @Text.Number(match.Total)@if (!match.IsLinked) { <small>Not linked</small> }</td></Row>
                     </LongTable>
+                </section>
+                break;
+            case Reported:
+                <section class="card">
+                    <ReportTable Items="x.Reports ?? []" Label="Reported" Empty="@(x.Reports == null ? "The reports could not be read." : "Nothing was reported.")" />
                 </section>
                 break;
             case NotChecked:
@@ -47,6 +59,7 @@
     private const string Clusters = "cluster";
     private const string Bundles = "bundles";
     private const string NotChecked = "not-checked";
+    private const string Reported = "reported";
 
     [Parameter]
     public string? TabId { get; set; }
@@ -61,6 +74,7 @@
         new(Clusters, "Cluster", GetAddress(Clusters), environment.Clusters.Count),
         new(Bundles, "Bundles", GetAddress(Bundles), environment.Bundles.Count),
         new(NotChecked, "Not checked", GetAddress(NotChecked), environment.Missing.Count + CountUnchecked(environment)),
+        new(Reported, "Reported", GetAddress(Reported), environment.Reports?.Count),
     ];
 
     // Null when a part of it is not known, so it never looks smaller than it is

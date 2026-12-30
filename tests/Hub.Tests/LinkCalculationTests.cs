@@ -49,11 +49,11 @@ public sealed class LinkCalculationTests
     [Fact]
     public void AListTakesNothingAwayThatWasReportedAfterIt()
     {
-        var first = PlaceEditor.Link(null, ItemKind.Environment, "test", [Container(Ingress, "1"), Cluster("old")], null, _now.AddHours(-9), "Key a").Place;
+        var first = PlaceEditor.Link(null, ItemKind.Environment, "test", [Container(Ingress, "1"), Cluster("old")], null, TimeSpan.FromDays(30), _now.AddHours(-9), "Key a").Place;
         var old = Link(first, Container(Shop, "2"), Cluster("new")).Place;
         var file = new EnvironmentSbom { Name = "test", Cluster = "old", Timestamp = _now.AddHours(-7), IsComplete = true, Containers = new HashSet<ContainerReference> { new() { Name = Shop, Version = "1" } } };
 
-        var change = PlaceEditor.Link(old, ItemKind.Environment, "test", [Container(Shop, "1"), Cluster("old")], file, _now, "Key a");
+        var change = PlaceEditor.Link(old, ItemKind.Environment, "test", [Container(Shop, "1"), Cluster("old")], file, TimeSpan.FromDays(30), _now, "Key a");
 
         Assert.Equal(["clusters/new", $"containers/{Shop}/1", $"containers/{Shop}/2"], GetPaths(change.Place));
         Assert.Equal([$"containers/{Ingress}/1"], change.Removed.Select(x => x.Path));
@@ -78,7 +78,7 @@ public sealed class LinkCalculationTests
         Assert.Null(Assert.Single(first.Links).DataFrom);
         Assert.Equal(_now, Assert.Single(LinkFile(first, _now, true, (Shop, "1")).Place!.Links).DataFrom);
 
-        var old = PlaceEditor.Link(null, ItemKind.Environment, "test", [Container(Shop, "1")], null, _now.AddDays(-9), "Key a").Place;
+        var old = PlaceEditor.Link(null, ItemKind.Environment, "test", [Container(Shop, "1")], null, TimeSpan.FromDays(30), _now.AddDays(-9), "Key a").Place;
         Assert.Equal([_now.AddDays(-9), _now], LinkFile(old, _now, false, (Shop, "1"), (Shop, "2")).Place!.Links.Select(x => x.DataFrom!.Value).Order());
     }
 
@@ -100,7 +100,7 @@ public sealed class LinkCalculationTests
     {
         var old = Link(null, Bundle("suite", "1"), Container(Shop, "1")).Place;
 
-        var place = PlaceEditor.Link(old, ItemKind.Environment, "test", [Bundle("suite", "1")], null, _now.AddDays(10), "Key b").Place!;
+        var place = PlaceEditor.Link(old, ItemKind.Environment, "test", [Bundle("suite", "1")], null, TimeSpan.FromDays(30), _now.AddDays(10), "Key b").Place!;
 
         var links = place.Links.ToDictionary(x => x.Target.Kind);
         Assert.Equal((_now.AddDays(10), "Key b", _now.AddDays(40)), (links[ItemKind.Bundle].DataFrom, links[ItemKind.Bundle].RenewedBy, links[ItemKind.Bundle].EndsAt));
@@ -211,7 +211,7 @@ public sealed class LinkCalculationTests
         List<Bundle> bundles = [CreateBundle(suite, (Shop, "1", [("cart", "1")]))];
         UncheckedContainer[] running = [new("contoso/old", new ContainerReference { Name = "registry.example.com/web/gone", Version = "1" })];
 
-        var places = TagReader.Read(projects, new BundleLinks(projects, bundles, []), running, new Dictionary<string, FileAge> { ["contoso/test"] = new(_now, _now.AddDays(-1), _now) }, _now);
+        var places = TagReader.Read(projects, new BundleLinks(projects, bundles, []), running, new Dictionary<string, FileAge> { ["contoso/test"] = new(_now, _now.AddDays(-1), _now) }, TimeSpan.FromDays(30), _now);
 
         Assert.Equal(["environments/alone", "clusters/cluster-1", "environments/contoso/old", "environments/contoso/test"], places.Select(x => x.Path));
         Assert.Equal([$"containers/{Ingress}/1"], GetPaths(places[1]));
@@ -245,12 +245,12 @@ public sealed class LinkCalculationTests
 
     private static PlaceChange Link(Place? old, params LinkTarget[] targets) => Link(old, ItemKind.Environment, "test", targets);
 
-    private static PlaceChange Link(Place? old, ItemKind kind, string name, params LinkTarget[] targets) => PlaceEditor.Link(old, kind, name, targets, null, _now, "Key a");
+    private static PlaceChange Link(Place? old, ItemKind kind, string name, params LinkTarget[] targets) => PlaceEditor.Link(old, kind, name, targets, null, TimeSpan.FromDays(30), _now, "Key a");
 
     private static PlaceChange LinkFile(Place? old, DateTimeOffset time, bool isComplete, params (string Name, string Version)[] containers)
     {
         var file = new EnvironmentSbom { Name = "test", Timestamp = time, IsComplete = isComplete, Containers = containers.Select(x => new ContainerReference { Name = x.Name, Version = x.Version }).ToHashSet() };
-        return PlaceEditor.Link(old, ItemKind.Environment, "test", [.. file.Containers.Select(LinkTarget.Create)], file, _now, "Key a");
+        return PlaceEditor.Link(old, ItemKind.Environment, "test", [.. file.Containers.Select(LinkTarget.Create)], file, TimeSpan.FromDays(30), _now, "Key a");
     }
 
     private static IEnumerable<string> GetPaths(Place? place) => place!.Links.Select(x => x.Target.Path).Order(StringComparer.Ordinal);

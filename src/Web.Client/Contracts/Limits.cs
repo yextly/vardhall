@@ -3,8 +3,11 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 /// <summary>The names of the limits that an instance can set. The wiki and the audit log use them too.</summary>
 public static class LimitNames
 {
-    /// <summary>After this time without a new file, something else can run in an environment.</summary>
-    public const string EnvironmentAge = "environment-age-days";
+    /// <summary>For so long a build or a report of what runs somewhere counts, unless somebody renews it.</summary>
+    public const string Expiry = "expiry-days";
+
+    /// <summary>For so long the pages announce it before.</summary>
+    public const string ExpiryWarning = "expiry-warning-days";
 
     /// <summary>Older support dates get a warning.</summary>
     public const string SupportDataAge = "support-data-age-days";

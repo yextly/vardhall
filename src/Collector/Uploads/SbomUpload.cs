@@ -13,6 +13,8 @@ internal sealed partial record SbomUpload
 {
     /// <summary>The type of a container.</summary>
     public const string Container = "container";
+    public const string Bundle = "platform";
+    public const string Cluster = "cluster";
 
     /// <summary>As much as Dependency-Track 5.2.3 accepts without a setting of its own.</summary>
     public const int MaximumSize = 100 * 1024 * 1024;
@@ -103,13 +105,13 @@ internal sealed partial record SbomUpload
         }
 
         IReadOnlyList<ContainerContent> contents = [];
-        if ((type == "platform") && ClusterBomCompleter.IsCluster(bom))
+        if ((type == Bundle) && ClusterBomCompleter.IsCluster(bom))
         {
             ClusterBomCompleter.CheckNames(bom);
-            type = "cluster";
+            type = Cluster;
         }
 
-        if (type == "platform")
+        if (type == Bundle)
         {
             contents = BundleFile.IsBundle(bom)
                 ? BundleFile.Check(bom)
@@ -130,7 +132,7 @@ internal sealed partial record SbomUpload
         {
             contents = type == Container
                 ? [new ContainerContent(new ContainerReference { Name = name, Version = version }, ReadApplications(applications))]
-                : throw new CollectionException($"Only the SBOM of a container can say which applications are inside, and this one describes: {type}.{(type == "platform" ? " A bundle lists them in its file." : "")}");
+                : throw new CollectionException($"Only the SBOM of a container can say which applications are inside, and this one describes: {type}.{(type == Bundle ? " A bundle lists them in its file." : "")}");
         }
 
         return new SbomUpload { Name = name, Version = version, Type = type, ComponentCount = count, IsLatest = isLatest, Line = line, Contents = contents, Content = content };

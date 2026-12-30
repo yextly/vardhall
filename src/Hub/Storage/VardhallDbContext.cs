@@ -57,6 +57,11 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
 
     public DbSet<StoredLink> Links => Set<StoredLink>();
 
+    public DbSet<StoredBuild> Builds => Set<StoredBuild>();
+
+    /// <summary>Always one row.</summary>
+    public DbSet<StoredExpiry> Expiry => Set<StoredExpiry>();
+
     /// <summary>Brings the tables up to date, one set-up at a time. The lock of the framework ends after each step, so two of them could do the next one twice.</summary>
     public async Task UpdateTablesAsync(CancellationToken cancellationToken)
     {
@@ -98,7 +103,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
         Database.ExecuteSqlAsync($"SELECT 1 FROM installation FOR UPDATE", cancellationToken);
 
     /// <summary>Lets one transaction at a time change these environments or clusters, also when they are not there yet. The others do not wait.</summary>
-    /// <param name="names">Always in the same order.</param>
+    /// <param name="names">In any order.</param>
     /// <param name="cancellationToken">Stops the waiting.</param>
     public async Task LockPlacesAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
@@ -120,6 +125,90 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     /// <summary>Lets one transaction at a time change the limits. Two of them could otherwise both think that they are the first.</summary>
     public Task LockLimitsAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({LimitsLock})", cancellationToken);
+
+    /// <summary>Lets one transaction at a time change what the expiry does.</summary>
+    public Task LockExpiryAsync(CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"SELECT 1 FROM expiry FOR UPDATE", cancellationToken);
+
+    /// <summary>Gives builds a time. Two calls at the same moment do not disturb each other.</summary>
+    /// <param name="builds">Each one once.</param>
+    /// <param name="isRenewed">Whether a time that is there starts again. It never becomes shorter.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    public Task KeepBuildsAsync(IReadOnlyCollection<StoredBuild> builds, bool isRenewed, CancellationToken cancellationToken)
+    {
+        // Always in the same order, so two calls never wait for each other
+        var sorted = builds.OrderBy(x => x.Kind).ThenBy(x => x.Key, StringComparer.Ordinal).ThenBy(x => x.Version, StringComparer.Ordinal).ToList();
+        if (sorted.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var (kinds, keys, versions, names) = (sorted.Select(x => x.Kind.ToString()).ToArray(), sorted.Select(x => x.Key).ToArray(), sorted.Select(x => x.Version).ToArray(), sorted.Select(x => x.Name).ToArray());
+        var (endsAt, renewedAt, renewedBy) = (sorted[0].EndsAt, sorted[0].RenewedAt, sorted[0].RenewedBy);
+        return isRenewed
+            ? Database.ExecuteSqlAsync(
+                $"""
+                INSERT INTO builds ("Kind", "Key", "Version", "Name", "EndsAt", "RenewedAt", "RenewedBy")
+                SELECT kind, key, version, name, {endsAt}, {renewedAt}, {renewedBy} FROM unnest({kinds}, {keys}, {versions}, {names}) AS new (kind, key, version, name)
+                ON CONFLICT ("Kind", "Key", "Version") DO UPDATE SET "EndsAt" = GREATEST(builds."EndsAt", EXCLUDED."EndsAt"), "RenewedAt" = EXCLUDED."RenewedAt", "RenewedBy" = EXCLUDED."RenewedBy", "AnnouncedAt" = NULL
+                """,
+                cancellationToken)
+            : Database.ExecuteSqlAsync(
+                $"""
+                INSERT INTO builds ("Kind", "Key", "Version", "Name", "EndsAt", "RenewedAt", "RenewedBy")
+                SELECT kind, key, version, name, {endsAt}, {renewedAt}, {renewedBy} FROM unnest({kinds}, {keys}, {versions}, {names}) AS new (kind, key, version, name)
+                ON CONFLICT DO NOTHING
+                """,
+                cancellationToken);
+    }
+
+    /// <summary>Lets one transaction at a time change the builds. For one that changes many of them.</summary>
+    public Task LockBuildsAsync(CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"LOCK TABLE builds IN SHARE ROW EXCLUSIVE MODE", cancellationToken);
+
+    /// <summary>Says since when the pages announce the end of builds. One that somebody renewed meanwhile stays as it is.</summary>
+    /// <param name="builds">Each one once, as it was read.</param>
+    /// <param name="at">Null when they do not end soon any more.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    public async Task AnnounceBuildsAsync(IReadOnlyCollection<StoredBuild> builds, DateTimeOffset? at, CancellationToken cancellationToken)
+    {
+        if (builds.Count == 0)
+        {
+            return;
+        }
+
+        await LockBuildsAsync(cancellationToken).ConfigureAwait(false);
+        var (kinds, keys, versions, ends, renewals) = Split(builds);
+        await Database.ExecuteSqlAsync(
+            $"""
+            UPDATE builds SET "AnnouncedAt" = {at} FROM unnest({kinds}, {keys}, {versions}, {ends}, {renewals}) AS old (kind, key, version, ends, renewed)
+            WHERE "Kind" = kind AND "Key" = key AND "Version" = version AND "EndsAt" = ends AND "RenewedAt" = renewed
+            """,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Takes builds away. One that somebody renewed meanwhile stays.</summary>
+    /// <param name="builds">Each one once, as it was read.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    public async Task ForgetBuildsAsync(IReadOnlyCollection<StoredBuild> builds, CancellationToken cancellationToken)
+    {
+        if (builds.Count == 0)
+        {
+            return;
+        }
+
+        await LockBuildsAsync(cancellationToken).ConfigureAwait(false);
+        var (kinds, keys, versions, ends, renewals) = Split(builds);
+        await Database.ExecuteSqlAsync(
+            $"""
+            DELETE FROM builds USING unnest({kinds}, {keys}, {versions}, {ends}, {renewals}) AS old (kind, key, version, ends, renewed)
+            WHERE "Kind" = kind AND "Key" = key AND "Version" = version AND "EndsAt" = ends AND "RenewedAt" = renewed
+            """,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static (string[] Kinds, string[] Keys, string[] Versions, DateTimeOffset[] Ends, DateTimeOffset[] Renewals) Split(IReadOnlyCollection<StoredBuild> builds) =>
+        ([.. builds.Select(x => x.Kind.ToString())], [.. builds.Select(x => x.Key)], [.. builds.Select(x => x.Version)], [.. builds.Select(x => x.EndsAt)], [.. builds.Select(x => x.RenewedAt)]);
 
     /// <summary>Two readers can do it at the same time.</summary>
     public Task KeepAttacksAsync(string[] numbers, DateTimeOffset now, CancellationToken cancellationToken) =>
@@ -280,6 +369,20 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.Property(l => l.Id).ValueGeneratedNever();
             x.Property(l => l.Kind).HasConversion<string>().HasMaxLength(20);
             x.Property(l => l.RenewedBy).HasMaxLength(300);
+        });
+        builder.Entity<StoredBuild>(x =>
+        {
+            x.ToTable("builds");
+            x.HasKey(b => new { b.Kind, b.Key, b.Version });
+            x.Property(b => b.Kind).HasConversion<string>().HasMaxLength(20);
+            x.Property(b => b.RenewedBy).HasMaxLength(300);
+        });
+        builder.Entity<StoredExpiry>(x =>
+        {
+            x.ToTable("expiry");
+            x.Property(e => e.Id).ValueGeneratedNever();
+            x.Property(e => e.Mode).HasConversion<string>().HasMaxLength(20);
+            x.Property(e => e.ChangedBy).HasMaxLength(300);
         });
     }
 }

@@ -3,12 +3,13 @@ using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 
 namespace Yextly.Vardhall.Hub.Links;
 
 /// <summary>Records what runs in an environment or a cluster. It answers when that is saved, and <see cref="LinkWorker"/> tells Dependency-Track later.</summary>
-internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorker worker, TimeProvider clock)
+internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorker worker, LimitCache limits, TimeProvider clock)
 {
     /// <param name="request">What the command sent.</param>
     /// <param name="isLinking">False when it does not run there any more.</param>
@@ -25,6 +26,11 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorke
             throw new CollectionException("A file can only say what runs there.");
         }
 
+        if (!isLinking && (request.Days != null))
+        {
+            throw new CollectionException("The days only say how long something counts that runs there.");
+        }
+
         List<LinkTarget> targets = request.File is { } file
             ? [.. file.Containers.Select(LinkTarget.Create), .. string.IsNullOrWhiteSpace(file.Cluster) ? Enumerable.Empty<LinkTarget>() : [new LinkTarget(ItemKind.Cluster, file.Cluster.Trim(), null)]]
             : [.. paths.Select(x => new LinkTarget(x.Kind, x.Name, x.Version))];
@@ -36,7 +42,9 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorke
         var name = EnvironmentTags.Normalize(place.Name);
         var cluster = targets.Find(x => x.Kind == ItemKind.Cluster) is { } on ? EnvironmentTags.Normalize(on.Name) : null;
         var now = clock.GetUtcNow();
-        PlaceChange Change(Place? old) => isLinking ? PlaceEditor.Link(old, place.Kind, name, targets, request.File, now, who) : PlaceEditor.Unlink(old, targets);
+        var current = await limits.GetAsync(cancellationToken).ConfigureAwait(false);
+        var duration = request.Days is { } days ? TimeSpan.FromDays(days) : current.Expiry;
+        PlaceChange Change(Place? old) => isLinking ? PlaceEditor.Link(old, place.Kind, name, targets, request.File, duration, now, who) : PlaceEditor.Unlink(old, targets);
 
         // Before the change, so that nothing is saved when the builds cannot be read
         var snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
@@ -68,10 +76,10 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorke
             }
         }
 
-        return Describe(snapshot, change, request.File, isLinking);
+        return Describe(snapshot, change, request.File, isLinking, current.Expiry);
     }
 
-    private static LinkResult Describe(Snapshot snapshot, PlaceChange change, EnvironmentSbom? file, bool isLinking)
+    private static LinkResult Describe(Snapshot snapshot, PlaceChange change, EnvironmentSbom? file, bool isLinking, TimeSpan oldest)
     {
         // What the cluster shares is said when the cluster is linked
         var content = change.Place == null ? new PlaceContent() : snapshot.Usage.Follow(change.Place with { Links = [.. change.Place.Links.Where(x => x.Target.Kind != ItemKind.Cluster)] });
@@ -97,19 +105,19 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, LinkWorke
             [
                 .. change.Newer.Select(x => $"{x.Path} was reported after the list was made, so it stays, although the list says something else."),
                 .. clusters.Where(x => !reported.Contains(EnvironmentTags.Normalize(x.Name))).Select(x => $"Nobody reported what {x.Path} runs, so what it shares is missing here. Is the name right? If it is, use \"vardhall link {x.Path}\" with what runs there."),
-                .. FindProblems(snapshot, notChecked, file),
+                .. FindProblems(snapshot, notChecked, file, oldest),
             ],
         };
     }
 
-    private static IEnumerable<string> FindProblems(Snapshot snapshot, List<LinkTarget> notChecked, EnvironmentSbom? file)
+    private static IEnumerable<string> FindProblems(Snapshot snapshot, List<LinkTarget> notChecked, EnvironmentSbom? file, TimeSpan oldest)
     {
         if (file?.IsComplete == false)
         {
             yield return "The file is incomplete, so nothing was taken away.";
         }
 
-        if ((file != null) && (file.Timestamp < snapshot.ReadAt - PlaceEditor.Duration))
+        if ((file != null) && (file.Timestamp < snapshot.ReadAt - oldest))
         {
             yield return $"The file is old, from {file.Timestamp.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.";
         }

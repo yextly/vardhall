@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Links;
@@ -67,6 +68,9 @@ internal static class WebHost
         // Without a sign-in there is no database
         builder.Services.AddSingleton(typeof(IAnswerStore), signIn.IsOn ? typeof(DatabaseAnswerStore) : typeof(MemoryAnswerStore));
         builder.Services.AddSingleton(typeof(IPlaceStore), signIn.IsOn ? typeof(DatabasePlaceStore) : typeof(MemoryPlaceStore));
+        builder.Services.AddSingleton(typeof(IExpiryStore), signIn.IsOn ? typeof(DatabaseExpiryStore) : typeof(MemoryExpiryStore));
+        builder.Services.AddSingleton<ExpiryRound>();
+        builder.Services.AddSingleton<RenewService>();
         builder.Services.AddSingleton(typeof(IEarlierEnvironments), signIn.IsOn ? typeof(DatabaseEarlierEnvironments) : typeof(NoEarlierEnvironments));
         builder.Services.AddSingleton(typeof(IContainerContents), signIn.IsOn ? typeof(DatabaseContainerContents) : typeof(MemoryContainerContents));
         builder.Services.AddSingleton<LimitCache>();
@@ -123,6 +127,7 @@ internal static class WebHost
         CommandApi.Map(group);
         DecisionApi.Map(group, signIn);
         ExceptionApi.Map(group, signIn);
+        ExpiryApi.Map(group, signIn);
         RuleApi.Map(group, signIn);
         LimitApi.Map(group, signIn);
         Api.Map(group, signIn);

@@ -283,7 +283,7 @@ public sealed class LinkCommandTests : IAsyncLifetime
     {
         _folder.Write("list.json", Create("contoso/test", (EnvironmentFile.Shop, "2.0")).ToJsonString());
 
-        Assert.Equal(LinkCommand.Failed, await LinkCommand.RunAsync(_host.CreateClient(), place, [], new FileInfo(_folder.GetPath("list.json")), false, _output, _error, Token));
+        Assert.Equal(LinkCommand.Failed, await LinkCommand.RunAsync(_host.CreateClient(), place, [], new FileInfo(_folder.GetPath("list.json")), null, false, _output, _error, Token));
 
         Assert.Contains("The file is for environments/contoso/test", _error.ToString(), StringComparison.Ordinal);
         Assert.Empty(Hub.Paths);
@@ -300,7 +300,7 @@ public sealed class LinkCommandTests : IAsyncLifetime
             _folder.Write("list.json", content);
         }
 
-        Assert.Equal(LinkCommand.Failed, await LinkCommand.RunAsync(_host.CreateClient(), Test, [], new FileInfo(_folder.GetPath("list.json")), false, _output, _error, Token));
+        Assert.Equal(LinkCommand.Failed, await LinkCommand.RunAsync(_host.CreateClient(), Test, [], new FileInfo(_folder.GetPath("list.json")), null, false, _output, _error, Token));
 
         Assert.StartsWith("Nothing was changed. ", _error.ToString(), StringComparison.Ordinal);
         Assert.Empty(Hub.Paths);
@@ -431,7 +431,7 @@ public sealed class LinkCommandTests : IAsyncLifetime
     {
         using var output = new StringWriter { NewLine = "\n" };
         Assert.True(await ListCommand.RunAsync(_host.CreateClient(), path, false, output, _error, Token) == ListCommand.Done, _error.ToString());
-        return output.ToString();
+        return TreeText.RemoveTimes(output.ToString());
     }
 
     private async Task<string> LinkAsync(string place, params string[] paths)
@@ -444,12 +444,12 @@ public sealed class LinkCommandTests : IAsyncLifetime
     private Task<int> LinkFileAsync(JsonObject file)
     {
         _folder.Write("list.json", file.ToJsonString());
-        return LinkCommand.RunAsync(_host.CreateClient(), Test, [], new FileInfo(_folder.GetPath("list.json")), false, _output, _error, Token);
+        return LinkCommand.RunAsync(_host.CreateClient(), Test, [], new FileInfo(_folder.GetPath("list.json")), null, false, _output, _error, Token);
     }
 
     private Task<int> RunAsync(string place, params string[] paths) => RunAsync(place, isDryRun: false, paths);
 
-    private Task<int> RunAsync(string place, bool isDryRun, params string[] paths) => LinkCommand.RunAsync(_host.CreateClient(), place, paths, null, isDryRun, _output, _error, Token);
+    private Task<int> RunAsync(string place, bool isDryRun, params string[] paths) => LinkCommand.RunAsync(_host.CreateClient(), place, paths, null, null, isDryRun, _output, _error, Token);
 
     private Task<int> RunUnlinkAsync(string place, params string[] paths) => LinkCommand.RunUnlinkAsync(_host.CreateClient(), place, paths, false, _output, _error, Token);
 }

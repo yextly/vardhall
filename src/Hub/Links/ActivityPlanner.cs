@@ -1,5 +1,6 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Reading;
 
 namespace Yextly.Vardhall.Hub.Links;
@@ -26,27 +27,45 @@ internal static class ActivityPlanner
             .ThenBy(x => x.Project.ToString(), StringComparer.Ordinal)];
     }
 
-    /// <summary>What an environment uses, with the bundles that describe it, the newest builds, and what these contain.</summary>
+    /// <summary>The newest builds and what these contain. They stay without a time, because they are delivered next. What a person marked for pruning does not.</summary>
+    public static HashSet<Guid> FindKept(Snapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        // Each kind apart, because a bundle can have the name of an application
+        var bundles = FindNewest([.. snapshot.Bundles.Select(x => x.Project)]);
+        var kept = bundles.Concat(FindNewest([.. snapshot.Projects.Where(x => x.IsContainer)])).Concat(FindNewest([.. snapshot.Projects.Where(x => x.IsApplication && (x.LastImport != null))])).ToHashSet();
+        // A cluster has one version at a time
+        kept.UnionWith(snapshot.Projects.Where(x => x.IsCluster && x.IsLatest && Snapshot.HasSbom(x)).Select(x => x.Uuid));
+        AddContent(snapshot, kept, bundles);
+        return kept;
+    }
+
+    /// <summary>What an environment uses, with the bundles that describe it, what somebody uploaded or renewed lately, and what stays anyway.</summary>
     private static HashSet<Guid> FindNeeded(Snapshot snapshot)
     {
-        var bundles = snapshot.Bundles.Select(x => x.Project).ToList();
-        // Each kind apart, because a bundle can have the name of an application
-        var newestBundles = FindNewest(bundles);
-        var newest = newestBundles.Concat(FindNewest([.. snapshot.Projects.Where(x => x.IsContainer)])).Concat(FindNewest(snapshot.Links.Applications)).ToHashSet();
-        // A cluster has one version at a time
-        var needed = snapshot.Projects.Where(x => snapshot.IsInUse(x) || newest.Contains(x.Uuid) || (x.IsCluster && x.IsLatest && Snapshot.HasSbom(x))).Select(x => x.Uuid).ToHashSet();
+        var needed = FindKept(snapshot);
+        needed.UnionWith(snapshot.Projects.Where(snapshot.IsInUse).Select(x => x.Uuid));
         // Also one that nobody linked, because without it nobody knows what is inside of its containers
         needed.UnionWith(snapshot.Bundles.Where(x => x.Containers.Keys.Any(c => snapshot.Usage.GetPlaces(c).Any())).Select(x => x.Project.Uuid));
+        // Not the first time that Vardhall gave to each build, because nobody asked for that
+        var renewed = snapshot.Projects
+            .Where(x => ExpiryRecord.CanEnd(x) && !VersionLines.IsMarkedForPruning(x) && (snapshot.Expiry?.Record.Find(x) is { } time) && time.IsAskedFor && (time.EndsAt > snapshot.ReadAt))
+            .Select(x => x.Uuid)
+            .ToHashSet();
+        needed.UnionWith(renewed);
+        AddContent(snapshot, needed, renewed);
+        return needed;
+    }
 
-        // What the newest bundle delivers stays checked too, because it is delivered next. What a person marked for pruning does not
-        var containers = snapshot.Bundles.Where(x => newestBundles.Contains(x.Project.Uuid)).SelectMany(x => x.Containers.Keys).SelectMany(snapshot.GetContainers).Where(x => !VersionLines.IsMarkedForPruning(x));
-        needed.UnionWith(containers.Select(x => x.Uuid));
-        var applications = snapshot.Projects.Where(x => x.IsContainer && needed.Contains(x.Uuid))
+    private static void AddContent(Snapshot snapshot, HashSet<Guid> builds, HashSet<Guid> bundles)
+    {
+        builds.UnionWith(snapshot.Bundles.Where(x => bundles.Contains(x.Project.Uuid)).SelectMany(x => x.Containers).SelectMany(x => snapshot.GetContainers(x.Key).Concat(x.Value.SelectMany(snapshot.Links.GetProjects))).Where(x => !VersionLines.IsMarkedForPruning(x)).Select(x => x.Uuid));
+        builds.UnionWith(snapshot.Projects.Where(x => x.IsContainer && builds.Contains(x.Uuid))
             .SelectMany(x => snapshot.Links.GetApplications(x.Name, x.Version))
             .SelectMany(snapshot.Links.GetProjects)
-            .Where(x => !VersionLines.IsMarkedForPruning(x));
-        needed.UnionWith(applications.Select(x => x.Uuid));
-        return needed;
+            .Where(x => !VersionLines.IsMarkedForPruning(x))
+            .Select(x => x.Uuid));
     }
 
     private static HashSet<Guid> FindNewest(IReadOnlyList<HubProject> projects) =>

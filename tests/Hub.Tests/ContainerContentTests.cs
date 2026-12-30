@@ -111,7 +111,7 @@ public sealed class ContainerContentTests : IAsyncLifetime
 
         Assert.Equal(
             [$"{ShopPath} and bundles/contoso-suite/7.1 name different applications, and the container counts. Only the container has {Cart}. Only the bundle has applications/shop-cart/3.0.0."],
-            _output.ToString().Split('\n').Skip(1).SkipLast(1));
+            _output.ToString().Split('\n').Skip(2).SkipLast(1));
         Assert.Equal(
             $"bundles/contoso-suite/7.1\n  containers/registry.example.com/ingress/4.2.0\n    applications/proxy/1.0  (no SBOM)\n  {ShopPath}\n    {Cart}\n",
             await ShowAsync("bundles/contoso-suite/7.1"));
@@ -122,12 +122,12 @@ public sealed class ContainerContentTests : IAsyncLifetime
         // The bundle says it when it comes later. The case of a name does not count
         _output.GetStringBuilder().Clear();
         await UploadBundleAsync(("Shop-Cart", "3.1.0"));
-        Assert.Single(_output.ToString().Split('\n').SkipLast(1));
+        Assert.Equal(2, _output.ToString().Split('\n').SkipLast(1).Count());
         _output.GetStringBuilder().Clear();
         await UploadBundleAsync(("shop-cart", "3.1.0"), ("shop-reports", "2.0.0"));
         Assert.Equal(
             [$"{ShopPath} and bundles/contoso-suite/8.0 name different applications, and the container counts. Only the bundle has {Reports}."],
-            _output.ToString().Split('\n').Skip(1).SkipLast(1));
+            _output.ToString().Split('\n').Skip(2).SkipLast(1));
     }
 
     [Fact]
@@ -303,7 +303,7 @@ public sealed class ContainerContentTests : IAsyncLifetime
         _host.Time.Now = EnvironmentFile.Now;
         using var folder = new TemporaryFolder();
         folder.Write("test.json", EnvironmentFile.Create(environment, null, (Shop, "1.4.0")).ToJsonString());
-        Assert.True(await LinkCommand.RunAsync(_host.CreateClient(), $"clusters/{environment}", [], new FileInfo(folder.GetPath("test.json")), false, _output, _error, Token) != LinkCommand.Failed, _error.ToString());
+        Assert.True(await LinkCommand.RunAsync(_host.CreateClient(), $"clusters/{environment}", [], new FileInfo(folder.GetPath("test.json")), null, false, _output, _error, Token) != LinkCommand.Failed, _error.ToString());
         await _host.Services.GetRequiredService<LinkWorker>().RunOnceAsync(Token);
     }
 
@@ -311,7 +311,7 @@ public sealed class ContainerContentTests : IAsyncLifetime
     {
         _output.GetStringBuilder().Clear();
         Assert.True(await ListCommand.RunAsync(_host.CreateClient(), path, holders, _output, _error, Token) == ListCommand.Done, _error.ToString());
-        return _output.ToString();
+        return TreeText.RemoveTimes(_output.ToString());
     }
 
     private async Task<T> GetAsync<T>(string address)

@@ -98,6 +98,7 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 
 - It ends with 0 only when Dependency-Track has imported the SBOM, which it waits for, about ten minutes at most
 - **A failed upload can leave an empty entry, which looks safe.** The message says so. Upload a valid SBOM under the same version
+- It says until when the build [counts by itself](Expiry.md). The same upload again starts the time again
 - An SBOM without components is refused
 - The limit is 100 MB, and 30 MB when it is compressed for the way to Vardhall. A proxy in between can allow less
 
@@ -127,6 +128,7 @@ vardhall link environments/contoso/test --from contoso-test.cdx.json --hub https
 - **A bundle brings its containers and their applications.** What a cluster runs counts for each environment on it
 - **A new version of a bundle replaces the old one,** and a new cluster the old cluster. Everything else stays, also another version of the same container, until `unlink` takes it away
 - `--from` reads an [environment SBOM](Environment-SBOMs.md) with all containers. When it is complete, containers that it does not list are not there any more. Bundles and applications stay
+- What it names counts there [for 30 days](Expiry.md) by default, so repeat it, for example each week. `--days 90` gives more time
 - `--dry-run` shows what would change
 - **Look at what it lists as not checked.** That runs there and has no SBOM. One that was uploaded under another name is named too
 - When one path is wrong, nothing is saved. It is safe to repeat, and calls for different environments can run at the same time
@@ -144,6 +146,24 @@ vardhall unlink environments/contoso/test containers/registry.example.com/web/sh
 
 An environment without anything is gone. The builds stay, and stay checked.
 
+## renew
+
+Starts the [time](Expiry.md) of something again, 30 days by default. The key is for "Reporting what runs":
+
+```bash
+vardhall renew environments/contoso/test --hub https://vardhall.example.com
+vardhall renew bundles/contoso-suite/7.1 --days 90 --hub https://vardhall.example.com
+```
+
+- For a build, that is its own time. Everything inside stays as long
+- For an environment or a cluster, it is all that was reported there. **Use it only when that still runs.** What its cluster shares has to be renewed with the path of the cluster
+- A [path](#ls) with a `/` at the end renews everything that starts with it
+- What is over in an environment is not renewed. The command names it, and ends with 2. When it still runs, use `vardhall link`
+- An inactive build becomes active again when its own path is given. A folder leaves it out, and names it
+- A build without an SBOM, or with the tag `prune` in Dependency-Track, is refused
+- `--days` can be 1 to 365. The time never becomes shorter
+- `--dry-run` shows what would change. When one path is wrong, nothing is saved
+
 ## ls
 
 Shows an environment, a cluster, a bundle or a container with everything inside. The key is for "Reading":
@@ -154,9 +174,9 @@ vardhall ls environments/contoso/test --hub https://vardhall.example.com
 
 ```text
 environments/contoso/test
-  clusters/cluster-1
-    containers/registry.example.com/ingress/4.2.0
-  bundles/contoso-suite/7.1
+  clusters/cluster-1  (until 2027-01-29, renewed 2026-12-30 by Key test pipeline)
+    containers/registry.example.com/ingress/4.2.0  (until 2027-01-29, renewed 2026-12-30 by Key cluster pipeline)
+  bundles/contoso-suite/7.1  (until 2027-01-29, renewed 2026-12-30 by Key test pipeline)
     containers/registry.example.com/web/shop/1.4.0
       applications/shop-cart/3.1.0
       applications/shop-reports/2.0.0  (no SBOM)
@@ -180,6 +200,7 @@ Everything has one path:
   another version of it, also from another registry. `no version` means that Dependency-Track has an entry without one, so its path is a folder
 - A bundle is shown in an environment when it is active and **all** its containers run there, or in its cluster. The containers of the others are shown without a bundle
 - A bundle that was [linked](#link) is shown always, and one that was not only as the line above says
+- `until` is the last day that a report counts, or a build that you asked for, and `over` that it is [over](Expiry.md). `stays` means that a build has no last day. The rest counts as long as what holds it. Days are in UTC
 - It reads the builds as they are now, so a page can be up to five minutes behind
 
 ## affected

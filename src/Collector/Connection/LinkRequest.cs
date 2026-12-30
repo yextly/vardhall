@@ -18,6 +18,9 @@ internal sealed record LinkRequest
     /// <summary>A list of all the containers there. Only to link.</summary>
     public EnvironmentSbom? File { get; init; }
 
+    /// <summary>For how long it counts, from now. Null for the time that the instance has chosen. Only to link.</summary>
+    public int? Days { get; init; }
+
     /// <summary>Only says what would change.</summary>
     public bool IsDryRun { get; init; }
 
@@ -37,6 +40,7 @@ internal sealed record LinkRequest
         }
 
         CheckText(place.Name);
+        RenewRequest.CheckDays(Days);
         // JSON can leave a list out, or say null
         var paths = Paths ?? [];
         if ((File == null) == (paths.Count == 0))

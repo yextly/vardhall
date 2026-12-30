@@ -151,12 +151,10 @@ public sealed class PlaceTests : IAsyncLifetime
         // Only the environment still reports
         _host.Time.Now = first.AddDays(30);
         await LinkAsync("environments/test", "clusters/cluster-1", Shop);
-        Assert.Equal(new DataAge(first, true), await GetAgeAsync());
-        Assert.Equal(["cluster-1", "test"], (await GetAsync<Overview>("overview")).OldEnvironments.Order(StringComparer.Ordinal));
+        Assert.Equal(new DataAge(first), await GetAgeAsync());
 
         await LinkAsync("clusters/cluster-1", Ingress);
-        Assert.Equal(new DataAge(first.AddDays(30), false), await GetAgeAsync());
-        Assert.Empty((await GetAsync<Overview>("overview")).OldEnvironments);
+        Assert.Equal(new DataAge(first.AddDays(30)), await GetAgeAsync());
 
         async Task<DataAge> GetAgeAsync() => (await GetAsync<EnvironmentDetail>("environment?name=TEST")).Age;
     }

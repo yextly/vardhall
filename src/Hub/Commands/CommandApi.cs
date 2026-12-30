@@ -5,6 +5,7 @@ using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
@@ -12,7 +13,7 @@ using Yextly.Vardhall.Hub.Views;
 
 namespace Yextly.Vardhall.Hub.Commands;
 
-/// <summary>What "vardhall upload", "vardhall link", "vardhall unlink", "vardhall ls" and "vardhall affected" ask.</summary>
+/// <summary>What "vardhall upload", "vardhall link", "vardhall unlink", "vardhall renew", "vardhall ls" and "vardhall affected" ask.</summary>
 internal static class CommandApi
 {
     private const int MaximumNumber = 200;
@@ -30,6 +31,7 @@ internal static class CommandApi
         group.MapGet("/uploads/{id:guid}", GetUploadAsync).RequireAuthorization(Access.Upload);
         group.MapPost("/links", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: true, token)).RequireAuthorization(Access.Mark);
         group.MapPost("/links/remove", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: false, token)).RequireAuthorization(Access.Mark);
+        group.MapPost("/renewals", RenewAsync).RequireAuthorization(Access.Mark);
         group.MapGet("/items", ListAsync);
         group.MapGet("/affected", FindAffectedAsync);
     }
@@ -44,7 +46,8 @@ internal static class CommandApi
 
         // At once, because the hub has the SBOM whatever happens next
         await RecordAsync(request.HttpContext, "Sent an SBOM", $"{name?.Trim()}:{version?.Trim()}", contains is { Length: > 0 } ? string.Join('\n', contains) : null).ConfigureAwait(false);
-        var receipt = new UploadReceipt { Id = accepted, Notes = await receiver.KeepContentsAsync(upload).ConfigureAwait(false) };
+        var (path, until) = await receiver.StartTimeAsync(upload, AuditLog.GetActor(request.HttpContext.User)).ConfigureAwait(false);
+        var receipt = new UploadReceipt { Id = accepted, Path = path, Until = until, Notes = await receiver.KeepContentsAsync(upload).ConfigureAwait(false) };
         return Results.Json(receipt, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted);
     }
 
@@ -92,6 +95,18 @@ internal static class CommandApi
         var content = await request.ReadFromJsonAsync(VardhallJsonContext.Default.LinkRequest, token).ConfigureAwait(false) ?? throw new CollectionException("There is no environment.");
         var result = await service.ChangeAsync(content, isLinking, AuditLog.GetActor(request.HttpContext.User), token).ConfigureAwait(false);
         return Results.Json(result, VardhallJsonContext.Default.LinkResult);
+    }
+
+    private static async Task<IResult> RenewAsync(RenewService service, HttpRequest request, CancellationToken token)
+    {
+        if (!request.HasJsonContentType())
+        {
+            return SignInApi.Fail(StatusCodes.Status415UnsupportedMediaType, "What to renew has to be JSON.");
+        }
+
+        var content = await request.ReadFromJsonAsync(VardhallJsonContext.Default.RenewRequest, token).ConfigureAwait(false) ?? throw new CollectionException("There is nothing to renew.");
+        var result = await service.RenewAsync(content, AuditLog.GetActor(request.HttpContext.User), token).ConfigureAwait(false);
+        return Results.Json(result, VardhallJsonContext.Default.RenewResult);
     }
 
     // Without a sign-in there is no audit log, and no key either

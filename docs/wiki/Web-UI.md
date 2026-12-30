@@ -12,6 +12,7 @@ The pages show what is affected, what is in use, and what could **not** be check
 | Vulnerability | What each source says, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | Products in the builds that get no more security fixes, now or soon |
 | Exceptions | [Products without support](Decisions.md#exceptions-for-products-without-support) that have to stay |
+| Expiry | What [ends soon](Expiry.md) or is over, because nobody uploaded, reported or renewed it |
 | Rules | [Rules](Rules.md) that set vulnerabilities aside or mark them as urgent |
 | Limits | [Numbers](Limits.md) that an administrator can change |
 | Kubernetes | [APIs](#kubernetes) that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page |
@@ -36,6 +37,7 @@ A question mark on a page explains a word or a number. At the top right, choose 
 | False alarm | The maker [proves](False-alarms.md) that this version does not have it |
 | Probably a false alarm | The same proof, but it [stays open](False-alarms.md#what-always-stays-open), or the check only counts |
 | In use | [`vardhall link`](Commands.md#link) named the build, or something that contains it, for an environment |
+| Ends soon, over | Nobody repeated the upload or the report in [time](Expiry.md) |
 | Newest build | The build uploaded with `--latest` |
 | No SBOM | Vardhall knows of the build, but has no SBOM. It can contain anything |
 | Not checked | No source could look at the component or the build |
