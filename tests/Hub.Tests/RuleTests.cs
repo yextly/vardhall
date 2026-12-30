@@ -245,6 +245,25 @@ public sealed class RuleTests : IAsyncLifetime
         Assert.Equal(1, (await GetListAsync("")).Urgent);
     }
 
+    [Fact]
+    public async Task TheOverviewCountsWhatIsUrgentInUse()
+    {
+        var used = AddBuild();
+        AddFinding(used, severity: "HIGH", likelihood: 0.02);
+        AddFinding(used, "CVE-2026-2", "HIGH", likelihood: null);
+        AddFinding(used, "CVE-2026-3");
+        // Nobody uses this one
+        var newest = _host.Hub.AddBuild("APPLICATION", "Shop", "2");
+        _host.Hub.AddFinding(newest, _host.Hub.AddComponent(newest, "Quill", "2.0", "pkg:nuget/Quill@2.0"), "CVE-2026-4", "HIGH", likelihood: 0.9);
+
+        var overview = await GetAsync<Overview>("overview");
+
+        Assert.Equal((3, 1, 1), (overview.FindingsInUse, overview.UrgentInUse, overview.WithoutLikelihoodInUse));
+        // The link of the overview leads to this list
+        Assert.Equal(overview.UrgentInUse, (await GetListAsync("&use=InUse&urgent=true")).Total);
+        Assert.Equal(overview.WithoutLikelihoodInUse, (await GetListAsync("&use=InUse")).WithoutLikelihood);
+    }
+
     /// <summary>One plugin gives both, and what is behind it does not answer. Nobody asks for the vulnerabilities, because they are still valid.</summary>
     [Fact]
     public async Task ASourceThatCannotGiveTheBuildsIsSilentToo()

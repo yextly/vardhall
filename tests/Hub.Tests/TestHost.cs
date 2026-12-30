@@ -5,6 +5,7 @@ using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Tests;
@@ -29,6 +30,8 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
 
     public HttpClient Client { get; private set; } = null!;
 
+    public IServiceProvider Services => _app!.Services;
+
     public ConcurrentQueue<string> Lines { get; } = [];
 
     public static Task<TestHost> StartAsync(params string[] options) => StartWithAsync([], options);
@@ -49,6 +52,8 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
         });
         host._app = app;
         await app.StartAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        // It would work in the middle of a test. A test asks for its rounds
+        await app.Services.GetRequiredService<LinkWorker>().StopAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         host.Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(app.Urls.Single()) };
         return host;
     }

@@ -31,7 +31,7 @@
                     @(IsKubernetes ? "No chart was found in these builds, so nothing was checked here. " : $"Nothing of {x.Platform} was found in these builds. ")
                     @if (IsKubernetes && (CurrentUse == FindingUse.InUse))
                     {
-                        <text><code>vardhall mark</code> finds containers and not charts, so a chart is in use only when somebody marked its build. </text>
+                        <text>The list of the containers of an environment has no charts, so a chart is in use only when <code>vardhall link</code> named it. </text>
                     }
                     <a href="platform/@Uri.EscapeDataString(Platform)">Show all builds</a>
                 </p>
@@ -67,7 +67,7 @@
                 <LongTable @key="CurrentUse" Items="@([.. x.Items.Where(i => (GetState(x) == null) || (i.Entry.State == GetState(x)))])" Label="@x.Platform" Empty="@(x.Items.Count == 0 ? $"No build here uses anything that {x.Platform} removes." : "Nothing here has this state.")">
                     <Header><th scope="col" class="w30">@(IsKubernetes ? "API" : "What")</th><th scope="col">Goes away</th><th scope="col">Use instead</th><th scope="col" class="number">Environments</th><th scope="col"><NewestHead /></th><th scope="col">More</th></Header>
                     <Row Context="item">
-                        <th scope="row"><a href="components?q=@Uri.EscapeDataString(item.Entry.Search)">@item.Entry.Name</a><small><InProducts Items="item.Products" /></small></th>
+                        <th scope="row"><a href="search?q=@Uri.EscapeDataString(item.Entry.Search)">@item.Entry.Name</a><small><InProducts Items="item.Products" /></small></th>
                         <td><RetirementBadge Value="item.Entry" />
                             @if (item.Entry.Deprecated is { } start)
                             {
@@ -105,7 +105,7 @@
 
 @code {
     private const string Kubernetes = "kubernetes";
-    private const string KubernetesHelp = "Only charts with an SBOM from \"vardhall apis\" are here. A chart counts as in use only when its build is marked. APIs of other programs, such as cert-manager, are not in the list.";
+    private const string KubernetesHelp = "Only charts with an SBOM from \"vardhall apis\" are here. A chart counts as in use only when somebody linked it to an environment. APIs of other programs, such as cert-manager, are not in the list.";
 
     private static readonly (FindingUse? Use, string Name)[] _uses = [(null, "All builds"), (FindingUse.InUse, "In use"), (FindingUse.Newest, "Newest builds only"), (FindingUse.Other, "Other builds")];
     private static readonly (RetirementState? State, string Name)[] _states = [(null, "All"), (RetirementState.Gone, "Gone"), (RetirementState.Leaving, "Goes away"), (RetirementState.Deprecated, "No end announced")];
@@ -123,7 +123,7 @@
 
     private bool IsKubernetes => Platform == Kubernetes;
 
-    // All of them first, because nothing marks a chart as in use by itself
+    // All of them first, because nothing links a chart by itself
     private FindingUse? CurrentUse => Enum.TryParse<FindingUse>(Use, ignoreCase: true, out var use) && Enum.IsDefined(use) ? use : null;
 
     // Which ones are gone is not always known, so an address that asks for them shows all then

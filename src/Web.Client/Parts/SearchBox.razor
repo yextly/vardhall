@@ -2,12 +2,12 @@
 
 <form role="search" class="card search" @onsubmit="Search">
     <label for="q">Where is it used?</label>
-    <input id="q" type="search" placeholder="Package, CVE, container, application or bundle" maxlength="200" @bind="_text" @bind:event="oninput" />
+    <input id="q" type="search" placeholder="Package, CVE, container, application or bundle" maxlength="200" aria-invalid="@(_isTooShort ? "true" : null)" aria-describedby="@(_isTooShort ? "q-problem" : null)" @bind="_text" @bind:event="oninput" />
     <button type="submit" class="button primary">Search</button>
 </form>
 @if (_isTooShort)
 {
-    <p role="alert">Type at least @MinimumLength characters.</p>
+    <p id="q-problem" role="alert">Type at least @MinimumLength characters.</p>
 }
 
 @code {
@@ -24,7 +24,7 @@
     {
         if (Query != _given)
         {
-            (_given, _text) = (Query, Query ?? "");
+            (_given, _text, _isTooShort) = (Query, Query ?? "", false);
         }
     }
 
@@ -34,7 +34,7 @@
         _isTooShort = text.Length < MinimumLength;
         if (!_isTooShort)
         {
-            Navigation.NavigateTo($"components?q={Uri.EscapeDataString(text)}");
+            Navigation.NavigateTo($"search?q={Uri.EscapeDataString(text)}");
         }
     }
 }

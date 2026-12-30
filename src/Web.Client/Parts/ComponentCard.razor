@@ -20,7 +20,7 @@
     <UsageTable Rows="Selected.Usage" Label="@($"Where {Component.Name} {Selected.Version} is used")" />
     @if (Selected.Unused.Count > 0)
     {
-        <div class="card-foot"><div>In active builds that no environment is marked as using: <BuildRefs Builds="Selected.Unused" /></div></div>
+        <div class="card-foot"><div>In active builds that no environment is known to use: <BuildRefs Builds="Selected.Unused" /></div></div>
     }
 </section>
 

@@ -19,6 +19,9 @@ internal sealed class FakeVardhall : HttpMessageHandler
     /// <summary>What it says about an import, one answer for each question. The last one is repeated.</summary>
     public Queue<ImportState> ImportStates { get; } = new([ImportState.Completed]);
 
+    /// <summary>What it tells the sender of an SBOM.</summary>
+    public IReadOnlyList<string> Notes { get; set; } = [];
+
     /// <summary>Answers instead of the fake when it returns something.</summary>
     public Func<HttpRequestMessage, HttpResponseMessage?> Override { get; set; } = _ => null;
 
@@ -48,6 +51,6 @@ internal sealed class FakeVardhall : HttpMessageHandler
         }
 
         Uploads.Add(content.ToArray());
-        return new HttpResponseMessage(HttpStatusCode.Accepted) { Content = JsonContent.Create(new UploadReceipt { Id = _upload }, VardhallJsonContext.Default.UploadReceipt) };
+        return new HttpResponseMessage(HttpStatusCode.Accepted) { Content = JsonContent.Create(new UploadReceipt { Id = _upload, Notes = Notes }, VardhallJsonContext.Default.UploadReceipt) };
     }
 }

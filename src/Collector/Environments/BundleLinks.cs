@@ -2,7 +2,7 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Environments;
 
-/// <summary>Follows the bundles from a container to its applications, and from an application to its bundles.</summary>
+/// <summary>Follows a container to its applications, and an application to its bundles. What a container says about itself counts before what a bundle says about it.</summary>
 internal sealed class BundleLinks
 {
     private readonly Dictionary<(string Name, string? Version), HashSet<ApplicationReference>> _applications = [];
@@ -12,12 +12,21 @@ internal sealed class BundleLinks
 
     /// <param name="projects">Everything in the hub, inactive builds included.</param>
     /// <param name="bundles">All the bundles, inactive ones included.</param>
-    public BundleLinks(IReadOnlyList<HubProject> projects, IReadOnlyList<Bundle> bundles)
+    /// <param name="contents">What the containers say about themselves.</param>
+    public BundleLinks(IReadOnlyList<HubProject> projects, IReadOnlyList<Bundle> bundles, IReadOnlyList<ContainerContent> contents)
     {
         ArgumentNullException.ThrowIfNull(projects);
         ArgumentNullException.ThrowIfNull(bundles);
+        ArgumentNullException.ThrowIfNull(contents);
 
-        foreach (var (container, applications) in bundles.SelectMany(x => x.Containers))
+        foreach (var (container, applications) in contents)
+        {
+            _applications[GetKey(container.Name, container.Version)] = [.. applications];
+        }
+
+        var own = _applications.Keys.ToHashSet();
+        Bundles = own.Count == 0 ? bundles : [.. bundles.Select(x => x with { Containers = x.Containers.ToDictionary(c => c.Key, c => own.Contains(GetKey(c.Key.Name, c.Key.Version)) ? _applications[GetKey(c.Key.Name, c.Key.Version)] : c.Value) })];
+        foreach (var (container, applications) in Bundles.SelectMany(x => x.Containers))
         {
             var key = GetKey(container.Name, container.Version);
             if (!_applications.TryAdd(key, [.. applications]))
@@ -26,24 +35,30 @@ internal sealed class BundleLinks
             }
         }
 
-        _bundles = bundles
+        _bundles = Bundles
             .SelectMany(x => x.Containers.Values.SelectMany(a => a).Select(a => (Key: GetKey(a.Name, a.Version), Bundle: x)).DistinctBy(a => a.Key))
             .ToLookup(x => x.Key, x => x.Bundle);
-        _shortNames = bundles
-            .SelectMany(x => x.Containers.Where(c => c.Value.Count > 0).Select(c => GetShortName(c.Key.Name)))
+        _shortNames = Bundles
+            .SelectMany(x => x.Containers.Where(c => c.Value.Count > 0).Select(c => c.Key))
+            .Concat(contents.Select(x => x.Container))
+            .Select(x => GetShortName(x.Name))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // An entry without an SBOM comes from a failed upload, and says nothing about the application
+        var shipped = _applications.Values.SelectMany(x => x).Select(x => GetKey(x.Name, x.Version)).ToHashSet();
         _projects = projects
-            .Where(x => x.IsApplication && (x.LastImport != null) && _bundles.Contains(GetKey(x.Name, x.Version)))
+            .Where(x => x.IsApplication && (x.LastImport != null) && shipped.Contains(GetKey(x.Name, x.Version)))
             .ToLookup(x => GetKey(x.Name, x.Version));
         Applications = [.. _projects.SelectMany(x => x)];
     }
 
-    /// <summary>The applications in the hub that at least one bundle lists. Where the others run is not known.</summary>
+    /// <summary>All the bundles, with what the containers say about themselves.</summary>
+    public IReadOnlyList<Bundle> Bundles { get; }
+
+    /// <summary>The applications in the hub that at least one container ships. Where the others run is not known.</summary>
     public IReadOnlyList<HubProject> Applications { get; }
 
-    /// <summary>What a container ships. Empty when no bundle lists the container.</summary>
+    /// <summary>What a container ships. Empty when neither its upload nor a bundle says it.</summary>
     public IReadOnlySet<ApplicationReference> GetApplications(string container, string? version) =>
         _applications.TryGetValue(GetKey(container, version), out var result) ? result : new HashSet<ApplicationReference>();
 
@@ -53,13 +68,20 @@ internal sealed class BundleLinks
         return _projects[GetKey(application.Name, application.Version)];
     }
 
+    /// <summary>Whether a container ships an application, wherever that container is.</summary>
+    public bool IsShipped(HubProject application)
+    {
+        ArgumentNullException.ThrowIfNull(application);
+        return _projects.Contains(GetKey(application.Name, application.Version));
+    }
+
     public IEnumerable<HubProject> GetBundles(HubProject application)
     {
         ArgumentNullException.ThrowIfNull(application);
         return _bundles[GetKey(application.Name, application.Version)].Select(x => x.Project);
     }
 
-    /// <summary>The bundles list applications for another version of this container, or for one with a similar name, but none for this one.</summary>
+    /// <summary>The applications are known for another version of this container, or for one with a similar name, but not for this one.</summary>
     /// <remarks>A bundle that lists the container without applications does not count, because the link may have been forgotten or lost.</remarks>
     public bool IsLinkMissing(ContainerReference container)
     {

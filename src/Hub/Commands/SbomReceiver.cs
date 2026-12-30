@@ -1,11 +1,16 @@
 using System.IO.Compression;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
+using Yextly.Vardhall.Hub.Expiry;
+using Yextly.Vardhall.Hub.Limits;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.SignIn;
 
 namespace Yextly.Vardhall.Hub.Commands;
 
 /// <summary>Reads an SBOM that somebody sent, and passes it on to the plugin that knows the builds.</summary>
-internal sealed class SbomReceiver(HubReader reader, IHostApplicationLifetime lifetime) : IDisposable
+internal sealed class SbomReceiver(HubReader reader, IContainerContents contents, IExpiryStore expiry, LimitCache limits, TimeProvider clock, IHostApplicationLifetime lifetime) : IDisposable
 {
     // An SBOM needs several times its size in memory while it is checked, so the others wait
     private const int MaximumAtOnce = 2;
@@ -15,11 +20,14 @@ internal sealed class SbomReceiver(HubReader reader, IHostApplicationLifetime li
 
     private static readonly TimeSpan _maximumReading = TimeSpan.FromMinutes(2);
 
+    /// <summary>How long an answer can wait for what the bundles say. Tests make it shorter.</summary>
+    public TimeSpan MaximumComparing { get; set; } = TimeSpan.FromSeconds(10);
+
     private readonly SemaphoreSlim _places = new(MaximumAtOnce);
     private int _waiting;
 
-    /// <returns>The id to ask for the end of the import, or why the SBOM is refused.</returns>
-    public async Task<(Guid? Id, string Refusal)> ReceiveAsync(HttpRequest request, string name, string version, bool isLatest, string? line, CancellationToken cancellationToken)
+    /// <returns>With the id to ask for the end of the import, or why the SBOM is refused.</returns>
+    public async Task<(SbomUpload Upload, Guid? Id, string Refusal)> ReceiveAsync(HttpRequest request, string name, string version, bool isLatest, string? line, IReadOnlyList<string> applications, CancellationToken cancellationToken)
     {
         try
         {
@@ -31,7 +39,7 @@ internal sealed class SbomReceiver(HubReader reader, IHostApplicationLifetime li
             var isCompressed = IsCompressed(request);
             // Without a place, because a slow sender would keep it from the others
             var received = await ReadInTimeAsync(request, cancellationToken).ConfigureAwait(false);
-            return await PassOnAsync(received, isCompressed, name, version, isLatest, line, cancellationToken).ConfigureAwait(false);
+            return await PassOnAsync(received, isCompressed, name, version, isLatest, line, applications, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -41,23 +49,121 @@ internal sealed class SbomReceiver(HubReader reader, IHostApplicationLifetime li
 
     public void Dispose() => _places.Dispose();
 
-    private async Task<(Guid? Id, string Refusal)> PassOnAsync(byte[] received, bool isCompressed, string name, string version, bool isLatest, string? line, CancellationToken cancellationToken)
+    /// <summary>Waits until no SBOM is passed on. The next ones wait until the result is disposed.</summary>
+    /// <remarks>Only one caller at a time, because two could each wait for what the other one has.</remarks>
+    public async Task<IDisposable> WaitForUploadsAsync(CancellationToken cancellationToken)
+    {
+        var turn = new Turn(_places);
+        try
+        {
+            for (var i = 0; i < MaximumAtOnce; i++)
+            {
+                await _places.WaitAsync(cancellationToken).ConfigureAwait(false);
+                turn.Count++;
+            }
+
+            return turn;
+        }
+        catch
+        {
+            turn.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>From now on, the build counts for some time by itself. The hub has the SBOM already, so this does not use the token of the request.</summary>
+    /// <returns>Its path, and until when. Null for the latest one, which stays.</returns>
+    /// <exception cref="PluginFailureException">It could not be kept, so the sender has to repeat all of it.</exception>
+    public async Task<(string Path, DateTimeOffset? Until)> StartTimeAsync(SbomUpload upload, string who)
+    {
+        ArgumentNullException.ThrowIfNull(upload);
+
+        if (upload.Type == SbomUpload.Cluster)
+        {
+            return (ItemPath.Create(ItemKind.Cluster, upload.Name).ToString(), null);
+        }
+
+        var build = new LinkTarget(upload.Type switch { SbomUpload.Bundle => ItemKind.Bundle, SbomUpload.Container => ItemKind.Container, _ => ItemKind.Application }, upload.Name, upload.Version);
+        try
+        {
+            var until = clock.GetUtcNow() + (await limits.GetAsync(lifetime.ApplicationStopping).ConfigureAwait(false)).Expiry;
+            var times = await expiry.RenewAsync([build], [], until, [], who, lifetime.ApplicationStopping).ConfigureAwait(false);
+            return (build.Path, upload.IsLatest ? null : times[0].EndsAt);
+        }
+        catch (Exception ex) when (SignInSetup.IsFromDatabase(ex) || (ex is UnknownOutcomeException))
+        {
+            throw new PluginFailureException("The SBOM was accepted, but the time that it counts could not be kept, because the database of Vardhall did not answer. Upload it again.", canPassByItself: true);
+        }
+    }
+
+    /// <summary>Keeps what a container says about itself. The hub has the SBOM already, so this does not use the token of the request.</summary>
+    /// <returns>Where a bundle says something different.</returns>
+    /// <exception cref="PluginFailureException">It could not be kept, so the sender has to repeat all of it.</exception>
+    public async Task<IReadOnlyList<string>> KeepContentsAsync(SbomUpload upload)
+    {
+        ArgumentNullException.ThrowIfNull(upload);
+
+        if (upload.Contents.Count == 0)
+        {
+            return [];
+        }
+
+        if (upload.Type != SbomUpload.Container)
+        {
+            try
+            {
+                return ContentNotes.CreateForBundle(upload, await contents.GetAsync(lifetime.ApplicationStopping).ConfigureAwait(false));
+            }
+            catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
+            {
+                return ["Whether a container says something different about its applications is not known. The database of Vardhall did not answer."];
+            }
+        }
+
+        var content = upload.Contents[0];
+        try
+        {
+            await contents.SaveAsync(content, lifetime.ApplicationStopping).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
+        {
+            throw new PluginFailureException("The SBOM was accepted, but the applications inside could not be kept, because the database of Vardhall did not answer. Upload it again.", canPassByItself: true);
+        }
+
+        // It only compares, and a proxy would end a long wait as if the upload had failed
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
+        limit.CancelAfter(MaximumComparing);
+        try
+        {
+            var source = await reader.GetInventoryAsync(limit.Token).ConfigureAwait(false);
+            var (_, bundles) = await source.Container.ReadCurrentBuildsAsync(source.Plugin, limit.Token).ConfigureAwait(false);
+            return ContentNotes.CreateForContainer(content, bundles);
+        }
+        catch (Exception ex) when (ex is PluginFailureException or OperationCanceledException)
+        {
+            return [$"Whether a bundle says something different about the applications is not known. {(ex is PluginFailureException ? ex.Message : "Reading the bundles takes too long.")}"];
+        }
+    }
+
+    private async Task<(SbomUpload Upload, Guid? Id, string Refusal)> PassOnAsync(byte[] received, bool isCompressed, string name, string version, bool isLatest, string? line, IReadOnlyList<string> applications, CancellationToken cancellationToken)
     {
         await _places.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             // The command checked it too, but anybody with a key can send something else
-            var upload = SbomUpload.Create(isCompressed ? Decompress(received) : received, name, version, isLatest, line);
+            var upload = SbomUpload.Create(isCompressed ? Decompress(received) : received, name, version, isLatest, line, applications);
             var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
             // Not with the token of the request. The SBOM can be stored although the sender is gone, and then nobody would know who sent it
             cancellationToken.ThrowIfCancellationRequested();
-            return await source.Container.UploadAsync(source.Plugin, upload, lifetime.ApplicationStopping).ConfigureAwait(false);
+            var (id, refusal) = await source.Container.UploadAsync(source.Plugin, upload, lifetime.ApplicationStopping).ConfigureAwait(false);
+            return (upload, id, refusal);
         }
         finally
         {
             _places.Release();
         }
     }
+
 
     private static async Task<byte[]> ReadInTimeAsync(HttpRequest request, CancellationToken cancellationToken)
     {
@@ -107,5 +213,19 @@ internal sealed class SbomReceiver(HubReader reader, IHostApplicationLifetime li
         }
 
         return content.ToArray();
+    }
+
+    private sealed class Turn(SemaphoreSlim places) : IDisposable
+    {
+        public int Count { get; set; }
+
+        public void Dispose()
+        {
+            if (Count > 0)
+            {
+                places.Release(Count);
+                Count = 0;
+            }
+        }
     }
 }

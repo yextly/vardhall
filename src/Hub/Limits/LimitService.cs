@@ -63,11 +63,11 @@ internal sealed class LimitService(VardhallDbContext database, AuditLog audit, L
             foreach (var definition in LimitCatalog.All)
             {
                 var row = rows.Find(x => x.Name == definition.Name);
-                // Likelihoods that did not fit together can count now, although nobody chose them again
-                var isUnused = (row != null) && before.HasConflict && LimitCatalog.IsLikelihood(definition.Name);
-                if (chosen.TryGetValue(definition.Name, out var value) || isUnused)
+                // Those that did not fit together can count now, although nobody chose them again
+                var unused = row == null ? null : before.FindConflict(definition.Name);
+                if (chosen.TryGetValue(definition.Name, out var value) || (unused != null))
                 {
-                    Change(actor, definition, row, chosen.ContainsKey(definition.Name) ? value : GetStored(definition.Name), isUnused);
+                    Change(actor, definition, row, chosen.ContainsKey(definition.Name) ? value : GetStored(definition.Name), unused);
                 }
             }
 
@@ -84,9 +84,9 @@ internal sealed class LimitService(VardhallDbContext database, AuditLog audit, L
         }
     }
 
-    private void Change(ClaimsPrincipal actor, LimitDefinition definition, StoredLimit? row, decimal value, bool isUnused)
+    private void Change(ClaimsPrincipal actor, LimitDefinition definition, StoredLimit? row, decimal value, LimitGroup? unused)
     {
-        var before = isUnused && definition.Accepts(row!.Value) ? $"{LimitDefinition.Write(row.Value)} (not used, because the likelihoods did not fit together)" : definition.Describe(row?.Value ?? definition.Default);
+        var before = (unused != null) && definition.Accepts(row!.Value) ? $"{LimitDefinition.Write(row.Value)} (not used, because {unused.Name} did not fit together)" : definition.Describe(row?.Value ?? definition.Default);
         // A row with the default would say that somebody chose it for good, although it has to follow a later version
         if (value == definition.Default)
         {
@@ -101,7 +101,7 @@ internal sealed class LimitService(VardhallDbContext database, AuditLog audit, L
         {
             database.Limits.Add(new StoredLimit { Name = definition.Name, Value = value, ChangedBy = actor.Identity!.Name!, ChangedAt = clock.GetUtcNow() });
         }
-        else if ((row.Value == value) && !isUnused)
+        else if ((row.Value == value) && (unused == null))
         {
             return;
         }

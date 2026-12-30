@@ -1,0 +1,26 @@
+namespace Yextly.Vardhall.Collector.Connection;
+
+/// <summary>What a call of "vardhall link" or "vardhall unlink" changed, as paths.</summary>
+internal sealed record LinkResult
+{
+    /// <summary>What did not run there before.</summary>
+    public required IReadOnlyList<string> Added { get; init; }
+
+    /// <summary>What does not run there any more, for example because another version replaced it.</summary>
+    public required IReadOnlyList<string> Removed { get; init; }
+
+    /// <summary>What was linked already. It counts from now on again.</summary>
+    public required IReadOnlyList<string> Kept { get; init; }
+
+    /// <summary>What was to be taken away, and was not linked.</summary>
+    public required IReadOnlyList<string> NotLinked { get; init; }
+
+    /// <summary>What runs there and has no SBOM in the hub, so nobody checks it.</summary>
+    public required IReadOnlyList<string> NotChecked { get; init; }
+
+    /// <summary>The containers there whose applications nothing tells, although those of others like them are known.</summary>
+    public required IReadOnlyList<string> ApplicationsNotKnown { get; init; }
+
+    /// <summary>What a person should look at.</summary>
+    public required IReadOnlyList<string> Problems { get; init; }
+}

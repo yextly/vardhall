@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Net;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
 
 namespace Yextly.Vardhall.Collector.Uploads;
 
@@ -42,26 +43,31 @@ internal static class UploadCommand
         {
             Description = "The version line of the build, such as 1.4. The newest build of each line stays checked. It has effect only the first time a version is uploaded",
         };
+        var contains = new Option<string[]>("--contains")
+        {
+            Description = "Only for a container: the path of an application inside, such as applications/shop-cart/3.1.0. Repeat it for each one. Without it, what an earlier upload or a bundle says stays",
+        };
         var hub = VardhallConnection.CreateOption("Uploading SBOMs");
 
-        var command = new Command("upload", "Uploads an SBOM to the hub and waits until it is imported") { sbom, name, version, latest, line, hub };
+        var command = new Command("upload", "Uploads an SBOM to the hub and waits until it is imported") { sbom, name, version, latest, line, contains, hub };
         command.SetAction((result, cancellationToken) => RunAsync(
             result.GetRequiredValue(sbom),
             result.GetRequiredValue(name),
             result.GetRequiredValue(version),
             result.GetValue(latest),
             result.GetValue(line),
+            result.GetValue(contains) ?? [],
             result.GetRequiredValue(hub),
             cancellationToken));
         return command;
     }
 
-    private static async Task<int> RunAsync(FileInfo sbom, string name, string version, bool isLatest, string? line, string address, CancellationToken cancellationToken)
+    private static async Task<int> RunAsync(FileInfo sbom, string name, string version, bool isLatest, string? line, IReadOnlyList<string> contains, string address, CancellationToken cancellationToken)
     {
         try
         {
             using var connection = VardhallConnection.Open(address);
-            return await RunAsync(connection.Client, sbom, name, version, isLatest, line, Task.Delay, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
+            return await RunAsync(connection.Client, sbom, name, version, isLatest, line, contains, Task.Delay, Console.Out, Console.Error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
         {
@@ -76,11 +82,12 @@ internal static class UploadCommand
     /// <param name="version">The version in the hub.</param>
     /// <param name="isLatest">Whether this is the newest build of that name.</param>
     /// <param name="line">The version line of the build. Null for none.</param>
+    /// <param name="contains">The paths of the applications inside a container.</param>
     /// <param name="wait">Waits for some time. Tests replace it.</param>
     /// <param name="output">Receives the result.</param>
     /// <param name="error">Receives the problems.</param>
     /// <param name="cancellationToken">Stops the run.</param>
-    public static async Task<int> RunAsync(VardhallClient hub, FileInfo sbom, string name, string version, bool isLatest, string? line, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken)
+    public static async Task<int> RunAsync(VardhallClient hub, FileInfo sbom, string name, string version, bool isLatest, string? line, IReadOnlyList<string> contains, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(hub);
         ArgumentNullException.ThrowIfNull(sbom);
@@ -91,7 +98,7 @@ internal static class UploadCommand
         SbomUpload upload;
         try
         {
-            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest, line);
+            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest, line, contains);
         }
         catch (Exception ex) when (ex is CollectionException or IOException or UnauthorizedAccessException)
         {
@@ -99,10 +106,10 @@ internal static class UploadCommand
             return Failed;
         }
 
-        Guid token;
+        UploadReceipt receipt;
         try
         {
-            token = await SendAsync(hub, upload, wait, error, cancellationToken).ConfigureAwait(false);
+            receipt = await SendAsync(hub, upload, wait, error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
         {
@@ -119,7 +126,7 @@ internal static class UploadCommand
         ImportState state;
         try
         {
-            state = await WaitForImportAsync(hub, token, wait, error, cancellationToken).ConfigureAwait(false);
+            state = await WaitForImportAsync(hub, receipt.Id, wait, error, cancellationToken).ConfigureAwait(false);
         }
         catch (HubException ex)
         {
@@ -131,6 +138,16 @@ internal static class UploadCommand
         {
             case ImportState.Completed:
                 output.WriteLine($"Uploaded {upload}, {upload.Type}, {upload.ComponentCount} components");
+                if (receipt.Path is { } path)
+                {
+                    output.WriteLine(receipt.Until is { } until ? $"{path} counts by itself until {RenewCommand.FormatDay(until)}. It counts longer while something that runs has it inside, and while it is the newest of its version line" : $"{path} stays while it is the latest");
+                }
+
+                foreach (var note in receipt.Notes)
+                {
+                    output.WriteLine(note);
+                }
+
                 foreach (var container in upload.ContainersWithoutApplications)
                 {
                     output.WriteLine($"The bundle lists no application in {container}");
@@ -152,7 +169,7 @@ internal static class UploadCommand
         error.WriteLine($"The hub may have an empty entry for it now, which looks safe{(upload.IsLatest ? " and counts as the latest build" : "")}. Upload a valid SBOM with the same name and version.");
 
     // An upload can be repeated: the second one finds the entry of the first and replaces its content
-    private static async Task<Guid> SendAsync(VardhallClient hub, SbomUpload upload, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)
+    private static async Task<UploadReceipt> SendAsync(VardhallClient hub, SbomUpload upload, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)
         {

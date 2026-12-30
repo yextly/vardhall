@@ -13,9 +13,8 @@ docker compose up -d --build
 docker compose run --rm --no-deps --entrypoint cat prepare /keys/first/first-password.txt
 ```
 
-1. `prepare` starts Dependency-Track without internet, applies the [recommended settings](../../README.md#configure-dependency-track), and makes the keys. The first time takes some
-   minutes. Dependency-Track never asks a public service about your packages, because this comes first. When it was interrupted, run it again
-2. The last command shows the first password. Open <http://localhost:5000> and sign in as `admin` with it. Then choose your own. The trial asks for no authenticator app
+1. `prepare` starts Dependency-Track without internet, applies the [recommended settings](Hub.md#settings-of-dependency-track), and makes the keys. The first time takes some minutes. When it was interrupted, run it again
+2. The last command shows the first password. Open <http://localhost:5000>, sign in as `admin` with it, and choose your own. The trial asks for no authenticator app
 3. Delete the file with the first password:
 
 ```bash
@@ -23,16 +22,16 @@ docker compose run --rm --no-deps --entrypoint rm prepare /keys/first/first-pass
 ```
 
 - For another port, write `VARDHALL_PORT=5080` in the file `compose/.env` before you start
-- The trial runs in [test mode](Sign-in.md#test-mode). To sign in as in production, with an authenticator app, write `TEST_MODE=false` in `compose/.env`
+- To sign in with an authenticator app, as in production, write `TEST_MODE=false` there
 - If the sign-in does not stay in Safari, use another browser. Safari may not keep a session at an address without HTTPS
 
 ## Add the examples
 
-The examples are invented. Make two keys on the page "Keys": one for "Uploading SBOMs", and one for "Marking builds in use". Then, in Bash:
+The examples are invented. Make two keys on the page "Keys": one for "Uploading SBOMs", and one for "Reporting what runs". Then, in Bash:
 
 ```bash
 VARDHALL_HUB_KEY=<key for uploading> docker compose run --rm --entrypoint sh vardhall upload.sh
-VARDHALL_HUB_KEY=<key for marking> docker compose run --rm --entrypoint sh vardhall mark.sh
+VARDHALL_HUB_KEY=<key for reporting> docker compose run --rm --entrypoint sh vardhall link.sh
 ```
 
 In PowerShell:
@@ -40,35 +39,29 @@ In PowerShell:
 ```powershell
 $env:VARDHALL_HUB_KEY = '<key for uploading>'
 docker compose run --rm --entrypoint sh vardhall upload.sh
-$env:VARDHALL_HUB_KEY = '<key for marking>'
-docker compose run --rm --entrypoint sh vardhall mark.sh
+$env:VARDHALL_HUB_KEY = '<key for reporting>'
+docker compose run --rm --entrypoint sh vardhall link.sh
 ```
 
-Pages keep what they read for five minutes. After that, "End of life" shows that .NET 6, Node.js 18 and Ubuntu 20.04 in the environment `contoso/test` get no more security fixes, and that
-only Node.js is also in the newest build.
+After five minutes at most, "End of life" shows that .NET 6, Node.js 18 and Ubuntu 20.04 in the environment `contoso/test` get no more security fixes.
 
 ## Add many more
 
 The examples are few. `generate.ps1` makes about 130 invented builds: 10 products with 4 versions each, their applications and Helm charts, 3 bundles, and 8 environments on 2 clusters. It
-uploads them and marks what is in use, which takes some minutes. In Bash, with the same two keys:
+uploads them and reports what is in use, which takes some minutes. In Bash, with the same two keys:
 
 ```bash
-export VARDHALL_HUB_KEY=<key for uploading> VARDHALL_MARK_KEY=<key for marking>
+export VARDHALL_HUB_KEY=<key for uploading> VARDHALL_LINK_KEY=<key for reporting>
 docker compose run --rm --entrypoint pwsh vardhall -File generate.ps1
 ```
 
-In PowerShell, set `$env:VARDHALL_HUB_KEY` and `$env:VARDHALL_MARK_KEY` first. The second command is the same.
+In PowerShell, set `$env:VARDHALL_HUB_KEY` and `$env:VARDHALL_LINK_KEY` first. The second command is the same.
 
-| Option | Does |
-| --- | --- |
-| `-Products 50 -Versions 6 -Environments 20` | Changes how much there is |
-| `-FromOsv` | Asks [OSV](https://osv.dev) for the versions of each package with the most known vulnerabilities, instead of a fixed list. It sends only the names of public packages, and needs internet |
-
+- `-Products 50 -Versions 6 -Environments 20` changes how much there is
 - The names of products and customers are invented. **The packages are real,** and the older ones have known vulnerabilities. They appear after you [load them](#load-the-vulnerabilities)
-- It has .NET 6, 8 and 10, Node.js 18, 22, 24 and 26, and Ubuntu 20.04 to 26.04, so "End of life" has lines that ended and lines that are supported
+- `-FromOsv` takes the versions with the most known vulnerabilities from [OSV](https://osv.dev). It sends only the names of public packages
+- One container has no SBOM, and some libraries cannot be identified, so you can see how Vardhall shows that
 - Some charts use APIs that Kubernetes 1.33 does not have any more. For another version, write `KUBERNETES_VERSION=1.36` in `compose/.env`
-- One container in use has no SBOM, and some libraries cannot be identified. Vardhall has to say so, and never show them as safe
-- The same options give the same builds, so it can run again
 
 ## Add your own SBOMs
 
@@ -109,5 +102,5 @@ This helps only the containers that run. Building the images loads packages from
 | `docker compose --profile tools down -v` | Deletes the containers and **all data** |
 
 - After you deleted the data, delete the folder `keys` too, because its keys open nothing any more. On Linux, that needs `sudo rm -r keys`
-- After an update of the source, run the first two commands of the start again. They keep the data
+- After an update of the source, run the first two commands of the start again. They keep the data. Then run the one with `online.yaml`, if you use it
 - If the first start was interrupted and the database is never healthy, delete the data and `keys`, and start again

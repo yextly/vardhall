@@ -3,8 +3,10 @@ using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Limits;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.SignIn;
@@ -55,15 +57,22 @@ internal static class WebHost
         // Fails now and not at the first page, when an address or the key is missing
         builder.Services.AddSingleton(PluginSettings.Read(builder.Configuration));
         builder.Services.AddSingleton<SbomReceiver>();
-        builder.Services.AddSingleton<BuildMarker>();
+        builder.Services.AddSingleton<LinkState>();
+        builder.Services.AddSingleton<LinkWorker>();
+        builder.Services.AddHostedService(x => x.GetRequiredService<LinkWorker>());
+        builder.Services.AddSingleton<LinkService>();
 
         var signIn = SignInSettings.Read(builder.Configuration, builder.Environment);
         SignInSetup.AddServices(builder.Services, signIn);
 
         // Without a sign-in there is no database
         builder.Services.AddSingleton(typeof(IAnswerStore), signIn.IsOn ? typeof(DatabaseAnswerStore) : typeof(MemoryAnswerStore));
-        builder.Services.AddSingleton(typeof(IRunningContainers), signIn.IsOn ? typeof(DatabaseRunningContainers) : typeof(MemoryRunningContainers));
-        builder.Services.AddSingleton(typeof(IEnvironmentFiles), signIn.IsOn ? typeof(DatabaseEnvironmentFiles) : typeof(MemoryEnvironmentFiles));
+        builder.Services.AddSingleton(typeof(IPlaceStore), signIn.IsOn ? typeof(DatabasePlaceStore) : typeof(MemoryPlaceStore));
+        builder.Services.AddSingleton(typeof(IExpiryStore), signIn.IsOn ? typeof(DatabaseExpiryStore) : typeof(MemoryExpiryStore));
+        builder.Services.AddSingleton<ExpiryRound>();
+        builder.Services.AddSingleton<RenewService>();
+        builder.Services.AddSingleton(typeof(IEarlierEnvironments), signIn.IsOn ? typeof(DatabaseEarlierEnvironments) : typeof(NoEarlierEnvironments));
+        builder.Services.AddSingleton(typeof(IContainerContents), signIn.IsOn ? typeof(DatabaseContainerContents) : typeof(MemoryContainerContents));
         builder.Services.AddSingleton<LimitCache>();
         builder.Services.AddScoped<RequestLimits>();
         builder.Services.AddSingleton<AnswerCache>();
@@ -118,6 +127,7 @@ internal static class WebHost
         CommandApi.Map(group);
         DecisionApi.Map(group, signIn);
         ExceptionApi.Map(group, signIn);
+        ExpiryApi.Map(group, signIn);
         RuleApi.Map(group, signIn);
         LimitApi.Map(group, signIn);
         Api.Map(group, signIn);

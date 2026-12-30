@@ -28,13 +28,19 @@ internal sealed class CommandHost : IAsyncDisposable
 
     public HttpClient Client => _host.Client;
 
+    public IServiceProvider Services => _host.Services;
+
     public IEnumerable<string> Lines => _host.Lines;
 
     /// <param name="plugins">The addresses of more plugins.</param>
-    public static async Task<CommandHost> StartAsync(params string[] plugins) =>
-        new(await TestHost.StartWithAsync(plugins, services => services
+    public static Task<CommandHost> StartAsync(params string[] plugins) => StartWithAsync(_ => { }, plugins);
+
+    /// <param name="configure">Changes the services.</param>
+    /// <param name="plugins">The addresses of more plugins.</param>
+    public static async Task<CommandHost> StartWithAsync(Action<IServiceCollection> configure, params string[] plugins) =>
+        new(await TestHost.StartWithAsync(plugins, services => configure(services
             .AddTransient<AnyKeyHandler>()
-            .PostConfigure<AuthenticationOptions>(x => x.Schemes.Single().HandlerType = typeof(AnyKeyHandler))).ConfigureAwait(false));
+            .PostConfigure<AuthenticationOptions>(x => x.Schemes.Single().HandlerType = typeof(AnyKeyHandler)))).ConfigureAwait(false));
 
     /// <summary>What the commands use to talk to the hub.</summary>
     public VardhallClient CreateClient() => new(Client, Client.BaseAddress!, "invented-key");

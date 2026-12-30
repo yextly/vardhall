@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Limits;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -528,8 +529,8 @@ public sealed class ExceptionTests : IAsyncLifetime
         await MakeAsync(Good);
 
         old["tags"] = new JsonArray();
-        await _host.Services.GetRequiredService<IRunningContainers>()
-            .SaveAsync([new UncheckedContainer(environment, new ContainerReference { Name = "orders", Version = "2" })], [], TestContext.Current.CancellationToken);
+        await _host.Services.GetRequiredService<IPlaceStore>()
+            .TakeOverAsync([environment == "west" ? CreatePlace("west", ("Billing", "1"), ("orders", "2")) : CreatePlace(environment, ("orders", "2"))], hasBuilds: true, TestContext.Current.CancellationToken);
         _host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
 
         Assert.Equal(expected, Assert.Single(await GetAllAsync()).IsNeeded);
@@ -690,6 +691,14 @@ public sealed class ExceptionTests : IAsyncLifetime
         var rule = Assert.Single(await GetAsync<IReadOnlyList<RuleStatus>>("rules"));
         Assert.Equal((1, 0), (rule.Matching, rule.MatchingInUse));
     }
+
+    private static Place CreatePlace(string name, params (string Name, string Version)[] applications) => new()
+    {
+        Kind = ItemKind.Environment,
+        Name = name,
+        IsKindKnown = true,
+        Links = [.. applications.Select(x => new PlaceLink { Target = new LinkTarget(ItemKind.Application, x.Name, x.Version), DataFrom = null, RenewedAt = default, RenewedBy = "", EndsAt = default })],
+    };
 
     private JsonObject AddBuild(string name, string version, bool isLatest = false, params string[] tags)
     {
