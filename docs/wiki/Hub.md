@@ -12,7 +12,7 @@ What does the checking are [plugins](Plugins.md). The hub knows only what a plug
 
 **Vardhall is the only entry point.** People, pipelines and scripts never get the address or a key of a plugin.
 
-The commands `upload`, `mark` and `affected` talk to the hub, with `--hub` and a [key](Sign-in.md#keys). Only `vardhall configure` talks to Dependency-Track, because it prepares it.
+The commands `upload`, `mark`, `ls` and `affected` talk to the hub, with `--hub` and a [key](Sign-in.md#keys). Only `vardhall configure` talks to Dependency-Track, because it prepares it.
 When the hub is down, nobody can upload, so a pipeline has to be able to repeat it.
 
 ## Images

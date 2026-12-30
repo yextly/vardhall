@@ -3,13 +3,14 @@ using System.Text.Json;
 using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Hub.Views;
 
 namespace Yextly.Vardhall.Hub.Commands;
 
-/// <summary>What "vardhall upload", "vardhall mark" and "vardhall affected" ask.</summary>
+/// <summary>What "vardhall upload", "vardhall mark", "vardhall ls" and "vardhall affected" ask.</summary>
 internal static class CommandApi
 {
     private const int MaximumNumber = 200;
@@ -26,6 +27,7 @@ internal static class CommandApi
         group.MapPost("/uploads", UploadAsync).RequireAuthorization(Access.Upload);
         group.MapGet("/uploads/{id:guid}", GetUploadAsync).RequireAuthorization(Access.Upload);
         group.MapPost("/marks", MarkAsync).RequireAuthorization(Access.Mark);
+        group.MapGet("/items", ListAsync);
         group.MapGet("/affected", FindAffectedAsync);
     }
 
@@ -98,6 +100,13 @@ internal static class CommandApi
     // Without a sign-in there is no audit log, and no key either
     private static Task RecordAsync(HttpContext context, string action, string subject) =>
         context.RequestServices.GetService<AuditLog>()?.SaveAsync(context.User, action, subject) ?? Task.CompletedTask;
+
+    private static async Task<IResult> ListAsync(HubReader reader, string? path, bool? holders, CancellationToken token)
+    {
+        var item = ItemPath.Parse(path ?? "");
+        var (list, reason) = new ItemView(await reader.ReadCurrentBuildsAsync(token).ConfigureAwait(false)).Find(item, holders == true);
+        return list == null ? SignInApi.Fail(StatusCodes.Status404NotFound, reason) : Results.Json(list, VardhallJsonContext.Default.ItemList);
+    }
 
     private static async Task<IResult> FindAffectedAsync(HubReader reader, TimeProvider clock, string? number, CancellationToken token)
     {

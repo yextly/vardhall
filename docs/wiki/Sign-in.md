@@ -98,7 +98,7 @@ A restart does not help when the database is down, so never use `/health` for th
 | --- | --- |
 | Uploading SBOMs | Send SBOMs with `vardhall upload`, and ask whether they were imported |
 | Marking builds in use | Run `vardhall mark`. Its answer names the builds that change |
-| Reading | Read what the pages show, and run `vardhall affected` |
+| Reading | Read what the pages show, and run `vardhall affected` and `vardhall ls` |
 
 Each opens only its own line. The commands take the key from `VARDHALL_HUB_KEY`. Other programs send it in the header `Authorization: Bearer <key>`.
 

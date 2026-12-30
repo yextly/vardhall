@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Uploads;
 
 namespace Yextly.Vardhall.Collector.Connection;
@@ -67,6 +68,15 @@ internal sealed class VardhallClient
 
     public Task<AffectedResult> FindAffectedAsync(string number, CancellationToken cancellationToken) =>
         SendAsync(HttpMethod.Get, $"/v1/affected?number={Uri.EscapeDataString(number)}", null, VardhallJsonContext.Default.AffectedResult, _maximumSearch, cancellationToken);
+
+    /// <param name="path">One item, or a folder.</param>
+    /// <param name="holders">What leads to it, instead of what is inside.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    public Task<ItemList> ListAsync(ItemPath path, bool holders, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return SendAsync(HttpMethod.Get, $"/v1/items?path={Uri.EscapeDataString(path.ToString())}{(holders ? "&holders=true" : "")}", null, VardhallJsonContext.Default.ItemList, _maximumSearch, cancellationToken);
+    }
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, HttpContent? content, JsonTypeInfo<T> type, TimeSpan maximum, CancellationToken cancellationToken)
         where T : class

@@ -208,6 +208,48 @@ vardhall mark --environments ./environments --hub https://vardhall.example.com -
   applications without an SBOM are listed, and do not change the result
 - Known limit: the digest of a container is not compared yet
 
+## Show what is inside
+
+```bash
+export VARDHALL_HUB_KEY=...
+vardhall ls environments/contoso/test --hub https://vardhall.example.com
+```
+
+```text
+environments/contoso/test
+  clusters/cluster-1
+    containers/registry.example.com/ingress/4.2.0
+  bundles/contoso-suite/7.1
+    containers/registry.example.com/web/shop/1.4.0
+      applications/shop-cart/3.1.0
+      applications/shop-reports/2.0.0  (no SBOM)
+```
+
+Everything has one path:
+
+| Path | Names |
+| --- | --- |
+| `environments/<name>` | An environment |
+| `clusters/<name>` | A cluster |
+| `bundles/<name>/<version>` | A bundle |
+| `containers/<registry and repository>/<tag>` | A container |
+| `applications/<name>/<version>` | An application, or a chart |
+
+- With a `/` at the end, the path is a folder: `environments/contoso/` lists all environments of Contoso, and `bundles/contoso-suite/` all versions of that bundle
+- `--holders` shows the other direction: what leads to an item, up to the environments
+- Upper and lower case are the same in a name, and different in a version
+- A `/` in a version is written `%2F`, and `%` is always written `%25`. A `/` at the start or end of a name, or two in a row, are written `%2F` too, and control characters like `%1B`.
+  The command prints paths as it accepts them
+- A path never starts with `/`, because Git Bash on Windows would turn it into a folder of the computer
+- `no SBOM` means that nothing about it was ever checked, and `inactive` that nobody looks for new vulnerabilities in it. `applications not known` means that a bundle lists applications for another
+  version of the container, also from another registry, and none lists any for this one. `no version` means that Dependency-Track has an entry without one, so its path is a folder
+- **A bundle is shown in an environment when it is active and all its containers run there,** also when some run only in its cluster, because an environment lists only containers. The containers
+  of the others are shown without a bundle
+- A cluster without [its SBOM](#complete-the-sbom-of-a-kubernetes-cluster) is listed as an environment, because nothing says what it is
+- It reads the builds as they are now, so a page can be up to five minutes behind
+- It ends with 0 when it shows something, and with 1 when it cannot, or nothing has this path
+- The key has to be for "Reading"
+
 ## Find what a vulnerability affects
 
 ```bash
