@@ -553,7 +553,7 @@ message Platform {
   string purl_prefix = 1;
 }
 
-// Something that goes away.
+// Something that is deprecated, retired or will be retired.
 message Retirement {
   // Once in each platform.
   string id = 1;
@@ -561,11 +561,11 @@ message Retirement {
   string name = 2;
   // With the version, when it has one. A component with exactly this package URL uses it.
   string purl = 3;
-  // The component can use it without being affected, such as when only one size of a service goes away. Then nothing is called gone.
+  // The component can use it without being affected, such as when only one size of a service is retired. Then nothing is called retired.
   bool is_only_possible = 4;
   // Missing when it is not known.
   Milestone deprecated = 5;
-  // From when it does not work any more. Missing when no removal is announced.
+  // From when it does not work any more. Missing when no retirement is announced.
   Milestone retired = 6;
   // For people. Empty when there is none.
   string replacement = 7;

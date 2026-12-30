@@ -87,7 +87,7 @@ gh attestation verify vardhall-linux-x64 --repo yextly/vardhall --signer-workflo
 | Option | Does |
 | --- | --- |
 | `--plugins <address>,<address>` | The plugins |
-| `--kubernetes-version 1.33` | The lowest release of Kubernetes that you run, when not every cluster has an SBOM |
+| `--kubernetes-version 1.33` | The oldest release of Kubernetes that you run, when not every cluster has an SBOM |
 | `--support-dates <file>` | [Your own support dates](Plugins.md#your-own-support-dates) |
 | `--rules-directory <directory>` | [Rules from files](Rules.md#rules-in-files) |
 | `--false-alarms:<check>=<mode>` | How [false alarms](False-alarms.md#settings) are used |

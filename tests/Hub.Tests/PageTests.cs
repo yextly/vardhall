@@ -1211,6 +1211,21 @@ public sealed class PageTests : BunitContext
         Assert.Single(_host.Paths);
     }
 
+    [Theory]
+    [InlineData("1.34", "Deprecated since 1.34")]
+    [InlineData(null, "Deprecated")]
+    public void ABuildSaysThatAnApiWithoutARetirementDateIsDeprecated(string? since, string expected)
+    {
+        var entry = new RetirementEntry { Name = "example.com/v1beta1 Widget", Search = "Widget", State = RetirementState.Deprecated, Deprecated = since == null ? null : new(since, false) };
+        Answer($"builds/{_orders.Id}", new BuildDetail { Build = _orders, IsLatest = false, Lines = [], IsClosed = false, Environments = [], Contents = [], Bundles = [], Related = [], Components = [], Platforms = [new BuildPlatform("Kubernetes", [entry])] });
+
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _orders.Id!.Value).Add(p => p.TabId, "platforms"));
+
+        page.WaitForAssertion(() => Assert.Equal("No retirement date", page.Find("tbody .badge").TextContent));
+        Assert.Equal(expected, page.Find("tbody td small").TextContent);
+        Assert.Equal("Retirement", page.FindAll("thead th")[1].TextContent);
+    }
+
     [Fact]
     public void ABuildWithoutContentIsNotCalledSafe()
     {
@@ -1819,8 +1834,9 @@ public sealed class PageTests : BunitContext
 
         var page = Render<PlatformPage>(x => x.Add(p => p.Id, "mixed"));
 
-        page.WaitForAssertion(() => Assert.Contains("No end announced", page.Markup, StringComparison.Ordinal));
-        Assert.Equal(isShown, page.FindAll(".summary button").Any(x => x.TextContent.StartsWith("Gone", StringComparison.Ordinal)));
+        page.WaitForAssertion(() => Assert.Contains("No retirement date", page.Markup, StringComparison.Ordinal));
+        Assert.Equal(isShown, page.FindAll(".summary button").Any(x => x.TextContent.StartsWith("Retired", StringComparison.Ordinal)));
+        Assert.DoesNotContain("keeps running", page.Markup, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -1828,7 +1844,7 @@ public sealed class PageTests : BunitContext
     [InlineData("kubernetes", PlatformUse.OnlyInOthers, "InUse", "No chart was found in these builds, so nothing was checked here. The list of the containers of an environment has no charts, so a chart is in use only when vardhall link named it. Show all builds", "vardhall link")]
     [InlineData("kubernetes", PlatformUse.OnlyInOthers, "Newest", "No chart was found in these builds, so nothing was checked here. Show all builds", null)]
     [InlineData("kubernetes", PlatformUse.NotKnown, "", "No chart was found in the builds that could be read. The others are not known yet.", null)]
-    [InlineData("invented-cloud", PlatformUse.Nowhere, "", "No SBOM of an active build names anything of Invented. This does not mean that nothing you use goes away.", null)]
+    [InlineData("invented-cloud", PlatformUse.Nowhere, "", "No SBOM of an active build names anything of Invented. This does not mean that the platform retires nothing that you use.", null)]
     [InlineData("invented-cloud", PlatformUse.OnlyInOthers, "InUse", "Nothing of Invented was found in these builds. Show all builds", null)]
     [InlineData("invented-cloud", PlatformUse.NotKnown, "", "Nothing of Invented was found in the builds that could be read. The others are not known yet.", null)]
     public void WhereNothingWasCheckedThePageShowsNoZeros(string platform, PlatformUse found, string use, string expected, string? command)
@@ -1841,7 +1857,7 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal(expected, string.Join(' ', page.Find(".empty").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))));
         Assert.Empty(page.FindAll(".summary"));
-        Assert.Equal(["Your lowest release: 1.33"], page.FindAll(".note").Select(x => x.TextContent));
+        Assert.Equal(["Your oldest Invented: 1.33"], page.FindAll(".note").Select(x => x.TextContent));
         Assert.Equal(command != null, page.FindAll(".empty code").Any(x => x.TextContent == command));
         Assert.Equal(platform != "kubernetes", !page.Find(".empty").TextContent.Contains("chart", StringComparison.Ordinal));
         Assert.Equal(found == PlatformUse.OnlyInOthers ? [$"platform/{platform}"] : [], page.FindAll(".empty a").Select(x => x.GetAttribute("href")));
@@ -1886,7 +1902,7 @@ public sealed class PageTests : BunitContext
     [Fact]
     public void TheApisPageSaysWhatIsGoneOnlyWhenTheReleaseIsKnown()
     {
-        var entry = new RetirementEntry { Name = "policy/v1beta1 PodDisruptionBudget", Search = "PodDisruptionBudget", State = RetirementState.Gone, Retired = new("1.25", false), Replacement = "policy/v1", ReplacementSince = new("1.21", false), Link = "https://guide.example.com/#v1-25" };
+        var entry = new RetirementEntry { Name = "policy/v1beta1 PodDisruptionBudget", Search = "PodDisruptionBudget", State = RetirementState.Gone, Deprecated = new("1.21", false), Retired = new("1.25", false), Replacement = "policy/v1", ReplacementSince = new("1.21", false), Link = "https://guide.example.com/#v1-25" };
         var list = new RetirementList
         {
             Platform = "Kubernetes",
@@ -1902,11 +1918,13 @@ public sealed class PageTests : BunitContext
 
         var page = Render<PlatformPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(["All 1", "Gone 1", "Goes away 0", "No end announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
+        page.WaitForAssertion(() => Assert.Equal(["All 1", "Retired 1", "Retirement planned 0", "No retirement date 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
         Assert.Equal("search?q=PodDisruptionBudget", page.Find("tbody th a").GetAttribute("href"));
         Assert.Equal("https://guide.example.com/#v1-25", page.Find("tbody .outside").GetAttribute("href"));
-        Assert.Equal("Gone since 1.25", page.Find("tbody .badge").TextContent);
-        Assert.Contains("policy/v1, since 1.21", page.Find("tbody").TextContent, StringComparison.Ordinal);
+        Assert.Equal("Retired in 1.25", page.Find("tbody .badge").TextContent);
+        Assert.Equal("Deprecated since 1.21", page.Find("tbody td small").TextContent);
+        Assert.Contains("policy/v1, available since 1.21", page.Find("tbody").TextContent, StringComparison.Ordinal);
+        Assert.Contains("usually keeps running", page.FindAll(".note")[0].TextContent, StringComparison.Ordinal);
 
         Go("kubernetes?state=Leaving");
         page.WaitForAssertion(() => Assert.Equal("Nothing here has this state.", page.Find(".empty").TextContent));
@@ -1914,20 +1932,20 @@ public sealed class PageTests : BunitContext
         // Without a release, an address that asks for what is gone must not say that nothing is
         Answer("platforms/kubernetes?use=Other", list with { Counts = new Dictionary<RetirementState, int> { [RetirementState.Gone] = 0, [RetirementState.Leaving] = 0, [RetirementState.Deprecated] = 0 }, LowestRelease = null, IsGoneKnown = false });
         Go("kubernetes?use=Other&state=Gone");
-        page.WaitForAssertion(() => Assert.Equal(["All 1", "Goes away 0", "No end announced 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
+        page.WaitForAssertion(() => Assert.Equal(["All 1", "Retirement planned 0", "No retirement date 0"], page.FindAll(".summary button").Select(x => x.TextContent)));
         Assert.Single(page.FindAll("tbody tr"));
 
         Go("kubernetes?use=InUse");
-        page.WaitForAssertion(() => Assert.Contains("--kubernetes-version", page.Find(".note").TextContent, StringComparison.Ordinal));
-        Assert.DoesNotContain("Gone", page.Find(".summary").TextContent, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Contains("--kubernetes-version", page.FindAll(".note")[^1].TextContent, StringComparison.Ordinal));
+        Assert.DoesNotContain("Retired", page.Find(".summary").TextContent, StringComparison.Ordinal);
     }
 
     [Theory]
-    [InlineData(RetirementState.Gone, false, "2026-01-01", "Gone after 2026-01-01")]
-    [InlineData(RetirementState.Leaving, false, "2028-09-30", "Until 2028-09-30")]
+    [InlineData(RetirementState.Gone, false, "2026-01-01", "Retired after 2026-01-01")]
+    [InlineData(RetirementState.Leaving, false, "2028-09-30", "Retires after 2028-09-30")]
     [InlineData(RetirementState.Leaving, true, "2025-01-01", "May be affected after 2025-01-01")]
     [InlineData(RetirementState.Deprecated, true, null, "May be affected")]
-    [InlineData(RetirementState.Deprecated, false, null, "Deprecated")]
+    [InlineData(RetirementState.Deprecated, false, null, "No retirement date")]
     public void APlatformWithDaysSaysThemAsDays(RetirementState state, bool isOnlyPossible, string? day, string expected) =>
         Assert.Equal(expected, Text.State(new RetirementEntry { Name = "a", Search = "a", State = state, IsOnlyPossible = isOnlyPossible, Retired = day == null ? null : new(day, true) }));
 
