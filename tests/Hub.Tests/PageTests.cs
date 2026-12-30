@@ -235,17 +235,18 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
-    public void ThePageOfThePluginsShowsTheChecks()
+    public void ThePageOfTheRulesShowsTheChecks()
     {
-        Answer<IReadOnlyList<PluginStatus>>("plugins", [new() { Name = "Makers", Contents = [PluginContent.Fixes], State = PluginState.Working }]);
+        Answer<IReadOnlyList<RuleStatus>>("rules", []);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", []);
         Answer<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", [new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 96, 0), new(FalseAlarmCheck.DotNetPreviews, CheckMode.Count, 0, 35) { HeldBack = 3 }]);
 
-        var page = Render<PluginsPage>();
+        var page = Render<RulesPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("tbody tr").Count));
-        Assert.Matches("Ubuntu packages.*Takes them out of the list.*96", page.FindAll("tbody tr")[1].TextContent.ReplaceLineEndings(" "));
+        page.WaitForAssertion(() => Assert.Equal(2, page.FindAll("tbody tr").Count));
+        Assert.Matches("Ubuntu packages.*Takes them out of the list.*96", page.FindAll("tbody tr")[0].TextContent.ReplaceLineEndings(" "));
         Assert.Contains("3 of the probable ones are open because the answer of a plugin that can know vulnerabilities is missing", page.Markup, StringComparison.Ordinal);
-        Assert.Matches("Final versions of .NET.*Only marks them.*35", page.FindAll("tbody tr")[2].TextContent.ReplaceLineEndings(" "));
+        Assert.Matches("Final versions of .NET.*Only marks them.*35", page.FindAll("tbody tr")[1].TextContent.ReplaceLineEndings(" "));
         Assert.Single(page.FindAll("h1"));
     }
 
@@ -806,8 +807,9 @@ public sealed class PageTests : BunitContext
         await SignInAsync(role);
         Answer("expiry", CreateExpiry());
 
-        var page = Render<ExpiryPage>();
+        var page = Render<LimitsPage>();
 
+        page.WaitForAssertion(() => Assert.Contains("nothing else changes", page.Markup, StringComparison.Ordinal));
         page.WaitForAssertion(() => Assert.Equal(role == Role.Administrator ? ["Off", "Only count", "On"] : (string[])[], page.FindAll(".segments button").Select(x => x.TextContent)));
     }
 
@@ -823,13 +825,26 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Equal(3, page.FindAll("table").Count));
         Assert.Equal(["Over", "Ends soon", "Over"], page.FindAll("td .badge").Select(x => x.TextContent));
         Assert.Contains("Nothing says it.", page.FindAll("table")[2].TextContent, StringComparison.Ordinal);
+        Assert.Equal("Only count", page.Find(".summary b").TextContent);
+        Assert.Equal("limits", page.Find(".summary a").GetAttribute("href"));
+    }
 
+    [Fact]
+    public async Task TheExpiryIsTurnedOffInOneStep()
+    {
+        await SignInAsync(Role.Administrator);
+        Answer("expiry", CreateExpiry());
         _host.Answers["PUT expiry"] = (HttpStatusCode.NoContent, "");
+        var page = Render<LimitsPage>();
+        page.WaitForElement(".segments button");
+
         Answer("expiry", CreateExpiry() with { Mode = CheckMode.Off });
         await page.FindAll(".segments button")[0].ClickAsync(new());
 
         page.WaitForAssertion(() => Assert.Contains("The pages do not say what ends.", page.Markup, StringComparison.Ordinal));
-        Assert.Empty(page.FindAll("table"));
+        var expiry = Render<ExpiryPage>();
+        expiry.WaitForAssertion(() => Assert.Contains("The pages do not say what ends.", expiry.Markup, StringComparison.Ordinal));
+        Assert.Empty(expiry.FindAll("table"));
         Assert.Equal("""{"mode":"Off"}""", Assert.Single(_host.Bodies));
     }
 
@@ -841,11 +856,11 @@ public sealed class PageTests : BunitContext
         var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Bundle, Name = "contoso-suite", Version = "7.1" };
         Answer("expiry", CreateExpiry() with { Reports = [CreateReport(EndState.Soon)], Builds = [new(build, _readAt, EndState.Over), new(build with { Version = "7.2" }, _readAt, EndState.Soon)] });
         _host.Answers["PUT expiry"] = (HttpStatusCode.NoContent, "");
-        var page = Render<ExpiryPage>();
+        var page = Render<LimitsPage>();
         page.WaitForElement(".segments button");
 
         await page.FindAll(".segments button")[2].ClickAsync(new());
-        Assert.Contains("1 build below is over and becomes inactive now", Normalize(page.Find("[role=alert]").TextContent), StringComparison.Ordinal);
+        Assert.Contains("1 build on the page \"Expiry\" is over and becomes inactive now", Normalize(page.Find("[role=alert]").TextContent), StringComparison.Ordinal);
         await page.FindAll("[role=alert] button")[1].ClickAsync(new());
         Assert.Empty(page.FindAll("[role=alert]"));
         Assert.Empty(_host.Bodies);
@@ -1405,19 +1420,299 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         layout.WaitForAssertion(() => Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent));
-        Assert.Equal(["Overview", "Search", "Vulnerabilities", "End of life", "Exceptions", "Expiry", "Rules", "Limits", "Kubernetes", "Invented Cloud", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Plugins"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Search", "Vulnerabilities", "End of life", "Exceptions", "Expiry", "Kubernetes", "Invented Cloud", "Applications", "Containers", "Bundles", "Clusters", "Environments"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+    }
+
+    [Theory]
+    [InlineData("administration", "Summary", new[] { "Administration" })]
+    [InlineData("rules", "Rules", new[] { "Administration", "Rules" })]
+    [InlineData("Rules", "Rules", new[] { "Administration", "Rules" })]
+    [InlineData("limits", "Limits", new[] { "Administration", "Limits" })]
+    [InlineData("audit?before=5", "Audit log", new[] { "Administration", "Audit log" })]
+    public async Task TheAdministrationHasAMenuOfItsOwn(string address, string expected, string[] place)
+    {
+        await SignInAsync(Role.Administrator);
+        Go(address);
+
+        var layout = Render<MainLayout>();
+
+        Assert.Equal(expected, Assert.Single(layout.FindAll("#menu > [aria-current=page]")).TextContent);
+        Assert.Equal(["Summary", "Rules", "Limits", "Plugins", "Accounts", "Keys", "Audit log"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["What counts", "Data sources", "Access"], layout.FindAll("#menu > p").Select(x => x.TextContent));
+        Assert.Equal(place, layout.FindAll(".crumbs li").Select(x => x.TextContent.Trim()));
+        Assert.Equal("Administration", layout.Find(".bar.administration .areas [aria-current=true]").TextContent);
+        Go("expiry");
+        layout.WaitForAssertion(() => Assert.Equal("Daily work", layout.Find(".bar:not(.administration) .areas [aria-current=true]").TextContent));
+    }
+
+    [Fact]
+    public async Task WithoutAnyOfItsClaimsNobodySeesTheAdministration()
+    {
+        await SignInAsync(Permissions.RisksRead, Permissions.InventoryRead);
+        Go("rules");
+
+        var layout = Render<MainLayout>();
+
+        Assert.Empty(layout.FindAll(".areas, .bar.administration"));
+        Assert.Contains("Vulnerabilities", layout.Find("#menu").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task WithoutAnyClaimOfTheDailyWorkNothingLeadsThere()
+    {
+        await SignInAsync(Permissions.AuditRead);
+        Go("audit");
+
+        Assert.Equal(["Administration"], Render<MainLayout>().FindAll(".bar .areas a").Select(x => x.TextContent));
+    }
+
+    [Fact]
+    public async Task AnUnknownPageBelongsToTheDailyWork()
+    {
+        await SignInAsync(Role.Administrator);
+        Go("no-such-page");
+
+        var layout = Render<MainLayout>();
+
+        Assert.Empty(layout.FindAll(".bar.administration, [aria-current=page]"));
+        Assert.Contains("Vulnerabilities", layout.Find("#menu").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheRulesShowTheirOwnTimeAndTryAgainReadsEverything()
+    {
+        await SignInAsync(Role.Viewer);
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Contains("What the checks found is not known", page.Markup, StringComparison.Ordinal));
+        Answer<IReadOnlyList<RuleStatus>>("rules", []);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", []);
+        Answer<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", [new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 96, 0)]);
+
+        await page.FindAll("button").First(x => x.TextContent == "Try again").ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("Ubuntu packages", page.Markup, StringComparison.Ordinal));
+        var api = Services.GetRequiredService<HubApi>();
+        Assert.Equal(_readAt, api.ReadAt);
+
+        _host.Answers.Remove("false-alarm-checks");
+        var other = Render<RulesPage>();
+        other.WaitForAssertion(() => Assert.Contains("What the checks found is not known", other.Markup, StringComparison.Ordinal));
+        Assert.Equal(_readAt, api.ReadAt);
+    }
+
+    /// <summary>The warning time decides what is over, and what is over ends when the expiry is turned on.</summary>
+    [Fact]
+    public async Task TheQuestionAboutTheExpiryUsesTheNewLimitsAndNamesWhatIsMissing()
+    {
+        await SignInAsync(Role.Administrator);
+        Answer("expiry", CreateExpiry());
+        _host.Answers["PUT limits"] = (HttpStatusCode.NoContent, "");
+        var page = Render<LimitsPage>();
+        page.WaitForElement(".segments button");
+        Answer("expiry", CreateExpiry() with { Reports = [CreateReport(EndState.Over)] }, "The builds are old.");
+
+        await page.FindAll("tbody input")[1].InputAsync(new() { Value = "1" });
+        await page.Find("form").SubmitAsync();
+        page.WaitForAssertion(() => Assert.Contains("The builds are old.", page.Markup, StringComparison.Ordinal));
+
+        Answer("expiry", CreateExpiry() with { Reports = [CreateReport(EndState.Over), CreateReport(EndState.Over)] });
+        await page.FindAll(".segments button")[2].ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("2 reports that are over", Normalize(page.Find("[role=alert]").TextContent), StringComparison.Ordinal));
+    }
+
+    /// <summary>The new limits can end more than the open question says.</summary>
+    [Fact]
+    public async Task SavingTheLimitsClosesTheQuestionAboutTheExpiry()
+    {
+        await SignInAsync(Role.Administrator);
+        Answer("expiry", CreateExpiry());
+        _host.Answers["PUT limits"] = (HttpStatusCode.NoContent, "");
+        var page = Render<LimitsPage>();
+        page.WaitForElement(".segments button");
+        await page.FindAll(".segments button")[2].ClickAsync(new());
+        page.WaitForAssertion(() => Assert.Contains("Nothing is over now.", page.Markup, StringComparison.Ordinal));
+        var change = new TaskCompletionSource();
+        (_host.GatedPath, _host.Gate) = ("limits", change);
+
+        await page.FindAll("tbody input")[1].InputAsync(new() { Value = "1" });
+        var saving = page.Find("form").SubmitAsync();
+        page.WaitForAssertion(() => Assert.All(page.FindAll("form input, form button"), x => Assert.True(x.HasAttribute("disabled"))));
+        (_host.GatedPath, _host.Gate) = ("expiry", new TaskCompletionSource());
+        change.SetResult();
+
+        page.WaitForAssertion(() => Assert.All(page.FindAll(".segments button"), x => Assert.True(x.HasAttribute("disabled"))));
+        page.WaitForAssertion(() => Assert.All(page.FindAll("form input, form button"), x => Assert.False(x.HasAttribute("disabled"))));
+        Assert.DoesNotContain("Turn it on", page.Markup, StringComparison.Ordinal);
+        _host.Gate.SetResult();
+        await saving;
+        page.WaitForAssertion(() => Assert.All(page.FindAll(".segments button"), x => Assert.False(x.HasAttribute("disabled"))));
+        Assert.DoesNotContain("Turn it on", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnlyTheNewestAnswerAboutTheExpiryCounts()
+    {
+        await SignInAsync(Role.Administrator);
+        Answer("expiry", CreateExpiry());
+        _host.Answers["PUT limits"] = (HttpStatusCode.NoContent, "");
+        var page = Render<LimitsPage>();
+        page.WaitForElement(".segments button");
+        var first = new TaskCompletionSource();
+        (_host.GatedPath, _host.Gate) = ("expiry", first);
+        var asking = page.FindAll(".segments button")[2].ClickAsync(new());
+        page.WaitForAssertion(() => Assert.True(page.FindAll(".segments button")[2].HasAttribute("disabled")));
+
+        _host.Gate = null;
+        await page.FindAll("tbody input")[1].InputAsync(new() { Value = "1" });
+        await page.Find("form").SubmitAsync();
+        page.WaitForAssertion(() => Assert.False(page.FindAll(".segments button")[2].HasAttribute("disabled")));
+        Answer("expiry", CreateExpiry() with { Mode = CheckMode.Off });
+        first.SetResult();
+        await asking;
+
+        Assert.Contains("The pages say what ends, and nothing else changes.", page.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Turn it on", page.Markup, StringComparison.Ordinal);
+        Assert.False(page.FindAll(".segments button")[2].HasAttribute("disabled"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AChangedRuleReadsTheChecksAgain(bool isOwn)
+    {
+        await SignInAsync(Role.Administrator);
+        var own = CreateOwnRule();
+        Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, CheckMode.Count, 1, 1, null, null)]);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [own]);
+        Answer<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", [new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 96, 0)]);
+        _host.Answers["PUT rules/LowRisk"] = _host.Answers[$"PUT rules/own/{own.Id}/mode"] = (HttpStatusCode.NoContent, "");
+        var page = Render<RulesPage>();
+        page.WaitForAssertion(() => Assert.Equal(6, page.FindAll(".segments button").Count));
+        page.WaitForAssertion(() => Assert.Contains("96", page.Find("tbody").TextContent, StringComparison.Ordinal));
+        Answer<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", [new(FalseAlarmCheck.UbuntuFixed, CheckMode.On, 97, 0)]);
+
+        await page.FindAll(".segments button")[isOwn ? 3 : 0].ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("97", page.Find("tbody").TextContent, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AFailedChangeOfTheExpirySaysWhyAndReadsAgain()
+    {
+        await SignInAsync(Role.Administrator);
+        Answer("expiry", CreateExpiry());
+        _host.Answers["PUT expiry"] = (HttpStatusCode.Conflict, """{"reason":"Not now."}""");
+        var page = Render<LimitsPage>();
+        page.WaitForElement(".segments button");
+        _host.Answers.Remove("expiry");
+
+        await page.FindAll(".segments button")[0].ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("could not be read", page.Markup, StringComparison.Ordinal));
+        Assert.Contains("Not now.", page.Markup, StringComparison.Ordinal);
+        Answer("expiry", CreateExpiry());
+        await page.FindAll("button").Single(x => x.TextContent == "Try again").ClickAsync(new());
+        page.WaitForAssertion(() => Assert.NotEmpty(page.FindAll(".segments button")));
+    }
+
+    [Fact]
+    public async Task WithoutTheRisksTheLimitsDoNotAskForTheExpiry()
+    {
+        await SignInAsync(Permissions.LimitsRead);
+        _host.Paths.Clear();
+
+        var page = Render<LimitsPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(13, page.FindAll("tbody tr").Count));
+        Assert.DoesNotContain("expiry", _host.Paths);
+        Assert.DoesNotContain("What happens when something expires", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LeavingWhileTheExpiryIsReadIsQuiet()
+    {
+        await SignInAsync(Role.Administrator);
+        Answer("expiry", CreateExpiry());
+        (_host.GatedPath, _host.Gate) = ("expiry", new TaskCompletionSource());
+        var page = Render<LimitsPage>();
+        page.WaitForAssertion(() => Assert.True(_host.LastToken.CanBeCanceled));
+
+        await DisposeComponentsAsync();
+
+        Assert.True(_host.LastToken.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task TheSummaryShowsTheStateOfEachPage()
+    {
+        await SignInAsync(Role.Administrator);
+        Answer<IReadOnlyList<RuleStatus>>("rules", [new(RuleKind.LowRisk, CheckMode.Count, 1, 1, null, null)]);
+        var own = CreateOwnRule() with { Mode = CheckMode.On, IsOn = true };
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", [own, own with { HasEnded = true }, own with { Scope = null, Mode = null }]);
+        var limits = CreateLimits("", (LimitNames.Expiry, 60));
+        Answer("limits", limits with { Limits = [.. limits.Limits.Select(x => x.Name == LimitNames.Key ? x with { IsIgnored = true } : x)] });
+        Answer<IReadOnlyList<PluginStatus>>("plugins", [new() { Name = "Invented", Contents = [], State = PluginState.Working }, new() { Name = "Makers", Contents = [], State = PluginState.Failed }]);
+        var now = DateTimeOffset.UtcNow;
+        KeyInfo key = new() { Id = Guid.NewGuid(), Name = "a", Purpose = KeyPurpose.Upload, ExpiresAt = now.AddDays(1), RevokedAt = null, LastUsedAt = null };
+        _host.Answers["keys"] = (HttpStatusCode.OK, JsonSerializer.Serialize<IReadOnlyList<KeyInfo>>([key, key with { ExpiresAt = now.AddDays(-1) }, key with { RevokedAt = now }], ApiJsonContext.Default.IReadOnlyListKeyInfo));
+
+        AccountInfo account = new() { Id = Guid.NewGuid(), UserName = "ada", Role = Role.Viewer, IsBlocked = false, IsSetUp = true, LastSignIn = null, Providers = [] };
+        _host.Answers["accounts"] = (HttpStatusCode.OK, JsonSerializer.Serialize<IReadOnlyList<AccountInfo>>([account, account with { IsBlocked = true }], ApiJsonContext.Default.IReadOnlyListAccountInfo));
+        _host.Answers["audit"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new AuditPage([], 90, false), ApiJsonContext.Default.AuditPage));
+
+        var page = Render<AdministrationPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(["1 on, 1 only counts, 1 ended, 1 cannot be used", "1 differs from the default, 1 with a stored value that does not count", "1 works, 1 failed", "2 accounts, 1 blocked", "1 active key", "Kept for 90 days"], page.FindAll("tbody td").Select(x => x.TextContent.Trim())));
+        Assert.Equal(["plugins", "rules"], page.FindAll(".notice a").Select(x => x.GetAttribute("href")));
+    }
+
+    [Theory]
+    [InlineData("rules/own", 0)]
+    [InlineData("limits", 1)]
+    [InlineData("plugins", 2)]
+    [InlineData("accounts", 3)]
+    [InlineData("keys", 4)]
+    [InlineData("audit", 5)]
+    public async Task AFailedAnswerDoesNotHideTheRestOfTheSummary(string failed, int row)
+    {
+        await SignInAsync(Role.Administrator);
+        Answer<IReadOnlyList<RuleStatus>>("rules", []);
+        Answer<IReadOnlyList<OwnRuleInfo>>("rules/own", []);
+        Answer<IReadOnlyList<PluginStatus>>("plugins", []);
+        _host.Answers["accounts"] = _host.Answers["keys"] = (HttpStatusCode.OK, "[]");
+        _host.Answers["audit"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new AuditPage([], 90, false), ApiJsonContext.Default.AuditPage));
+        _host.Answers.Remove(failed);
+
+        var page = Render<AdministrationPage>();
+
+        page.WaitForAssertion(() => Assert.DoesNotContain("Loading", page.Markup, StringComparison.Ordinal));
+        Assert.Equal([row], page.FindAll("tbody td").Select((x, i) => (Text: x.TextContent.Trim(), Index: i)).Where(x => x.Text == "Not known").Select(x => x.Index));
+    }
+
+    [Fact]
+    public async Task TheSummaryAsksOnlyForWhatTheClaimsOpen()
+    {
+        await SignInAsync(Permissions.AuditRead);
+        _host.Paths.Clear();
+
+        var page = Render<AdministrationPage>();
+
+        Assert.Equal(["audit"], page.FindAll("tbody a").Select(x => x.GetAttribute("href")));
+        Assert.Equal(["audit"], _host.Paths);
     }
 
     [Fact]
     public async Task TheMenuShowsOnlyWhatTheClaimsOpen()
     {
-        _host.Answers["session"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new SessionInfo("ada", null, true) { Permissions = [Permissions.InventoryRead, Permissions.AuditRead] }, ApiJsonContext.Default.SessionInfo));
-        await Services.GetRequiredService<SessionState>().LoadAsync();
+        await SignInAsync(Permissions.InventoryRead, Permissions.AuditRead);
 
         var layout = Render<MainLayout>();
 
-        Assert.Equal(["Search", "Applications", "Containers", "Bundles", "Clusters", "Environments", "Audit log"], layout.FindAll("#menu > a").Select(x => x.TextContent));
-        Assert.Equal(["Inventory", "Administration"], layout.FindAll("#menu > p").Select(x => x.TextContent));
+        Assert.Equal(["Search", "Applications", "Containers", "Bundles", "Clusters", "Environments"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Inventory"], layout.FindAll("#menu > p").Select(x => x.TextContent));
+        Go("audit");
+        layout.WaitForAssertion(() => Assert.Equal(["Summary", "Audit log"], layout.FindAll("#menu > a").Select(x => x.TextContent)));
     }
 
     [Fact]
@@ -1425,7 +1720,7 @@ public sealed class PageTests : BunitContext
     {
         await SignInAsync(Role.Viewer);
         var layout = Render<MainLayout>();
-        layout.WaitForAssertion(() => Assert.Equal(["Risks", "Inventory", "Sources"], layout.FindAll("#menu > p").Select(x => x.TextContent)));
+        layout.WaitForAssertion(() => Assert.Equal(["Risks", "Inventory"], layout.FindAll("#menu > p").Select(x => x.TextContent)));
 
         Answer<IReadOnlyList<PlatformLink>>("platforms", [new("kubernetes", "Kubernetes")]);
         Go("vulnerabilities");
@@ -1494,7 +1789,7 @@ public sealed class PageTests : BunitContext
         await SignInAsync(Role.Viewer);
         Answer<IReadOnlyList<PlatformLink>>("platforms", []);
 
-        Assert.Equal(["Risks", "Inventory", "Sources"], Render<MainLayout>().FindAll("#menu > p").Select(x => x.TextContent));
+        Assert.Equal(["Risks", "Inventory"], Render<MainLayout>().FindAll("#menu > p").Select(x => x.TextContent));
     }
 
     [Fact]
@@ -2599,7 +2894,7 @@ public sealed class PageTests : BunitContext
         Assert.Equal("Time: Local", layout.Find("[popovertarget=times]").TextContent.Trim());
 
         layout.FindAll("#times button")[1].Click();
-        layout.FindAll("#settings button")[2].Click();
+        layout.FindAll("#display button")[2].Click();
 
         Assert.Equal("Time: UTC", layout.Find("[popovertarget=times]").TextContent.Trim());
         Assert.Equal(["UTC", "Dark"], layout.FindAll("[aria-pressed=true]").Select(x => x.TextContent).Order(StringComparer.Ordinal).Reverse());
@@ -2727,9 +3022,11 @@ public sealed class PageTests : BunitContext
         Newest = NewestState.Free,
     };
 
-    private async Task SignInAsync(Role role)
+    private Task SignInAsync(Role role) => SignInAsync([.. Access.GetPermissions(role)]);
+
+    private async Task SignInAsync(params string[] permissions)
     {
-        _host.Answers["session"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new SessionInfo("ada", null, true) { Permissions = Access.GetPermissions(role) }, ApiJsonContext.Default.SessionInfo));
+        _host.Answers["session"] = (HttpStatusCode.OK, JsonSerializer.Serialize(new SessionInfo("ada", null, true) { Permissions = permissions }, ApiJsonContext.Default.SessionInfo));
         await Services.GetRequiredService<SessionState>().LoadAsync();
     }
 

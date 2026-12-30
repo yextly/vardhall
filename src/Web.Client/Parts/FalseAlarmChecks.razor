@@ -33,18 +33,34 @@
 
 @code {
     private readonly CancellationTokenSource _stop = new();
+    // Taken once, because the source has none any more when the reader left during a change
+    private readonly CancellationToken _left;
 
     private IReadOnlyList<FalseAlarmCheckStatus>? _checks;
     private Failure? _failure;
 
-    protected override async Task OnInitializedAsync()
+    public FalseAlarmChecks()
+    {
+        _left = _stop.Token;
+    }
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    /// <summary>Asks again. What is shown stays until the answer is there.</summary>
+    public async Task ReloadAsync()
+    {
+        await LoadAsync().ConfigureAwait(true);
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
     {
         try
         {
-            var (answer, failure) = await Api.GetAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", _stop.Token).ConfigureAwait(true);
+            var (answer, failure) = await Api.GetPartAsync<IReadOnlyList<FalseAlarmCheckStatus>>("false-alarm-checks", _left).ConfigureAwait(true);
             (_checks, _failure) = (answer?.Content, failure);
         }
-        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+        catch (OperationCanceledException) when (_left.IsCancellationRequested)
         {
             // The reader went on to something else
         }

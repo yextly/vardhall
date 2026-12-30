@@ -2,7 +2,7 @@
 @inherits LimitsComponent
 @inject SessionState State
 
-<Loaded @ref="_loaded" T="IReadOnlyList<RuleStatus>" Address="rules" TriedAgain="() => _own!.ReloadAsync()" Title="Rules" Intro="A rule sets vulnerabilities aside, or marks them as urgent, without a person looking at each one." Help="Set aside means that it is not urgent. It never means that nothing is affected. What a rule sets aside has its own filter in the list, and comes back by itself on the day one of its values changes. What attackers use is never set aside, and a value that no source gives never counts as low. A decision of a person comes first. A rule of your own can also mark something as urgent, and urgent always wins.">
+<Loaded @ref="_loaded" T="IReadOnlyList<RuleStatus>" Address="rules" TriedAgain="ReloadPartsAsync" Title="Rules" Intro="A rule sets vulnerabilities aside, or marks them as urgent, without a person looking at each one." Help="Set aside means that it is not urgent. It never means that nothing is affected. What a rule sets aside has its own filter in the list, and comes back by itself on the day one of its values changes. What attackers use is never set aside, and a value that no source gives never counts as low. A decision of a person comes first. A rule of your own can also mark something as urgent, and urgent always wins.">
     <ChildContent Context="x">
         @if (_failure != null)
         {
@@ -61,13 +61,15 @@
     </ChildContent>
 </Loaded>
 @* Not inside, because a form would be gone when the part above cannot be read again *@
-<OwnRules @ref="_own" Changed="() => _loaded!.ReloadAsync()" />
+<OwnRules @ref="_own" Changed="ReloadOthersAsync" />
+<FalseAlarmChecks @ref="_checks" />
 
 @code {
     private static readonly CheckMode[] _modes = [CheckMode.Off, CheckMode.Count, CheckMode.On];
 
     private Loaded<IReadOnlyList<RuleStatus>>? _loaded;
     private OwnRules? _own;
+    private FalseAlarmChecks? _checks;
     private string? _failure;
     private string? _done;
     private bool _isBusy;
@@ -75,6 +77,11 @@
     private bool CanActivate => State.May(Permissions.RulesActivate);
 
     private bool CanWrite => State.May(Permissions.RulesWrite);
+
+    // The page has one time for all its numbers
+    private Task ReloadPartsAsync() => Task.WhenAll(_own!.ReloadAsync(), _checks!.ReloadAsync());
+
+    private Task ReloadOthersAsync() => Task.WhenAll(_loaded!.ReloadAsync(), _checks!.ReloadAsync());
 
     private async Task ChangeAsync(RuleStatus rule, CheckMode mode)
     {
@@ -85,8 +92,7 @@
             _done = _failure == null ? mode switch { CheckMode.On => "The rule is on.", CheckMode.Count => "The rule only counts now.", _ => "The rule is off." } : null;
             // Also after a failure, because somebody else can have changed it
             await _loaded!.ReloadAsync().ConfigureAwait(true);
-            // The page has one time for all its numbers
-            await _own!.ReloadAsync().ConfigureAwait(true);
+            await ReloadPartsAsync().ConfigureAwait(true);
         }
         finally
         {

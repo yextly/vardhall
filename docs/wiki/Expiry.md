@@ -2,7 +2,7 @@
 
 What nobody uploads, reports or renews any more is probably obsolete. So everything counts for some time only, 30 days [by default](Limits.md). The pages say what ends.
 
-An administrator chooses on the page "Expiry" what happens then:
+An administrator chooses on the page "Limits" what happens then:
 
 | Mode | What it does |
 | --- | --- |
@@ -10,7 +10,7 @@ An administrator chooses on the page "Expiry" what happens then:
 | On | What is over becomes inactive in Dependency-Track, so nobody looks for new vulnerabilities in it |
 | Off | The pages do not say what ends |
 
-**Before you turn it on, compare the lists on that page with what really runs.** Dependency-Track deletes an inactive build 30 days later [with these settings](Commands.md#configure), with the decisions made there.
+**Before you turn it on, compare the lists on the page "Expiry" with what really runs.** Dependency-Track deletes an inactive build 30 days later [with these settings](Commands.md#configure), with the decisions made there.
 
 ## What has a time
 

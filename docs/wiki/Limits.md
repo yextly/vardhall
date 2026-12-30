@@ -1,6 +1,6 @@
 # Limits
 
-An administrator can change these numbers on the page "Limits". A change counts at once, and the [audit log](Sign-in.md#what-is-recorded) has it.
+An administrator can change these numbers on the page "Limits". A change counts at once, and the [audit log](Sign-in.md#what-is-recorded) has it. The same page has the choice [what happens when something expires](Expiry.md).
 
 | Limit | Default | Can be | Less strict is | What it does |
 | --- | --- | --- | --- | --- |

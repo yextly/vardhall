@@ -1,0 +1,181 @@
+@implements IDisposable
+@inject HubApi Api
+@inject SessionState State
+
+@if (_failure != null)
+{
+    <p class="notice" role="alert">@_failure</p>
+}
+@if (_done != null)
+{
+    <p role="status">@_done</p>
+}
+@if (_missing != null)
+{
+    <div class="notice" role="alert">
+        <p>What happens when something expires could not be read. <ZonedText Value="@_missing.Reason" /></p>
+        <Cause Details="@_missing.Details" />
+        <button type="button" class="button" @onclick="LoadAsync">Try again</button>
+    </div>
+}
+@if (_expiry is { } x)
+{
+    <Card Title="What happens when something expires" Note="A build that is inactive is not checked for new vulnerabilities, and Dependency-Track deletes it later, with the decisions about it. Until then, &quot;vardhall renew&quot; brings it back.">
+        @if (_problems.Count > 0)
+        {
+            <div class="notice" role="alert">
+                <p><b>Something is missing or old here</b></p>
+                @foreach (var problem in _problems)
+                {
+                    <p><ZonedText Value="@problem" /></p>
+                }
+                <Cause Details="@_details" />
+            </div>
+        }
+        @if (CanChange)
+        {
+            <div role="group" aria-label="What the expiry does" class="segments">
+                @foreach (var mode in _modes)
+                {
+                    <button type="button" aria-pressed="@(x.Mode == mode ? "true" : "false")" disabled="@(_isBusy || _isReading)" @onclick="() => ChooseAsync(x, mode)">@Text.RuleMode(mode)</button>
+                }
+            </div>
+        }
+        @if (_isAsking)
+        {
+            <div class="notice" role="alert">
+                <p>@DescribeStart(x)</p>
+                <button type="button" class="button primary" disabled="@(_isBusy || _isReading)" @onclick="() => ChangeAsync(x, CheckMode.On)">Turn it on</button>
+                <button type="button" class="button" @onclick="() => _isAsking = false">Cancel</button>
+            </div>
+        }
+        @if (!CanChange)
+        {
+            <p>The expiry: <b>@Text.RuleMode(x.Mode)</b></p>
+        }
+        <p>@Describe(x) <a href="expiry">See what ends</a></p>
+        @if (x is { ChangedBy: { } person, ChangedAt: { } time })
+        {
+            <p><small>Set by @person, <Moment Value="time" /></small></p>
+        }
+    </Card>
+}
+
+@code {
+    private static readonly CheckMode[] _modes = [CheckMode.Off, CheckMode.Count, CheckMode.On];
+
+    private readonly CancellationTokenSource _stop = new();
+    // Taken once, because the source has none any more when the reader left during a change
+    private readonly CancellationToken _left;
+
+    private ExpiryInfo? _expiry;
+    private IReadOnlyList<string> _problems = [];
+    private IReadOnlyList<string>? _details;
+    private Failure? _missing;
+    private string? _failure;
+    private string? _done;
+    private bool _isBusy;
+    private bool _isReading;
+    private int _reads;
+    private bool _isAsking;
+
+    public ExpiryMode()
+    {
+        _left = _stop.Token;
+    }
+
+    private bool CanChange => State.May(Permissions.ExpiryWrite);
+
+    /// <summary>What the mode means now.</summary>
+    public static string Describe(ExpiryInfo expiry)
+    {
+        ArgumentNullException.ThrowIfNull(expiry);
+        return expiry.Mode == CheckMode.Off ? "The pages do not say what ends." : !expiry.HasStarted ? "Vardhall gives each build its first time in the next minutes." : expiry.Mode == CheckMode.On ? "What is over becomes inactive within an hour." : "The pages say what ends, and nothing else changes.";
+    }
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+
+    /// <summary>Asks again. The limits decide what is over.</summary>
+    public async Task ReloadAsync()
+    {
+        // Its numbers are not true any more
+        _isAsking = false;
+        var reading = LoadAsync();
+        StateHasChanged();
+        await reading.ConfigureAwait(true);
+        StateHasChanged();
+    }
+
+    /// <returns>False when the answer came too late, because it was asked for again or the reader left.</returns>
+    private async Task<bool> LoadAsync()
+    {
+        var read = ++_reads;
+        _isReading = true;
+        try
+        {
+            var (answer, failure) = await Api.GetPartAsync<ExpiryInfo>("expiry", _left).ConfigureAwait(true);
+            if (read != _reads)
+            {
+                return false;
+            }
+
+            (_expiry, _problems, _details, _missing, _isReading) = (answer?.Content, answer?.Problems ?? [], answer?.Details, failure, false);
+            return true;
+        }
+        catch (OperationCanceledException) when (_left.IsCancellationRequested)
+        {
+            // The reader went on to something else
+            return false;
+        }
+    }
+
+    // What is over already was announced, but nobody expects that a click ends it at once
+    private async Task ChooseAsync(ExpiryInfo expiry, CheckMode mode)
+    {
+        if ((mode != CheckMode.On) || (expiry.Mode == mode))
+        {
+            await ChangeAsync(expiry, mode).ConfigureAwait(true);
+            return;
+        }
+
+        // The page can be open for hours, and the question has to say what is over now
+        (_failure, _done, _isAsking) = (null, null, false);
+        _isAsking = await LoadAsync().ConfigureAwait(true) && _expiry is { } now && (now.Mode != mode);
+    }
+
+    private static string DescribeStart(ExpiryInfo expiry)
+    {
+        var (builds, reports) = (expiry.Builds.Count(x => x.State == EndState.Over), expiry.Reports.Count(x => x.State == EndState.Over));
+        return expiry.Mode == CheckMode.Off ? "Everything is announced first for the whole warning time. After that, what nobody renewed becomes inactive."
+            : (builds, reports) == (0, 0) ? "Nothing is over now. From now on, what is over becomes inactive."
+            : $"{Text.Count(builds, "build")} on the page \"Expiry\" {(builds == 1 ? "is" : "are")} over and become{(builds == 1 ? "s" : "")} inactive now, and so does what only {Text.Count(reports, "report")} that {(reports == 1 ? "is" : "are")} over still {(reports == 1 ? "holds" : "hold")}. Compare its lists with what really runs first.";
+    }
+
+    private async Task ChangeAsync(ExpiryInfo expiry, CheckMode mode)
+    {
+        _isAsking = false;
+        if (expiry.Mode == mode)
+        {
+            return;
+        }
+
+        (_failure, _done, _isBusy) = (null, null, true);
+        try
+        {
+            (_, _failure) = await State.AskAsync<SignInAnswer>(HttpMethod.Put, "expiry", new ExpiryChange(mode)).ConfigureAwait(true);
+            _done = _failure == null ? $"Saved. The expiry: {Text.RuleMode(mode)}. The other pages show it after a few minutes." : null;
+            // Also after a failure, because somebody else can have changed it
+            await LoadAsync().ConfigureAwait(true);
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+}

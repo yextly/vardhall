@@ -4,6 +4,10 @@ The pages show what is affected, what is in use, and what could **not** be check
 
 ## The pages
 
+At the top, there are two areas. "Daily work" says what to look at now. "Administration" is for what nobody needs every day, and its bar has another color. [Who sees which page](Sign-in.md) depends on the role.
+
+### Daily work
+
 | Page | Shows |
 | --- | --- |
 | Overview | How much is urgent, what could not be checked, what to look at first, and how many products lose their support |
@@ -12,12 +16,18 @@ The pages show what is affected, what is in use, and what could **not** be check
 | Vulnerability | What each source says, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | Products in the builds that get no more security fixes, now or soon |
 | Exceptions | [Products without support](Decisions.md#exceptions-for-products-without-support) that have to stay |
-| Expiry | What [ends soon](Expiry.md) or is over, because nobody uploaded, reported or renewed it. An administrator decides there what happens then |
-| Rules | [Rules](Rules.md) that set vulnerabilities aside or mark them as urgent |
-| Limits | [Numbers](Limits.md) that an administrator can change |
+| Expiry | What [ends soon](Expiry.md) or is over, because nobody uploaded, reported or renewed it |
 | Kubernetes | [APIs](#kubernetes) that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page |
 | Applications, Containers, Bundles, Clusters | Each one with its newest build and what is in use |
 | Environments | What runs there, what is newer, and what was not checked |
+
+### Administration
+
+| Page | Shows |
+| --- | --- |
+| Summary | The state of the pages below |
+| Rules | [Rules](Rules.md) that set vulnerabilities aside or mark them as urgent, and what the checks for [false alarms](False-alarms.md) found |
+| Limits | [Numbers](Limits.md) that an administrator can change, and what happens when something [expires](Expiry.md) |
 | Plugins | Whether each source of data works, and how old its data is |
 | Accounts, Keys, Audit log | Only for administrators |
 

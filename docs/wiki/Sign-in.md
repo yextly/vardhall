@@ -24,7 +24,7 @@ Each address that reads or changes data asks for a claim, and never for a role. 
 | `rules.write` | Write rules that only count | | Yes | Yes |
 | `rules.activate` | Turn rules on, and change those that are on | | | Yes |
 | `limits.write` | Change the limits | | | Yes |
-| `expiry.write` | Choose what happens when a build [expires](Expiry.md) | | | Yes |
+| `expiry.write` | Choose what happens when a build [expires](Expiry.md). The choice is on the page "Limits", so it also needs `limits.read` and `risks.read` | | | Yes |
 | `plugins.details` | See the cause of a problem | | | Yes |
 | `accounts.manage` | Accounts, their roles and personal links | | | Yes |
 | `keys.manage` | Create and revoke keys | | | Yes |
