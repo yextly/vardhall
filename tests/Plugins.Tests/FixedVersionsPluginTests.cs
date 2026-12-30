@@ -66,6 +66,78 @@ public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
         Assert.Equal("https://example.com/notes", parts[1].Package.Fixes[0].Link);
     }
 
+    /// <summary>A small file can become a very large one.</summary>
+    [Fact]
+    public void AFileThatBecomesTooLargeIsRefused()
+    {
+        var content = FakeSource.CreateOval("noble", "24.04 LTS", ("CVE-2026-1", ["quill source package in noble, is affected and has been fixed (note: '3.0-1ubuntu1')."])).Trim();
+        content = content.Insert(content.LastIndexOf("</", StringComparison.Ordinal), string.Concat(Enumerable.Repeat(new string(' ', 1_000_000) + "<a/>", 5)));
+        var file = FakeSource.Pack(content);
+        Assert.True(file.Length < 5000);
+
+        Assert.Equal("quill", Assert.Single(UbuntuReader.Read(file, "noble", limit: 6_000_000)).Name);
+        Assert.Contains("too large", Assert.Throws<FormatException>(() => UbuntuReader.Read(file, "noble", limit: 4_000_000)).Message, StringComparison.Ordinal);
+        Assert.Equal(1024 * 1024 * 1024, UbuntuReader.LargestFile);
+    }
+
+    /// <summary>The reader keeps each value as a whole, so the size of the file alone does not limit the memory.</summary>
+    [Theory]
+    [InlineData(1_000_000, false)]
+    [InlineData(1_100_000, true)]
+    public void AVeryLongValueIsRefused(int length, bool isRefused)
+    {
+        const string Fixed = "quill source package in noble, is affected and has been fixed (note: '3.0-1ubuntu1').";
+        var file = FakeSource.Pack(FakeSource.CreateOval("noble", "24.04 LTS", ("CVE-2026-1", [Fixed, new string('a', length)])).Trim());
+
+        if (isRefused)
+        {
+            Assert.Contains("too large", Assert.Throws<FormatException>(() => UbuntuReader.Read(file, "noble")).Message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal("quill", Assert.Single(UbuntuReader.Read(file, "noble")).Name);
+        }
+    }
+
+    /// <summary>Each of these becomes a large part of the memory, and has no long value.</summary>
+    [Theory]
+    [InlineData("comment")]
+    [InlineData("CDATA")]
+    [InlineData("instruction")]
+    [InlineData("encoding")]
+    [InlineData("names")]
+    [InlineData("levels")]
+    [InlineData("first instruction")]
+    [InlineData("long release")]
+    [InlineData("long number")]
+    [InlineData("long name")]
+    [InlineData("long version")]
+    public void WhatTakesMemoryWithoutALongValueIsRefused(string kind)
+    {
+        var (number, name, version) = (kind == "long number" ? "CVE-2026-" + new string('1', 1000) : "CVE-2026-1001", kind == "long name" ? new string('q', 1000) : "quill", kind == "long version" ? new string('3', 1000) : "3.0-1ubuntu1");
+        var content = FakeSource.CreateOval("noble", (kind == "long release" ? new string('2', 1000) : "24") + ".04 LTS", (number, [$"{name} source package in noble, is affected and has been fixed (note: '{version}')."])).Trim();
+        var many = new string('<', 2_000_000);
+        var part = kind switch
+        {
+            "comment" => $"<!--{many}-->",
+            "CDATA" => $"<![CDATA[{many}]]>",
+            "instruction" => $"<?x {many}?>",
+            "encoding" => $"<a b=\"{new string('\u3C3C', 1_000_000)}\" />",
+            "names" => string.Concat(Enumerable.Range(0, 3).Select(x => $"<{new string((char)('a' + x), 500_000)} />")),
+            "levels" => string.Concat(Enumerable.Repeat("<a>", 200)) + string.Concat(Enumerable.Repeat("</a>", 200)),
+            _ => "",
+        };
+        content = content.Insert(content.LastIndexOf("</", StringComparison.Ordinal), part);
+        if (kind == "first instruction")
+        {
+            content = $"<?x > {many}?>" + content[content.IndexOf("<oval_definitions", StringComparison.Ordinal)..];
+        }
+
+        var file = kind == "encoding" ? FakeSource.Pack(Encoding.Unicode.GetBytes(content.Replace("utf-8", "utf-16", StringComparison.OrdinalIgnoreCase))) : FakeSource.Pack(content);
+
+        Assert.Throws<FormatException>(() => UbuntuReader.Read(file, "noble"));
+    }
+
     [Theory]
     [InlineData("status")]
     [InlineData("not packed")]
@@ -220,12 +292,14 @@ public sealed class FixedVersionsPluginTests : PluginContractTests, IDisposable
             </oval_definitions>
             """;
 
-        public static byte[] Pack(string text)
+        public static byte[] Pack(string text) => Pack(Encoding.UTF8.GetBytes(text));
+
+        public static byte[] Pack(byte[] content)
         {
             using var result = new MemoryStream();
             using (var stream = new BZip2OutputStream(result) { IsStreamOwner = false })
             {
-                stream.Write(Encoding.UTF8.GetBytes(text));
+                stream.Write(content);
             }
 
             return result.ToArray();
