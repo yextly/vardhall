@@ -54,7 +54,17 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         }
     }
 
+    private Task WaitForFixesAsync() => WaitForFixesAsync(() => Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins"));
+
+    private static Task WaitForFixesAsync(Visitor administrator) => WaitForFixesAsync(() => administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins"));
+
     private async Task<(int Open, int False)> CountAsync()
+    {
+        await WaitForFixesAsync();
+        return await CountWithoutWaitingAsync();
+    }
+
+    private async Task<(int Open, int False)> CountWithoutWaitingAsync()
     {
         var list = (await GetListAsync()).Content;
         Assert.Equal(list.FalseAlarms, (await GetListAsync("&falseAlarms=true")).Content.Total);
@@ -83,6 +93,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
 
         async Task<(int Open, int False)> CountAsync()
         {
+            await WaitForFixesAsync(administrator);
             var list = (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content;
             return (list.Total, list.FalseAlarms);
         }
@@ -200,6 +211,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         AddUbuntu(purl: $"{Old}?arch=amd64&distro=ubuntu-24.04");
         AddUbuntu(build: Host.Hub.AddBuild("CONTAINER", "shop", "2", latest: true));
 
+        await WaitForFixesAsync();
         Assert.Equal(NewestState.Free, Assert.Single((await GetListAsync()).Content.Items).Newest);
         var newest = Assert.Single((await Host.GetAsync<FindingDetail>($"vulnerability?vulnerability={Number}&component={Uri.EscapeDataString(Old)}")).Content.NewestBuilds);
         Assert.Equal((false, true), (newest.IsAffected, newest.IsFalseAlarm));
@@ -262,6 +274,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Contains("not recognized yet", Assert.Single(early.Problems), StringComparison.Ordinal);
 
         gate.SetResult();
+        await WaitForFixesAsync();
         Assert.Contains("fixes", (await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content.Single(x => x.Name == "Invented fixes").Contents.Single().ToString(), StringComparison.OrdinalIgnoreCase);
         Assert.Equal((0, 1), await CountAsync());
 
@@ -289,7 +302,6 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Equal((0, 1), await CountAsync());
 
         Host.Time.Now += TimeSpan.FromMinutes(10);
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((1, 0), await CountAsync());
         var list = await GetListAsync();
         Assert.Contains("not recognized", Assert.Single(list.Problems), StringComparison.Ordinal);
@@ -301,7 +313,6 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         // The next good answer counts again
         (_fixes.IsFailing, _fixes.ConfirmedAt) = (false, null);
         Host.Time.Now += TimeSpan.FromMinutes(10);
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((0, 1), await CountAsync());
     }
 
@@ -330,7 +341,11 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Equal(!isUsed, answer.Details.Any(x => x.Contains($"older than {limit} days", StringComparison.Ordinal)));
         Assert.Equal([TimeSpan.FromDays(7), TimeSpan.FromDays(limit)], _fixes.Ages.Distinct());
 
-        Task<Answer<FindingList>> GetAsync() => administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities");
+        async Task<Answer<FindingList>> GetAsync()
+        {
+            await WaitForFixesAsync(administrator);
+            return await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities");
+        }
     }
 
     [Fact]
@@ -343,6 +358,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         _fixes.ConfirmedAt = host.Time.Now.AddDays(-2);
         var project = host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
         host.Hub.AddFinding(project, host.Hub.AddComponent(project, "quill", "2.0-1ubuntu3.8", Ubuntu), Number);
+        await WaitForFixesAsync(administrator);
         Assert.Equal(1, await CountAsync());
 
         // Nobody knows yet what the plugin says to the new question, so what it said before does not count
@@ -352,13 +368,15 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Equal(0, await CountAsync());
         _fixes.IsFailing = true;
         gate.SetResult();
-        await administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
+        await WaitForFixesAsync(administrator);
         Assert.Equal(1, await CountAsync());
 
         await SignInHost.SetLimitsAsync(administrator, (LimitNames.FixesAge, 3));
+        await WaitForFixesAsync(administrator);
         Assert.Equal(1, await CountAsync());
 
         await SignInHost.SetLimitsAsync(administrator, (LimitNames.FixesAge, 1));
+        await WaitForFixesAsync(administrator);
         Assert.Equal(0, await CountAsync());
 
         async Task<int> CountAsync() => (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content.FalseAlarms;
@@ -386,7 +404,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
 
         async Task<int> CountAsync()
         {
-            await administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
+            await WaitForFixesAsync(administrator);
             return (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content.FalseAlarms;
         }
     }
@@ -419,7 +437,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
 
         async Task<int> CountAsync()
         {
-            await WaitForFixesAsync(() => administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins"));
+            await WaitForFixesAsync(administrator);
             return (await administrator.GetAsync<Answer<FindingList>>("GET", "api/vulnerabilities")).Content.FalseAlarms;
         }
     }
@@ -431,16 +449,13 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         await StartAsync();
         _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
         AddUbuntu();
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((0, 1), await CountAsync());
 
         await Host.Plugin.StopAsync();
         Host.Time.Now += TimeSpan.FromDays(7) - TimeSpan.FromMinutes(1);
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((0, 1), await CountAsync());
 
         Host.Time.Now += TimeSpan.FromMinutes(10);
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((1, 0), await CountAsync());
         var list = await GetListAsync();
         Assert.Contains(list.Problems, x => x.StartsWith("The false alarms are in the lists", StringComparison.Ordinal));
@@ -456,7 +471,6 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         _host = await TestHost.StartWithAsync([_fixes.Address, "http://127.0.0.1:1"]);
         _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
         AddUbuntu();
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
 
         Assert.Equal((1, 0), await CountAsync());
         var list = await GetListAsync();
@@ -475,7 +489,6 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         _host = await TestHost.StartWithAsync([_fixes.Address, second.Address]);
         _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
         AddUbuntu();
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
 
         Assert.Equal((1, 0), await CountAsync());
         Assert.Contains((await GetListAsync()).Problems, x => x.Contains("is missing or older than 7 days", StringComparison.Ordinal));
@@ -493,6 +506,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
         var project = host.Hub.AddBuild("CONTAINER", "shop", "1", tags: "env:test");
         host.Hub.AddFinding(project, host.Hub.AddComponent(project, "quill", "2.0-1ubuntu3.8", Ubuntu), Number);
+        await WaitForFixesAsync(administrator);
         Assert.Equal(1, (await GetListAsync()).Content.FalseAlarms);
         if (isDecided)
         {
@@ -505,7 +519,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         // Nobody stays signed in for so long
         administrator = host.CreateVisitor();
         await administrator.SignInAsync("admin", SignInHost.Password, app.GetCode());
-        await administrator.GetAsync<Answer<IReadOnlyList<PluginStatus>>>("GET", "api/plugins");
+        await WaitForFixesAsync(administrator);
 
         var list = await GetListAsync();
         Assert.Equal((isDecided ? 0 : 1, 0), (list.Content.Total, list.Content.FalseAlarms));
@@ -520,26 +534,23 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         await StartAsync();
         _fixes.Add("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1");
         AddUbuntu();
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((0, 1), await CountAsync());
 
         // The next answer is not there yet
         var gate = new TaskCompletionSource();
         _fixes.Gate = gate.Task;
         Host.Time.Now += TimeSpan.FromHours(1);
-        Assert.Equal((0, 1), await CountAsync());
+        Assert.Equal((0, 1), await CountWithoutWaitingAsync());
 
         Host.Time.Now += TimeSpan.FromDays(8);
-        Assert.Equal((1, 0), await CountAsync());
+        Assert.Equal((1, 0), await CountWithoutWaitingAsync());
         Assert.Contains("not recognized yet", Assert.Single((await GetListAsync()).Problems), StringComparison.Ordinal);
 
         // This answer is as old as its question, so only the next one counts
         gate.SetResult();
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((1, 0), await CountAsync());
         Host.Time.Now += TimeSpan.FromMinutes(10);
         await GetListAsync();
-        await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins");
         Assert.Equal((0, 1), await CountAsync());
     }
 
@@ -549,11 +560,12 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         await StartAsync();
         _fixes.IsFailing = true;
         AddUbuntu();
+        await WaitForFixesAsync();
 
         var list = await GetListAsync();
 
         Assert.Equal((1, 0), (list.Content.Total, list.Content.FalseAlarms));
-        Assert.Contains("not recognized", Assert.Single(list.Problems), StringComparison.Ordinal);
+        Assert.Contains("A part of the false alarms is not recognized", Assert.Single(list.Problems), StringComparison.Ordinal);
     }
 
     [Theory]

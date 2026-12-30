@@ -78,8 +78,8 @@ internal static class EnvironmentView
 
     private static List<HubProject> GetBuilds(Snapshot snapshot, string name) => [.. snapshot.Projects.Where(x => !x.IsBundle && snapshot.IsUsedIn(x, name))];
 
-    // Where the hub knows no build, none is not zero
-    private static (int? NotChecked, int? NotIdentified) CountUnchecked(Snapshot snapshot, List<HubProject> builds) => builds.Count == 0 ? (null, null) : snapshot.CountUnchecked(builds);
+    // None is not zero when no build that the hub knows there has an SBOM
+    private static (int? NotChecked, int? NotIdentified) CountUnchecked(Snapshot snapshot, List<HubProject> builds) => builds.Exists(Snapshot.HasSbom) ? snapshot.CountUnchecked(builds) : (null, null);
 
     // One build that is not known makes the whole number unknown
     private static int? CountFindings(Snapshot snapshot, IEnumerable<HubProject> builds, string name)

@@ -462,6 +462,9 @@ public sealed class ViewTests : IAsyncLifetime
         var overview = (await _host.GetAsync<Overview>("overview")).Content;
 
         Assert.Equal((0, null, null), (overview.BuildsInUse, overview.NotCheckedComponents, overview.NotIdentifiedComponents));
+        var environment = (await _host.GetAsync<EnvironmentDetail>("environment?name=test")).Content;
+        Assert.Equal((1, null, null), (environment.Missing.Count, environment.NotCheckedComponents, environment.NotIdentifiedComponents));
+        Assert.Null(Assert.Single((await _host.GetAsync<IReadOnlyList<EnvironmentSummary>>("environments")).Content).UncheckedComponents);
     }
 
     [Fact]
