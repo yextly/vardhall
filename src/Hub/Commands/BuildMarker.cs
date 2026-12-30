@@ -7,7 +7,7 @@ using Yextly.Vardhall.Hub.SignIn;
 namespace Yextly.Vardhall.Hub.Commands;
 
 /// <summary>Records which builds are in use, and where.</summary>
-internal sealed partial class BuildMarker(HubReader reader, IRunningContainers running, IEnvironmentFiles files, TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<BuildMarker> logger) : IDisposable
+internal sealed partial class BuildMarker(HubReader reader, IRunningContainers running, IContainerContents contents, IEnvironmentFiles files, TimeProvider clock, IHostApplicationLifetime lifetime, ILogger<BuildMarker> logger) : IDisposable
 {
     // A command that lost its connection can start again while the first one still changes builds
     private readonly SemaphoreSlim _place = new(1);
@@ -41,10 +41,12 @@ internal sealed partial class BuildMarker(HubReader reader, IRunningContainers r
     private async Task<MarkResult> RunAsync(MarkRequest request, CancellationToken cancellationToken)
     {
         var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
+        // Before the builds. The other way round, a container that comes meanwhile would look gone
+        var inside = await contents.GetAsync(cancellationToken).ConfigureAwait(false);
         var (projects, bundles) = await source.Container.ReadCurrentBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
         var remembered = await running.GetAsync(cancellationToken).ConfigureAwait(false);
         var last = await files.GetAsync(cancellationToken).ConfigureAwait(false);
-        var plan = UsagePlanner.Create(projects, bundles, request.Environments, request.Removed, clock.GetUtcNow(), TimeSpan.FromDays(request.MaximumAgeDays), request.DeactivateApplications, remembered, x => last.GetValueOrDefault(DatabaseRunningContainers.Clean(x))?.Timestamp);
+        var plan = UsagePlanner.Create(projects, bundles, request.Environments, request.Removed, clock.GetUtcNow(), TimeSpan.FromDays(request.MaximumAgeDays), request.DeactivateApplications, remembered, x => last.GetValueOrDefault(DatabaseRunningContainers.Clean(x))?.Timestamp, inside);
         var known = remembered.Select(x => x.Environment).ToHashSet(StringComparer.Ordinal);
         if (!request.IsDryRun)
         {

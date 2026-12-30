@@ -1,6 +1,6 @@
 # Bundle SBOMs
 
-A bundle SBOM lists the containers that are delivered together, and the applications inside each of them. Vardhall cannot look into a container, so **without a bundle it does not know where an application runs.**
+A bundle SBOM lists the containers that are delivered together, and the applications inside each of them. A container can also say by itself [which applications are inside](Commands.md#which-applications-are-inside-a-container). That counts before the bundle, and the bundle then only says what is delivered together.
 
 | Level | What it is | Its SBOM comes from |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each version of the 
 | Each container | `components`, with type `container`, the repository with its registry as `name`, and the tag as `version` | Yes |
 | Digest of each container | `purl` of type `oci` | Recommended |
 | Each application | `components`, with type `application`, and the `name` and `version` of its upload | Yes |
-| Which applications a container ships | `dependencies`, from the container to its applications | Yes |
+| Which applications a container ships | `dependencies`, from the container to its applications | Yes, unless its own upload says it |
 
 - **Do not put the applications inside the `components` of their container.** Dependency-Track loses such links, so `vardhall upload` refuses the file
 - An application in two containers is listed once, and both depend on it. One without a container is refused
@@ -56,6 +56,6 @@ One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each version of the 
 - An application is in use where a container that ships it is in use, also when that container has no SBOM
 - An application without an SBOM is shown as not checked, and never as safe
 - What the latest bundle, and the newest of each version line, deliver stays checked, also when nobody uses it yet
-- An application that no bundle lists is never changed
-- When the bundle of a container seems to be missing, `vardhall mark` names the container, and no application or bundle becomes inactive. It notices this only when a bundle lists applications for another version of the
-  container, or for one with a similar name
+- An application that no container and no bundle names is never changed. One that only a bundle names, while the container says something else, loses the tag `env:` and stays active. When a new list of the same container or bundle leaves one out, it keeps the tag `env:` that it had, until somebody removes it in Dependency-Track
+- When the applications of a container seem to be missing, `vardhall mark` names the container, and no application or bundle becomes inactive. It notices this only when they are known for another version of the container,
+  or for one with a similar name

@@ -156,7 +156,7 @@ public sealed class ListCommandTests : IAsyncLifetime
     {
         Hub.AddBuild("APPLICATION", "desktop", "1.0/beta");
 
-        Assert.Equal("applications/desktop/1.0%2Fbeta\nNothing in the hub leads to it. An application can also be installed without a bundle, and the hub does not know where.\n", await ShowAsync("applications/desktop/1.0%2Fbeta", holders: true));
+        Assert.Equal("applications/desktop/1.0%2Fbeta\nNothing in the hub leads to it. An application can also run outside of the containers that the hub knows.\n", await ShowAsync("applications/desktop/1.0%2Fbeta", holders: true));
     }
 
     [Fact]

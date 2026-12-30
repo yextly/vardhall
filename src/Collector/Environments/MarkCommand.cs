@@ -42,7 +42,7 @@ internal static class MarkCommand
         });
         var deactivateApplications = new Option<bool>("--deactivate-applications")
         {
-            Description = "Also makes unused applications and bundles inactive. Only when no application is installed without a bundle",
+            Description = "Also makes unused applications and bundles inactive. Only when no application is installed outside of a known container",
         };
         var dryRun = new Option<bool>("--dry-run")
         {
@@ -137,7 +137,7 @@ internal static class MarkCommand
 
         foreach (var container in result.Unlinked)
         {
-            output.WriteLine($"No bundle says which applications {container} ships");
+            output.WriteLine($"Nothing says which applications {container} ships");
         }
 
         foreach (var build in result.Empty)

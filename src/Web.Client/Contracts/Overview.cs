@@ -70,6 +70,9 @@ public sealed record MissingBuild
 
     public required IReadOnlyList<BuildLink> Bundles { get; init; }
 
+    /// <summary>The containers whose own upload says that it is inside.</summary>
+    public IReadOnlyList<BuildLink> Containers { get; init; } = [];
+
     /// <summary>Where it runs, or the containers that ship it.</summary>
     public required IReadOnlyList<string> Environments { get; init; }
 }

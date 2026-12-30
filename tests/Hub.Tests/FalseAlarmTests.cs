@@ -205,7 +205,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         var wrong = CreateFinding(new SourcePackage("ubuntu-24.04", "quill", "2.0-1ubuntu3.8")) with { Project = newest.Uuid };
         List<Finding> findings = [open, wrong];
         var answer = new FindingsAnswer { Findings = findings, Builds = new[] { old, newest }.ToDictionary(x => x.Uuid, _ => new BuildCheck(true, true)), Unchecked = Array.Empty<UncheckedComponent>().ToLookup(x => x.Project), Problems = [] };
-        var snapshot = new Snapshot(DateTimeOffset.UnixEpoch, new InventoryAnswer([old, newest], []), [answer], isComplete, [], [])
+        var snapshot = new Snapshot(DateTimeOffset.UnixEpoch, new InventoryAnswer([old, newest], []), [answer], isComplete, [], [], [])
             .With(FalseAlarmSet.Create(findings, Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.4")), AllOn), []);
 
         var list = Views.FindingViews.GetList(snapshot, null, [], FindingGroup.Open, isUrgent: false, needsNewLook: false, environment: null, component: null, isByComponent: false, take: 10);
@@ -650,7 +650,7 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         var project = new HubProject { Uuid = decided.Project, Name = "shop", Version = "1", IsContainer = true, IsLatest = false, IsActive = true, Tags = [], LastImport = DateTimeOffset.UnixEpoch };
         List<Finding> findings = [decided, other with { Project = project.Uuid }];
         var answer = new FindingsAnswer { Findings = findings, Builds = new Dictionary<Guid, BuildCheck> { [project.Uuid] = new(true, true) }, Unchecked = Array.Empty<UncheckedComponent>().ToLookup(x => x.Project), Problems = [] };
-        var reading = new Snapshot(DateTimeOffset.UnixEpoch, new InventoryAnswer([project], []), [answer], isComplete: true, [], []);
+        var reading = new Snapshot(DateTimeOffset.UnixEpoch, new InventoryAnswer([project], []), [answer], isComplete: true, [], [], []);
         var decision = new Decision { Id = Guid.NewGuid(), Vulnerability = Number, Component = decided.Component.Key, Kind = DecisionKind.NotAffected, Scope = DecisionScope.Everywhere, Reason = "x", MadeBy = "x", MadeAt = default };
         var set = FalseAlarmSet.Create(findings, Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1")), AllOn);
 

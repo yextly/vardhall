@@ -29,6 +29,8 @@ internal sealed class TestHost : IAsyncDisposable, ILoggerProvider, ILogger
 
     public HttpClient Client { get; private set; } = null!;
 
+    public IServiceProvider Services => _app!.Services;
+
     public ConcurrentQueue<string> Lines { get; } = [];
 
     public static Task<TestHost> StartAsync(params string[] options) => StartWithAsync([], options);

@@ -19,6 +19,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     private const long RunningContainersLock = 7_305_814;
     private const long DecisionsLock = 7_305_815;
     private const long LimitsLock = 7_305_816;
+    private const long ContainerApplicationsLock = 7_305_817;
 
     private static readonly TimeSpan _longestUpdate = TimeSpan.FromMinutes(10);
 
@@ -47,6 +48,8 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     public DbSet<Attack> Attacks => Set<Attack>();
 
     public DbSet<RunningContainer> RunningContainers => Set<RunningContainer>();
+
+    public DbSet<ContainerApplication> ContainerApplications => Set<ContainerApplication>();
 
     public DbSet<EnvironmentFile> EnvironmentFiles => Set<EnvironmentFile>();
 
@@ -89,6 +92,10 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     /// <summary>Lets one transaction at a time change what is known about the environments. Two of them could otherwise add the same twice.</summary>
     public Task LockRunningContainersAsync(CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({RunningContainersLock})", cancellationToken);
+
+    /// <summary>Lets one transaction at a time change what is inside of the containers.</summary>
+    public Task LockContainerApplicationsAsync(CancellationToken cancellationToken) =>
+        Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({ContainerApplicationsLock})", cancellationToken);
 
     /// <summary>Lets one transaction at a time add a decision or an exception, or add or change a rule. Two of them could otherwise add the same twice.</summary>
     public Task LockDecisionsAsync(CancellationToken cancellationToken) =>
@@ -230,6 +237,11 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
         {
             x.ToTable("running_containers");
             x.Property(c => c.Id).ValueGeneratedNever();
+        });
+        builder.Entity<ContainerApplication>(x =>
+        {
+            x.ToTable("container_applications");
+            x.Property(a => a.Id).ValueGeneratedNever();
         });
         builder.Entity<EnvironmentFile>(x =>
         {

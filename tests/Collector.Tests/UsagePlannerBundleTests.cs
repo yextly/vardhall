@@ -33,6 +33,57 @@ public sealed class UsagePlannerBundleTests
     }
 
     [Fact]
+    public void WhatAContainerSaysAboutItselfCountsBeforeItsBundle()
+    {
+        var bundle = CreateBundle("7.0", (EnvironmentFile.Shop, "2.0", ["cart:1.0"]));
+        ContainerContent[] contents =
+        [
+            new(new ContainerReference { Name = EnvironmentFile.Shop, Version = "2.0" }, new HashSet<ApplicationReference> { new() { Name = "cart", Version = "2.0" } }),
+            new(new ContainerReference { Name = EnvironmentFile.Ingress, Version = "3.0" }, new HashSet<ApplicationReference> { new() { Name = "proxy", Version = "1.0" } }),
+        ];
+
+        var plan = UsagePlanner.Create(
+            [Application("cart", "1.0"), Application("cart", "2.0", active: false), Application("proxy", "1.0", active: false), Application("client", "1.0"), bundle.Project],
+            [bundle],
+            [Environment(Test, (EnvironmentFile.Shop, "2.0"), (EnvironmentFile.Ingress, "3.0"))],
+            [],
+            EnvironmentFile.Now,
+            TimeSpan.FromDays(2),
+            deactivateApplications: true,
+            contents: contents);
+
+        // The hub knows where the first one is not, and nothing about the client
+        Assert.Equal(["cart:2.0", "proxy:1.0"], plan.Changes.Select(x => x.Project.ToString()));
+        Assert.All(plan.Changes, x => Assert.True(x.IsActive && x.Tags.SetEquals([TestTag])));
+    }
+
+    [Fact]
+    public void AnApplicationThatOnlyTheBundleStillNamesIsNotInUseAndStaysActive()
+    {
+        var bundle = CreateBundle("7.0", (EnvironmentFile.Shop, "2.0", ["cart:1.0"]));
+        ContainerContent[] contents = [new(new ContainerReference { Name = EnvironmentFile.Shop, Version = "2.0" }, new HashSet<ApplicationReference> { new() { Name = "cart", Version = "2.0" } })];
+        var old = Application("cart", "1.0") with { Tags = [TestTag, "env:other"] };
+        UsagePlan Create(bool isComplete) => UsagePlanner.Create([old, Application("cart", "2.0") with { Tags = [TestTag] }, Application("chart", "1.0") with { Tags = [TestTag] }, bundle.Project], [bundle], [Environment(Test, (EnvironmentFile.Shop, "2.0")) with { IsComplete = isComplete }], ["other"], EnvironmentFile.Now, TimeSpan.FromDays(2), deactivateApplications: true, contents: contents);
+
+        // A tag on something that is in no list was put there by a person
+        var change = Assert.Single(Create(isComplete: true).Changes);
+        Assert.Equal(("cart:1.0", true, 0), (change.Project.ToString(), change.IsActive, change.Tags.Count));
+        Assert.Equal([TestTag], Assert.Single(Create(isComplete: false).Changes).Tags);
+    }
+
+    [Fact]
+    public void WhatOnlyADeletedContainerListedStaysActive()
+    {
+        ContainerContent[] contents = [new(new ContainerReference { Name = EnvironmentFile.Shop, Version = "1.0" }, new HashSet<ApplicationReference> { new() { Name = "cart", Version = "1.0" } })];
+
+        UsagePlan Create(string container) => UsagePlanner.Create([Application("cart", "1.0")], [], [Environment(Test, (container, "2.0"))], [], EnvironmentFile.Now, TimeSpan.FromDays(2), deactivateApplications: true, contents: contents);
+
+        Assert.Empty(Create(EnvironmentFile.Ingress).Changes);
+        // And another version of the container is not blamed for the missing list
+        Assert.Empty(Create(EnvironmentFile.Shop).Unlinked);
+    }
+
+    [Fact]
     public void WhatAClusterSharesGivesItsApplicationsToEachEnvironment()
     {
         var bundle = CreateBundle("7.0", (EnvironmentFile.Ingress, "3.0", ["proxy:1.0"]));

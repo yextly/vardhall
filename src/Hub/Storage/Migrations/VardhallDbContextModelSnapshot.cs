@@ -279,6 +279,32 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("audit_entries");
             });
 
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.ContainerApplication", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Container")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("Tag")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<string>("Version")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.HasKey("Id");
+
+                b.ToTable("container_applications");
+            });
+
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.Decision", b =>
             {
                 b.Property<Guid>("Id")

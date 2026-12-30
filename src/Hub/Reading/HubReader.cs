@@ -28,6 +28,7 @@ internal sealed class HubReader : IDisposable
     private readonly TimeProvider _clock;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly IRunningContainers _running;
+    private readonly IContainerContents _contents;
     private readonly IEnvironmentFiles _files;
     private readonly LimitCache _limits;
     private readonly List<PluginContainer> _containers;
@@ -38,11 +39,12 @@ internal sealed class HubReader : IDisposable
     private volatile IReadOnlyList<Source> _sources = [];
     private volatile Task _support = Task.CompletedTask;
 
-    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IRunningContainers running, IEnvironmentFiles files, LimitCache limits, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
+    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IRunningContainers running, IContainerContents contents, IEnvironmentFiles files, LimitCache limits, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
     {
         _settings = settings;
         _clock = clock;
         _running = running;
+        _contents = contents;
         _files = files;
         _limits = limits;
         _lifetime = lifetime;
@@ -242,7 +244,8 @@ internal sealed class HubReader : IDisposable
         var source = await GetInventoryAsync(cancellationToken).ConfigureAwait(false);
         var inventory = await source.Container.ReadCurrentBuildsAsync(source.Plugin, cancellationToken).ConfigureAwait(false);
         var running = await _running.GetAsync(cancellationToken).ConfigureAwait(false);
-        return new Snapshot(_clock.GetUtcNow(), inventory, [], isComplete: false, [], running);
+        var contents = await _contents.GetAsync(cancellationToken).ConfigureAwait(false);
+        return new Snapshot(_clock.GetUtcNow(), inventory, [], isComplete: false, [], running, contents);
     }
 
     public void Dispose()
@@ -327,7 +330,8 @@ internal sealed class HubReader : IDisposable
         // Builds from an older answer do not have what a later file says
         var times = (files ?? new Dictionary<string, FileAge>()).Where(x => x.Value.SavedAt <= builds.ReadAt).ToDictionary(x => x.Key, x => x.Value.DataFrom, StringComparer.OrdinalIgnoreCase);
         var running = await ReadRunningAsync(problems, cancellationToken).ConfigureAwait(false);
-        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, support, fixes, times, limits), _clock.GetUtcNow());
+        var contents = await ReadContentsAsync(problems, cancellationToken).ConfigureAwait(false);
+        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, running, contents, support, fixes, times, limits), _clock.GetUtcNow());
     }
 
     /// <returns>Null when the database did not answer.</returns>
@@ -352,6 +356,19 @@ internal sealed class HubReader : IDisposable
         catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
         {
             problems.Add(new("The containers that run without an SBOM could not be read, so they are missing here.", "The database of Vardhall did not answer."));
+            return [];
+        }
+    }
+
+    private async Task<IReadOnlyList<ContainerContent>> ReadContentsAsync(List<Problem> problems, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _contents.GetAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
+        {
+            problems.Add(new("Which applications the containers say they have inside could not be read, so it can be missing here where some of them are in use.", "The database of Vardhall did not answer."));
             return [];
         }
     }

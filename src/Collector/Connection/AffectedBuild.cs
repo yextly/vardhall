@@ -12,8 +12,8 @@ internal sealed record AffectedBuild
     /// <summary>Where it runs. For an application, also where its containers do.</summary>
     public required IReadOnlyList<string> Environments { get; init; }
 
-    /// <summary>Whether a bundle delivers it, an obsolete one included.</summary>
-    public required bool IsInBundle { get; init; }
+    /// <summary>Whether a known container ships it, an obsolete one included.</summary>
+    public required bool IsShipped { get; init; }
 
     /// <summary>The active bundles that deliver it.</summary>
     public required IReadOnlyList<string> Bundles { get; init; }

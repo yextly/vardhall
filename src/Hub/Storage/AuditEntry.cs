@@ -15,7 +15,7 @@ internal sealed class AuditEntry
     /// <summary>The account, key, build or environments that it was done to.</summary>
     public string? Subject { get; init; }
 
-    /// <summary>The whole rule before a change. Nothing is shortened. Null when there was none.</summary>
+    /// <summary>The whole rule or list before a change. Nothing is shortened. Null when there was none.</summary>
     public string? Before { get; init; }
 
     /// <summary>The same after it.</summary>
