@@ -44,8 +44,8 @@ internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platf
 /// <summary>Compares the components of the builds with the support dates. No plugin learns what is in use.</summary>
 internal sealed class SupportReader(HubReader reader, SupportSettings settings, TimeProvider clock, IHostApplicationLifetime lifetime)
 {
-    /// <summary>The first time, thousands of SBOMs have to be read. A page shows what is there after this time.</summary>
-    public static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(10);
+    /// <summary>The first time, thousands of SBOMs have to be read. A page shows what is there after this time. A test makes it longer.</summary>
+    public TimeSpan LongestWait { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>The page of one build has more to show than the dates.</summary>
     public static readonly TimeSpan ShortWait = TimeSpan.FromSeconds(1);

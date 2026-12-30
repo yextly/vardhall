@@ -347,6 +347,36 @@ public sealed class ExpiryTests : IAsyncLifetime
         Assert.Equal(["applications/a/1", "applications/b/1"], (await ReadAuditAsync("Made inactive what is over or replaced")).SelectMany(x => x.Subject.Split(", ")).Order(StringComparer.Ordinal));
     }
 
+    /// <summary>Dependency-Track does not answer while the hub stops. The end of the host would come before the entry in the audit log.</summary>
+    [Fact]
+    public async Task AStopDoesNotWaitForeverForTheLastEnd()
+    {
+        var builds = await AddOverAsync();
+        var last = builds[1]["uuid"]!.GetValue<string>();
+        var never = new TaskCompletionSource();
+        using var stop = new CancellationTokenSource();
+        _host.Hub.Override = x =>
+        {
+            // Its first request reads it. Before that, a stop would leave it out
+            if (x.RequestUri!.AbsolutePath.EndsWith(last, StringComparison.Ordinal))
+            {
+                _host.Hub.Slow = (last, never.Task);
+                stop.Cancel();
+            }
+
+            return null;
+        };
+
+        await _host.UseAsync(async x =>
+        {
+            var worker = x.GetRequiredService<LinkWorker>();
+            worker.LastWait = TimeSpan.FromSeconds(1);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => worker.RunOnceAsync(stop.Token).WaitAsync(TimeSpan.FromSeconds(60), Token));
+        });
+
+        Assert.Equal([("Vardhall", "applications/a/1")], await ReadAuditAsync("Made inactive what is over or replaced"));
+    }
+
     /// <summary>Dependency-Track did it, and its answer did not arrive.</summary>
     [Fact]
     public async Task AnEndWithoutAnAnswerIsRecordedInTheNextRound()

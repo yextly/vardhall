@@ -28,6 +28,8 @@ public sealed class PageTests : BunitContext
 
     public PageTests()
     {
+        // One second, the default, is too short on a busy computer. It only makes a failure slower
+        DefaultWaitTimeout = TimeSpan.FromSeconds(30);
         // The browser keeps the choices of the reader
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton(TimeProvider.System);
@@ -3104,7 +3106,7 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
-    public void ASecondClickOnShowMoreAsksForNothingMore()
+    public async Task ASecondClickOnShowMoreAsksForNothingMore()
     {
         var list = new SupportList { Counts = Enum.GetValues<SupportState>().ToDictionary(x => x, _ => 1), Items = [.. Enumerable.Repeat(CreateSupport(), 50)], Total = 400, NotCovered = 0, FromDistribution = 0 };
         Answer("support?use=InUse&toFix=true&take=50", list);
@@ -3114,7 +3116,9 @@ public sealed class PageTests : BunitContext
 
         _host.Gate = new TaskCompletionSource();
         page.Find(".more button").Click();
-        page.Find(".more button").Click();
+        page.WaitForAssertion(() => Assert.Equal(2, _host.Paths.Count));
+        // On a busy computer, one that nobody waits for could come after the answer, where it rightly asks for more
+        await page.Find(".more button").ClickAsync().WaitAsync(TimeSpan.FromSeconds(30), Xunit.TestContext.Current.CancellationToken);
         _host.Gate.SetResult();
 
         page.WaitForAssertion(() => Assert.Equal(100, page.FindAll("tbody tr").Count));
