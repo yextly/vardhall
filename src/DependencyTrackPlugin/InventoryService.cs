@@ -202,7 +202,7 @@ internal sealed class InventoryService(DependencyTrackClient client, IHub hub, P
         try
         {
             var tags = request.Environments.Select(x => EnvironmentTags.Prefix + x).ToHashSet(StringComparer.Ordinal);
-            await hub.UpdateAsync(id, tags, EnvironmentTags.IsTag, request.IsActive, context.CancellationToken).ConfigureAwait(false);
+            await hub.UpdateAsync(id, tags, EnvironmentTags.IsTag, request.IsActive, request.HasIsClosed ? request.IsClosed : null, context.CancellationToken).ConfigureAwait(false);
             return new MarkBuildResult();
         }
         catch (HubException ex) when (ex.ConcernsOneProject)

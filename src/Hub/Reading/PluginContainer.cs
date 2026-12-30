@@ -275,9 +275,9 @@ internal sealed partial class PluginContainer : IDisposable
     }, cancellationToken);
 
     /// <returns>Why this one build stays as it was. Null when it was marked.</returns>
-    public Task<string?> MarkBuildAsync(V1.PluginDescription plugin, Guid build, IEnumerable<string> environments, bool isActive, CancellationToken cancellationToken) => AskAsync(plugin.Name, async () =>
+    public Task<string?> MarkBuildAsync(V1.PluginDescription plugin, Guid build, IEnumerable<string> environments, bool isActive, bool isRetired, CancellationToken cancellationToken) => AskAsync(plugin.Name, async () =>
     {
-        var request = new V1.MarkBuildRequest { PluginId = plugin.Id, BuildId = build.ToString(), Environments = { environments }, IsActive = isActive };
+        var request = new V1.MarkBuildRequest { PluginId = plugin.Id, BuildId = build.ToString(), Environments = { environments }, IsActive = isActive, IsClosed = isRetired };
         using var call = _inventory.MarkBuildAsync(request, CreateOptions(_longWait, cancellationToken));
         var refusal = (await call.ConfigureAwait(false)).Refusal;
         return refusal.Length > 0 ? Clean(refusal) : null;

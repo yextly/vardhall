@@ -14,6 +14,13 @@ internal sealed record LinkTarget(ItemKind Kind, string Name, string? Version)
 
     public ContainerReference Container => new() { Name = Name, Version = Version ?? "" };
 
+    /// <summary>Whether this names the build. A cluster without a version names all of its SBOMs.</summary>
+    public bool IsFor(LinkTarget build)
+    {
+        ArgumentNullException.ThrowIfNull(build);
+        return Kind == ItemKind.Cluster ? (build.Kind == Kind) && (EnvironmentTags.Normalize(build.Name) == EnvironmentTags.Normalize(Name)) : Key == build.Key;
+    }
+
     public static LinkTarget Create(ContainerReference container)
     {
         ArgumentNullException.ThrowIfNull(container);

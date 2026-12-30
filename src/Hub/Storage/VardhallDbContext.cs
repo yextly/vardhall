@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
+using Yextly.Vardhall.Hub.SignIn;
+using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Web.Client;
 
 namespace Yextly.Vardhall.Hub.Storage;
@@ -136,8 +138,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     /// <param name="cancellationToken">Stops it.</param>
     public Task KeepBuildsAsync(IReadOnlyCollection<StoredBuild> builds, bool isRenewed, CancellationToken cancellationToken)
     {
-        // Always in the same order, so two calls never wait for each other
-        var sorted = builds.OrderBy(x => x.Kind).ThenBy(x => x.Key, StringComparer.Ordinal).ThenBy(x => x.Version, StringComparer.Ordinal).ToList();
+        var sorted = Sort(builds);
         if (sorted.Count == 0)
         {
             return Task.CompletedTask;
@@ -210,9 +211,63 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     private static (string[] Kinds, string[] Keys, string[] Versions, DateTimeOffset[] Ends, DateTimeOffset[] Renewals) Split(IReadOnlyCollection<StoredBuild> builds) =>
         ([.. builds.Select(x => x.Kind.ToString())], [.. builds.Select(x => x.Key)], [.. builds.Select(x => x.Version)], [.. builds.Select(x => x.EndsAt)], [.. builds.Select(x => x.RenewedAt)]);
 
+    /// <summary>Ends builds at once, whatever their time says. One that is retired already stays as it is, unless only the tag of an earlier version did it.</summary>
+    /// <param name="builds">Each one once, with the same time and key.</param>
+    /// <param name="at">The current time.</param>
+    /// <param name="announcedAt">Null when it ends at once.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>How many it changed.</returns>
+    public Task<int> RetireBuildsAsync(IReadOnlyCollection<StoredBuild> builds, DateTimeOffset at, DateTimeOffset? announcedAt, CancellationToken cancellationToken)
+    {
+        var sorted = Sort(builds);
+        if (sorted.Count == 0)
+        {
+            return Task.FromResult(0);
+        }
+
+        var (kinds, keys, versions, names) = (sorted.Select(x => x.Kind.ToString()).ToArray(), sorted.Select(x => x.Key).ToArray(), sorted.Select(x => x.Version).ToArray(), sorted.Select(x => x.Name).ToArray());
+        var (lines, imports) = (sorted.Select(x => x.RetiredLines).ToArray(), sorted.Select(x => x.RetiredImport).ToArray());
+        var (now, endsAt, who) = (at.ToUniversalTime(), sorted[0].EndsAt, sorted[0].RenewedBy);
+        var announced = announcedAt?.ToUniversalTime();
+        return Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO builds ("Kind", "Key", "Version", "Name", "EndsAt", "RenewedAt", "RenewedBy", "AnnouncedAt", "RetiredAt", "RetiredBy", "RetiredLines", "RetiredImport")
+            SELECT kind, key, version, name, {endsAt}, {now}, {who}, {announced}, {now}, {who}, lines, imported FROM unnest({kinds}, {keys}, {versions}, {names}, {lines}, {imports}) AS new (kind, key, version, name, lines, imported)
+            ON CONFLICT ("Kind", "Key", "Version") DO UPDATE SET "EndsAt" = EXCLUDED."EndsAt", "AnnouncedAt" = EXCLUDED."AnnouncedAt", "RetiredAt" = EXCLUDED."RetiredAt", "RetiredBy" = EXCLUDED."RetiredBy", "RetiredLines" = EXCLUDED."RetiredLines", "RetiredImport" = EXCLUDED."RetiredImport" WHERE builds."RetiredAt" IS NULL OR (builds."RetiredBy" = {AuditLog.System} AND EXCLUDED."RetiredBy" <> {AuditLog.System})
+            """,
+            cancellationToken);
+    }
+
+    /// <summary>Lets retired builds count again, because they run somewhere. A retirement at the same moment waits, or is seen here.</summary>
+    /// <param name="targets">A cluster has no version, and then it is all of its SBOMs.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    /// <returns>Those that were retired.</returns>
+    public async Task<IReadOnlyList<LinkTarget>> TakeBackBuildsAsync(IReadOnlyCollection<LinkTarget> targets, CancellationToken cancellationToken)
+    {
+        await LockBuildsAsync(cancellationToken).ConfigureAwait(false);
+        var keys = targets.Select(x => x.Key.Key.Name).Distinct(StringComparer.Ordinal).ToList();
+        var rows = await Builds.Where(x => (x.RetiredAt != null) && keys.Contains(x.Key)).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var back = new List<LinkTarget>();
+        foreach (var row in rows)
+        {
+            var build = new LinkTarget(row.Kind, row.Name, row.Version);
+            if (targets.Any(x => x.IsFor(build)))
+            {
+                (row.RetiredAt, row.RetiredBy, row.RetiredLines, row.RetiredImport, row.AnnouncedAt) = (null, null, null, null, null);
+                back.Add(build);
+            }
+        }
+
+        return back;
+    }
+
     /// <summary>Two readers can do it at the same time.</summary>
     public Task KeepAttacksAsync(string[] numbers, DateTimeOffset now, CancellationToken cancellationToken) =>
         Database.ExecuteSqlAsync($"""INSERT INTO attacks ("Number", "SeenAt") SELECT number, {now} FROM unnest({numbers}) AS number ON CONFLICT DO NOTHING""", cancellationToken);
+
+    // Always in the same order, so two calls never wait for each other
+    private static List<StoredBuild> Sort(IReadOnlyCollection<StoredBuild> builds) =>
+        [.. builds.OrderBy(x => x.Kind).ThenBy(x => x.Key, StringComparer.Ordinal).ThenBy(x => x.Version, StringComparer.Ordinal)];
 
     /// <summary>Lets one transaction at a time try a password. Many at once could otherwise all count as the first wrong one.</summary>
     /// <remarks>The name is locked too, because attempts would answer faster for a name that has no account.</remarks>
@@ -376,6 +431,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             x.HasKey(b => new { b.Kind, b.Key, b.Version });
             x.Property(b => b.Kind).HasConversion<string>().HasMaxLength(20);
             x.Property(b => b.RenewedBy).HasMaxLength(300);
+            x.Property(b => b.RetiredBy).HasMaxLength(300);
         });
         builder.Entity<StoredExpiry>(x =>
         {

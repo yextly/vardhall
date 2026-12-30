@@ -807,8 +807,7 @@ public sealed class PageTests : BunitContext
 
         var page = Render<ExpiryPage>();
 
-        page.WaitForAssertion(() => Assert.Equal(role == Role.Administrator ? ["Off", "Only count"] : (string[])[], page.FindAll(".segments button").Select(x => x.TextContent)));
-        Assert.Contains("Nothing becomes inactive by itself in this version.", page.Markup, StringComparison.Ordinal);
+        page.WaitForAssertion(() => Assert.Equal(role == Role.Administrator ? ["Off", "Only count", "On"] : (string[])[], page.FindAll(".segments button").Select(x => x.TextContent)));
     }
 
     [Fact]
@@ -831,6 +830,31 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Contains("The pages do not say what ends.", page.Markup, StringComparison.Ordinal));
         Assert.Empty(page.FindAll("table"));
         Assert.Equal("""{"mode":"Off"}""", Assert.Single(_host.Bodies));
+    }
+
+    /// <summary>What is over becomes inactive at once, so a click alone is not enough.</summary>
+    [Fact]
+    public async Task TheExpiryIsTurnedOnInTwoSteps()
+    {
+        await SignInAsync(Role.Administrator);
+        var build = new BuildLink { Id = Guid.NewGuid(), Kind = BuildKind.Bundle, Name = "contoso-suite", Version = "7.1" };
+        Answer("expiry", CreateExpiry() with { Reports = [CreateReport(EndState.Soon)], Builds = [new(build, _readAt, EndState.Over), new(build with { Version = "7.2" }, _readAt, EndState.Soon)] });
+        _host.Answers["PUT expiry"] = (HttpStatusCode.NoContent, "");
+        var page = Render<ExpiryPage>();
+        page.WaitForElement(".segments button");
+
+        await page.FindAll(".segments button")[2].ClickAsync(new());
+        Assert.Contains("1 build below is over and becomes inactive now", Normalize(page.Find("[role=alert]").TextContent), StringComparison.Ordinal);
+        await page.FindAll("[role=alert] button")[1].ClickAsync(new());
+        Assert.Empty(page.FindAll("[role=alert]"));
+        Assert.Empty(_host.Bodies);
+
+        await page.FindAll(".segments button")[2].ClickAsync(new());
+        Answer("expiry", CreateExpiry() with { Mode = CheckMode.On });
+        await page.FindAll("[role=alert] button")[0].ClickAsync(new());
+
+        page.WaitForAssertion(() => Assert.Contains("What is over becomes inactive within an hour.", page.Markup, StringComparison.Ordinal));
+        Assert.Equal("""{"mode":"On"}""", Assert.Single(_host.Bodies));
     }
 
     private static ExpiryInfo CreateExpiry() => new() { Mode = CheckMode.Count, HasStarted = true, Reports = [], Builds = [], Kept = [] };
@@ -1038,7 +1062,7 @@ public sealed class PageTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal("Orders 4.2.96", page.Find("h1").TextContent));
         Assert.Contains("The hub never checked this build.", page.Markup, StringComparison.Ordinal);
-        Assert.Equal(["Line 4.2", "Line closed"], page.FindAll(".head .badge").Select(x => x.TextContent));
+        Assert.Equal(["Line 4.2", "Retired"], page.FindAll(".head .badge").Select(x => x.TextContent));
         Assert.Equal(["Not known", "Not known", "0", "1"], page.FindAll(".tiles dd").Select(x => x.TextContent.Trim()));
         Assert.Equal($"build/{_orders.Id}/components?show=NotChecked", page.Find(".tiles a").GetAttribute("href"));
         Assert.Equal("applications", Services.GetRequiredService<PagePlace>().Menu);

@@ -238,7 +238,7 @@ public sealed class LinkCalculationTests
         var token = TestContext.Current.CancellationToken;
         await store.TakeOverAsync([Link(null, Cluster("Cluster-1")).Place!, Link(null, ItemKind.Cluster, "shared", Container(Ingress, "1")).Place!], hasBuilds: true, token);
 
-        await Assert.ThrowsAsync<CollectionException>(() => store.ChangeAsync(kind, name, cluster, x => Link(x, kind, name, Container(Shop, "1")), "Key a", token));
+        await Assert.ThrowsAsync<CollectionException>(() => store.ChangeAsync(kind, name, cluster, x => Link(x, kind, name, Container(Shop, "1")), [], "Key a", token));
 
         Assert.Equal(["shared", "test"], (await store.GetAsync(token))!.Select(x => x.Name).Order());
     }

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.SignIn;
@@ -31,6 +32,35 @@ internal interface IExpiryStore
     /// <exception cref="UnknownOutcomeException">It may have been saved.</exception>
     Task<IReadOnlyList<BuildTime>> RenewAsync(IReadOnlyCollection<LinkTarget> builds, IReadOnlyCollection<(string Place, PlaceLink Link)> links, DateTimeOffset endsAt, IReadOnlyCollection<LinkTarget> back, string who, CancellationToken cancellationToken);
 
+    /// <summary>What an earlier version kept as a tag. Does nothing when it was done before.</summary>
+    /// <param name="builds">Those with the tag.</param>
+    /// <param name="endsAt">Until then, the pages say that they become inactive.</param>
+    /// <param name="cancellationToken">Stops it before anything changed.</param>
+    Task TakeOverRetirementsAsync(IReadOnlyCollection<Retirement> builds, DateTimeOffset endsAt, CancellationToken cancellationToken);
+
+    /// <summary>Ends all of these at once, or none of them.</summary>
+    /// <param name="builds">They become inactive when nothing that runs has them inside.</param>
+    /// <param name="places">The environments and clusters that disappear, with what runs there.</param>
+    /// <param name="who">The key. The entry in the audit log is saved together with it.</param>
+    /// <param name="cancellationToken">Stops it before anything changed.</param>
+    /// <exception cref="CollectionException">Meanwhile, somebody reported that one of the builds or clusters runs somewhere else.</exception>
+    /// <exception cref="UnknownOutcomeException">It may have been saved.</exception>
+    Task RetireAsync(IReadOnlyCollection<Retirement> builds, IReadOnlyCollection<Place> places, string who, CancellationToken cancellationToken);
+
+    /// <summary>The opposite, for builds. One that is not retired stays as it is.</summary>
+    /// <param name="builds">Those that count again.</param>
+    /// <param name="endsAt">Until when they count by themselves. Null when Dependency-Track does not have them any more.</param>
+    /// <param name="who">The key.</param>
+    /// <param name="cancellationToken">Stops it before anything changed.</param>
+    /// <exception cref="UnknownOutcomeException">It may have been saved.</exception>
+    Task TakeBackAsync(IReadOnlyCollection<LinkTarget> builds, DateTimeOffset? endsAt, string who, CancellationToken cancellationToken);
+
+    /// <summary>Records what a round changed in Dependency-Track.</summary>
+    /// <param name="ended">Those that are inactive now, because their time is over.</param>
+    /// <param name="back">Those that are active again.</param>
+    /// <param name="cancellationToken">Stops it.</param>
+    Task RecordRoundAsync(IReadOnlyCollection<LinkTarget> ended, IReadOnlyCollection<LinkTarget> back, CancellationToken cancellationToken);
+
     /// <summary>Gives a first time to builds that have none. The others keep theirs.</summary>
     Task AddAsync(IReadOnlyCollection<LinkTarget> builds, DateTimeOffset endsAt, CancellationToken cancellationToken);
 
@@ -48,16 +78,26 @@ internal interface IExpiryStore
     /// <param name="links">What changed about the links.</param>
     /// <param name="builds">What changed about the builds.</param>
     /// <param name="gone">Builds that are not in Dependency-Track any more, and whose time is over.</param>
+    /// <param name="over">The reports that ended since the last round, for the audit log.</param>
+    /// <param name="at">The time that all of this was calculated for. The next round goes on from there.</param>
     /// <param name="cancellationToken">Stops it before anything changed.</param>
-    Task FinishRoundAsync(IReadOnlyList<LinkAnnouncement> links, IReadOnlyList<BuildAnnouncement> builds, IReadOnlyList<BuildTime> gone, CancellationToken cancellationToken);
+    Task FinishRoundAsync(IReadOnlyList<LinkAnnouncement> links, IReadOnlyList<BuildAnnouncement> builds, IReadOnlyList<BuildTime> gone, IReadOnlyList<LinkEnd> over, DateTimeOffset at, CancellationToken cancellationToken);
 }
 
 /// <summary>For a test installation, which has no database.</summary>
-internal sealed class MemoryExpiryStore(IPlaceStore places, TimeProvider clock) : IExpiryStore
+internal sealed class MemoryExpiryStore : IExpiryStore
 {
-    private readonly MemoryPlaceStore _places = (MemoryPlaceStore)places;
+    private readonly MemoryPlaceStore _places;
+    private readonly TimeProvider _clock;
     private readonly Lock _lock = new();
     private ExpiryRecord _record = new();
+
+    public MemoryExpiryStore(IPlaceStore places, TimeProvider clock)
+    {
+        (_places, _clock) = ((MemoryPlaceStore)places, clock);
+        // What a report brings back is saved together with it
+        _places.TakeBack = TakeBack;
+    }
 
     public Task<ExpiryRecord> GetAsync(CancellationToken cancellationToken)
     {
@@ -70,17 +110,69 @@ internal sealed class MemoryExpiryStore(IPlaceStore places, TimeProvider clock) 
     public async Task<IReadOnlyList<BuildTime>> RenewAsync(IReadOnlyCollection<LinkTarget> builds, IReadOnlyCollection<(string Place, PlaceLink Link)> links, DateTimeOffset endsAt, IReadOnlyCollection<LinkTarget> back, string who, CancellationToken cancellationToken)
     {
         var keys = links.Select(x => (x.Place, x.Link.Target.Key)).ToHashSet();
-        _places.ChangeLinks((place, x) => keys.Contains((place, x.Target.Key)) ? x with { EndsAt = x.EndsAt > endsAt ? x.EndsAt : endsAt, RenewedAt = clock.GetUtcNow(), RenewedBy = who, AnnouncedAt = null } : x);
+        _places.ChangeLinks((place, x) => keys.Contains((place, x.Target.Key)) ? x with { EndsAt = x.EndsAt > endsAt ? x.EndsAt : endsAt, RenewedAt = _clock.GetUtcNow(), RenewedBy = who, AnnouncedAt = null } : x);
         await Change(x =>
         {
             foreach (var build in builds)
             {
                 var end = x.GetValueOrDefault(build.Key) is { } known && (known.EndsAt > endsAt) ? known.EndsAt : endsAt;
-                x[build.Key] = new BuildTime(build, end, clock.GetUtcNow(), who, null);
+                x[build.Key] = new BuildTime(build, end, _clock.GetUtcNow(), who, null) { RetiredAt = x.GetValueOrDefault(build.Key)?.RetiredAt, RetiredBy = x.GetValueOrDefault(build.Key)?.RetiredBy };
             }
         }).ConfigureAwait(false);
         var times = (await GetAsync(cancellationToken).ConfigureAwait(false)).Builds;
         return [.. builds.Select(x => times[x.Key])];
+    }
+
+    public Task TakeOverRetirementsAsync(IReadOnlyCollection<Retirement> builds, DateTimeOffset endsAt, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            return _record.HasRetirements ? Task.CompletedTask : Change(x => Retire(x, builds, endsAt, _clock.GetUtcNow(), AuditLog.System), x => x with { HasRetirements = true });
+        }
+    }
+
+    public Task RetireAsync(IReadOnlyCollection<Retirement> builds, IReadOnlyCollection<Place> places, string who, CancellationToken cancellationToken)
+    {
+        _places.Remove([.. places.Select(x => x.Name)]);
+        return Change(x => Retire(x, builds, _clock.GetUtcNow(), null, who));
+    }
+
+    public Task TakeBackAsync(IReadOnlyCollection<LinkTarget> builds, DateTimeOffset? endsAt, string who, CancellationToken cancellationToken) =>
+        Change(x =>
+        {
+            foreach (var build in builds)
+            {
+                if (x.GetValueOrDefault(build.Key) is { RetiredAt: not null } time)
+                {
+                    x[build.Key] = endsAt is { } end ? new BuildTime(build, end, _clock.GetUtcNow(), who, null) : TakeBack(time);
+                }
+            }
+        });
+
+    public Task RecordRoundAsync(IReadOnlyCollection<LinkTarget> ended, IReadOnlyCollection<LinkTarget> back, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    private static BuildTime TakeBack(BuildTime time) => time with { RetiredAt = null, RetiredBy = null, RetiredLines = [], RetiredImport = null, AnnouncedAt = null };
+
+    private List<LinkTarget> TakeBack(IReadOnlyCollection<LinkTarget> targets)
+    {
+        List<LinkTarget> back = [.. _record.Builds.Values.Where(x => (x.RetiredAt != null) && targets.Any(t => t.IsFor(x.Build))).Select(x => x.Build)];
+        Change(x =>
+        {
+            foreach (var build in back)
+            {
+                x[build.Key] = TakeBack(x[build.Key]);
+            }
+        });
+        return back;
+    }
+
+    private void Retire(Dictionary<(ItemKind, (string, string?)), BuildTime> times, IReadOnlyCollection<Retirement> builds, DateTimeOffset endsAt, DateTimeOffset? announcedAt, string who)
+    {
+        var now = _clock.GetUtcNow();
+        foreach (var (build, lines, lastImport) in builds.Where(x => times.GetValueOrDefault(x.Build.Key) is not { RetiredAt: not null } time || ((time.RetiredBy == AuditLog.System) && (who != AuditLog.System))))
+        {
+            times[build.Key] = (times.GetValueOrDefault(build.Key) ?? new BuildTime(build, now, now, who, null)) with { EndsAt = endsAt, AnnouncedAt = announcedAt, RetiredAt = now, RetiredBy = who, RetiredLines = lines, RetiredImport = lastImport };
+        }
     }
 
     public Task AddAsync(IReadOnlyCollection<LinkTarget> builds, DateTimeOffset endsAt, CancellationToken cancellationToken) =>
@@ -88,19 +180,19 @@ internal sealed class MemoryExpiryStore(IPlaceStore places, TimeProvider clock) 
         {
             foreach (var build in builds)
             {
-                x.TryAdd(build.Key, new BuildTime(build, endsAt, clock.GetUtcNow(), AuditLog.System, null));
+                x.TryAdd(build.Key, new BuildTime(build, endsAt, _clock.GetUtcNow(), AuditLog.System, null));
             }
         });
 
     public Task StartAsync(DateTimeOffset linksEndAt, CancellationToken cancellationToken)
     {
         _places.ChangeLinks((_, x) => x.EndsAt < linksEndAt ? x with { EndsAt = linksEndAt } : x);
-        return Change(_ => { }, x => x with { StartedAt = clock.GetUtcNow(), LastRoundAt = clock.GetUtcNow() });
+        return Change(_ => { }, x => x with { StartedAt = _clock.GetUtcNow(), LastRoundAt = _clock.GetUtcNow() });
     }
 
     public async Task<bool> DelayAnnouncementsAsync(DateTimeOffset lastRoundAt, TimeSpan warning, CancellationToken cancellationToken)
     {
-        var (now, gap) = (clock.GetUtcNow(), clock.GetUtcNow() - lastRoundAt);
+        var (now, gap) = (_clock.GetUtcNow(), _clock.GetUtcNow() - lastRoundAt);
         DateTimeOffset? Delay(DateTimeOffset? announced, DateTimeOffset end) =>
             (announced == null) || ((end <= lastRoundAt) && (announced + warning <= lastRoundAt)) ? announced : gap >= warning ? now : announced + gap;
         _places.ChangeLinks((_, x) => x with { AnnouncedAt = Delay(x.AnnouncedAt, x.EndsAt) });
@@ -116,7 +208,7 @@ internal sealed class MemoryExpiryStore(IPlaceStore places, TimeProvider clock) 
         return true;
     }
 
-    public Task FinishRoundAsync(IReadOnlyList<LinkAnnouncement> links, IReadOnlyList<BuildAnnouncement> builds, IReadOnlyList<BuildTime> gone, CancellationToken cancellationToken)
+    public Task FinishRoundAsync(IReadOnlyList<LinkAnnouncement> links, IReadOnlyList<BuildAnnouncement> builds, IReadOnlyList<BuildTime> gone, IReadOnlyList<LinkEnd> over, DateTimeOffset at, CancellationToken cancellationToken)
     {
         var announced = links.ToDictionary(x => (x.Place, x.Link.Target.Key));
         _places.ChangeLinks((place, x) => announced.TryGetValue((place, x.Target.Key), out var change) && (change.Link.EndsAt == x.EndsAt) && (change.Link.RenewedAt == x.RenewedAt) ? x with { AnnouncedAt = change.At } : x);
@@ -133,7 +225,7 @@ internal sealed class MemoryExpiryStore(IPlaceStore places, TimeProvider clock) 
                     x.Remove(time.Build.Key);
                 }
             },
-            x => x with { LastRoundAt = clock.GetUtcNow() });
+            x => x with { LastRoundAt = at });
     }
 
     private static bool IsSame(BuildTime? now, BuildTime read) => (now?.EndsAt == read.EndsAt) && (now.RenewedAt == read.RenewedAt);
@@ -168,6 +260,7 @@ internal sealed class DatabaseExpiryStore(IServiceScopeFactory scopes, TimeProvi
                 ChangedAt = state.ChangedAt,
                 StartedAt = state.StartedAt,
                 LastRoundAt = state.LastRoundAt,
+                HasRetirements = state.RetirementsTakenOverAt != null,
                 Builds = builds.Select(Read).ToDictionary(x => x.Build.Key),
             };
         }
@@ -195,13 +288,104 @@ internal sealed class DatabaseExpiryStore(IServiceScopeFactory scopes, TimeProvi
                 // The others only count for longer, and that comes every week
                 if (back.Count > 0)
                 {
-                    List<string> paths = [.. back.Select(b => b.Path).Order(StringComparer.Ordinal)];
-                    audit.AddChange(who, "Brought back by renewing", string.Join(", ", paths), before: null, string.Join('\n', paths));
+                    Record(audit, who, "Brought back by renewing", back);
                 }
             },
             cancellationToken).ConfigureAwait(false);
         return times;
     }
+
+    public Task TakeOverRetirementsAsync(IReadOnlyCollection<Retirement> builds, DateTimeOffset endsAt, CancellationToken cancellationToken) => UseAsync(
+        async (x, audit) =>
+        {
+            // A command and the worker can do it at the same moment
+            await x.LockExpiryAsync(cancellationToken).ConfigureAwait(false);
+            var now = clock.GetUtcNow().ToUniversalTime();
+            if (await x.Expiry.Where(e => e.RetirementsTakenOverAt == null).ExecuteUpdateAsync(e => e.SetProperty(p => p.RetirementsTakenOverAt, now), cancellationToken).ConfigureAwait(false) == 0)
+            {
+                return;
+            }
+
+            await x.RetireBuildsAsync(Create(builds, endsAt, AuditLog.System), now, now, cancellationToken).ConfigureAwait(false);
+            if (builds.Count > 0)
+            {
+                Record(audit, AuditLog.System, "Took over what is retired from the tags in Dependency-Track", [.. builds.Select(b => b.Build)]);
+            }
+        },
+        cancellationToken);
+
+    public Task RetireAsync(IReadOnlyCollection<Retirement> builds, IReadOnlyCollection<Place> places, string who, CancellationToken cancellationToken) => UseAsync(
+        async (x, audit) =>
+        {
+            string[] names = [.. places.Select(p => p.Name).Order(StringComparer.Ordinal)];
+            await x.LockPlacesAsync(names, cancellationToken).ConfigureAwait(false);
+            // Before the links are read. A report that takes one of the builds back has to be done, or waits and sees that it is retired
+            await x.LockBuildsAsync(cancellationToken).ConfigureAwait(false);
+            var stored = await x.Places.Include(p => p.Links).Where(p => names.Contains(p.Name)).ToListAsync(cancellationToken).ConfigureAwait(false);
+            var now = clock.GetUtcNow().ToUniversalTime();
+            // An environment is on a cluster also when its report is over. A build does not run any more then
+            var others = await x.Places.AsNoTracking().Where(p => !names.Contains(p.Name)).SelectMany(p => p.Links.Where(l => (l.Kind == ItemKind.Cluster) || (l.EndsAt > now)).Select(l => new { p.Kind, Place = p.Name, Target = new LinkTarget(l.Kind, l.Name, l.Version) })).ToListAsync(cancellationToken).ConfigureAwait(false);
+            List<LinkTarget> chosen = [.. places.Where(p => p.Kind == ItemKind.Cluster).Select(p => new LinkTarget(p.Kind, p.Name, null)), .. builds.Select(b => b.Build)];
+            if (others.Find(o => chosen.Exists(o.Target.IsFor)) is { } other)
+            {
+                throw new CollectionException($"Somebody just reported that {other.Target.Path} is still needed by {ItemPath.Create(other.Kind, other.Place)}.");
+            }
+
+            x.Places.RemoveRange(stored);
+            var ended = await x.RetireBuildsAsync(Create(builds, now, who), now, null, cancellationToken).ConfigureAwait(false) > 0 ? builds : [];
+            if (stored.Count + ended.Count == 0)
+            {
+                // Somebody else did it since the hub read them
+                return;
+            }
+
+            // An environment cannot come back by itself, so what ran there is written down
+            List<string> paths = [.. stored.Select(p => ItemPath.Create(p.Kind, p.Name).ToString()), .. ended.Select(b => b.Build.Path)];
+            var before = stored.SelectMany(p => p.Links.Select(l => $"{ItemPath.Create(p.Kind, p.Name)}: {new LinkTarget(l.Kind, l.Name, l.Version).Path}")).Order(StringComparer.Ordinal);
+            audit.AddChange(who, "Retired", string.Join(", ", paths), string.Join('\n', before.Concat(ended.Select(b => b.Build.Path).Order(StringComparer.Ordinal))), after: null);
+        },
+        cancellationToken);
+
+    public Task TakeBackAsync(IReadOnlyCollection<LinkTarget> builds, DateTimeOffset? endsAt, string who, CancellationToken cancellationToken) => UseAsync(
+        async (x, audit) =>
+        {
+            var (now, end, back) = (clock.GetUtcNow().ToUniversalTime(), endsAt?.ToUniversalTime(), new List<LinkTarget>());
+            foreach (var build in Sort(builds))
+            {
+                var (kind, (key, version)) = build.Key;
+                var row = x.Builds.Where(b => (b.Kind == kind) && (b.Key == key) && (b.Version == version) && (b.RetiredAt != null));
+                var changed = end is { } until
+                    ? await row.ExecuteUpdateAsync(b => b.SetProperty(p => p.RetiredAt, (DateTimeOffset?)null).SetProperty(p => p.RetiredBy, (string?)null).SetProperty(p => p.RetiredLines, (string?)null).SetProperty(p => p.RetiredImport, (DateTimeOffset?)null).SetProperty(p => p.AnnouncedAt, (DateTimeOffset?)null).SetProperty(p => p.EndsAt, until).SetProperty(p => p.RenewedAt, now).SetProperty(p => p.RenewedBy, who), cancellationToken).ConfigureAwait(false)
+                    : await row.ExecuteUpdateAsync(b => b.SetProperty(p => p.RetiredAt, (DateTimeOffset?)null).SetProperty(p => p.RetiredBy, (string?)null).SetProperty(p => p.RetiredLines, (string?)null).SetProperty(p => p.RetiredImport, (DateTimeOffset?)null).SetProperty(p => p.AnnouncedAt, (DateTimeOffset?)null), cancellationToken).ConfigureAwait(false);
+                if (changed > 0)
+                {
+                    back.Add(build);
+                }
+            }
+
+            if (back.Count > 0)
+            {
+                Record(audit, who, "Took a retirement back", back);
+            }
+        },
+        cancellationToken);
+
+    public Task RecordRoundAsync(IReadOnlyCollection<LinkTarget> ended, IReadOnlyCollection<LinkTarget> back, CancellationToken cancellationToken) => UseAsync(
+        (_, audit) =>
+        {
+            if (ended.Count > 0)
+            {
+                Record(audit, AuditLog.System, "Made inactive what is over or replaced", ended);
+            }
+
+            if (back.Count > 0)
+            {
+                Record(audit, AuditLog.System, "Made active again what is needed", back);
+            }
+
+            return Task.CompletedTask;
+        },
+        cancellationToken);
 
     public Task AddAsync(IReadOnlyCollection<LinkTarget> builds, DateTimeOffset endsAt, CancellationToken cancellationToken) =>
         UseAsync(x => x.KeepBuildsAsync(Create(builds, endsAt, AuditLog.System), isRenewed: false, cancellationToken), cancellationToken);
@@ -255,8 +439,8 @@ internal sealed class DatabaseExpiryStore(IServiceScopeFactory scopes, TimeProvi
         return isDone;
     }
 
-    public Task FinishRoundAsync(IReadOnlyList<LinkAnnouncement> links, IReadOnlyList<BuildAnnouncement> builds, IReadOnlyList<BuildTime> gone, CancellationToken cancellationToken) => UseAsync(
-        async x =>
+    public Task FinishRoundAsync(IReadOnlyList<LinkAnnouncement> links, IReadOnlyList<BuildAnnouncement> builds, IReadOnlyList<BuildTime> gone, IReadOnlyList<LinkEnd> over, DateTimeOffset at, CancellationToken cancellationToken) => UseAsync(
+        async (x, audit) =>
         {
             await x.LockExpiryAsync(cancellationToken).ConfigureAwait(false);
             await x.LockPlacesAsync([.. links.Select(l => l.Place).Distinct(StringComparer.Ordinal)], cancellationToken).ConfigureAwait(false);
@@ -275,7 +459,12 @@ internal sealed class DatabaseExpiryStore(IServiceScopeFactory scopes, TimeProvi
             }
 
             await x.ForgetBuildsAsync(Create(gone), cancellationToken).ConfigureAwait(false);
-            await FinishAsync(x, clock.GetUtcNow().ToUniversalTime(), cancellationToken).ConfigureAwait(false);
+            if (over.Count > 0)
+            {
+                audit.AddChange(AuditLog.System, "Reports are over, because nobody repeated them", string.Join(", ", over.Select(l => l.Place.Path).Distinct(StringComparer.Ordinal)), string.Join('\n', over.Select(l => $"{l.Place.Path}: {l.Link.Target.Path}").Order(StringComparer.Ordinal)), after: null);
+            }
+
+            await FinishAsync(x, at.ToUniversalTime(), cancellationToken).ConfigureAwait(false);
         },
         cancellationToken);
 
@@ -300,13 +489,36 @@ internal sealed class DatabaseExpiryStore(IServiceScopeFactory scopes, TimeProvi
         return [.. links.Select(x => (Key: (x.Place, x.Link.Target.Key), x.Link)).Where(x => ids.ContainsKey(x.Key)).Select(x => (Id: ids[x.Key], x.Key, x.Link)).OrderBy(x => x.Id)];
     }
 
-    private static BuildTime Read(StoredBuild build) => new(new LinkTarget(build.Kind, build.Name, build.Version), build.EndsAt, build.RenewedAt, build.RenewedBy, build.AnnouncedAt);
+    private static BuildTime Read(StoredBuild build) => new(new LinkTarget(build.Kind, build.Name, build.Version), build.EndsAt, build.RenewedAt, build.RenewedBy, build.AnnouncedAt) { RetiredAt = build.RetiredAt, RetiredBy = build.RetiredBy, RetiredLines = build.RetiredLines?.Split('\n') ?? [], RetiredImport = build.RetiredImport };
+
+    // Like the keys of KeepBuildsAsync
+    private static IEnumerable<LinkTarget> Sort(IEnumerable<LinkTarget> builds) =>
+        builds.DistinctBy(x => x.Key).OrderBy(x => x.Kind).ThenBy(x => x.Key.Key.Name, StringComparer.Ordinal).ThenBy(x => x.Version, StringComparer.Ordinal);
+
+    private static void Record(AuditLog audit, string who, string action, IReadOnlyCollection<LinkTarget> builds)
+    {
+        List<string> paths = [.. builds.Select(x => x.Path).Order(StringComparer.Ordinal)];
+        audit.AddChange(who, action, string.Join(", ", paths), before: null, string.Join('\n', paths));
+    }
 
     private static Task<int> FinishAsync(VardhallDbContext database, DateTimeOffset now, CancellationToken cancellationToken) =>
         database.Expiry.ExecuteUpdateAsync(x => x.SetProperty(p => p.LastRoundAt, now), cancellationToken);
 
     private List<StoredBuild> Create(IReadOnlyCollection<LinkTarget> builds, DateTimeOffset endsAt, string who) =>
         [.. builds.DistinctBy(x => x.Key).Select(x => new StoredBuild { Kind = x.Kind, Key = x.Key.Key.Name, Version = x.Version ?? "", Name = x.Name, EndsAt = endsAt.ToUniversalTime(), RenewedAt = clock.GetUtcNow().ToUniversalTime(), RenewedBy = who })];
+
+    private List<StoredBuild> Create(IReadOnlyCollection<Retirement> builds, DateTimeOffset endsAt, string who)
+    {
+        var known = builds.ToDictionary(x => (x.Build.Kind, x.Build.Key.Key.Name, x.Build.Version ?? ""));
+        var rows = Create([.. builds.Select(x => x.Build)], endsAt, who);
+        foreach (var row in rows)
+        {
+            var (_, lines, lastImport) = known[(row.Kind, row.Key, row.Version)];
+            (row.RetiredLines, row.RetiredImport) = (lines.Count == 0 ? null : string.Join('\n', lines), lastImport?.ToUniversalTime());
+        }
+
+        return rows;
+    }
 
     private static List<StoredBuild> Create(IEnumerable<BuildTime> times) =>
         [.. times.Select(x => new StoredBuild { Kind = x.Build.Kind, Key = x.Build.Key.Key.Name, Version = x.Build.Version ?? "", Name = x.Build.Name, EndsAt = x.EndsAt.ToUniversalTime(), RenewedAt = x.RenewedAt.ToUniversalTime(), RenewedBy = x.RenewedBy })];

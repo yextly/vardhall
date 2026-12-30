@@ -25,11 +25,15 @@ internal sealed record LinkEnd(Place Place, PlaceLink Link, DateTimeOffset EndsA
 internal sealed class ExpiryPlan
 {
     private readonly Dictionary<Guid, BuildEnd> _builds = [];
+    private readonly Dictionary<Guid, HashSet<string>> _running = [];
+    private readonly Dictionary<(string Name, string? Version), HashSet<string>> _undescribed = [];
+    private readonly HashSet<Guid> _describing = [];
+    private readonly HashSet<Guid> _waiting = [];
     private readonly Dictionary<(string Place, (ItemKind Kind, (string Name, string? Version) Key) Target), LinkEnd> _links = [];
 
-    private ExpiryPlan(ExpiryRecord record)
+    private ExpiryPlan(ExpiryRecord record, DateTimeOffset at)
     {
-        Record = record;
+        (Record, At) = (record, at);
     }
 
     public ExpiryRecord Record { get; }
@@ -38,6 +42,32 @@ internal sealed class ExpiryPlan
     public IReadOnlyCollection<BuildEnd> Builds => _builds.Values;
 
     public IReadOnlyCollection<LinkEnd> Links => _links.Values;
+
+    /// <summary>What the environments and clusters run, and the bundles that say what is inside of it or of a container that somebody renewed. A report that is over does not count when the expiry is on.</summary>
+    public IEnumerable<Guid> Running => _running.Keys.Concat(_describing);
+
+    /// <summary>The containers that run and do not say themselves what is inside, with the paths of the places. Only a bundle says it.</summary>
+    public IReadOnlyDictionary<(string Name, string? Version), HashSet<string>> Undescribed => _undescribed;
+
+    /// <summary>A container that counts, and nothing says which applications are inside. Null when there is none.</summary>
+    public ContainerReference? Unknown { get; private set; }
+
+    /// <summary>The paths of the environments and clusters that run a build.</summary>
+    public IReadOnlyCollection<string> GetPlaces(HubProject project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        return _running.GetValueOrDefault(project.Uuid) ?? [];
+    }
+
+    /// <summary>The time that it was calculated for.</summary>
+    public DateTimeOffset At { get; }
+
+    /// <summary>Whether an earlier version marked it with a tag, and the pages did not say yet for long enough that it becomes inactive.</summary>
+    public bool IsWaitingToEnd(HubProject project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        return !Record.HasRetirements || _waiting.Contains(project.Uuid);
+    }
 
     /// <summary>Null when it never had a time, and for a cluster.</summary>
     public BuildEnd? Find(HubProject project)
@@ -60,7 +90,7 @@ internal sealed class ExpiryPlan
         ArgumentNullException.ThrowIfNull(record);
         ArgumentNullException.ThrowIfNull(limits);
 
-        var plan = new ExpiryPlan(record);
+        var plan = new ExpiryPlan(record, now);
         new Calculation(plan, snapshot, limits, now).Run();
         return plan;
     }
@@ -71,16 +101,19 @@ internal sealed class ExpiryPlan
         private readonly Dictionary<(string Name, string? Version), ContainerReference> _held = [];
         // Bundles that say what is inside of a container that runs. They stay for that, and nothing else in them does
         private readonly Dictionary<Guid, DateTimeOffset> _describing = [];
-        private readonly ILookup<(string Name, string? Version), HubProject> _bundles = snapshot.Bundles
-            .SelectMany(x => x.Containers.Keys.Select(c => (Key: BundleLinks.GetKey(c.Name, c.Version), x.Project)))
-            .ToLookup(x => x.Key, x => x.Project);
-        private readonly HashSet<Guid> _kept = FindKept(snapshot);
+        private readonly Dictionary<(string Name, string? Version), (DateTimeOffset End, HashSet<string> Places)> _containers = [];
+        private readonly ILookup<(string Name, string? Version), (HubProject Project, IReadOnlySet<ApplicationReference> Applications)> _bundles = snapshot.Bundles
+            .SelectMany(x => x.Containers.Select(c => (Key: BundleLinks.GetKey(c.Key.Name, c.Key.Version), Value: (x.Project, c.Value))))
+            .ToLookup(x => x.Key, x => x.Value);
+        private readonly HashSet<(string Name, string? Version)> _known = snapshot.Contents.Select(x => BundleLinks.GetKey(x.Container.Name, x.Container.Version)).ToHashSet();
+        private readonly HashSet<Guid> _kept = FindKept(snapshot, plan.Record);
+        private readonly HashSet<(string Name, string? Version)> _renewed = [];
         private readonly HashSet<string> _withoutLatest = snapshot.Projects.Where(x => x.IsLatest && !Snapshot.HasSbom(x)).Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         // Two names that differ only in their case share one time
-        private static HashSet<Guid> FindKept(Snapshot snapshot)
+        private static HashSet<Guid> FindKept(Snapshot snapshot, ExpiryRecord record)
         {
-            var kept = ActivityPlanner.FindKept(snapshot);
+            var kept = ActivityPlanner.FindKept(snapshot, record);
             var keys = snapshot.Projects.Where(x => kept.Contains(x.Uuid)).Select(x => ExpiryRecord.CreateTarget(x).Key).ToHashSet();
             return [.. snapshot.Projects.Where(x => keys.Contains(ExpiryRecord.CreateTarget(x).Key)).Select(x => x.Uuid)];
         }
@@ -95,7 +128,8 @@ internal sealed class ExpiryPlan
                 }
             }
 
-            foreach (var project in snapshot.Projects.Where(ExpiryRecord.CanEnd))
+            // The time of a retired one ended with it
+            foreach (var project in snapshot.Projects.Where(x => ExpiryRecord.CanEnd(x) && !plan.Record.IsRetired(x)))
             {
                 if (plan.Record.Find(project) is { } time)
                 {
@@ -107,6 +141,8 @@ internal sealed class ExpiryPlan
                     Raise([project], now + limits.Expiry);
                 }
             }
+
+            Describe();
 
             // From the top down, because each one holds what is inside
             foreach (var bundle in snapshot.Bundles.Where(x => ExpiryRecord.CanEnd(x.Project)))
@@ -129,10 +165,34 @@ internal sealed class ExpiryPlan
             }
 
             var unknown = _held.Values.Where(snapshot.Links.IsLinkMissing).OrderBy(x => x.ToString(), StringComparer.Ordinal).FirstOrDefault();
+            plan.Unknown = unknown;
             var doubt = unknown == null ? null : $"Nothing says which applications are inside of {LinkTarget.Create(unknown).Path}, so it could be any of them.";
             foreach (var project in snapshot.Projects.Where(x => x.IsApplication && ExpiryRecord.CanEnd(x)))
             {
                 Close(project, doubt);
+            }
+
+            foreach (var project in snapshot.Projects.Where(x => x.IsActive && plan.Record.IsRetiredByTag(x)))
+            {
+                Announce(project);
+            }
+        }
+
+        // Nobody asked for the end now, so the pages say it for the whole time first. That starts when nothing needs it any more
+        private void Announce(HubProject project)
+        {
+            var time = plan.Record.Find(project);
+            var isNeeded = _kept.Contains(project.Uuid) || (_ends.GetValueOrDefault(project.Uuid) > now) || (project.IsCluster && snapshot.IsInUse(project));
+            var end = (time?.AnnouncedAt ?? now) + limits.ExpiryWarning;
+            var isOver = plan.Record.IsCounting && !isNeeded && (end <= now);
+            if (!isOver)
+            {
+                plan._waiting.Add(project.Uuid);
+            }
+
+            if (plan.Record.IsCounting && (time?.RetiredAt != null))
+            {
+                plan._builds.TryAdd(project.Uuid, isNeeded ? new BuildEnd(project, time, null, EndState.Live) : new BuildEnd(project, time, end, isOver ? EndState.Over : EndState.Soon));
             }
         }
 
@@ -148,11 +208,78 @@ internal sealed class ExpiryPlan
 
             var content = snapshot.Usage.Follow(place with { Kind = ItemKind.Environment, Links = [link] });
             var held = GetHeldUntil(link.EndsAt, link.AnnouncedAt);
+            // A report that is over holds nothing any more
+            var counts = !plan.Record.IsOn || (end > now);
             Raise(content.Builds.Select(snapshot.Find).OfType<HubProject>(), held);
-            foreach (var container in content.Containers.Values)
+            if (counts)
+            {
+                foreach (var build in content.Builds)
+                {
+                    plan._running.TryAdd(build, new(StringComparer.Ordinal));
+                    plan._running[build].Add(place.Path);
+                }
+            }
+
+            foreach (var (key, container) in content.Containers)
             {
                 Hold(container, end);
-                Raise(_describing, _bundles[BundleLinks.GetKey(container.Name, container.Version)], held);
+                var (known, places) = _containers.GetValueOrDefault(key);
+                places ??= new(StringComparer.Ordinal);
+                if (counts)
+                {
+                    places.Add(place.Path);
+                }
+
+                _containers[key] = (known > held ? known : held, places);
+            }
+        }
+
+        // As few bundles as possible, because an old one often has the same container as the one that runs. Without any, nobody knows what is inside
+        private void Describe()
+        {
+            DateTimeOffset GetOwnEnd(HubProject bundle) => _kept.Contains(bundle.Uuid) ? DateTimeOffset.MaxValue : _ends.GetValueOrDefault(bundle.Uuid);
+            foreach (var project in snapshot.Projects.Where(x => x.IsContainer && ExpiryRecord.CanEnd(x) && !plan.Record.IsRetired(x)))
+            {
+                // One that nothing runs has a content too, as long as it counts by itself
+                var key = BundleLinks.GetKey(project.Name, project.Version ?? "");
+                var own = _kept.Contains(project.Uuid) ? DateTimeOffset.MaxValue : plan.Record.Find(project) is { } time ? GetHeldUntil(time.EndsAt, time.AnnouncedAt) : DateTimeOffset.MinValue;
+                var (known, places) = _containers.GetValueOrDefault(key);
+                _containers[key] = (known > own ? known : own, places ?? new(StringComparer.Ordinal));
+                if ((plan.Record.Find(project)?.IsAskedFor == true) && (own > now))
+                {
+                    _renewed.Add(key);
+                }
+            }
+
+            foreach (var (container, (end, places)) in _containers.Where(x => !_known.Contains(x.Key)))
+            {
+                if (places.Count > 0)
+                {
+                    plan._undescribed[container] = places;
+                }
+
+                var described = new HashSet<ApplicationReference>();
+                var isDescribed = false;
+                // A retired one stays only for what runs
+                foreach (var (bundle, applications) in _bundles[container].Where(x => (places.Count > 0) || !plan.Record.IsRetired(x.Project)).OrderByDescending(x => _kept.Contains(x.Project.Uuid) || plan._running.ContainsKey(x.Project.Uuid)).ThenBy(x => plan.Record.IsRetired(x.Project)).ThenByDescending(x => GetOwnEnd(x.Project)).ThenByDescending(x => x.Project.LastImport).ThenBy(x => x.Project.Uuid))
+                {
+                    if (isDescribed && applications.IsSubsetOf(described))
+                    {
+                        continue;
+                    }
+
+                    isDescribed = true;
+                    described.UnionWith(applications);
+                    if (GetOwnEnd(bundle) < end)
+                    {
+                        Raise(_describing, [bundle], end);
+                    }
+
+                    if ((places.Count > 0) || _renewed.Contains(container))
+                    {
+                        plan._describing.Add(bundle.Uuid);
+                    }
+                }
             }
         }
 
@@ -183,8 +310,9 @@ internal sealed class ExpiryPlan
         /// <returns>Until when it holds what is inside.</returns>
         private DateTimeOffset Close(HubProject project, string? doubt)
         {
-            // Without an end, it is inactive, and nobody ever asked for it
-            var holds = _ends.TryGetValue(project.Uuid, out var last) ? Close(project, last, doubt) : DateTimeOffset.MinValue;
+            // Without an end, it is inactive, and nobody ever asked for it. Only what runs keeps a retired one
+            var last = !plan.Record.IsRetired(project) || plan._running.ContainsKey(project.Uuid) ? _ends.GetValueOrDefault(project.Uuid) : DateTimeOffset.MinValue;
+            var holds = last == DateTimeOffset.MinValue ? last : Close(project, last, doubt);
             if (_describing.TryGetValue(project.Uuid, out var longer) && (longer > last))
             {
                 Close(project, longer, doubt);

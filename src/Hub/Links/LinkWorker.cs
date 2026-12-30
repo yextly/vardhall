@@ -1,24 +1,32 @@
 using System.Threading.Channels;
+using Microsoft.EntityFrameworkCore;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Reading;
+using Yextly.Vardhall.Hub.SignIn;
 
 namespace Yextly.Vardhall.Hub.Links;
 
 /// <summary>Tells Dependency-Track which builds are in use, and looks at what ends: at once after a change, and every hour, because Dependency-Track can refuse a build or be away. The commands never wait for it.</summary>
-internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, SbomReceiver uploads, ExpiryRound expiry, LinkState state, ILogger<LinkWorker> logger) : BackgroundService
+internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IExpiryStore times, SbomReceiver uploads, ExpiryRound expiry, LinkState state, ILogger<LinkWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan _interval = TimeSpan.FromHours(1);
 
     // Not at once, because the plugins often start together with this
     private static readonly TimeSpan _firstWait = TimeSpan.FromMinutes(5);
 
+    /// <summary>How long one end can go on when the hub stops. The host waits for 30 seconds, and the entry in the audit log needs some of it.</summary>
+    private static readonly TimeSpan _lastWait = TimeSpan.FromSeconds(10);
+
     private readonly SemaphoreSlim _place = new(1);
 
     // Many calls arrive together, and one more round is enough for all of them
     private readonly Channel<bool> _signals = Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
+
+    // Nobody knows whether Dependency-Track did these. The next round sees it
+    private IReadOnlyList<LinkTarget> _maybeEnded = [];
 
     public void Signal() => _signals.Writer.TryWrite(true);
 
@@ -36,7 +44,24 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, Sb
 
             var changes = ActivityPlanner.FindChanges(snapshot);
             var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
-            var (changed, failures) = await ApplyAsync(source, changes, cancellationToken).ConfigureAwait(false);
+            var back = new List<LinkTarget>();
+            List<LinkTarget> ended = [.. snapshot.Projects.Where(x => !x.IsActive).Select(ExpiryRecord.CreateTarget).Where(x => _maybeEnded.Contains(x))];
+            _maybeEnded = [];
+            int changed;
+            IReadOnlyList<string> failures;
+            try
+            {
+                (changed, failures) = await ApplyAsync(source, changes, ended, back, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Also when the hub stops in the middle
+                if (ended.Count + back.Count > 0)
+                {
+                    await RecordAsync(ended, back).ConfigureAwait(false);
+                }
+            }
+
             state.Failures = failures;
             if (changes.Count > 0)
             {
@@ -96,30 +121,69 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, Sb
         }
     }
 
-    private async Task<(int Changed, IReadOnlyList<string> Failures)> ApplyAsync(InventorySource source, IReadOnlyList<ProjectChange> changes, CancellationToken cancellationToken)
+    // It is done already, so neither a stop nor a failure may look like one of the change
+    private async Task RecordAsync(IReadOnlyCollection<LinkTarget> ended, IReadOnlyCollection<LinkTarget> back)
+    {
+        try
+        {
+            await times.RecordRoundAsync(ended, back, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when ((ex is DbUpdateException or UnknownOutcomeException) || SignInSetup.IsFromDatabase(ex))
+        {
+            LogMissing(ex, string.Join(", ", ended.Select(x => x.Path)), string.Join(", ", back.Select(x => x.Path)));
+        }
+    }
+
+    private async Task<(int Changed, IReadOnlyList<string> Failures)> ApplyAsync(InventorySource source, IReadOnlyList<ProjectChange> changes, List<LinkTarget> ended, List<LinkTarget> back, CancellationToken cancellationToken)
     {
         var changed = 0;
         var failures = new List<string>();
+        var isMissing = false;
+        using var last = new CancellationTokenSource();
+        using var stop = cancellationToken.Register(() => last.CancelAfter(_lastWait));
         foreach (var change in changes)
         {
+            // These come last. When something that is needed stayed inactive, too much is better than too little
+            if (change.Ends && isMissing)
+            {
+                break;
+            }
+
+            var build = ExpiryRecord.CreateTarget(change.Project);
             try
             {
                 // It reads a build and writes it back. An upload of a newer one in between would lose that it is the latest
                 using var turn = await uploads.WaitForUploadsAsync(cancellationToken).ConfigureAwait(false);
-                var refusal = await source.Container.MarkBuildAsync(source.Plugin, change.Project.Uuid, change.Tags.Order(StringComparer.Ordinal), change.IsActive, cancellationToken).ConfigureAwait(false);
+                var refusal = await source.Container.MarkBuildAsync(source.Plugin, change.Project.Uuid, change.Tags.Order(StringComparer.Ordinal), change.IsActive, change.IsRetired, change.Ends ? last.Token : cancellationToken).ConfigureAwait(false);
                 if (refusal == null)
                 {
                     changed++;
+                    // Whoever retired something is in the audit log already
+                    if (change.Ends && !change.IsRetired)
+                    {
+                        ended.Add(build);
+                    }
+                    else if (change.IsActive && !change.Project.IsActive)
+                    {
+                        back.Add(build);
+                    }
                 }
                 else
                 {
                     failures.Add($"{change.Project}: {refusal}");
+                    isMissing |= change.IsActive && !change.Project.IsActive;
                 }
+            }
+            catch (OperationCanceledException) when (last.IsCancellationRequested)
+            {
+                LogUnknown(build.Path);
+                throw;
             }
             catch (PluginFailureException ex)
             {
                 // The others would fail too
                 failures.Add($"{change.Project}: {ex.Message}");
+                _maybeEnded = change.Ends && !change.IsRetired ? [build] : [];
                 break;
             }
         }
@@ -129,6 +193,12 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, Sb
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Changed} of {Planned} builds were changed in Dependency-Track to say where they are in use. {Failures}")]
     private partial void LogChanged(int changed, int planned, IReadOnlyList<string> failures);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Vardhall stopped before Dependency-Track said whether {Build} is inactive now, so the audit log has no entry about it.")]
+    private partial void LogUnknown(string build);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The audit log misses an entry, because the database did not take it. Inactive now: {Ended}. Active again: {Back}")]
+    private partial void LogMissing(Exception exception, string ended, string back);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Dependency-Track was not told which builds are in use. It is tried again in an hour.")]
     private partial void LogFailure(Exception exception);

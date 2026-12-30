@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230060000_Expiry";
+    public override string LastMigrationId => "20261230070000_Retirements";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -576,6 +576,19 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(300)
                     .HasColumnType("character varying(300)");
 
+                b.Property<DateTimeOffset?>("RetiredAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("RetiredBy")
+                    .HasMaxLength(300)
+                    .HasColumnType("character varying(300)");
+
+                b.Property<DateTimeOffset?>("RetiredImport")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("RetiredLines")
+                    .HasColumnType("text");
+
                 b.HasKey("Kind", "Key", "Version");
 
                 b.ToTable("builds");
@@ -600,6 +613,9 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasMaxLength(20)
                     .HasColumnType("character varying(20)");
+
+                b.Property<DateTimeOffset?>("RetirementsTakenOverAt")
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<DateTimeOffset?>("StartedAt")
                     .HasColumnType("timestamp with time zone");

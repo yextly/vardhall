@@ -11,6 +11,8 @@ namespace Yextly.Vardhall.Collector.Connection;
 [JsonSerializable(typeof(LinkResult))]
 [JsonSerializable(typeof(RenewRequest))]
 [JsonSerializable(typeof(RenewResult))]
+[JsonSerializable(typeof(RetireRequest))]
+[JsonSerializable(typeof(RetireResult))]
 [JsonSerializable(typeof(UploadProgress))]
 [JsonSerializable(typeof(UploadReceipt))]
 internal sealed partial class VardhallJsonContext : JsonSerializerContext;

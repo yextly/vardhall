@@ -140,9 +140,9 @@ internal sealed class RenewService(HubReader reader, IPlaceStore places, IExpiry
             {
                 // Named twice
             }
-            else if (VersionLines.IsMarkedForPruning(project))
+            else if (snapshot.IsRetired(project))
             {
-                Refuse(path, found, $"It has the tag \"{VersionLines.PruneTag}\" in Dependency-Track, so it is not supported any more. Remove the tag there first.");
+                Refuse(path, found, $"It is retired. Take that back with \"vardhall retire --undo {ExpiryRecord.CreateTarget(project).Path}\".");
             }
             else if (path.IsFolder && (!project.IsActive || (snapshot.Expiry!.Find(project)?.State == EndState.Over)))
             {

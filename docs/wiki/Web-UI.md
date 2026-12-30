@@ -12,7 +12,7 @@ The pages show what is affected, what is in use, and what could **not** be check
 | Vulnerability | What each source says, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | Products in the builds that get no more security fixes, now or soon |
 | Exceptions | [Products without support](Decisions.md#exceptions-for-products-without-support) that have to stay |
-| Expiry | What [ends soon](Expiry.md) or is over, because nobody uploaded, reported or renewed it |
+| Expiry | What [ends soon](Expiry.md) or is over, because nobody uploaded, reported or renewed it. An administrator decides there what happens then |
 | Rules | [Rules](Rules.md) that set vulnerabilities aside or mark them as urgent |
 | Limits | [Numbers](Limits.md) that an administrator can change |
 | Kubernetes | [APIs](#kubernetes) that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page |

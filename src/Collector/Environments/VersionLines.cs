@@ -3,18 +3,24 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Environments;
 
-/// <summary>Finds the newest build of each version line, such as 1.4. It stays checked even when nobody uses it yet, until a person marks it for pruning.</summary>
+/// <summary>Finds the newest build of each version line, such as 1.4. It stays checked even when nobody uses it yet, until somebody retires it.</summary>
 internal static partial class VersionLines
 {
     public const string TagPrefix = "line:";
 
-    /// <summary>The tag a person adds in the hub to a build that is not supported any more.</summary>
+    /// <summary>The tag of a retired build. Earlier versions of Vardhall read it, and people added it by hand. Now it is only written.</summary>
     public const string PruneTag = "prune";
 
     public static bool IsMarkedForPruning(HubProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
-        return project.Tags.Any(x => x.Trim().Equals(PruneTag, StringComparison.OrdinalIgnoreCase));
+        return project.Tags.Any(IsPruneTag);
+    }
+
+    public static bool IsPruneTag(string tag)
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        return tag.Trim().Equals(PruneTag, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>The names of its lines, such as 1.4.</summary>
@@ -24,11 +30,12 @@ internal static partial class VersionLines
         return project.Tags.Select(x => x.Trim()).Where(IsLineTag).Select(x => x[TagPrefix.Length..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>The newest builds, without the ones marked for pruning. The build before a marked one does not take its place.</summary>
+    /// <summary>The newest builds, without the retired ones. The build before a retired one does not take its place.</summary>
     /// <remarks>A version may be no number, and an old build can be uploaded again. So the highest version and the last upload both count.</remarks>
-    public static IReadOnlySet<Guid> FindNewest(IReadOnlyList<HubProject> containers)
+    public static IReadOnlySet<Guid> FindNewest(IReadOnlyList<HubProject> containers, Func<HubProject, bool> isRetired)
     {
         ArgumentNullException.ThrowIfNull(containers);
+        ArgumentNullException.ThrowIfNull(isRetired);
 
         var lines = containers
             .SelectMany(x => x.Tags.Select(t => t.Trim()).Where(IsLineTag).Select(t => (Key: (x.Name.ToUpperInvariant(), t.ToUpperInvariant()), Project: x)))
@@ -37,7 +44,7 @@ internal static partial class VersionLines
         return lines
             .SelectMany(x => new[] { x.MaxBy(p => p.Version ?? "", _byVersion), x.Where(p => p.LastImport != null).MaxBy(p => p.LastImport) })
             .OfType<HubProject>()
-            .Where(x => !IsMarkedForPruning(x))
+            .Where(x => !isRetired(x))
             .Select(x => x.Uuid)
             .ToHashSet();
     }

@@ -22,6 +22,9 @@ public enum KeyPurpose
 
     /// <summary>Says which builds are in use, and can do nothing else.</summary>
     Mark,
+
+    /// <summary>Ends builds and environments, and can do nothing else.</summary>
+    Retire,
 }
 
 public enum SignInKind

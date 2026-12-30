@@ -107,6 +107,7 @@ internal static class ListCommand
     {
         ItemNote.NoSbom => "no SBOM",
         ItemNote.Inactive => "inactive",
+        ItemNote.Retired => "retired",
         ItemNote.ApplicationsNotKnown => "applications not known",
         _ => "no version",
     };

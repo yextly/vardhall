@@ -239,6 +239,8 @@ message MarkBuildRequest {
   repeated string environments = 3;
   // The newest build of its name stays active, unless it is closed.
   bool is_active = 4;
+  // Whether somebody retired it. The next answers have to say the same in the build. Without it, nothing about that changes.
+  optional bool is_closed = 5;
 }
 
 message MarkBuildResult {

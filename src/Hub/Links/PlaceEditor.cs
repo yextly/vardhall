@@ -13,6 +13,9 @@ internal sealed record PlaceChange(Place? Place, IReadOnlyList<LinkTarget> Added
 {
     /// <summary>What a list would have taken away, but was reported after the list was made.</summary>
     public IReadOnlyList<LinkTarget> Newer { get; init; } = [];
+
+    /// <summary>What was retired, and counts again because it runs here.</summary>
+    public IReadOnlyList<LinkTarget> Back { get; init; } = [];
 }
 
 /// <summary>Calculates what a call changes in one place. It never says anything about another one.</summary>

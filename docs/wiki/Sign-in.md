@@ -52,6 +52,7 @@ Pipelines and scripts use keys. An administrator makes them on the page "Keys":
 | --- | --- |
 | Uploading SBOMs | Run `vardhall upload` |
 | Reporting what runs | Run `vardhall link`, `vardhall unlink` and `vardhall renew` |
+| Retiring what is obsolete | Run `vardhall retire` |
 | Reading | Read what the pages show, and run `vardhall ls` and `vardhall affected` |
 
 - Each opens only its own line. No key can manage accounts, keys or limits
@@ -60,7 +61,7 @@ Pipelines and scripts use keys. An administrator makes them on the page "Keys":
 
 ## What is recorded
 
-The audit log has every sign-in, also refused ones, every change of an account, key, decision, exception, rule or limit, every accepted SBOM, every `vardhall link` or `unlink` that changed something, every build that `vardhall renew` brought back, and every change of the [expiry](Expiry.md). It is kept for 90 days, or as `--audit-days` says.
+The audit log has every sign-in, also refused ones, every change of an account, key, decision, exception, rule or limit, every accepted SBOM, every `vardhall link` or `unlink` that changed something, every build that `vardhall renew` brought back, everything that was [retired](Commands.md#retire) or became inactive, and every change of the [expiry](Expiry.md). It is kept for 90 days, or as `--audit-days` says.
 
 A refused sign-in is recorded with the address that it came from, which is personal data. A user name that does not exist is not recorded, because people type passwords there by mistake.
 

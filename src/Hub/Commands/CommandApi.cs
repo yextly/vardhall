@@ -32,6 +32,7 @@ internal static class CommandApi
         group.MapPost("/links", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: true, token)).RequireAuthorization(Access.Mark);
         group.MapPost("/links/remove", (LinkService service, HttpRequest request, CancellationToken token) => LinkAsync(service, request, isLinking: false, token)).RequireAuthorization(Access.Mark);
         group.MapPost("/renewals", RenewAsync).RequireAuthorization(Access.Mark);
+        group.MapPost("/retirements", RetireAsync).RequireAuthorization(Access.Retire);
         group.MapGet("/items", ListAsync);
         group.MapGet("/affected", FindAffectedAsync);
     }
@@ -107,6 +108,17 @@ internal static class CommandApi
         var content = await request.ReadFromJsonAsync(VardhallJsonContext.Default.RenewRequest, token).ConfigureAwait(false) ?? throw new CollectionException("There is nothing to renew.");
         var result = await service.RenewAsync(content, AuditLog.GetActor(request.HttpContext.User), token).ConfigureAwait(false);
         return Results.Json(result, VardhallJsonContext.Default.RenewResult);
+    }
+
+    private static async Task<IResult> RetireAsync(RetireService service, HttpRequest request, CancellationToken token)
+    {
+        if (!request.HasJsonContentType())
+        {
+            return SignInApi.Fail(StatusCodes.Status415UnsupportedMediaType, "What to retire has to be JSON.");
+        }
+
+        var content = await request.ReadFromJsonAsync(VardhallJsonContext.Default.RetireRequest, token).ConfigureAwait(false) ?? throw new CollectionException("There is nothing to retire.");
+        return Results.Json(await service.RetireAsync(content, AuditLog.GetActor(request.HttpContext.User), token).ConfigureAwait(false), VardhallJsonContext.Default.RetireResult);
     }
 
     // Without a sign-in there is no audit log, and no key either

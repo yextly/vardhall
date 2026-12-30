@@ -35,7 +35,7 @@ public sealed record BuildDetail
 
     public required IReadOnlyList<string> Lines { get; init; }
 
-    /// <summary>A person marked it as not supported any more.</summary>
+    /// <summary>Somebody retired it.</summary>
     public required bool IsClosed { get; init; }
 
     public DateTimeOffset? ImportedAt { get; init; }

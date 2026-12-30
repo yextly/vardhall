@@ -61,9 +61,11 @@ public sealed class ExpiryPlanTests
         // Through an environment, or by its own time
         Assert.All(new[] { suite, shop, cart }, x => Assert.Equal(_now.AddDays(20), Plan(projects, [CreatePlace("test", (new(ItemKind.Bundle, "SUITE", "1"), 20, null))], bundles, times).Find(x)!.EndsAt));
         Assert.All(new[] { suite, shop, cart }, x => Assert.Equal(_now.AddDays(90), Plan(projects, [], bundles, [(suite, 90, null), .. times[1..]]).Find(x)!.EndsAt));
-        // A container holds its applications, and not its bundle
+        // A container holds its applications. The bundle is the only one that says which
         var plan = Plan(projects, [], bundles, [times[0], (shop, 90, null), times[2]]);
-        Assert.Equal([EndState.Over, EndState.Live, EndState.Live], new[] { suite, shop, cart }.Select(x => plan.Find(x)!.State));
+        Assert.All(new[] { suite, shop, cart }, x => Assert.Equal(EndState.Live, plan.Find(x)!.State));
+        plan = Plan(projects, [], [.. bundles, CreateBundle(projects[3], (Shop, "1", [("cart", "1")]))], [times[0], (shop, 90, null), times[2]]);
+        Assert.Equal(EndState.Over, plan.Find(suite)!.State);
     }
 
     /// <summary>AC-011, before anything can be retired.</summary>
@@ -102,7 +104,26 @@ public sealed class ExpiryPlanTests
         var plan = Plan(projects, [], [CreateBundle(suite, (Shop, "1", [("cart", "1")]))], [.. projects.Select(x => (x, -1.0, (double?)-9))]);
 
         Assert.All(projects.Except([closed]), x => Assert.Equal((null, EndState.Live, null), (plan.Find(x)!.EndsAt, plan.Find(x)!.State, plan.Find(x)!.Doubt)));
-        Assert.Equal(EndState.Over, plan.Find(closed)!.State);
+        // The time of a retired one is over, and nothing says anything about it any more
+        Assert.Null(plan.Find(closed));
+    }
+
+    /// <summary>It stays active while a bundle that is over is still active, so the page has to show it like the bundle.</summary>
+    [Theory]
+    [InlineData(-3.0, EndState.Soon)]
+    [InlineData(-9.0, EndState.Over)]
+    public void WhatATagRetiredIsShownUntilItIsInactive(double announced, EndState expected)
+    {
+        var cart = Build("cart", "1") with { Tags = ["prune"] };
+        var target = ExpiryRecord.CreateTarget(cart);
+        var time = new BuildTime(target, _now.AddDays(-2), _now.AddDays(-40), "Vardhall", _now.AddDays(announced)) { RetiredAt = _now.AddDays(-40), RetiredBy = "Vardhall" };
+        var record = CreateRecord((cart, -2, announced));
+        record = record with { HasRetirements = true, Builds = new Dictionary<(ItemKind, (string, string?)), BuildTime>(record.Builds) { [target.Key] = time } };
+
+        var plan = Create([cart], [], []).AddExpiry(record, _now).Expiry!;
+
+        Assert.Equal((expected, _now.AddDays(announced + 7)), (plan.Find(cart)!.State, plan.Find(cart)!.EndsAt));
+        Assert.Equal(expected == EndState.Soon, plan.IsWaitingToEnd(cart));
     }
 
     [Fact]

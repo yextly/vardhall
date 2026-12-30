@@ -1,8 +1,16 @@
 # Expiry
 
-What nobody uploads, reports or renews any more is probably obsolete. So everything counts for some time only, 30 days [by default](Limits.md), and the pages say what ends.
+What nobody uploads, reports or renews any more is probably obsolete. So everything counts for some time only, 30 days [by default](Limits.md). The pages say what ends.
 
-**In this version it only counts.** Nothing becomes inactive by itself.
+An administrator chooses on the page "Expiry" what happens then:
+
+| Mode | What it does |
+| --- | --- |
+| Only count (default) | The pages say what is over. Nothing changes in Dependency-Track |
+| On | What is over becomes inactive in Dependency-Track, so nobody looks for new vulnerabilities in it |
+| Off | The pages do not say what ends |
+
+**Before you turn it on, compare the lists on that page with what really runs.** Dependency-Track deletes an inactive build 30 days later [with these settings](Commands.md#configure), with the decisions made there.
 
 ## What has a time
 
@@ -17,7 +25,7 @@ What nobody uploads, reports or renews any more is probably obsolete. So everyth
 - A cluster SBOM has no time either, because a cluster has one version. What was reported for the cluster has one
 - `--days 90` gives more time. A later call without it never makes that shorter
 
-A bundle also stays while one of its containers runs, because it says what is inside. This does not hold the rest of the bundle.
+A bundle also stays while one of its containers runs or counts by itself, when nothing else says what is inside. This does not hold the rest of the bundle.
 
 So a weekly pipeline that runs `vardhall link` for each environment and each cluster is enough. For a delivery that nobody runs yet, use `vardhall renew bundles/contoso-suite/7.1 --days 90`.
 
@@ -32,8 +40,22 @@ Some builds stay although their time is over, because of a doubt, and the page s
 - Nothing says which [applications are inside](Commands.md#which-applications-are-inside-a-container) of a container that runs, so it could be any of them
 - The latest entry of that name has no SBOM, because its upload failed
 
-An administrator can turn it off on the same page. Then the pages do not say what ends.
+## What becomes inactive
+
+With the mode "On", what is over becomes inactive within an hour. This never happens to:
+
+- What runs somewhere, as long as somebody reports it in time, and what is inside of it
+- The newest build of each name and of each version line
+- Anything, while a build that is needed could not be made active, or while Dependency-Track does not answer
+
+When a cluster has a newer SBOM, its older ones become inactive too. The audit log names each build and each report that is over.
+
+**To bring one back,** use `vardhall renew` with its own path, or `vardhall link` when it runs. This works until Dependency-Track deletes it. After that, upload it again.
+
+## End something now
+
+[`vardhall retire`](Commands.md#retire) does not wait for the time, and works in every mode. It also ends the newest build, and a whole version line.
 
 ## After an update
 
-Every active build and every report gets the full time when the new version starts. The limit `environment-age-days` is gone, and `expiry-days` takes its place with the default.
+Every active build and every report gets the full time when the new version starts. The first start also takes over the tag `prune` of Dependency-Track: those builds are retired now. An active one stays as long as something that counts has it inside or runs it. After that, it is on the page "Expiry" for 7 days before it becomes inactive, also with the mode "Only count". With the mode "Off", it stays. To keep it, use `vardhall retire --undo`. **After that, a tag set there by hand does nothing.** Vardhall takes it away, so use `vardhall retire`. The limit `environment-age-days` is gone, and `expiry-days` takes its place with the default.
