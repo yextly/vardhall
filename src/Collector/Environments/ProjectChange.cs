@@ -16,4 +16,6 @@ internal sealed record ProjectChange
 
     /// <summary>Whether it is not checked any more after this.</summary>
     public bool Ends => Project.IsActive && !IsActive;
+
+    public bool Returns => IsActive && !Project.IsActive;
 }

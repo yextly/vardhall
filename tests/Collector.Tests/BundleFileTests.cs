@@ -99,6 +99,15 @@ public sealed class BundleFileTests
     }
 
     [Theory]
+    [InlineData("name", "ca\u001brt")]
+    [InlineData("name", "cart\n")]
+    [InlineData("version", "1\u0085.0")]
+    public void AnApplicationWithControlCharactersIsRejected(string field, string value)
+    {
+        AssertRejected("cannot have control characters", x => x["components"]![2]![field] = value);
+    }
+
+    [Theory]
     [InlineData(0)]
     [InlineData(2)]
     public void TheSameComponentTwiceIsRejected(int index)

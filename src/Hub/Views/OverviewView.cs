@@ -19,9 +19,9 @@ internal static class OverviewView
         var used = builds.Where(snapshot.IsInUse).ToList();
         var findings = FindingViews.Summarize(snapshot).Where(x => x.Use == FindingUse.InUse).ToList();
         var missing = MissingBuilds.Find(snapshot);
-        var (notChecked, notIdentified) = snapshot.CountUnchecked(used);
-
         var hasUnknown = snapshot.HasUnknownInUse();
+        // None is not zero when nothing that is in use has an SBOM
+        var (notChecked, notIdentified) = (used.Count == 0) && hasUnknown ? (null, null) : snapshot.CountUnchecked(used);
         var isKnown = (snapshot.Findings != null) && ((findings.Count > 0) || !hasUnknown);
 
         return new Overview

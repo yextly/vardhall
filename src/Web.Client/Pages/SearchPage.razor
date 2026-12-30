@@ -3,7 +3,11 @@
 @page "/components"
 
 <Loaded T="SearchResult" Address="@Address" Title="Search" Intro="Find out where a package, a vulnerability, a container, an application or a bundle is used.">
-    <BeforeContent><SearchBox Query="@Query" /></BeforeContent>
+    <BeforeContent>
+        <SearchBox Query="@Query" />
+        @* Always there, because a screen reader only says what changes inside *@
+        <p class="unseen" role="status">@(context == null ? "" : Summarize(context))</p>
+    </BeforeContent>
     <ChildContent Context="x">
         @if (x.Vulnerability is { } hit)
         {
@@ -81,6 +85,14 @@
     public string? Query { get; set; }
 
     private string? Address => string.IsNullOrWhiteSpace(Query) ? null : $"search?q={Uri.EscapeDataString(Query)}";
+
+    private static string Summarize(SearchResult result) => result switch
+    {
+        { Vulnerability.IsKnown: false } => $"{result.Query} is not known.",
+        { Vulnerability: { } hit } => $"{result.Query} is in {Text.Count(hit.Usage.Count, "environment")}.",
+        { TooMany: not null } => $"Too many components match {result.Query}.",
+        _ => $"{Text.Count(result.Components.Count, "component")} and {Text.Count(result.Builds.Count, "build")} found for {result.Query}.",
+    };
 
     protected override void OnParametersSet()
     {

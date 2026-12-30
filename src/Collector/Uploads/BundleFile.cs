@@ -49,6 +49,11 @@ internal static class BundleFile
                 SbomUpload.CheckContainer(name.ToLowerInvariant(), version);
 #pragma warning restore CA1308
             }
+            else if (name.Any(char.IsControl) || version.Any(char.IsControl))
+            {
+                // As its own upload would refuse it, so it would never match. The name stays out of the message, because a terminal would obey it
+                throw new CollectionException("The name and the version of an application in the bundle cannot have control characters.");
+            }
             else if ((name.Trim() != name) || (version.Trim() != version))
             {
                 throw new CollectionException($"The name and the version of \"{name}:{version}\" cannot start or end with a space.");
