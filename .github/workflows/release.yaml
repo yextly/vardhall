@@ -31,18 +31,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Ensure the tag matches version.txt and is on main
+      - name: Ensure the tag is on main
         run: |
-          VERSION=$(tr -d '[:space:]' < version.txt)
-          if [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version.txt ($VERSION)"
-            exit 1
-          fi
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::The tagged commit is not on main"
             exit 1
           fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "VARDHALL_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
       # The last step would replace the files of a release that people already use
       - name: Ensure the version is not released yet
@@ -55,6 +50,20 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is already released, or GitHub did not say so (HTTP $STATUS)"
             exit 1
           fi
+
+      # A tag cannot be moved or deleted, so a mistyped one must not publish anything
+      - name: Ensure the version and the commit follow the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LAST=$(curl -sS --fail --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/latest" | jq -er .tag_name)
+          if ! git merge-base --is-ancestor "$LAST" "$GITHUB_SHA"; then
+            echo "::error::The tagged commit does not contain the last release, $LAST"
+            exit 1
+          fi
+          chmod +x scripts/check-version.sh
+          ./scripts/check-version.sh "$VARDHALL_VERSION" "${LAST#v}"
 
       - name: Setup .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -70,13 +79,13 @@ jobs:
       - name: Find images
         run: |
           chmod +x scripts/find-images.sh
-          ./scripts/find-images.sh "$REGISTRY_NAMESPACE" "$VERSION" > "$RUNNER_TEMP/images.txt"
+          ./scripts/find-images.sh "$REGISTRY_NAMESPACE" "$VARDHALL_VERSION" > "$RUNNER_TEMP/images.txt"
 
       - name: Build images
         if: hashFiles('src/*/Dockerfile') != ''
         run: |
           while read -r dockerfile image; do
-            docker build -t "$image" -f "$dockerfile" . < /dev/null
+            docker build --build-arg VARDHALL_VERSION -t "$image" -f "$dockerfile" . < /dev/null
           done < "$RUNNER_TEMP/images.txt"
 
       - name: Install Syft

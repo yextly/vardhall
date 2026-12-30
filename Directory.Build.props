@@ -7,6 +7,8 @@
 		<AnalysisLevel>latest-recommended</AnalysisLevel>
 		<EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
 		<InvariantGlobalization>true</InvariantGlobalization>
-		<VersionPrefix>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)version.txt').Trim())</VersionPrefix>
+		<!-- Only the release workflow sets it, from the tag -->
+		<Version>$(VARDHALL_VERSION)</Version>
+		<Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
 	</PropertyGroup>
 </Project>

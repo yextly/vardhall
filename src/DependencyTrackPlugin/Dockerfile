@@ -2,6 +2,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:11.0-resolute@sha256:d50f6bd1a60bcc7a16eb0ea542e5663a7ddba5308a35f106c53e5c4465873831 AS build
 WORKDIR /source
 COPY . .
+ARG VARDHALL_VERSION
 RUN dotnet publish src/DependencyTrackPlugin --output /app
 
 # It has no shell, and runs with an ordinary account

@@ -18,8 +18,18 @@ Everyone follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Releasing
 
-1. Update `version.txt` in a pull request and merge it
-2. Tag that commit on `main` with the same version: `v1.2.3`
+When all checks of the last commit on `main` are green, tag it and push the tag:
+
+```bash
+git fetch origin
+git tag v1.2.3 origin/main
+git push origin v1.2.3
+```
+
+The tag is the only place with the version. Every other build is `0.0.0-dev`.
+
+The version must be higher than the last release, and the next patch, minor or major version after an existing tag. Otherwise the workflow stops before it publishes
+anything. Nobody can move or delete a tag. When a release fails after its first image is published, use the next version.
 
 The release workflow runs the tests, publishes an image for each `src/<Name>/Dockerfile` to Docker Hub as
 `yextly/vardhall-<name>`, such as `yextly/vardhall-dependency-track-plugin`, and creates the GitHub release with the collector, its checksums and the SBOMs. A published

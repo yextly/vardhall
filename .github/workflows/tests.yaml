@@ -35,6 +35,9 @@ jobs:
         with:
           dotnet-version: "11.0.x"
 
+      - name: Test the version check of the release
+        run: bash tests/scripts/check-version.tests.sh
+
       # Skipped until the repository has a solution
       - name: Run tests
         if: hashFiles('*.slnx') != ''
@@ -72,7 +75,15 @@ jobs:
       - name: Build images
         run: |
           for dockerfile in src/*/Dockerfile; do
-            docker build -f "$dockerfile" .
+            docker build --build-arg VARDHALL_VERSION=98.7.6 -t image-under-test -f "$dockerfile" .
+            container=$(docker create image-under-test)
+            app=$(mktemp -d)
+            docker cp "$container:/app/." "$app"
+            docker rm "$container"
+            if ! grep -qF '/98.7.6"' "$app"/*.deps.json; then
+              echo "::error::$dockerfile does not pass VARDHALL_VERSION to the build, so its release would have no version"
+              exit 1
+            fi
           done
 
   lint:
