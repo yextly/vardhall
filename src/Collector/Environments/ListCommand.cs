@@ -67,7 +67,7 @@ internal static class ListCommand
         if (holders && result.Items.All(x => x.Items.Count == 0))
         {
             output.WriteLine(item.Kind == ItemKind.Application
-                ? "Nothing in the hub leads to it. An application can also be installed without a bundle, and the hub does not know where."
+                ? "Nothing in the hub leads to it. An application can also run outside of the containers that the hub knows."
                 : "Nothing in the hub leads to it.");
         }
 

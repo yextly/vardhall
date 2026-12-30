@@ -60,6 +60,7 @@ echo "$state"
 | `503` | A failure that can pass. Try again |
 
 - `wait` is optional. The answer then comes at the end of the import, or after that many seconds, 30 at most
+- For a container, `&contains=applications%2Fshop-cart%2F3.1.0` names an application inside, once for each. `notes` in the first answer then says where a bundle differs
 - Encode the name and the version for a URL, such as `%2F` for `/` and `%2B` for `+`
 - Most errors have their cause in `reason`
 - **Accepted is not imported.** Always ask for the state, and repeat an upload when the hub was not reachable

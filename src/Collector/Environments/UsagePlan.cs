@@ -31,7 +31,7 @@ internal sealed record UsagePlan
     /// <summary>Applications inside a container in use that have no SBOM in the hub, so nobody checks them.</summary>
     public required IReadOnlyList<(ApplicationReference Application, ContainerReference Container)> UnknownApplications { get; init; }
 
-    /// <summary>Containers in use, or the newest of their line, whose applications no bundle tells, although the bundles tell those of others like them. When there is one, no application becomes inactive.</summary>
+    /// <summary>Containers in use, or the newest of their line, whose applications nothing tells, although those of others like them are known. When there is one, no application becomes inactive.</summary>
     public required IReadOnlyList<ContainerReference> Unlinked { get; init; }
 
     /// <summary>Entries without an SBOM. Each one can be a bundle that is missing, so no application becomes inactive.</summary>

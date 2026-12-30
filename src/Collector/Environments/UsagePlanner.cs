@@ -20,19 +20,25 @@ internal static class UsagePlanner
     /// <param name="removed">Environments that a person confirmed as gone.</param>
     /// <param name="now">The current time.</param>
     /// <param name="maximumAge">An older file is not trusted.</param>
-    /// <param name="deactivateApplications">Whether unused applications and bundles become inactive. An application can also run where no bundle delivers it, and nothing here shows that.</param>
+    /// <param name="deactivateApplications">Whether unused applications and bundles become inactive. An application can also run outside of the containers, and nothing here shows that.</param>
     /// <param name="remembered">What earlier runs found without an SBOM. One can have come since then.</param>
     /// <param name="findLastFile">The time of the last file of an environment that was trusted. An older one is not news.</param>
-    public static UsagePlan Create(IReadOnlyList<HubProject> projects, IReadOnlyList<Bundle> bundles, IReadOnlyList<EnvironmentSbom> environments, IReadOnlyList<string> removed, DateTimeOffset now, TimeSpan maximumAge, bool deactivateApplications, IReadOnlyList<UncheckedContainer>? remembered = null, Func<string, DateTimeOffset?>? findLastFile = null)
+    /// <param name="contents">What the containers say about themselves.</param>
+    public static UsagePlan Create(IReadOnlyList<HubProject> projects, IReadOnlyList<Bundle> bundles, IReadOnlyList<EnvironmentSbom> environments, IReadOnlyList<string> removed, DateTimeOffset now, TimeSpan maximumAge, bool deactivateApplications, IReadOnlyList<UncheckedContainer>? remembered = null, Func<string, DateTimeOffset?>? findLastFile = null, IReadOnlyList<ContainerContent>? contents = null)
     {
         ArgumentNullException.ThrowIfNull(projects);
         ArgumentNullException.ThrowIfNull(environments);
         ArgumentNullException.ThrowIfNull(removed);
 
-        // Other projects, such as an application that no bundle lists, are never touched
+        // Other projects, such as an application that no container or bundle names, are never touched
         var containers = projects.Where(x => x.IsContainer).ToList();
-        var links = new BundleLinks(projects, bundles);
-        var tagged = containers.Concat(links.Applications)
+        var current = ContainerContent.FindCurrent(contents ?? [], projects, bundles, environments.SelectMany(x => x.Containers).Concat((remembered ?? []).Select(x => x.Container)));
+        var links = new BundleLinks(projects, bundles, current);
+        // Only a bundle names them, and the container says something else. An earlier run gave them tags
+        var listedInBundles = bundles.SelectMany(x => x.Containers.Values).SelectMany(x => x).Select(x => BundleLinks.GetKey(x.Name, x.Version)).ToHashSet();
+        var replaced = projects.Where(x => x.IsApplication && (x.LastImport != null) && !links.IsShipped(x) && listedInBundles.Contains(BundleLinks.GetKey(x.Name, x.Version))).ToList();
+        bundles = links.Bundles;
+        var tagged = containers.Concat(links.Applications).Concat(replaced)
             .SelectMany(x => x.Tags.Where(IsEnvironmentTag).Select(t => (Tag: Normalize(t), Project: x.Uuid)))
             .ToLookup(x => x.Tag, x => x.Project, StringComparer.Ordinal);
         var supplied = environments.ToDictionary(x => GetTag(x.Name), StringComparer.Ordinal);
@@ -186,6 +192,8 @@ internal static class UsagePlanner
             Changes =
             [
                 .. FindChanges(containers, links, bundles, listed, wanted.ToLookup(x => x.Project, x => x.Tag), canDeactivate: problems.Count == 0, canDeactivateApplications: deactivateApplications && (problems.Count == 0) && (unlinked.Count == 0) && (empty.Count == 0)),
+                // Where they run is not known any more, so they stay active
+                .. replaced.Select(x => FindChange(x, wanted.Where(w => w.Project == x.Uuid).Select(w => w.Tag), isNeeded: false, canDeactivate: false)).OfType<ProjectChange>(),
                 .. FindClusterChanges(projects, supplied, trusted, gone, canDeactivate: problems.Count == 0),
             ],
             Problems = problems,
@@ -236,10 +244,9 @@ internal static class UsagePlanner
             .Where(x => IsKept(x) || (x.IsActive && !canDeactivate))
             .Select(x => BundleLinks.GetKey(x.Name, x.Version))]);
 
-        var activeApplications = bundles
-            .SelectMany(x => x.Containers)
-            .Where(x => active.Contains(BundleLinks.GetKey(x.Key.Name, x.Key.Version)))
-            .SelectMany(x => x.Value.SelectMany(links.GetProjects))
+        var activeApplications = active
+            .SelectMany(x => links.GetApplications(x.Name, x.Version))
+            .SelectMany(links.GetProjects)
             .Select(x => x.Uuid)
             .ToHashSet();
 

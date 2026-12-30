@@ -24,7 +24,7 @@ internal sealed record MarkResult
     /// <summary>Applications without an SBOM, inside a container in use.</summary>
     public required IReadOnlyList<UnknownApplication> UnknownApplications { get; init; }
 
-    /// <summary>Containers whose applications no bundle tells.</summary>
+    /// <summary>Containers whose applications nothing tells.</summary>
     public required IReadOnlyList<string> Unlinked { get; init; }
 
     /// <summary>Entries for which no SBOM was ever imported.</summary>

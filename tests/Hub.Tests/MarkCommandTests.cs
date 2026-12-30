@@ -128,7 +128,7 @@ public sealed class MarkCommandTests : IAsyncLifetime
 
         Assert.Equal(MarkCommand.DoneWithProblems, await RunAsync(deactivateApplications: true));
         Assert.True(unused["active"]!.GetValue<bool>());
-        Assert.Contains($"No bundle says which applications {EnvironmentFile.Shop}:2.0 ships", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"Nothing says which applications {EnvironmentFile.Shop}:2.0 ships", _output.ToString(), StringComparison.Ordinal);
         Assert.Contains("No SBOM was ever imported for other-suite:1.0", _output.ToString(), StringComparison.Ordinal);
     }
 

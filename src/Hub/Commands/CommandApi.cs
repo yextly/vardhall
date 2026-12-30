@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
@@ -31,16 +32,18 @@ internal static class CommandApi
         group.MapGet("/affected", FindAffectedAsync);
     }
 
-    private static async Task<IResult> UploadAsync(SbomReceiver receiver, HttpRequest request, string? name, string? version, bool? latest, string? line, CancellationToken token)
+    private static async Task<IResult> UploadAsync(SbomReceiver receiver, HttpRequest request, string? name, string? version, bool? latest, string? line, [FromQuery] string[]? contains, CancellationToken token)
     {
-        var (id, refusal) = await receiver.ReceiveAsync(request, name ?? "", version ?? "", latest == true, line, token).ConfigureAwait(false);
+        var (upload, id, refusal) = await receiver.ReceiveAsync(request, name ?? "", version ?? "", latest == true, line, contains ?? [], token).ConfigureAwait(false);
         if (id is not { } accepted)
         {
             return SignInApi.Fail(StatusCodes.Status422UnprocessableEntity, refusal);
         }
 
-        await RecordAsync(request.HttpContext, "Sent an SBOM", $"{name?.Trim()}:{version?.Trim()}").ConfigureAwait(false);
-        return Results.Json(new UploadReceipt { Id = accepted }, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted);
+        // At once, because the hub has the SBOM whatever happens next
+        await RecordAsync(request.HttpContext, "Sent an SBOM", $"{name?.Trim()}:{version?.Trim()}", contains is { Length: > 0 } ? string.Join('\n', contains) : null).ConfigureAwait(false);
+        var receipt = new UploadReceipt { Id = accepted, Notes = await receiver.KeepContentsAsync(upload).ConfigureAwait(false) };
+        return Results.Json(receipt, VardhallJsonContext.Default.UploadReceipt, statusCode: StatusCodes.Status202Accepted);
     }
 
     /// <param name="reader">Knows the plugin with the builds.</param>
@@ -98,8 +101,8 @@ internal static class CommandApi
     }
 
     // Without a sign-in there is no audit log, and no key either
-    private static Task RecordAsync(HttpContext context, string action, string subject) =>
-        context.RequestServices.GetService<AuditLog>()?.SaveAsync(context.User, action, subject) ?? Task.CompletedTask;
+    private static Task RecordAsync(HttpContext context, string action, string subject, string? after = null) =>
+        context.RequestServices.GetService<AuditLog>()?.SaveAsync(context.User, action, subject, after) ?? Task.CompletedTask;
 
     private static async Task<IResult> ListAsync(HubReader reader, string? path, bool? holders, CancellationToken token)
     {
@@ -108,12 +111,12 @@ internal static class CommandApi
         return list == null ? SignInApi.Fail(StatusCodes.Status404NotFound, reason) : Results.Json(list, VardhallJsonContext.Default.ItemList);
     }
 
-    private static async Task<IResult> FindAffectedAsync(HubReader reader, TimeProvider clock, string? number, CancellationToken token)
+    private static async Task<IResult> FindAffectedAsync(HubReader reader, string? number, CancellationToken token)
     {
         number = number?.Trim() ?? "";
         return number.Length is 0 or > MaximumNumber
             ? SignInApi.Fail(StatusCodes.Status400BadRequest, $"The number of the vulnerability needs 1 to {MaximumNumber} characters.")
-            : Results.Json(await AffectedView.CreateAsync(reader, clock, number, token).ConfigureAwait(false), VardhallJsonContext.Default.AffectedResult);
+            : Results.Json(await AffectedView.CreateAsync(reader, number, token).ConfigureAwait(false), VardhallJsonContext.Default.AffectedResult);
     }
 
     private static async ValueTask<object?> HandleAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)

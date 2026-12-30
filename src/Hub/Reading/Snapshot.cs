@@ -36,13 +36,14 @@ internal sealed class Snapshot
     /// <param name="isComplete">Whether that is every plugin that has findings.</param>
     /// <param name="problems">What is missing or old, in words for the reader of a page.</param>
     /// <param name="running">What the environments run without an SBOM, as the last "vardhall mark" found it.</param>
+    /// <param name="contents">What the containers say about themselves.</param>
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
     /// <param name="fixes">What the makers fixed, which no page waits long for. Null when nobody asks for it.</param>
     /// <param name="times">From when the data of the environments are.</param>
     /// <param name="limits">The limits that it was made with. Null for the defaults.</param>
-    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null, IReadOnlyDictionary<string, DateTimeOffset?>? times = null, InstanceLimits? limits = null)
+    public Snapshot(DateTimeOffset readAt, InventoryAnswer inventory, IReadOnlyList<FindingsAnswer> answers, bool isComplete, IReadOnlyList<Problem> problems, IReadOnlyList<UncheckedContainer> running, IReadOnlyList<ContainerContent> contents, Task<SupportReading>? support = null, Task<FixesReading>? fixes = null, IReadOnlyDictionary<string, DateTimeOffset?>? times = null, InstanceLimits? limits = null)
     {
-        var (projects, bundles) = inventory;
+        var projects = inventory.Projects;
         ReadAt = readAt;
         Limits = limits ?? InstanceLimits.Default;
         Inventory = inventory;
@@ -52,7 +53,8 @@ internal sealed class Snapshot
         Fixes = fixes ?? Task.FromResult(FixesReading.None);
         _times = times ?? new Dictionary<string, DateTimeOffset?>();
         _answers = answers;
-        Links = new BundleLinks(projects, bundles);
+        Contents = ContainerContent.FindCurrent(contents, projects, inventory.Bundles, running.Select(x => x.Container));
+        Links = new BundleLinks(projects, inventory.Bundles, Contents);
 
         _byId = projects.ToDictionary(x => x.Uuid);
         _byName = projects.Where(x => !x.IsBundle && HasSbom(x)).ToLookup(x => x.ProductKey);
@@ -61,7 +63,7 @@ internal sealed class Snapshot
             .Where(x => x.IsContainer)
             .SelectMany(x => Links.GetApplications(x.Name, x.Version).SelectMany(Links.GetProjects).Select(a => (a.Uuid, Container: x)))
             .ToLookup(x => x.Uuid, x => x.Container);
-        _bundlesOfContainer = bundles
+        _bundlesOfContainer = Links.Bundles
             .SelectMany(x => x.Containers.Keys.Select(c => (Key: BundleLinks.GetKey(c.Name, c.Version), Bundle: x)).DistinctBy(c => c.Key))
             .ToLookup(x => x.Key, x => x.Bundle);
         AllFindings = answers.Count == 0 ? null : [.. answers.SelectMany(x => x.Findings).Where(x => _byId.ContainsKey(x.Project))];
@@ -93,6 +95,7 @@ internal sealed class Snapshot
     {
         (ReadAt, Inventory, IsComplete, Problems, Support, Fixes, Links, Environments, UncheckedContainers, WithoutDecisions) =
             (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedContainers, reading);
+        Contents = reading.Contents;
         (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
         Limits = reading.Limits;
@@ -121,7 +124,11 @@ internal sealed class Snapshot
     /// <summary>Everything in the hub, obsolete builds included.</summary>
     public IReadOnlyList<HubProject> Projects => Inventory.Projects;
 
-    public IReadOnlyList<Bundle> Bundles => Inventory.Bundles;
+    /// <summary>With what the containers say about themselves.</summary>
+    public IReadOnlyList<Bundle> Bundles => Links.Bundles;
+
+    /// <summary>What the containers say about themselves, without those that are gone.</summary>
+    public IReadOnlyList<ContainerContent> Contents { get; }
 
     public BundleLinks Links { get; }
 

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Environments;
 
 namespace Yextly.Vardhall.Collector.Uploads;
 
@@ -14,17 +15,17 @@ internal static class BundleFile
         return Read(() => (bom["metadata"]?["properties"] as JsonArray ?? []).Any(x => (GetText(x, "name") == MarkProperty) && (GetText(x, "value") == "true")));
     }
 
-    /// <returns>The containers for which the bundle lists no application.</returns>
-    public static IReadOnlyList<string> Check(JsonObject bom)
+    /// <returns>What the bundle says about each of its containers.</returns>
+    public static IReadOnlyList<ContainerContent> Check(JsonObject bom)
     {
         ArgumentNullException.ThrowIfNull(bom);
 
         return Read(() => CheckComponents(bom));
     }
 
-    private static List<string> CheckComponents(JsonObject bom)
+    private static List<ContainerContent> CheckComponents(JsonObject bom)
     {
-        var components = new Dictionary<string, (string Type, string Label)>(StringComparer.Ordinal);
+        var components = new Dictionary<string, (string Type, string Name, string Version)>(StringComparer.Ordinal);
         var labels = new HashSet<(string Type, string Label)>();
         foreach (var component in bom["components"] as JsonArray ?? [])
         {
@@ -60,7 +61,7 @@ internal static class BundleFile
             }
 
             var reference = GetText(component, "bom-ref") ?? throw new CollectionException($"{name} has no \"bom-ref\".");
-            if (!components.TryAdd(reference, (type, $"{name}:{version}")))
+            if (!components.TryAdd(reference, (type, name, version)))
             {
                 throw new CollectionException($"Two components have the \"bom-ref\" {reference}.");
             }
@@ -72,11 +73,11 @@ internal static class BundleFile
         }
 
         var delivered = new HashSet<string>(StringComparer.Ordinal);
-        var filled = new HashSet<string>(StringComparer.Ordinal);
+        var contents = components.Where(x => x.Value.Type == "container").ToDictionary(x => x.Key, _ => new HashSet<ApplicationReference>(), StringComparer.Ordinal);
         foreach (var dependency in bom["dependencies"] as JsonArray ?? [])
         {
             var container = GetText(dependency, "ref") ?? "";
-            if (!components.TryGetValue(container, out var found) || (found.Type != "container"))
+            if (!contents.TryGetValue(container, out var applications))
             {
                 continue;
             }
@@ -86,18 +87,20 @@ internal static class BundleFile
                 var application = item?.GetValue<string>() ?? "";
                 if (!components.TryGetValue(application, out var target) || (target.Type != "application"))
                 {
-                    throw new CollectionException($"{found.Label} depends on {application}, which is no application of the bundle.");
+                    throw new CollectionException($"{Describe(components[container])} depends on {application}, which is no application of the bundle.");
                 }
 
                 delivered.Add(application);
-                filled.Add(container);
+                applications.Add(new ApplicationReference { Name = target.Name, Version = target.Version });
             }
         }
 
         return components.FirstOrDefault(x => (x.Value.Type == "application") && !delivered.Contains(x.Key)) is { Key: not null } lost
-            ? throw new CollectionException($"No container of the bundle depends on {lost.Value.Label}, so where it runs would not be known.")
-            : [.. components.Where(x => (x.Value.Type == "container") && !filled.Contains(x.Key)).Select(x => x.Value.Label)];
+            ? throw new CollectionException($"No container of the bundle depends on {Describe(lost.Value)}, so where it runs would not be known.")
+            : [.. contents.Select(x => new ContainerContent(new ContainerReference { Name = components[x.Key].Name, Version = components[x.Key].Version }, x.Value))];
     }
+
+    private static string Describe((string Type, string Name, string Version) component) => $"{component.Name}:{component.Version}";
 
     private static T Read<T>(Func<T> read)
     {

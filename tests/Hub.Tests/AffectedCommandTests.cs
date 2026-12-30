@@ -92,7 +92,7 @@ public sealed class AffectedCommandTests : IAsyncLifetime
 
         Assert.Equal(AffectedCommand.Done, await RunAsync(Cve));
 
-        Assert.Contains("shop-service:1.0: in no bundle, so where it runs is not known", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("shop-service:1.0: in no known container, so where it runs is not known", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -141,7 +141,7 @@ public sealed class AffectedCommandTests : IAsyncLifetime
 
         Assert.Contains("shop-service:1.0: cluster-b (delivered by suite:7.0)", _output.ToString(), StringComparison.Ordinal);
         Assert.Contains("1 builds, 1 environments: cluster-b", _output.ToString(), StringComparison.Ordinal);
-        Assert.Contains("installed without a bundle", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("outside of the containers", _output.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]

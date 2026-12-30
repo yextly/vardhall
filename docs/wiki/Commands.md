@@ -94,13 +94,25 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 | `--name`, `--version` | For a container, the repository **with its registry**, and the tag. Otherwise `vardhall mark` does not find it |
 | `--latest` | This is the newest build of that name. Leave it out for a fix of an older version. It counts only the first time a version is uploaded |
 | `--line 1.4` | The version line of the build. The newest build of each line stays checked, also when nobody uses it yet. It counts only the first time too |
+| `--contains applications/shop-cart/3.1.0` | Only for a container: an application inside, by the [path](#ls) of its name and version. Repeat it for each one |
 
 - It ends with 0 only when Dependency-Track has imported the SBOM, which it waits for, about ten minutes at most
 - **A failed upload can leave an empty entry, which looks safe.** The message says so. Upload a valid SBOM under the same version
 - An SBOM without components is refused
 - The limit is 100 MB, and 30 MB when it is compressed for the way to Vardhall. A proxy in between can allow less
 
-A [bundle SBOM](Bundle-SBOMs.md) says which applications each container ships. Upload it the same way, under a name that no application has. Without it, Vardhall does not know where an application runs.
+### Which applications are inside a container
+
+Vardhall cannot look into a container, so somebody has to say it. **Without that, it does not know where an application runs.** The build of the container knows it best:
+
+```bash
+vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest \
+  --contains applications/shop-cart/3.1.0 --contains applications/shop-reports/2.0.0 --hub https://vardhall.example.com
+```
+
+- Each application is uploaded by its own build, with an SBOM of its own. Until then it is shown as not checked. The order does not matter
+- **Give all of them each time.** The last list replaces the one before. An upload without `--contains` changes nothing
+- A [bundle SBOM](Bundle-SBOMs.md) can say it too, for all its containers. When both say something, the container counts, and the later upload names the difference
 
 ## mark
 
@@ -113,7 +125,7 @@ vardhall mark --environments ./environments --hub https://vardhall.example.com -
 - **Look first at the containers that it lists as not checked.** One that was uploaded under another name looks unused
 - Remove `--dry-run` to apply the changes. It is safe to repeat, but not while SBOMs are uploaded
 - **A container that nobody uses becomes inactive,** and is not checked any more, unless it is the newest build of its name or its line, or one of the newest bundles delivers it. Dependency-Track deletes it after 30 days, with the decisions made there
-- Applications follow the containers that ship them. An unused one stays active, because it can also be installed without a bundle, where Vardhall does not see it. **Only when that never happens,** use `--deactivate-applications`. Unused
+- Applications follow the containers that ship them. An unused one stays active, because it can also run outside of a container, where Vardhall does not see it. **Only when that never happens,** use `--deactivate-applications`. Unused
   applications and bundles then become inactive too, and are deleted after 30 days
 - `--remove <name>` says that an environment does not exist any more. It is needed once
 - A file that is older than two days is not trusted. `--max-age-days` changes that
@@ -154,7 +166,7 @@ Everything has one path:
 - `--holders` shows the other direction: what leads to an item, up to the environments
 - Upper and lower case are the same in a name, and different in a version
 - In a version, write `%2F` for `/`. Everywhere, write `%25` for `%`. The command prints paths as it accepts them
-- `no SBOM` means that nothing about it was ever checked, and `inactive` that nobody looks for new vulnerabilities in it. `applications not known` means that no bundle says what this container ships, but one does for
+- `no SBOM` means that nothing about it was ever checked, and `inactive` that nobody looks for new vulnerabilities in it. `applications not known` means that nothing says what this container ships, but something does for
   another version of it, also from another registry. `no version` means that Dependency-Track has an entry without one, so its path is a folder
 - A bundle is shown in an environment when it is active and **all** its containers run there, or in its cluster. The containers of the others are shown without a bundle
 - A cluster without [its SBOM](#a-kubernetes-cluster) is listed as an environment

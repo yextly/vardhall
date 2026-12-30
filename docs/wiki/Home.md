@@ -7,7 +7,7 @@
 | **Give it data** | |
 | [Commands](Commands.md) | Every command of `vardhall` |
 | [Collecting SBOMs](Collecting-SBOMs.md) | Which tool to use for which build, and what makes an SBOM complete |
-| [Bundle SBOMs](Bundle-SBOMs.md) | Which applications each container ships |
+| [Bundle SBOMs](Bundle-SBOMs.md) | What is delivered together, and which applications each container ships |
 | [Environment SBOMs](Environment-SBOMs.md) | What each environment runs |
 | **Use the pages** | |
 | [Web UI](Web-UI.md) | The pages, and what their words mean |

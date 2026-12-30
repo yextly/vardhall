@@ -100,11 +100,11 @@
         @if (x.MissingTotal > 0)
         {
             <div id="missing" tabindex="-1" role="group" aria-label="Builds without an SBOM" @ref="_missing">
-                <Card Title="Builds without an SBOM" Help="A bundle lists them or an environment runs them, and the hub has nothing about their content. They can contain anything." IsFlush="true">
+                <Card Title="Builds without an SBOM" Help="A bundle or a container lists them, or an environment runs them, and the hub has nothing about their content. They can contain anything." IsFlush="true">
                     <MissingTable Items="x.Missing" />
                     @if (x.MissingTotal > x.Missing.Count)
                     {
-                        <p class="empty">These are only the first @Text.Number(x.Missing.Count) of @Text.Number(x.MissingTotal). The page of a bundle shows all of its own.</p>
+                        <p class="empty">These are only the first @Text.Number(x.Missing.Count) of @Text.Number(x.MissingTotal). The page of a bundle or a container shows all of its own.</p>
                     }
                 </Card>
             </div>

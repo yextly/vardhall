@@ -46,7 +46,7 @@ One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each environment, an
 | What could not be read | One property `vardhall:gap` for each problem | When there is one |
 | Whether the list is complete | `compositions`, as `complete` or `incomplete` | Yes |
 
-It lists containers only. Their applications come from the [bundle SBOMs](Bundle-SBOMs.md).
+It lists containers only. Their applications come from [the uploads of the containers](Commands.md#which-applications-are-inside-a-container) or from the [bundle SBOMs](Bundle-SBOMs.md).
 
 ## What `vardhall mark` does with it
 

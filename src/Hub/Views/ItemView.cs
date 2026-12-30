@@ -33,6 +33,7 @@ internal sealed class ItemView
         List<Item> listed = [.. snapshot.Bundles.SelectMany(x => x.Containers)
             .SelectMany(x => x.Value.Select(CreateItem).Prepend(CreateItem(x.Key)))
             .Concat(snapshot.UncheckedContainers.Select(x => CreateItem(x.Container)))
+            .Concat(snapshot.Contents.SelectMany(x => x.Applications.Select(CreateItem).Prepend(CreateItem(x.Container))))
             .DistinctBy(x => x.Key)];
         var containers = listed.Where(x => x.Kind == ItemKind.Container).Select(x => x.Key).ToHashSet();
         // After a failed upload the hub does not know what a build is, but a bundle or an environment can

@@ -36,7 +36,7 @@
                 <Card Title="Builds without an SBOM" Note="They run here, and nothing about their content was checked." IsFlush="true"><MissingTable Items="x.Missing" /></Card>
                 break;
             default:
-                <section class="card"><EnvironmentBuilds Items="x.Applications" Label="Applications" Empty="No application is known. A bundle has to say which ones the containers ship." /></section>
+                <section class="card"><EnvironmentBuilds Items="x.Applications" Label="Applications" Empty="No application is known. The upload of a container, or a bundle, has to say which ones are inside." /></section>
                 break;
         }
     </ChildContent>

@@ -5,4 +5,7 @@ internal sealed record UploadReceipt
 {
     /// <summary>To ask for the end of the import.</summary>
     public required Guid Id { get; init; }
+
+    /// <summary>What the sender should know, such as a bundle that says something different.</summary>
+    public required IReadOnlyList<string> Notes { get; init; }
 }
