@@ -10,7 +10,7 @@
         {
             <ExternalLink Address="@entry.Address" IsButton="true">Open on @entry.Site</ExternalLink>
         }
-        @if (State.Session?.Role is Role.Editor or Role.Administrator)
+        @if (State.May(Permissions.DecisionsWrite))
         {
             <a class="button primary" href="@GetAddress(Decisions)">Decide</a>
         }

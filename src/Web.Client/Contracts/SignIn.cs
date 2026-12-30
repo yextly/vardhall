@@ -65,10 +65,13 @@ public sealed record SetUpInfo(string UserName, string Key, string Address, bool
 public sealed record SetUpRequest(string? Password, string? Code);
 
 /// <param name="Name">The user name.</param>
-/// <param name="Role">What the person may do.</param>
 /// <param name="ExpiresAt">When the person has to sign in again.</param>
 /// <param name="IsSignInOn">False when the host was started without a sign-in, for one computer only.</param>
-public sealed record SessionInfo(string Name, Role Role, DateTimeOffset? ExpiresAt, bool IsSignInOn);
+public sealed record SessionInfo(string Name, DateTimeOffset? ExpiresAt, bool IsSignInOn)
+{
+    /// <summary>Which of <see cref="Contracts.Permissions"/> the person has. The pages only hide with them, and the host checks each request.</summary>
+    public required IReadOnlyList<string> Permissions { get; init; }
+}
 
 public sealed record AccountInfo
 {

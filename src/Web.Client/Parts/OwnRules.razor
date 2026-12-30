@@ -64,7 +64,7 @@
                     @if (CanChange(rule) && (rule.Mode is { } current))
                     {
                         <div role="group" aria-label="@($"What {rule.Name} does")" class="segments">
-                            @foreach (var mode in IsAdministrator ? _modes : _modes.Where(m => m != CheckMode.On))
+                            @foreach (var mode in CanActivate ? _modes : _modes.Where(m => m != CheckMode.On))
                             {
                                 <button type="button" aria-pressed="@(current == mode ? "true" : "false")" disabled="@_isBusy" @onclick="() => SetAsync(rule, mode)">@Text.RuleMode(mode)</button>
                             }
@@ -74,7 +74,7 @@
                     {
                         <p>The rule: <b>@(rule.Mode is { } mode ? Text.RuleMode(mode) : "")</b></p>
                     }
-                    @if ((State.Session?.Role == Role.Editor) && (rule.File == null))
+                    @if (CanWrite && !CanActivate && (rule.File == null))
                     {
                         <p><small>@(rule.IsOn ? "Only an administrator can change a rule that is on." : "Only an administrator can turn it on.")</small></p>
                     }
@@ -181,12 +181,12 @@
 
     private bool IsRead => _wasRead && (_missing == null);
 
-    private bool CanWrite => State.Session?.Role is Role.Editor or Role.Administrator;
+    private bool CanWrite => State.May(Permissions.RulesWrite);
 
-    private bool IsAdministrator => State.Session?.Role == Role.Administrator;
+    private bool CanActivate => State.May(Permissions.RulesActivate);
 
     // What its file says would be back within a minute
-    private bool CanChange(OwnRuleInfo rule) => CanWrite && (rule.File == null) && (!rule.IsOn || IsAdministrator);
+    private bool CanChange(OwnRuleInfo rule) => CanWrite && (rule.File == null) && (!rule.IsOn || CanActivate);
 
     protected override Task OnInitializedAsync() => LoadAsync();
 

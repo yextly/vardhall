@@ -26,7 +26,7 @@ internal sealed class RuleService(VardhallDbContext database, AuditLog audit, Ti
             var rule = await database.Rules.SingleOrDefaultAsync(x => x.Kind == kind, cancellationToken).ConfigureAwait(false);
             var current = rule?.Mode ?? CheckMode.Off;
             // Somebody else can have turned it on since the page was read
-            if (((mode == CheckMode.On) || (current == CheckMode.On)) && !actor.IsInRole(nameof(Role.Administrator)))
+            if (((mode == CheckMode.On) || (current == CheckMode.On)) && !Access.May(actor, Permissions.RulesActivate))
             {
                 return (StatusCodes.Status403Forbidden, "Only an administrator can turn a rule on, or change one that is on.");
             }

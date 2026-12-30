@@ -25,48 +25,53 @@ internal static class Api
         // Before the others, so no address can forget it
         group.AddEndpointFilter(async (context, next) => Hide(await HandleAsync(context, next).ConfigureAwait(false), context.HttpContext.User, settings));
 
-        group.MapGet("/overview", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, OverviewView.Create, token));
-        group.MapGet("/vulnerabilities", (DecisionReader reader, FindingUse? use, Severity[] severity, bool? decided, bool? falseAlarms, bool? covered, bool? setAside, bool? wouldSetAside, bool? lookAgain, bool? urgent, string? environment, string? component, bool? byComponent, int? take, CancellationToken token) =>
+        var risks = group.MapGroup("").RequireAuthorization(Permissions.RisksRead);
+        var inventory = group.MapGroup("").RequireAuthorization(Permissions.InventoryRead);
+        var ruleGroup = group.MapGroup("").RequireAuthorization(Permissions.RulesRead);
+        var pluginGroup = group.MapGroup("").RequireAuthorization(Permissions.PluginsRead);
+
+        risks.MapGet("/overview", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, OverviewView.Create, token));
+        risks.MapGet("/vulnerabilities", (DecisionReader reader, FindingUse? use, Severity[] severity, bool? decided, bool? falseAlarms, bool? covered, bool? setAside, bool? wouldSetAside, bool? lookAgain, bool? urgent, string? environment, string? component, bool? byComponent, int? take, CancellationToken token) =>
             AnswerAsync(reader, x => FindingViews.GetList(x, use, severity, lookAgain == true ? FindingGroup.Decided : falseAlarms == true ? FindingGroup.FalseAlarm : decided == true ? FindingGroup.Decided : covered == true ? FindingGroup.Covered : setAside == true ? FindingGroup.SetAside : wouldSetAside == true ? FindingGroup.WouldSetAside : FindingGroup.Open, urgent == true, lookAgain == true, environment, component, byComponent == true, Math.Clamp(take ?? 50, 1, MaximumItems)), token));
-        group.MapGet("/vulnerability", (DecisionReader reader, string vulnerability, string component, CancellationToken token) =>
+        risks.MapGet("/vulnerability", (DecisionReader reader, string vulnerability, string component, CancellationToken token) =>
             FindAsync(reader, x => FindingViews.GetDetailAsync(reader, x, vulnerability, component, token), token));
-        group.MapGet("/products", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, ProductView.Create, token));
-        group.MapGet("/builds/{id:guid}", async (DecisionReader decisions, HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, TimeProvider clock, Guid id, CancellationToken token) =>
+        inventory.MapGet("/products", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, ProductView.Create, token));
+        inventory.MapGet("/builds/{id:guid}", async (DecisionReader decisions, HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, TimeProvider clock, Guid id, CancellationToken token) =>
         {
             var snapshot = await decisions.GetAsync(token).ConfigureAwait(false);
             var (build, problems) = await BuildView.CreateAsync(reader, support, await limits.GetAsync(token).ConfigureAwait(false), clock, await exceptions.GetActiveAsync(token).ConfigureAwait(false), snapshot, id, token).ConfigureAwait(false);
             return build == null ? FailNotFound(snapshot.Problems) : Results.Ok(CreateAnswer(snapshot, build, problems));
         });
-        group.MapGet("/environments", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
-        group.MapGet("/environment", (DecisionReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
-        group.MapGet("/expiry", async (HubReader reader, IExpiryStore expiry, TimeProvider clock, CancellationToken token) =>
+        inventory.MapGet("/environments", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
+        inventory.MapGet("/environment", (DecisionReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
+        risks.MapGet("/expiry", async (HubReader reader, IExpiryStore expiry, TimeProvider clock, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             // The mode as it is now, because whoever changed it looks at once
             var record = await expiry.GetAsync(token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, ExpiryView.Create(snapshot, ExpiryPlan.Create(snapshot, record, snapshot.Limits, clock.GetUtcNow()))));
         });
-        group.MapGet("/search", SearchAsync);
-        group.MapGet("/support", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, FindingUse? use, SupportState? state, bool? toFix, bool? tolerated, int? take, CancellationToken token) =>
+        inventory.MapGet("/search", SearchAsync);
+        risks.MapGet("/support", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, FindingUse? use, SupportState? state, bool? toFix, bool? tolerated, int? take, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, await limits.GetAsync(token).ConfigureAwait(false), token).ConfigureAwait(false);
             var active = await exceptions.GetActiveAsync(token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, SupportViews.GetList(snapshot, report, active, use, state, toFix == true, tolerated == true, Math.Clamp(take ?? 50, 1, MaximumItems)), report.Problems));
         });
-        group.MapGet("/exceptions", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, CancellationToken token) =>
+        risks.MapGet("/exceptions", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, await limits.GetAsync(token).ConfigureAwait(false), token).ConfigureAwait(false);
             var all = await exceptions.GetHistoryAsync(null, null, token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, AddNeed(snapshot, report, all), report.Problems));
         });
-        group.MapGet("/platforms", async (HubReader reader, TimeProvider clock, CancellationToken token) =>
+        risks.MapGet("/platforms", async (HubReader reader, TimeProvider clock, CancellationToken token) =>
         {
             var (platforms, problems) = await reader.GetPlatformsAsync(token).ConfigureAwait(false);
             return Results.Ok(new Answer<IReadOnlyList<PlatformLink>> { ReadAt = clock.GetUtcNow(), Problems = [.. problems.Select(x => x.Text)], Content = platforms });
         });
-        group.MapGet("/platforms/{id}", async (HubReader reader, SupportReader support, RequestLimits limits, string id, FindingUse? use, CancellationToken token) =>
+        risks.MapGet("/platforms/{id}", async (HubReader reader, SupportReader support, RequestLimits limits, string id, FindingUse? use, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var (platforms, problems) = await reader.GetPlatformsAsync(token).ConfigureAwait(false);
@@ -78,7 +83,7 @@ internal static class Api
             var report = await support.GetAsync(snapshot, await limits.GetAsync(token).ConfigureAwait(false), token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(snapshot, PlatformViews.GetList(snapshot, report, platform, use, support.FindLowestRelease(id, snapshot)), report.GetProblems(id)));
         });
-        group.MapGet("/support-line", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, string product, string? line, string? version, CancellationToken token) =>
+        risks.MapGet("/support-line", async (HubReader reader, SupportReader support, ExceptionReader exceptions, RequestLimits limits, string product, string? line, string? version, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, await limits.GetAsync(token).ConfigureAwait(false), token).ConfigureAwait(false);
@@ -98,18 +103,18 @@ internal static class Api
             };
             return Results.Ok(CreateAnswer(snapshot, detail, report.Problems));
         });
-        group.MapGet("/false-alarm-checks", (DecisionReader reader, FalseAlarmReader falseAlarms, CancellationToken token) => AnswerAsync(reader, x => FalseAlarmView.Create(x, falseAlarms.Settings), token));
-        group.MapGet("/rules", async (DecisionReader reader, CancellationToken token) =>
+        ruleGroup.MapGet("/false-alarm-checks", (DecisionReader reader, FalseAlarmReader falseAlarms, CancellationToken token) => AnswerAsync(reader, x => FalseAlarmView.Create(x, falseAlarms.Settings), token));
+        ruleGroup.MapGet("/rules", async (DecisionReader reader, CancellationToken token) =>
         {
             var rules = await reader.GetRulesAsync(token).ConfigureAwait(false);
             return await AnswerAsync(reader, x => RuleView.Create(x, rules), token).ConfigureAwait(false);
         });
-        group.MapGet("/rules/own", async (DecisionReader reader, RuleDirectory directory, CancellationToken token) =>
+        ruleGroup.MapGet("/rules/own", async (DecisionReader reader, RuleDirectory directory, CancellationToken token) =>
         {
             var reading = await reader.GetForRulesAsync(token).ConfigureAwait(false);
             return Results.Ok(CreateAnswer(reading.Snapshot, OwnRuleView.Create(reading, directory)));
         });
-        group.MapGet("/plugins", async (HubReader reader, ClaimsPrincipal user, TimeProvider clock, CancellationToken token) =>
+        pluginGroup.MapGet("/plugins", async (HubReader reader, ClaimsPrincipal user, TimeProvider clock, CancellationToken token) =>
         {
             var plugins = await reader.GetPluginsAsync(token).ConfigureAwait(false);
             var shown = Access.MaySeeCauses(user, settings) ? plugins : [.. plugins.Select(x => x with { Reason = null, IsReasonHidden = x.Reason != null })];
@@ -117,7 +122,7 @@ internal static class Api
         });
 
         // Otherwise a wrong address would answer with the start page
-        group.Map("/{**rest}", () => SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such address."));
+        group.Map("/{**rest}", () => SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such address.")).RequireAuthorization(Access.Reader);
     }
 
     private static IReadOnlyList<ExceptionInfo> AddNeed(Snapshot snapshot, SupportReport report, IReadOnlyList<ExceptionInfo> exceptions)

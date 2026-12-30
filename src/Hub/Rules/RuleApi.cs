@@ -27,9 +27,9 @@ internal static class RuleApi
 
         api.MapPut("/rules/{kind}", async (RuleKind kind, RuleChange change, ClaimsPrincipal user, RuleService rules, CancellationToken token) =>
             await rules.ChangeAsync(user, kind, change.Mode, token).ConfigureAwait(false) is var (status, reason) ? SignInApi.Fail(status, reason) : Results.NoContent())
-            .RequireAuthorization(Access.Decide);
+            .RequireAuthorization(Permissions.RulesWrite);
 
-        var group = api.MapGroup("/rules/own").RequireAuthorization(Access.Decide);
+        var group = api.MapGroup("/rules/own").RequireAuthorization(Permissions.RulesWrite);
         group.MapPost("", async (HttpRequest request, ClaimsPrincipal user, OwnRuleService rules, CancellationToken token) =>
             Answer(await RuleJson.ReadRequestAsync(request, token).ConfigureAwait(false) is { } rule ? await rules.CreateAsync(user, rule, token).ConfigureAwait(false) : _notUnderstood));
         group.MapPut("/{id:guid}", async (Guid id, HttpRequest request, ClaimsPrincipal user, OwnRuleService rules, CancellationToken token) =>
@@ -52,7 +52,8 @@ internal static class RuleApi
         }).WithMetadata(new RequestSizeLimitAttribute(RuleFileReader.MaximumSize));
         // Whoever can read the rules can have them as a file
         api.MapGet("/rules/own/file", async (RuleFileService files, CancellationToken token) =>
-            Results.File(await files.ExportAsync(token).ConfigureAwait(false), "application/json", "vardhall-rules.json"));
+            Results.File(await files.ExportAsync(token).ConfigureAwait(false), "application/json", "vardhall-rules.json"))
+            .RequireAuthorization(Permissions.RulesRead);
         group.MapPost("/preview", async (HttpRequest request, ClaimsPrincipal user, DecisionReader reader, RequestLimits limits, CancellationToken token) =>
         {
             if (await RuleJson.ReadScopeAsync(request, token).ConfigureAwait(false) is not { } scope)

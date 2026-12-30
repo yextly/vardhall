@@ -66,7 +66,7 @@
     [Parameter, EditorRequired]
     public EventCallback Changed { get; set; }
 
-    private bool CanDecide => State.Session?.Role is Role.Editor or Role.Administrator;
+    private bool CanDecide => State.May(Permissions.DecisionsWrite);
 
     private Task<bool> DecideAsync(DecisionForm.Choice? choice)
     {

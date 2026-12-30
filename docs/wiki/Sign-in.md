@@ -10,6 +10,28 @@ Vardhall shows the weak points of every environment, so nobody reads anything wi
 | Editor | Also [decide about vulnerabilities, make exceptions](Decisions.md), and write [rules](Rules.md) that only count |
 | Administrator | Also turn rules on, change the [limits](Limits.md), manage accounts and keys, and read the audit log |
 
+Each address that reads or changes data asks for a claim, and never for a role. A role is a fixed set of claims, and an address that names nothing is refused. Everybody reaches the sign-in, personal links, the health checks and the files of the pages. The values of the limits need any of the first five claims. The pages show only what the claims of a person open.
+
+| Claim | Opens | Viewer | Editor | Administrator |
+| --- | --- | --- | --- | --- |
+| `risks.read` | Overview, vulnerabilities, end of life, platforms, exceptions, expiry | Yes | Yes | Yes |
+| `inventory.read` | Search, applications, containers, bundles, clusters, environments, builds | Yes | Yes | Yes |
+| `rules.read` | The rules and the checks for false alarms | Yes | Yes | Yes |
+| `limits.read` | The page "Limits". The values are in the texts of all pages, so every reader gets them | Yes | Yes | Yes |
+| `plugins.read` | The plugins and their state | Yes | Yes | Yes |
+| `decisions.write` | Decide about vulnerabilities | | Yes | Yes |
+| `exceptions.write` | Make, review and end exceptions | | Yes | Yes |
+| `rules.write` | Write rules that only count | | Yes | Yes |
+| `rules.activate` | Turn rules on, and change those that are on | | | Yes |
+| `limits.write` | Change the limits | | | Yes |
+| `expiry.write` | Choose what happens when a build [expires](Expiry.md) | | | Yes |
+| `plugins.details` | See the cause of a problem | | | Yes |
+| `accounts.manage` | Accounts, their roles and personal links | | | Yes |
+| `keys.manage` | Create and revoke keys | | | Yes |
+| `audit.read` | Read the audit log | | | Yes |
+
+The table is in `src/Hub/SignIn/Access.cs`. The hub looks up the role for every request, so another role counts at once.
+
 **Everybody who can sign in sees all environments.** There are no limits for single ones yet.
 
 ## Accounts
@@ -48,12 +70,12 @@ A client is one IPv4 address, or one IPv6 network of 64 bits. **Behind a proxy, 
 
 Pipelines and scripts use keys. An administrator makes them on the page "Keys":
 
-| For | May |
-| --- | --- |
-| Uploading SBOMs | Run `vardhall upload` |
-| Reporting what runs | Run `vardhall link`, `vardhall unlink` and `vardhall renew` |
-| Retiring what is obsolete | Run `vardhall retire` |
-| Reading | Read what the pages show, and run `vardhall ls` and `vardhall affected` |
+| For | May | Claims |
+| --- | --- | --- |
+| Uploading SBOMs | Run `vardhall upload` | `sboms.upload` |
+| Reporting what runs | Run `vardhall link`, `vardhall unlink` and `vardhall renew` | `links.write` |
+| Retiring what is obsolete | Run `vardhall retire` | `builds.retire` |
+| Reading | Read what the pages show, and run `vardhall ls` and `vardhall affected` | The five that a viewer has |
 
 - Each opens only its own line. No key can manage accounts, keys or limits
 - The commands take it from `VARDHALL_HUB_KEY`. Other programs send it in the header `Authorization: Bearer <key>`

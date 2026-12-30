@@ -5,6 +5,7 @@ using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Net.Codecrete.QrCodeGenerator;
+using Yextly.Vardhall.Hub.SignIn;
 using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
 using Yextly.Vardhall.Web.Client.Pages;
@@ -15,7 +16,7 @@ namespace Yextly.Vardhall.Hub.Tests;
 /// <summary>What somebody sees who is not signed in, and what an administrator does in the pages.</summary>
 public sealed class GateTests : BunitContext
 {
-    private static readonly SessionInfo _admin = new("admin", Role.Administrator, null, true);
+    private static readonly SessionInfo _admin = new("admin", null, true) { Permissions = Access.GetPermissions(Role.Administrator) };
     private static readonly SignInChoice _local = new("local", "User name and password", SignInKind.Password, "sign-in/local");
 
     private readonly FakeHost _host = new();
@@ -67,6 +68,20 @@ public sealed class GateTests : BunitContext
 
         page.WaitForAssertion(() => Assert.Equal("The content", page.Markup.Trim()));
         Assert.Contains("\"code\":\"123456\"", _host.Bodies.Single(), StringComparison.Ordinal);
+    }
+
+    /// <summary>After the hub was replaced by another version, while the pages stayed open.</summary>
+    [Fact]
+    public async Task ASessionWithoutClaimsIsNotUnderstood()
+    {
+        _host.Answer("GET session", new SignInAnswer(SignInStep.Done));
+        var state = Services.GetRequiredService<SessionState>();
+
+        await state.LoadAsync();
+
+        Assert.Null(state.Session);
+        Assert.Contains("Load the page again", state.Failure, StringComparison.Ordinal);
+        Assert.False(state.May(Permissions.RisksRead));
     }
 
     [Fact]

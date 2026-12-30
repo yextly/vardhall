@@ -19,6 +19,6 @@ internal static class ExpiryApi
 
         api.MapPut("/expiry", async (ExpiryChange change, ClaimsPrincipal user, ExpiryService expiry, CancellationToken token) =>
             await expiry.ChangeAsync(user, change.Mode, token).ConfigureAwait(false) is var (status, reason) ? SignInApi.Fail(status, reason) : Results.NoContent())
-            .RequireAuthorization(Access.Administrator);
+            .RequireAuthorization(Permissions.ExpiryWrite);
     }
 }

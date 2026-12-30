@@ -115,7 +115,7 @@
     // Somebody else can have made one for an environment that is still chosen here
     private IEnumerable<string> Offered => Line.Usage.Select(x => x.Environment).Where(x => !Line.ToleratedIn.Contains(x));
 
-    private bool CanDecide => State.Session?.Role is Role.Editor or Role.Administrator;
+    private bool CanDecide => State.May(Permissions.ExceptionsWrite);
 
     private DateOnly Today => DateOnly.FromDateTime(Clock.GetUtcNow().UtcDateTime);
 

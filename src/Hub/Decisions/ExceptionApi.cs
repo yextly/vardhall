@@ -18,7 +18,7 @@ internal static class ExceptionApi
             return;
         }
 
-        var group = api.MapGroup("/exceptions").RequireAuthorization(Access.Decide);
+        var group = api.MapGroup("/exceptions").RequireAuthorization(Permissions.ExceptionsWrite);
         group.MapPost("", async (ExceptionRequest request, ClaimsPrincipal user, ExceptionService exceptions, CancellationToken token) =>
         {
             try

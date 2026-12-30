@@ -118,7 +118,7 @@ public sealed class SignInTests
         await visitor.GetAsync<SignInAnswer>("POST", "api/set-up", new SetUpRequest(SignInHost.Password, app.GetCode()));
 
         Assert.Equal(HttpStatusCode.OK, await visitor.ReadAsync());
-        Assert.Equal(Role.Administrator, (await visitor.GetAsync<SessionInfo>("GET", "api/session")).Role);
+        Assert.Equal(Access.GetPermissions(Role.Administrator), (await visitor.GetAsync<SessionInfo>("GET", "api/session")).Permissions);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", host.FirstPassword, null)).Status);
         Assert.Equal(HttpStatusCode.Unauthorized, (await host.CreateVisitor().SignInAsync("admin", host.FirstPassword, app.GetCode(1))).Status);
     }
@@ -685,7 +685,7 @@ public sealed class SignInTests
         Assert.Equal(HttpStatusCode.OK, (await visitor.SendAsync("POST", "api/sign-in/invented", new InventedProvider.InventedPerson("subject-1", "Ada", "new@example.com"))).Status);
 
         var expected = await local.GetAsync<SessionInfo>("GET", "api/session");
-        Assert.Equal(expected, await visitor.GetAsync<SessionInfo>("GET", "api/session"));
+        Assert.Equivalent(expected, await visitor.GetAsync<SessionInfo>("GET", "api/session"), strict: true);
         Assert.Equal(HttpStatusCode.OK, (await host.CreateVisitor().SignInAsync("ada", SignInHost.Password, app.GetCode())).Status);
         Assert.Equal(["invented", "local"], (await administrator.GetAsync<IReadOnlyList<AccountInfo>>("GET", "api/accounts")).Single(x => x.Id == id).Providers);
     }
