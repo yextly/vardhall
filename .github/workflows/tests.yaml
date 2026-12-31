@@ -130,7 +130,7 @@ jobs:
 
   chart:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
 
     steps:
       - name: Checkout
@@ -161,6 +161,9 @@ jobs:
       # The images of this commit, with a real Dependency-Track that has no internet access
       - name: Install the chart
         run: bash tests/chart/install.tests.sh
+
+      - name: Install the chart with its own PostgreSQL and Dependency-Track
+        run: bash tests/chart/included.tests.sh
 
   lint:
     runs-on: ubuntu-latest

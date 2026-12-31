@@ -1,0 +1,23 @@
+# Every setting of the installed parts that minimal.yaml does not have
+postgresql:
+  existingSecret: vardhall-postgresql
+  image: registry.example.com:5000/mirror/postgres:18.1
+  storage: { size: 50Gi, className: fast }
+  resources:
+    requests: { cpu: 500m, memory: 1Gi }
+    limits: { cpu: "2", memory: 4Gi }
+dependencyTrack:
+  existingSecret: vardhall-dependency-track
+  settings:
+    registries: [NUGET/invented]
+    extensions:
+      vuln-data-source/osv: { ecosystems: [NuGet, Debian] }
+  image: registry.example.com:5000/mirror/dependency-track:5.2.3
+  storage: { size: 5Gi, className: fast }
+  resources:
+    requests: { cpu: "1", memory: 2Gi }
+    limits: { cpu: "4", memory: 8Gi }
+pluginKey:
+  existingSecret: vardhall-plugins
+certificates:
+  configMap: company-certificates

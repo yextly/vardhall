@@ -1,0 +1,8 @@
+# With minimal.yaml and values.yaml: vulnerabilities that are invented, from a server whose certificate is invented too
+dependencyTrack:
+  settings:
+    # Somebody added it in Dependency-Track, and wants it on
+    registries: [NUGET/invented]
+    extensions:
+      vuln-data-source/nvd: { enabled: false }
+      vuln-data-source/osv: { dataUrl: "https://mirror.sources:8443/osv", ecosystems: [NuGet] }
