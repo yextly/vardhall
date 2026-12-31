@@ -1,6 +1,7 @@
 {{- $context := . }}
 {{- $fullname := include "vardhall.fullname" . }}
 {{- range include "vardhall.plugins" . | fromYamlArray }}
+{{- $prepares := and (eq .name "dependency-track-plugin") $context.Values.dependencyTrack.install }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -10,6 +11,11 @@ metadata:
     {{- include "vardhall.labels" (list $context .name) | nindent 4 }}
 spec:
   replicas: 1
+  {{- if eq .name "dependency-track-plugin" }}
+  # With the Dependency-Track of the chart, each start makes a new key, and the one before stops working. Always, because Kubernetes refuses to
+  # change it later
+  strategy: { type: Recreate }
+  {{- end }}
   selector:
     matchLabels:
       {{- include "vardhall.selector" (list $context .name) | nindent 6 }}
@@ -17,8 +23,36 @@ spec:
     metadata:
       labels:
         {{- include "vardhall.selector" (list $context .name) | nindent 8 }}
+      {{- if $prepares }}
+      annotations:
+        # Both need a new preparation
+        vardhall/settings: {{ include "vardhall.settings" $context | sha256sum }}
+        vardhall/dependency-track: {{ include "vardhall.dependencyTrackVersion" $context | quote }}
+      {{- end }}
     spec:
-      {{- include "vardhall.pod" $context | nindent 6 }}
+      {{- include "vardhall.pod" (list $context 0) | nindent 6 }}
+      {{- if $prepares }}
+      initContainers:
+        # Only this container has the password of the administrator. It waits until Dependency-Track answers
+        - name: prepare
+          image: {{ include "vardhall.image" (list $context .name) }}
+          args:
+            - prepare
+            - --dependency-track={{ index .options "dependency-track" }}
+            - --settings=/settings/dependency-track.json
+            - --key-file=/reading-key/key
+          env:
+            - name: VARDHALL_DEPENDENCY_TRACK_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "vardhall.dependencyTrackSecret" $context | quote }}, key: administrator-password } }
+          resources:
+            {{- toYaml .resources | nindent 12 }}
+          securityContext:
+            {{- include "vardhall.securityContext" $context | nindent 12 }}
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: settings, mountPath: /settings, readOnly: true }
+            - { name: reading-key, mountPath: /reading-key }
+      {{- end }}
       containers:
         - name: plugin
           image: {{ include "vardhall.image" (list $context .name) }}
@@ -34,7 +68,7 @@ spec:
           {{- end }}
           env:
             {{- include "vardhall.pluginKey" $context | nindent 12 }}
-            {{- if eq .name "dependency-track-plugin" }}
+            {{- if and (eq .name "dependency-track-plugin") (not $prepares) }}
             - name: VARDHALL_DEPENDENCY_TRACK_KEY
               valueFrom: { secretKeyRef: { name: {{ $context.Values.dependencyTrack.existingSecret | quote }}, key: reading-key } }
             {{- end }}
@@ -56,8 +90,17 @@ spec:
             {{- include "vardhall.securityContext" $context | nindent 12 }}
           volumeMounts:
             {{- include "vardhall.mounts" $context | nindent 12 }}
+            {{- if $prepares }}
+            - { name: reading-key, mountPath: /reading-key, readOnly: true }
+            {{- end }}
       volumes:
         {{- include "vardhall.volumes" $context | nindent 8 }}
+        {{- if $prepares }}
+        - name: settings
+          configMap: { name: {{ $fullname }}-dependency-track }
+        - name: reading-key
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service

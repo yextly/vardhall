@@ -1,5 +1,5 @@
 # What is required has no value here, and the chart does not install without it.
-# No setting takes a password or a key: they are in Secrets that you make before, and this file has only their names.
+# No setting takes a password or a key: they are in Secrets, and this file has only the names of those that you made.
 # Never type one here: Helm can print a value that it refuses, and the log of a pipeline keeps it.
 
 # Required: the name under which browsers and pipelines reach Vardhall, such as vardhall.example.com. It answers to no other name
@@ -11,22 +11,60 @@ host: ""
 # The proxies there say which client a request is from, and the limits of the sign-in count for each client
 proxyNetworks: []
 
+# PostgreSQL, for Vardhall and for the Dependency-Track that is installed with it. One copy, without automatic backups. README.md has the
+# commands for a backup
 postgresql:
-  # Required: a Secret with the key "connection", such as
+  # false: use your own. The data stay when you turn it off
+  install: true
+  # Empty means that a Secret is made once, and kept. Argo CD and other tools that only render the chart need one that you made.
+  # Installed with Vardhall: with the keys "vardhall-password" and "dependency-track-password". Only letters, digits, _ and -
+  # Your own PostgreSQL: required, with the key "connection", such as
   # Host=postgresql.example.com;Database=vardhall;Username=vardhall;Password=...;SSL Mode=VerifyFull;Maximum Pool Size=50
-  # It needs a direct connection, not a pooler such as PgBouncer
+  # It needs a direct connection, not a pooler such as PgBouncer. When Dependency-Track is installed with Vardhall, also with the keys
+  # "dependency-track-url", such as
+  # jdbc:postgresql://postgresql.example.com:5432/dtrack?sslmode=verify-full&sslrootcert=/certificates/postgresql.crt, a file of
+  # certificates.configMap,
+  # "dependency-track-username" and "dependency-track-password"
   existingSecret: ""
+  # Another major version needs new databases: README.md, "Good to know"
+  image: docker.io/library/postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+  storage:
+    # Choose it before you install. Later, only the volume itself can grow
+    size: 20Gi
+    # Empty means the default one of the cluster
+    className: ""
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 2Gi }
 
 dependencyTrack:
-  # Required: where Dependency-Track 5.1 or later answers, such as http://dependency-track-api-server.dependency-track:8080.
-  # Without a user name and a password. Run "vardhall configure" on it before the first upload
+  # false: use your own, 5.1 or later. The data stay when you turn it off
+  install: true
+  # Only for your own: where it answers, such as http://dependency-track-api-server.dependency-track:8080. Without a user name and a
+  # password. Run "vardhall configure" on it before the first upload
   address: ""
-
-  # Required: a Secret with the key "reading-key", an API key that cannot change settings
+  # Empty means that a Secret is made once, and kept. Argo CD and other tools that only render the chart need one that you made.
+  # Installed with Vardhall: with the keys "administrator-password", and "secret-store-key" from "openssl rand -base64 32"
+  # Your own Dependency-Track: required, with the key "reading-key", an API key that cannot change settings
   existingSecret: ""
+  # Changes of the recommended settings, which are in files/dependency-track.json, such as
+  # { extensions: { vuln-data-source/osv: { ecosystems: [NuGet, npm, Ubuntu, Debian] } } }
+  # They are applied by themselves. Not for your own Dependency-Track
+  settings: {}
+  # The chart is tested only with this version. Another one can send names of packages to others: templates/dependency-track.yaml says
+  # what has to be checked before
+  image: docker.io/dependencytrack/apiserver:5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535
+  storage:
+    # Later, make it larger only here, not in the claim
+    size: 10Gi
+    className: ""
+  resources:
+    requests: { cpu: 200m, memory: 1Gi }
+    limits: { memory: 4Gi }
 
 pluginKey:
-  # Required: a Secret with the key "plugin-key", at least 32 random characters. The hub and all plugins share it
+  # The hub and all plugins share it. Empty means that a Secret is made once, and kept. Argo CD and other tools that only render the chart
+  # need one that you made, with the key "plugin-key", at least 32 random characters
   existingSecret: ""
 
 image:
@@ -39,7 +77,7 @@ image:
 
 certificates:
   # A ConfigMap with certificates in text files (PEM) that are trusted in addition, such as the one of a proxy that replaces certificates.
-  # A change needs a restart
+  # Its keys end with ".crt" or ".pem". A change needs a restart
   configMap: ""
 
 # There is always exactly one hub, because uploads and the limits of the sign-in are coordinated inside of it
@@ -122,18 +160,18 @@ networkPolicies:
   # [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress } } }]
   proxy: []
 
-  # Required while the rules are on: where the plugin for Dependency-Track finds it, and nothing else, such as
+  # Required for your own Dependency-Track while the rules are on: where the plugin finds it, and nothing else, such as
   # - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: dependency-track } } }]
   #   ports: [{ port: 8080 }]
   dependencyTrack: []
 
-  # Where the hub finds PostgreSQL. This opens the port at every address, so better name yours too, such as
+  # Where the hub, and the Dependency-Track that is installed with it, find your own PostgreSQL. This opens the port at every address, so better name yours too, such as
   # - to: [{ ipBlock: { cidr: 192.0.2.10/32 } }]
   #   ports: [{ port: 5432 }]
   database:
     - ports: [{ protocol: TCP, port: 5432 }]
 
-  # Where the three other plugins find their sources: each public address with HTTPS, because rules cannot have names of hosts.
+  # Where the three other plugins, and the Dependency-Track that is installed with Vardhall, find their sources: each public address with HTTPS, because rules cannot have names of hosts.
   # Copies in your own network need rules here instead. So does a cluster with only IPv6 that reaches IPv4 through NAT64
   internet:
     - ports: [{ protocol: TCP, port: 443 }]

@@ -26,23 +26,47 @@
     "postgresql": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["existingSecret"],
-      "properties": { "existingSecret": { "$ref": "#/definitions/secretName" } }
+      "required": ["install", "existingSecret", "image", "storage", "resources"],
+      "properties": {
+        "install": { "type": "boolean" },
+        "existingSecret": { "$ref": "#/definitions/optionalSecretName" },
+        "image": { "type": "string", "minLength": 1 },
+        "storage": { "$ref": "#/definitions/storage" },
+        "resources": { "$ref": "#/definitions/resources" }
+      },
+      "if": { "properties": { "install": { "const": false } } },
+      "then": { "properties": { "existingSecret": { "minLength": 1 } } }
     },
     "dependencyTrack": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["address", "existingSecret"],
+      "required": ["install", "address", "existingSecret", "settings", "image", "storage", "resources"],
       "properties": {
-        "address": { "$ref": "#/definitions/address" },
-        "existingSecret": { "$ref": "#/definitions/secretName" }
-      }
+        "install": { "type": "boolean" },
+        "address": { "type": "string" },
+        "existingSecret": { "$ref": "#/definitions/optionalSecretName" },
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "registries": { "type": "array", "items": { "type": "string", "pattern": "^[^/]+/[^/]+$" } },
+            "properties": { "type": "object" },
+            "extensions": { "type": "object", "additionalProperties": { "type": "object" } },
+            "policies": { "type": "object", "additionalProperties": { "type": "object" } }
+          }
+        },
+        "image": { "type": "string", "minLength": 1 },
+        "storage": { "$ref": "#/definitions/storage" },
+        "resources": { "$ref": "#/definitions/resources" }
+      },
+      "if": { "properties": { "install": { "const": false } } },
+      "then": { "properties": { "address": { "minLength": 1 }, "existingSecret": { "minLength": 1 } } }
     },
     "pluginKey": {
       "type": "object",
       "additionalProperties": false,
       "required": ["existingSecret"],
-      "properties": { "existingSecret": { "$ref": "#/definitions/secretName" } }
+      "properties": { "existingSecret": { "$ref": "#/definitions/optionalSecretName" } }
     },
     "image": {
       "type": "object",
@@ -146,12 +170,26 @@
         "dns": { "$ref": "#/definitions/networkRules" }
       },
       "if": { "properties": { "enabled": { "const": true } } },
-      "then": { "properties": { "dependencyTrack": { "minItems": 1, "items": { "required": ["to"] } }, "database": { "minItems": 1 }, "internet": { "items": { "required": ["to"] } }, "dns": { "minItems": 1, "items": { "required": ["to"] } } } }
+      "then": { "properties": { "dependencyTrack": { "items": { "required": ["to"] } }, "database": { "minItems": 1 }, "internet": { "items": { "required": ["to"] } }, "dns": { "minItems": 1, "items": { "required": ["to"] } } } }
     },
     "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } }
   },
+  "if": {
+    "properties": {
+      "dependencyTrack": { "properties": { "install": { "const": false } } },
+      "networkPolicies": { "properties": { "enabled": { "const": true } } }
+    }
+  },
+  "then": { "properties": { "networkPolicies": { "properties": { "dependencyTrack": { "minItems": 1 } } } } },
   "definitions": {
     "secretName": { "type": "string", "minLength": 1, "maxLength": 253 },
+    "optionalSecretName": { "type": "string", "maxLength": 253 },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size", "className"],
+      "properties": { "size": { "type": "string", "pattern": "^[1-9][0-9]*(Mi|Gi|Ti)$" }, "className": { "$ref": "#/definitions/optionalName" } }
+    },
     "optionalName": { "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([a-z0-9.-]*[a-z0-9])?)?$" },
     "configMap": {
       "type": "object",
@@ -159,7 +197,6 @@
       "required": ["configMap"],
       "properties": { "configMap": { "$ref": "#/definitions/optionalName" } }
     },
-    "address": { "type": "string", "minLength": 1 },
     "optionalAddress": { "type": "string" },
     "networkRules": {
       "description": "Rules for egress of a NetworkPolicy. Without ports, or with an empty one, a rule would open all of them",

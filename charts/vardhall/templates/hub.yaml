@@ -24,7 +24,7 @@ spec:
       labels:
         {{- include "vardhall.selector" (list . "hub") | nindent 8 }}
     spec:
-      {{- include "vardhall.pod" . | nindent 6 }}
+      {{- include "vardhall.pod" (list . 0) | nindent 6 }}
       initContainers:
         # Brings the tables up to date. The first time, it also makes the account "admin", with a password that is gone with the pod
         - name: setup

@@ -3,6 +3,14 @@
 {{- $rules := .Values.networkPolicies }}
 {{- $fullname := include "vardhall.fullname" . }}
 {{- $plugins := include "vardhall.plugins" . | fromYamlArray }}
+{{- $database := $rules.database }}
+{{- if .Values.postgresql.install }}
+{{- $database = list (dict "ports" (list (dict "protocol" "TCP" "port" 5432)) "to" (list (include "vardhall.pods" (list . "postgresql") | fromYaml))) }}
+{{- end }}
+{{- $dependencyTrack := $rules.dependencyTrack }}
+{{- if .Values.dependencyTrack.install }}
+{{- $dependencyTrack = list (dict "ports" (list (dict "protocol" "TCP" "port" 8080)) "to" (list (include "vardhall.pods" (list . "dependency-track") | fromYaml))) }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -32,7 +40,7 @@ spec:
             matchLabels:
               {{- include "vardhall.selector" (list $context .name) | nindent 14 }}
     {{- end }}
-    {{- toYaml (concat $rules.database $rules.dns) | nindent 4 }}
+    {{- toYaml (concat $database $rules.dns) | nindent 4 }}
 {{- range $plugins }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -53,7 +61,48 @@ spec:
             matchLabels:
               {{- include "vardhall.selector" (list $context "hub") | nindent 14 }}
   egress:
-    {{- $sources := ternary $rules.dependencyTrack $rules.internet (eq .name "dependency-track-plugin") }}
+    {{- $sources := ternary $dependencyTrack $rules.internet (eq .name "dependency-track-plugin") }}
     {{- toYaml (concat $sources $rules.dns) | nindent 4 }}
+{{- end }}
+{{- if .Values.postgresql.install }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-postgresql
+  labels:
+    {{- include "vardhall.labels" (list . "postgresql") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "vardhall.selector" (list . "postgresql") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ protocol: TCP, port: 5432 }]
+      from:
+        - {{- include "vardhall.pods" (list . "hub") | nindent 10 }}
+        {{- if .Values.dependencyTrack.install }}
+        - {{- include "vardhall.pods" (list . "dependency-track") | nindent 10 }}
+        {{- end }}
+{{- end }}
+{{- if .Values.dependencyTrack.install }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fullname }}-dependency-track
+  labels:
+    {{- include "vardhall.labels" (list . "dependency-track") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "vardhall.selector" (list . "dependency-track") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{ protocol: TCP, port: 8080 }]
+      from:
+        - {{- include "vardhall.pods" (list . "dependency-track-plugin") | nindent 10 }}
+  egress:
+    {{- toYaml (concat $database $rules.internet $rules.dns) | nindent 4 }}
 {{- end }}
 {{- end }}

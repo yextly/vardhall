@@ -1,0 +1,171 @@
+{{- /*
+The version is the one of values.yaml. Before another one, look at its source again:
+- DT_INIT_TASKS_EXIT_AFTER_COMPLETION still ends the program before it starts its server, its scheduler and its workers
+- Only init tasks add package registries, in the table REPOSITORY, and the server reads "ENABLED" there before it asks one
+- Nothing else that is on by default sends names of packages: analyzers, integrations and notifications. files/dependency-track.json
+  has to switch off what is new
+*/}}
+{{- if .Values.dependencyTrack.install }}
+{{- $fullname := include "vardhall.fullname" . }}
+{{- $name := printf "%s-dependency-track" $fullname }}
+{{- $databaseSecret := include "vardhall.postgresqlSecret" . | quote }}
+{{- $version := include "vardhall.dependencyTrackVersion" . | quote }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vardhall.labels" (list . "dependency-track") | nindent 4 }}
+spec:
+  replicas: 1
+  # The old server must not run while the next one updates the tables, and only one can use the volume
+  strategy: { type: Recreate }
+  # An update of the tables can take long
+  progressDeadlineSeconds: 3600
+  selector:
+    matchLabels:
+      {{- include "vardhall.selector" (list . "dependency-track") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "vardhall.selector" (list . "dependency-track") | nindent 8 }}
+        vardhall/version: {{ $version }}
+    spec:
+      {{- include "vardhall.pod" (list . 1000) | nindent 6 }}
+      terminationGracePeriodSeconds: 120
+      initContainers:
+        {{- if .Values.certificates.configMap }}
+        # Java does not read a directory of certificates
+        - name: trust
+          image: {{ .Values.dependencyTrack.image | quote }}
+          command: [sh, -c]
+          args:
+            - |
+              {{- .Files.Get "files/trust.sh" | nindent 14 }}
+          resources:
+            {{- toYaml .Values.dependencyTrack.resources | nindent 12 }}
+          securityContext:
+            {{- include "vardhall.securityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "vardhall.mounts" . | nindent 12 }}
+            - { name: trust, mountPath: /trust }
+        {{- end }}
+        # Only updates the tables, and ends
+        - name: tables
+          image: {{ .Values.dependencyTrack.image | quote }}
+          env:
+            {{- include "vardhall.dependencyTrackVariables" . | nindent 12 }}
+            - { name: DT_INIT_TASKS_EXIT_AFTER_COMPLETION, value: "true" }
+          resources:
+            {{- toYaml .Values.dependencyTrack.resources | nindent 12 }}
+          securityContext:
+            {{- include "vardhall.securityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "vardhall.mounts" . | nindent 12 }}
+            - { name: data, mountPath: /data }
+        - name: registries
+          image: {{ .Values.postgresql.image | quote }}
+          command: [sh, -c]
+          args:
+            - |
+              {{- .Files.Get "files/close-registries.sh" | nindent 14 }}
+          env:
+            {{- include "vardhall.dependencyTrackDatabase" . | nindent 12 }}
+            - { name: PGUSER, value: $(DT_DATASOURCE_USERNAME) }
+            - { name: PGPASSWORD, value: $(DT_DATASOURCE_PASSWORD) }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+          securityContext:
+            runAsUser: 999
+            {{- include "vardhall.securityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "vardhall.mounts" . | nindent 12 }}
+            - { name: settings, mountPath: /settings, readOnly: true }
+      containers:
+        - name: dependency-track
+          image: {{ .Values.dependencyTrack.image | quote }}
+          env:
+            {{- include "vardhall.dependencyTrackVariables" . | nindent 12 }}
+            # They ran before, and must not add a registry now
+            - { name: DT_INIT_TASKS_ENABLED, value: "false" }
+            {{- if .Values.certificates.configMap }}
+            - { name: EXTRA_JAVA_OPTIONS, value: "-Djavax.net.ssl.trustStore=/trust/cacerts" }
+            {{- end }}
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: management, containerPort: 9000 }
+          startupProbe:
+            httpGet: { path: /health/started, port: management }
+            periodSeconds: 3
+            failureThreshold: 200
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health/live, port: management }
+            periodSeconds: 15
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: { path: /health/ready, port: management }
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.dependencyTrack.resources | nindent 12 }}
+          securityContext:
+            {{- include "vardhall.securityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "vardhall.mounts" . | nindent 12 }}
+            - { name: data, mountPath: /data }
+            {{- if .Values.certificates.configMap }}
+            - { name: trust, mountPath: /trust, readOnly: true }
+            {{- end }}
+      volumes:
+        {{- include "vardhall.volumes" . | nindent 8 }}
+        - name: settings
+          configMap: { name: {{ $name }} }
+        - name: data
+          persistentVolumeClaim: { claimName: {{ $name }} }
+        {{- if .Values.certificates.configMap }}
+        - name: trust
+          emptyDir: {}
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vardhall.labels" (list . "dependency-track") | nindent 4 }}
+spec:
+  selector:
+    {{- include "vardhall.selector" (list . "dependency-track") | nindent 4 }}
+    # Not the one before while it still stops, because the plugin would prepare that one
+    vardhall/version: {{ $version }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vardhall.labels" (list . "dependency-track") | nindent 4 }}
+data:
+  dependency-track.json: |
+    {{- include "vardhall.settings" . | nindent 4 }}
+---
+# The SBOMs that wait to be imported. Everything else is in the database
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vardhall.labels" (list . "dependency-track") | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    # Argo CD reads the other one only when the whole application is deleted
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.dependencyTrack.storage.className }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.dependencyTrack.storage.size | quote }} } }
+{{- end }}
