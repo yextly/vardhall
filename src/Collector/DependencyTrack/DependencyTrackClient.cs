@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Connection;
 
 namespace Yextly.Vardhall.Collector.DependencyTrack;
 
@@ -122,7 +123,7 @@ internal sealed class DependencyTrackClient
         }
         catch (Exception ex) when (ex is HttpRequestException or FormatException or TaskCanceledException { InnerException: TimeoutException })
         {
-            throw new HubException($"Dependency-Track could not be used: {ex.Message}", ex);
+            throw new HubException($"Dependency-Track could not be used: {ConnectionSettings.GetMessage(ex)}", ex);
         }
     }
 
