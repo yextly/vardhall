@@ -25,7 +25,7 @@ internal static class PlaceEditor
     private static readonly TimeSpan _tolerance = TimeSpan.FromHours(1);
 
     /// <param name="old">Null when the hub does not know the place yet.</param>
-    /// <param name="kind">Whether it is an environment or a cluster.</param>
+    /// <param name="kind">Whether it is an environment, a cluster or a VM.</param>
     /// <param name="name">Its name in small letters.</param>
     /// <param name="targets">What runs there.</param>
     /// <param name="file">The list that this comes from. Null when each one was named.</param>
@@ -51,7 +51,7 @@ internal static class PlaceEditor
         var keys = named.Select(x => x.Key).ToHashSet();
         var bundles = named.Where(x => x.Kind == ItemKind.Bundle).Select(x => x.Key.Key.Name).ToHashSet(StringComparer.Ordinal);
 
-        // A new version of a bundle replaces the old one, and an environment is on one cluster. Two versions of a container can run side by side
+        // A new version of a bundle replaces the old one, and an environment is on one cluster. Two versions of a container can run side by side, and an environment has many VMs
         bool IsReplaced(LinkTarget target) => !keys.Contains(target.Key) && (target.Kind switch
         {
             ItemKind.Bundle => bundles.Contains(target.Key.Key.Name),
@@ -84,17 +84,37 @@ internal static class PlaceEditor
             []) { Newer = [.. replaced[true].Select(x => x.Target)] };
     }
 
+    /// <summary>Changes the links to devices from before Vardhall knew VMs. Dependency-Track deletes a device later, and then nobody could tell that the link was about one.</summary>
+    /// <param name="old">The place as it is now.</param>
+    /// <param name="devices">Their names and versions, which no application has.</param>
+    public static PlaceChange NameDevices(Place old, IReadOnlySet<(string Name, string? Version)> devices)
+    {
+        ArgumentNullException.ThrowIfNull(old);
+        ArgumentNullException.ThrowIfNull(devices);
+
+        // Nothing linked a VM to a VM
+        var known = old.Links.ToLookup(x => (old.Kind != ItemKind.Vm) && (x.Target.Kind == ItemKind.Application) && devices.Contains(x.Target.Key.Key));
+        var links = known[true].Select(x => x with { Target = LinkTarget.CreateDevice(x.Target) }).ToList();
+        return new PlaceChange(
+            old with { Links = [.. known[false].Concat(links).GroupBy(x => x.Target.Key).Select(x => x.MaxBy(l => l.EndsAt)!)] },
+            [.. links.Select(x => x.Target)],
+            [.. known[true].Select(x => x.Target)],
+            [],
+            []);
+    }
+
     /// <summary>A place where nothing is linked any more is gone.</summary>
     public static PlaceChange Unlink(Place? old, IReadOnlyList<LinkTarget> targets)
     {
         ArgumentNullException.ThrowIfNull(targets);
 
         var keys = targets.Select(x => x.Key).ToHashSet();
-        var known = (old?.Links ?? []).ToLookup(x => keys.Contains(x.Target.Key));
+        // Without a version, it is the VM with all its old devices
+        var known = (old?.Links ?? []).ToLookup(x => keys.Contains(x.Target.Key) || targets.Any(t => (t.Kind == ItemKind.Vm) && (t.Version == null) && t.IsFor(x.Target)));
         var removed = known[true].Select(x => x.Target).ToList();
         var left = known[false].ToList();
         var removedKeys = removed.Select(x => x.Key).ToHashSet();
-        return new PlaceChange(left.Count == 0 ? null : old! with { Links = left }, [], removed, [], [.. targets.DistinctBy(x => x.Key).Where(x => !removedKeys.Contains(x.Key))]);
+        return new PlaceChange(left.Count == 0 ? null : old! with { Links = left }, [], removed, [], [.. targets.DistinctBy(x => x.Key).Where(x => !removedKeys.Contains(x.Key) && !removed.Exists(x.IsFor))]);
     }
 
     private static void Check(EnvironmentSbom file, DateTimeOffset? last, DateTimeOffset now)

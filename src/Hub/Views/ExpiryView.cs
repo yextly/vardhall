@@ -1,4 +1,5 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
@@ -53,6 +54,7 @@ internal static class ExpiryView
             .OrderBy(x => x.EndsAt)
             .ThenBy(x => x.Place.Name, StringComparer.Ordinal)
             .ThenBy(x => x.Link.Target.Path, StringComparer.Ordinal)
-            .Select(x => new ReportedItem(x.Place.Name, x.Link.Target.Path, builds[x.Link.Target.Key].FirstOrDefault() is { } build ? snapshot.CreateLink(build) : null, x.EndsAt, x.State, x.Link.RenewedAt, x.Link.RenewedBy))];
+            .Select(x => (End: x, Target: snapshot.Usage.Resolve(x.Place, x.Link.Target)))
+            .Select(x => new ReportedItem(x.End.Place.Name, x.Target.Path, (x.Target.Kind == ItemKind.Vm ? snapshot.Usage.FindVm(x.Target) : builds[x.Target.Key].FirstOrDefault()) is { } build ? snapshot.CreateLink(build) : null, x.End.EndsAt, x.End.State, x.End.Link.RenewedAt, x.End.Link.RenewedBy))];
     }
 }

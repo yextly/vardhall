@@ -8,7 +8,7 @@ using Yextly.Vardhall.Hub.Storage;
 
 namespace Yextly.Vardhall.Hub.Links;
 
-/// <summary>Keeps what runs in each environment and cluster. Nothing else knows it.</summary>
+/// <summary>Keeps what runs in each environment and cluster, and on each VM. Nothing else knows it.</summary>
 internal interface IPlaceStore
 {
     /// <returns>Null until what an earlier version wrote was taken over.</returns>
@@ -24,8 +24,14 @@ internal interface IPlaceStore
     /// <exception cref="PluginFailureException">There is no build, but an earlier version knew environments.</exception>
     Task TakeOverAsync(IReadOnlyList<Place> places, bool hasBuilds, CancellationToken cancellationToken);
 
-    /// <summary>Changes one place. Only a call for the same place, or for its cluster, waits meanwhile.</summary>
-    /// <param name="kind">Whether it is an environment or a cluster.</param>
+    /// <summary>Changes the links that name a device as the application that it was before Vardhall knew VMs. Two callers can do it at the same time.</summary>
+    /// <param name="devices">Their names and versions, which no application has.</param>
+    /// <param name="cancellationToken">Stops it before anything changed.</param>
+    /// <returns>Whether there was one.</returns>
+    Task<bool> NameDevicesAsync(IReadOnlySet<(string Name, string? Version)> devices, CancellationToken cancellationToken);
+
+    /// <summary>Changes one place. Only a call for the same place, or for its cluster or VMs, waits meanwhile.</summary>
+    /// <param name="kind">Whether it is an environment, a cluster or a VM.</param>
     /// <param name="name">Its name in small letters.</param>
     /// <param name="cluster">The cluster that the change names, in small letters.</param>
     /// <param name="change">Gets the place as it is now, or null when it is not known. What it throws leaves everything as it was.</param>
@@ -39,53 +45,64 @@ internal interface IPlaceStore
 /// <summary>The database went away while it saved, so nobody knows whether it did.</summary>
 internal sealed class UnknownOutcomeException(Exception cause) : Exception("The database of Vardhall stopped answering at the very end.", cause);
 
-/// <summary>The pages show an environment and a cluster by their name only, so no name can be both.</summary>
+/// <summary>The pages show an environment, a cluster and a VM by their name only, so no name can be two of them.</summary>
 internal static class PlaceNames
 {
     /// <param name="known">The places with one of the names.</param>
-    /// <param name="linkedClusters">The names of the clusters that some environment is on.</param>
-    /// <param name="kind">What the call says about the name.</param>
-    /// <param name="name">The place that is changed.</param>
-    /// <param name="cluster">The cluster that it is on.</param>
-    public static void Check(IReadOnlyList<Place> known, IReadOnlySet<string> linkedClusters, ItemKind kind, string name, string? cluster)
+    /// <param name="linked">The clusters and VMs that some place has.</param>
+    /// <param name="named">What the call says about each name. The first one is the place that is changed.</param>
+    public static void Check(IReadOnlyList<Place> known, IEnumerable<LinkTarget> linked, IReadOnlyList<(ItemKind Kind, string Name)> named)
     {
         ArgumentNullException.ThrowIfNull(known);
-        ArgumentNullException.ThrowIfNull(linkedClusters);
+        ArgumentNullException.ThrowIfNull(linked);
+        ArgumentNullException.ThrowIfNull(named);
 
-        if (known.FirstOrDefault(x => (x.Name == name) && x.IsKindKnown && (x.Kind != kind)) is { } other)
+        var others = known.Where(x => x.IsKindKnown).Select(x => (x.Kind, x.Name)).Concat(linked.Select(x => (x.Kind, Name: EnvironmentTags.Normalize(x.Name)))).Concat(named).ToLookup(x => x.Name, StringComparer.Ordinal);
+        foreach (var (kind, name) in named)
         {
-            throw new CollectionException($"{other.Path} is there already, so {ItemPath.Create(kind, name)} cannot be. An environment and a cluster cannot have the same name.");
-        }
-
-        if (((kind == ItemKind.Environment) && linkedClusters.Contains(name)) || (name == cluster))
-        {
-            throw new CollectionException($"{ItemPath.Create(ItemKind.Cluster, name)} is a cluster, so there cannot be an environment with the same name.");
-        }
-
-        if (known.FirstOrDefault(x => (x.Name == cluster) && x.IsKindKnown && (x.Kind == ItemKind.Environment)) is { } environment)
-        {
-            throw new CollectionException($"{environment.Path} is an environment, so there cannot be a cluster with the same name.");
+            if (others[name].FirstOrDefault(x => x.Kind != kind) is { Name: not null } other)
+            {
+                Fail(other, kind, name);
+            }
         }
     }
 
-    /// <summary>The same for a VM, which has no place of its own. What is there already can go on, or an old device would stop its reports.</summary>
+    /// <summary>The same for the SBOMs of clusters and VMs. What is there already can go on, or an old device would stop its reports.</summary>
     /// <param name="snapshot">The builds and places as they are now.</param>
-    /// <param name="kind">What the call says about the name.</param>
-    /// <param name="name">The name in small letters.</param>
-    public static void Check(Snapshot snapshot, ItemKind kind, string name)
+    /// <param name="kind">What the call says about the names.</param>
+    /// <param name="names">The names in small letters.</param>
+    public static void Check(Snapshot snapshot, ItemKind kind, params IReadOnlyCollection<string> names)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(names);
 
-        List<(ItemKind Kind, string Name)> places = [.. snapshot.Usage.Places.Select(x => (x.Kind, x.Name))
-            .Concat(snapshot.Usage.Places.SelectMany(x => x.Links).Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => (x.Target.Kind, x.Target.Name)))
-            .Concat(snapshot.Projects.Where(x => x.IsCluster).Select(x => (x.Kind, x.Name)))
-            .Where(x => EnvironmentTags.Normalize(x.Name) == name)];
-        List<HubProject> vms = [.. snapshot.Projects.Where(x => x.IsVm && (EnvironmentTags.Normalize(x.Name) == name))];
-        var isThere = kind == ItemKind.Vm ? vms.Exists(x => x.Version == null) : places.Count > 0;
-        if (!isThere && (kind == ItemKind.Vm ? places : [.. vms.Select(x => (x.Kind, x.Name))]).FirstOrDefault() is { Name: not null } other)
+        // Only an SBOM or a link without a version says for sure that it is a VM
+        var known = snapshot.Usage.Places.Select(x => (x.Kind, x.Name, IsSure: true))
+            .Concat(snapshot.Usage.Places.SelectMany(x => x.Links).Where(x => x.Target.Kind is ItemKind.Cluster or ItemKind.Vm).Select(x => (x.Target.Kind, x.Target.Name, IsSure: x.Target.Version == null)))
+            .Concat(snapshot.Projects.Where(x => x.IsCluster || x.IsVm).Select(x => (x.Kind, x.Name, IsSure: x.IsCluster || (x.Version == null))))
+            .ToLookup(x => EnvironmentTags.Normalize(x.Name), StringComparer.Ordinal);
+        foreach (var name in names)
         {
-            throw new CollectionException($"{ItemPath.Create(other.Kind, other.Name)} is there already, so {ItemPath.Create(kind, name)} cannot be. An environment, a cluster and a VM cannot have the same name.");
+            var isThere = known[name].Any(x => x.IsSure && ((x.Kind == ItemKind.Vm) == (kind == ItemKind.Vm)));
+            if (!isThere && (known[name].FirstOrDefault(x => (x.Kind == ItemKind.Vm) != (kind == ItemKind.Vm)) is { Name: not null } other))
+            {
+                Fail((other.Kind, other.Name), kind, name);
+            }
         }
+    }
+
+    private static void Fail((ItemKind Kind, string Name) other, ItemKind kind, string name) =>
+        throw new CollectionException($"{ItemPath.Create(other.Kind, other.Name)} is there already, so {ItemPath.Create(kind, name)} cannot be. An environment, a cluster and a VM cannot have the same name.");
+
+    /// <summary>The place that a call is about, with the cluster and the VMs that it names.</summary>
+    public static IReadOnlyList<(ItemKind Kind, string Name)> GetNamed(ItemKind kind, string name, string? cluster, IEnumerable<LinkTarget> running) =>
+        [(kind, name), .. cluster == null ? Enumerable.Empty<(ItemKind, string)>() : [(ItemKind.Cluster, cluster)], .. running.Where(IsPlace).Where(x => x.Kind == ItemKind.Vm).Select(x => (x.Kind, EnvironmentTags.Normalize(x.Name)))];
+
+    /// <summary>Whether something that runs somewhere is a place too. An old device can have the name of one.</summary>
+    public static bool IsPlace(LinkTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return target.Kind is ItemKind.Cluster || ((target.Kind == ItemKind.Vm) && string.IsNullOrEmpty(target.Version));
     }
 }
 
@@ -118,6 +135,16 @@ internal sealed class MemoryPlaceStore : IPlaceStore
         return Task.CompletedTask;
     }
 
+    public Task<bool> NameDevicesAsync(IReadOnlySet<(string Name, string? Version)> devices, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            var changes = (_places ?? []).Select(x => PlaceEditor.NameDevices(x, devices)).ToList();
+            _places = _places == null ? null : [.. changes.Select(x => x.Place!)];
+            return Task.FromResult(changes.Exists(x => x.Added.Count > 0));
+        }
+    }
+
     /// <param name="change">Gets the name of the place, and what runs there.</param>
     public void ChangeLinks(Func<string, PlaceLink, PlaceLink> change)
     {
@@ -144,7 +171,7 @@ internal sealed class MemoryPlaceStore : IPlaceStore
         lock (_lock)
         {
             var places = _places ?? [];
-            PlaceNames.Check(places, places.SelectMany(x => x.Links).Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => EnvironmentTags.Normalize(x.Target.Name)).ToHashSet(StringComparer.Ordinal), kind, name, cluster);
+            PlaceNames.Check(places, places.SelectMany(x => x.Links).Select(x => x.Target).Where(PlaceNames.IsPlace), PlaceNames.GetNamed(kind, name, cluster, running));
             var result = change(places.FirstOrDefault(x => x.Name == name));
             _places = [.. places.Where(x => x.Name != name), .. result.Place is { } place ? new[] { place } : []];
             return Task.FromResult(result with { Back = TakeBack(running) });
@@ -214,6 +241,51 @@ internal sealed class DatabasePlaceStore(IServiceScopeFactory scopes, TimeProvid
         }
     }
 
+    public async Task<bool> NameDevicesAsync(IReadOnlySet<(string Name, string? Version)> devices, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(devices);
+
+        if (devices.Count == 0)
+        {
+            return false;
+        }
+
+        var scope = scopes.CreateAsyncScope();
+        await using (scope.ConfigureAwait(false))
+        {
+            var database = scope.ServiceProvider.GetRequiredService<VardhallDbContext>();
+            // Without a lock, because there is almost never one
+            var links = await database.Places.Where(x => x.Kind != ItemKind.Vm).SelectMany(x => x.Links.Where(l => l.Kind == ItemKind.Application).Select(l => new { Place = x.Name, l.Name, l.Version })).ToListAsync(cancellationToken).ConfigureAwait(false);
+            string[] names = [.. links.Where(x => devices.Contains(BundleLinks.GetKey(x.Name, x.Version))).Select(x => x.Place).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+            if (names.Length == 0)
+            {
+                return false;
+            }
+
+            var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+            await using (transaction.ConfigureAwait(false))
+            {
+                await database.LockPlacesAsync(names, cancellationToken).ConfigureAwait(false);
+                var stored = await database.Places.Include(x => x.Links).Where(x => names.Contains(x.Name)).OrderBy(x => x.Name).ToListAsync(cancellationToken).ConfigureAwait(false);
+                var changes = stored.Select(x => (Old: x, Change: PlaceEditor.NameDevices(Read(x), devices))).Where(x => x.Change.Added.Count > 0).ToList();
+                foreach (var (old, change) in changes)
+                {
+                    Apply(database, old, change.Place);
+                }
+
+                if (changes.Count > 0)
+                {
+                    string Describe(Func<PlaceChange, IReadOnlyList<LinkTarget>> get) => string.Join('\n', changes.SelectMany(x => get(x.Change).Select(t => $"{x.Change.Place!.Path}: {t.Path}")));
+                    scope.ServiceProvider.GetRequiredService<AuditLog>().AddChange(AuditLog.System, "Changed links to old devices, which are VMs now", string.Join(", ", changes.Select(x => x.Change.Place!.Path)), Describe(x => x.Removed), Describe(x => x.Added));
+                    await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                    await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+
+                return true;
+            }
+        }
+    }
+
     public async Task<PlaceChange> ChangeAsync(ItemKind kind, string name, string? cluster, Func<Place?, PlaceChange> change, IReadOnlyCollection<LinkTarget> running, string who, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(change);
@@ -226,12 +298,13 @@ internal sealed class DatabasePlaceStore(IServiceScopeFactory scopes, TimeProvid
             await using (transaction.ConfigureAwait(false))
             {
                 // Always in the same order, so two calls never wait for each other
-                string[] names = [.. new[] { name, cluster }.OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+                var named = PlaceNames.GetNamed(kind, name, cluster, running);
+                string[] names = [.. named.Select(x => x.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
                 await database.LockPlacesAsync(names, cancellationToken).ConfigureAwait(false);
 
                 var stored = await database.Places.Include(x => x.Links).Where(x => names.Contains(x.Name)).ToListAsync(cancellationToken).ConfigureAwait(false);
-                var linked = await database.Links.Where(x => x.Kind == ItemKind.Cluster).Select(x => x.Name).Distinct().ToListAsync(cancellationToken).ConfigureAwait(false);
-                PlaceNames.Check([.. stored.Select(Read)], linked.Select(EnvironmentTags.Normalize).ToHashSet(StringComparer.Ordinal), kind, name, cluster);
+                var linked = await database.Links.Where(x => (x.Kind == ItemKind.Cluster) || ((x.Kind == ItemKind.Vm) && (x.Version == null))).Select(x => new { x.Kind, x.Name }).Distinct().ToListAsync(cancellationToken).ConfigureAwait(false);
+                PlaceNames.Check([.. stored.Select(Read)], linked.Select(x => new LinkTarget(x.Kind, x.Name, null)), named);
 
                 var old = stored.Find(x => x.Name == name);
                 var result = change(old == null ? null : Read(old));

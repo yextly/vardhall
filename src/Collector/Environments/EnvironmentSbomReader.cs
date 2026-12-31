@@ -39,9 +39,9 @@ internal static class EnvironmentSbomReader
         }
 
         var properties = (metadata["properties"] as JsonArray ?? []).OfType<JsonObject>().ToLookup(x => GetText(x, "name"), x => GetText(x, "value"));
-        if (properties[KindProperty].SingleOrDefault() is not ("environment" or "cluster"))
+        if (properties[KindProperty].SingleOrDefault() is not ("environment" or "cluster" or "vm"))
         {
-            throw new CollectionException($"The property {KindProperty} has to be \"environment\" or \"cluster\".");
+            throw new CollectionException($"The property {KindProperty} has to be \"environment\", \"cluster\" or \"vm\".");
         }
 
         var isCluster = properties[KindProperty].Single() == "cluster";
@@ -51,6 +51,7 @@ internal static class EnvironmentSbomReader
         {
             Name = name,
             IsCluster = isCluster,
+            IsVm = properties[KindProperty].Single() == "vm",
             Cluster = isCluster ? null : properties[ClusterProperty].SingleOrDefault(),
             Timestamp = timestamp,
             // Only a clear statement counts. Everything else means that something can be missing

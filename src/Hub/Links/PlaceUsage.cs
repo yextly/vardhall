@@ -7,7 +7,7 @@ namespace Yextly.Vardhall.Hub.Links;
 /// <param name="Target">What runs there, without an SBOM in the hub.</param>
 internal sealed record UncheckedItem(string Environment, LinkTarget Target);
 
-/// <summary>Follows the links of the environments and clusters to everything that runs there. The pages, the commands and the worker all use it, so they cannot disagree.</summary>
+/// <summary>Follows the links of the environments, clusters and VMs to everything that runs there. The pages, the commands and the worker all use it, so they cannot disagree.</summary>
 internal sealed class PlaceUsage
 {
     private readonly BundleLinks _links;
@@ -15,13 +15,15 @@ internal sealed class PlaceUsage
     private readonly ILookup<(string Name, string? Version), HubProject> _containers;
     private readonly ILookup<(string Name, string? Version), HubProject> _applications;
     private readonly ILookup<string, HubProject> _clusters;
-    private readonly Dictionary<string, Place> _clusterPlaces;
+    private readonly Dictionary<string, HubProject> _vms;
+    private readonly Dictionary<(string Name, string? Version), HubProject> _devices;
+    private readonly Dictionary<(ItemKind Kind, string Name), Place> _places;
     private readonly ILookup<Guid, string> _placesOf;
     private readonly ILookup<(string Name, string? Version), string> _placesOfContainer;
 
     /// <param name="projects">Everything in the hub, inactive builds included.</param>
     /// <param name="links">What is inside of the bundles and containers.</param>
-    /// <param name="places">The environments and clusters.</param>
+    /// <param name="places">The environments, clusters and VMs.</param>
     public PlaceUsage(IReadOnlyList<HubProject> projects, BundleLinks links, IReadOnlyList<Place> places)
     {
         ArgumentNullException.ThrowIfNull(projects);
@@ -36,8 +38,14 @@ internal sealed class PlaceUsage
             .GroupBy(x => x.Name, StringComparer.Ordinal)
             .Select(x => x.OrderByDescending(p => p.IsLatest).ThenByDescending(p => p.LastImport).First())
             .ToLookup(x => EnvironmentTags.Normalize(x.Name), StringComparer.Ordinal);
+        // It has one SBOM, and the devices with a version are from before
+        _vms = projects.Where(x => x.IsVm)
+            .GroupBy(x => EnvironmentTags.Normalize(x.Name), StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.OrderBy(p => p.LastImport == null).ThenBy(p => p.Version != null).ThenByDescending(p => p.LastImport).First(), StringComparer.Ordinal);
+        _devices = projects.Where(x => x.IsVm && (x.Version != null)).GroupBy(x => BundleLinks.GetKey(x.Name, x.Version)).ToDictionary(x => x.Key, x => x.MaxBy(p => p.LastImport)!);
+        OldDevices = _devices.Keys.Where(x => !_applications.Contains(x)).ToHashSet();
         Places = Place.Resolve(places, projects);
-        _clusterPlaces = Places.Where(x => x.Kind == ItemKind.Cluster).ToDictionary(x => x.Name, StringComparer.Ordinal);
+        _places = Places.ToDictionary(x => (x.Kind, x.Name));
 
         var contents = Places.Select(x => (x.Name, Content: Follow(x))).ToList();
         _placesOf = contents.SelectMany(x => x.Content.Builds.Select(b => (Build: b, x.Name))).ToLookup(x => x.Build, x => x.Name);
@@ -47,10 +55,10 @@ internal sealed class PlaceUsage
 
     public IReadOnlyList<Place> Places { get; }
 
-    /// <summary>The bundles, containers and applications that were linked, and the containers of the bundles, that have no SBOM.</summary>
+    /// <summary>The VMs, bundles, containers and applications that were linked, and the containers of the bundles, that have no SBOM.</summary>
     public IReadOnlyList<UncheckedItem> Unchecked { get; }
 
-    /// <summary>The environments and clusters that use a build, directly or through what contains it.</summary>
+    /// <summary>The environments, clusters and VMs that use a build, directly or through what contains it.</summary>
     public IEnumerable<string> GetPlaces(HubProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -64,24 +72,85 @@ internal sealed class PlaceUsage
         return _placesOfContainer[BundleLinks.GetKey(container.Name, container.Version)];
     }
 
-    /// <summary>Everything that runs in a place, with what its cluster shares.</summary>
+    /// <summary>The names and versions of the devices from before Vardhall knew VMs, when there is no application with the same ones.</summary>
+    public IReadOnlySet<(string Name, string? Version)> OldDevices { get; }
+
+    /// <summary>The build of a VM. Null when the hub knows none.</summary>
+    /// <param name="target">With a version, it is about that device until the VM has an SBOM of its own. Another version could have other findings.</param>
+    public HubProject? FindVm(LinkTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        var newest = _vms.GetValueOrDefault(EnvironmentTags.Normalize(target.Name));
+        return string.IsNullOrEmpty(target.Version) || (newest is { Version: null, LastImport: not null }) ? newest : _devices.GetValueOrDefault(BundleLinks.GetKey(target.Name, target.Version));
+    }
+
+    /// <summary>What a link leads to now.</summary>
+    /// <remarks>Before Vardhall knew VMs, a device was an application with a version. The name alone never says that it was one.</remarks>
+    public LinkTarget Resolve(Place place, LinkTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+        ArgumentNullException.ThrowIfNull(target);
+
+        // Nothing linked a VM to a VM, and following such a link could go in circles
+        if ((target.Kind != ItemKind.Application) || (place.Kind == ItemKind.Vm))
+        {
+            return target;
+        }
+
+        var (key, device) = (BundleLinks.GetKey(target.Name, target.Version), LinkTarget.CreateDevice(target));
+        // Dependency-Track deletes the device some time after the first SBOM of the VM, and the link to it stays
+        return OldDevices.Contains(key) || (!_applications.Contains(key) && place.Links.Any(x => x.Target.Key == device.Key)) ? device : target;
+    }
+
+    /// <summary>What the links of a place lead to now.</summary>
+    public IEnumerable<LinkTarget> GetTargets(Place place)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+        return place.Links.Select(x => Resolve(place, x.Target));
+    }
+
+    /// <summary>The environments and clusters that have a VM.</summary>
+    /// <param name="name">Its name in small letters.</param>
+    public IEnumerable<Place> GetPlacesOfVm(string name) => Places.Where(x => GetTargets(x).Any(t => (t.Kind == ItemKind.Vm) && (EnvironmentTags.Normalize(t.Name) == name)));
+
+    /// <summary>Everything that runs in a place, with what its cluster shares, and what runs on the VMs of both.</summary>
     public PlaceContent Follow(Place place)
+    {
+        var content = FollowOwn(place);
+        AddVmPlaces(content, place);
+        // One level only, because a cluster is on no other cluster
+        foreach (var cluster in place.Links.Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => EnvironmentTags.Normalize(x.Target.Name)))
+        {
+            AddClusters(content, cluster);
+            if (_places.TryGetValue((ItemKind.Cluster, cluster), out var shared))
+            {
+                Add(content, shared);
+                AddVmPlaces(content, shared);
+            }
+        }
+
+        return content;
+    }
+
+    /// <summary>What the links of a place itself lead to. What runs on its cluster and its VMs has its own links.</summary>
+    public PlaceContent FollowOwn(Place place)
     {
         ArgumentNullException.ThrowIfNull(place);
 
         var content = new PlaceContent();
         Add(content, place);
-        // One level only, because a cluster is on no other cluster
-        foreach (var cluster in place.Links.Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => EnvironmentTags.Normalize(x.Target.Name)))
+        return content;
+    }
+
+    private void AddVmPlaces(PlaceContent content, Place place)
+    {
+        foreach (var vm in GetTargets(place).Where(x => x.Kind == ItemKind.Vm))
         {
-            AddClusters(content, cluster);
-            if (_clusterPlaces.TryGetValue(cluster, out var shared))
+            if (_places.TryGetValue((ItemKind.Vm, EnvironmentTags.Normalize(vm.Name)), out var shared))
             {
                 Add(content, shared);
             }
         }
-
-        return content;
     }
 
     private void Add(PlaceContent content, Place place)
@@ -91,7 +160,12 @@ internal sealed class PlaceUsage
             AddClusters(content, place.Name);
         }
 
-        foreach (var target in place.Links.Select(x => x.Target))
+        if (place.Kind == ItemKind.Vm)
+        {
+            AddVm(content, new LinkTarget(place.Kind, place.Name, null));
+        }
+
+        foreach (var target in GetTargets(place))
         {
             var key = BundleLinks.GetKey(target.Name, target.Version);
             switch (target.Kind)
@@ -110,6 +184,9 @@ internal sealed class PlaceUsage
                 case ItemKind.Application:
                     AddUnlessKnown(content, target, _applications[key]);
                     break;
+                case ItemKind.Vm:
+                    AddVm(content, target);
+                    break;
                 default:
                     break;
             }
@@ -117,6 +194,8 @@ internal sealed class PlaceUsage
     }
 
     private void AddClusters(PlaceContent content, string name) => content.Builds.UnionWith(_clusters[name].Select(x => x.Uuid));
+
+    private void AddVm(PlaceContent content, LinkTarget target) => AddUnlessKnown(content, target, FindVm(target) is { } vm ? [vm] : []);
 
     private void AddContainer(PlaceContent content, ContainerReference container)
     {

@@ -43,11 +43,18 @@ public partial class Vms : Migration
         // Without the column, they would be about the application with the same name
         migrationBuilder.Sql("DELETE FROM decisions WHERE \"IsVm\"");
 
-        // The version before this one knew the old devices as applications, and cannot read another kind
+        // It knows no place of this kind, and nothing that has one. Only the links to an old device have a version, and that was an application
         migrationBuilder.Sql("""
-            UPDATE builds AS b SET "Kind" = 'Application' WHERE "Kind" = 'Vm'
-                AND NOT EXISTS (SELECT 1 FROM builds AS o WHERE o."Kind" = 'Application' AND o."Key" = b."Key" AND o."Version" = b."Version");
-            DELETE FROM builds WHERE "Kind" = 'Vm';
+            UPDATE links AS l SET "Kind" = 'Application' WHERE "Kind" = 'Vm' AND "Version" IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM links AS o WHERE o."PlaceId" = l."PlaceId" AND o."Kind" = 'Application' AND upper(o."Name") = upper(l."Name") AND o."Version" = l."Version");
+            DELETE FROM links WHERE "Kind" = 'Vm';
+            DELETE FROM places WHERE "Kind" = 'Vm';
+            """);
+
+        // The version before this one knew the old devices as applications, and cannot read another kind. Of two rows, the one of the VM counts
+        migrationBuilder.Sql("""
+            DELETE FROM builds AS o USING builds AS b WHERE o."Kind" = 'Application' AND b."Kind" = 'Vm' AND o."Key" = b."Key" AND o."Version" = b."Version";
+            UPDATE builds SET "Kind" = 'Application' WHERE "Kind" = 'Vm';
             """);
 
         migrationBuilder.DropColumn(

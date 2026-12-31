@@ -146,7 +146,7 @@ internal static class UploadCommand
                 output.WriteLine($"Uploaded {upload}, {SbomUpload.Show(upload.Type)}, {upload.ComponentCount} components");
                 if (receipt.Path is { } path)
                 {
-                    output.WriteLine(upload.Type == SbomUpload.Vm ? $"{path} has only this SBOM now. The next upload replaces it" : receipt.Until is { } until ? $"{path} counts by itself until {RenewCommand.FormatDay(until)}. It counts longer while something that runs has it inside, and while it is the newest of its version line" : $"{path} stays while it is the latest");
+                    output.WriteLine(upload.Type == SbomUpload.Vm ? $"{path} has only this SBOM now. The next upload replaces it{(receipt.Until is { } end ? $". It counts by itself until {RenewCommand.FormatDay(end)}, and longer while something has it or runs on it" : "")}" : receipt.Until is { } until ? $"{path} counts by itself until {RenewCommand.FormatDay(until)}. It counts longer while something that runs has it inside, and while it is the newest of its version line" : $"{path} stays while it is the latest");
                 }
 
                 foreach (var note in receipt.Notes)

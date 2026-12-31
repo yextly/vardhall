@@ -21,7 +21,7 @@ internal static class ListCommand
             Description = "Shows what leads to it, instead of what is inside",
         };
 
-        var command = new Command("ls", "Shows what an environment, a cluster, a bundle or a container has inside") { path, hub, holders };
+        var command = new Command("ls", "Shows what an environment, a cluster, a VM, a bundle or a container has inside") { path, hub, holders };
         command.SetAction((result, cancellationToken) => RunAsync(result.GetRequiredValue(path), result.GetRequiredValue(hub), result.GetValue(holders), cancellationToken));
         return command;
     }

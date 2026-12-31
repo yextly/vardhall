@@ -9,7 +9,7 @@ internal sealed record LinkRequest
     /// <summary>With "env:" before it, it is a tag in Dependency-Track, and that takes 255.</summary>
     public const int MaximumPlaceName = 251;
 
-    /// <summary>The path of the environment or cluster.</summary>
+    /// <summary>The path of the environment, cluster or VM.</summary>
     public required string Place { get; init; }
 
     /// <summary>The paths of what runs there, or does not any more. Empty with a file.</summary>
@@ -29,14 +29,14 @@ internal sealed record LinkRequest
     public (ItemPath Place, IReadOnlyList<ItemPath> Targets) Read()
     {
         var place = ItemPath.Parse(Place);
-        if ((place.Kind is not (ItemKind.Environment or ItemKind.Cluster)) || place.IsFolder)
+        if ((place.Kind is not (ItemKind.Environment or ItemKind.Cluster or ItemKind.Vm)) || place.IsFolder)
         {
-            throw new CollectionException($"{place} is not one environment or cluster. Correct ones are environments/contoso/test and clusters/cluster-1.");
+            throw new CollectionException($"{place} is not one environment or cluster, and not one VM. Correct ones are environments/contoso/test, clusters/cluster-1 and vms/web-01.");
         }
 
         if (place.Name.Trim().Length is 0 or > MaximumPlaceName)
         {
-            throw new CollectionException($"The name of an environment or a cluster needs 1 to {MaximumPlaceName} characters.");
+            throw new CollectionException($"The name of an environment, a cluster or a VM needs 1 to {MaximumPlaceName} characters.");
         }
 
         CheckText(place.Name);
@@ -77,12 +77,12 @@ internal sealed record LinkRequest
             throw new CollectionException($"{target} is an environment, and nothing can run an environment.");
         }
 
-        if (target.Kind == ItemKind.Vm)
+        if ((target.Kind == ItemKind.Vm) && (place.Kind == ItemKind.Vm))
         {
-            throw new CollectionException($"{target} is a VM, and VMs cannot be linked yet.");
+            throw new CollectionException($"{target} is a VM, and only an environment or a cluster can have VMs.");
         }
 
-        if ((target.Kind == ItemKind.Cluster) && (place.Kind == ItemKind.Cluster))
+        if ((target.Kind == ItemKind.Cluster) && (place.Kind != ItemKind.Environment))
         {
             throw new CollectionException($"{target} is a cluster, and only an environment can be on a cluster.");
         }
@@ -90,10 +90,15 @@ internal sealed record LinkRequest
 
     private static void Check(ItemPath place, EnvironmentSbom file)
     {
-        var kind = file.IsCluster ? ItemKind.Cluster : ItemKind.Environment;
+        var kind = file.IsCluster ? ItemKind.Cluster : file.IsVm ? ItemKind.Vm : ItemKind.Environment;
         if ((kind != place.Kind) || !file.Name.Trim().Equals(place.Name.Trim(), StringComparison.OrdinalIgnoreCase))
         {
             throw new CollectionException($"The file is for {ItemPath.Create(kind, file.Name.Trim())}, and not for {place}.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(file.Cluster))
+        {
+            CheckTarget(place, ItemPath.Create(ItemKind.Cluster, file.Cluster.Trim()));
         }
 
         // The rules for null do not reach into a list
@@ -102,7 +107,7 @@ internal sealed record LinkRequest
             throw new CollectionException("A container has no name or no version.");
         }
 
-        foreach (var text in file.Containers.SelectMany(x => new[] { x.Name, x.Version }).Append(file.Cluster ?? ""))
+        foreach (var text in file.Containers.SelectMany(x => new[] { x.Name, x.Version }))
         {
             CheckText(text);
         }

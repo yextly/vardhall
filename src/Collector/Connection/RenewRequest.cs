@@ -28,8 +28,7 @@ internal sealed record RenewRequest
             throw new CollectionException("Nothing says what to renew. Name it, such as bundles/contoso-suite/7.1 or environments/contoso/test.");
         }
 
-        List<ItemPath> paths = [.. texts.Select(x => ItemPath.Parse(x ?? ""))];
-        return paths.Find(x => x.Kind == ItemKind.Vm) is { } vm ? throw new CollectionException($"{vm} has no time, so there is nothing to renew.") : paths;
+        return [.. texts.Select(x => ItemPath.Parse(x ?? ""))];
     }
 
     /// <exception cref="CollectionException">It is too short or too long.</exception>

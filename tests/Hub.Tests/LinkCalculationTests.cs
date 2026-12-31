@@ -1,6 +1,7 @@
 using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Reading;
 
@@ -186,9 +187,9 @@ public sealed class LinkCalculationTests
         Assert.Equal([cluster, old], changes.Where(x => x.IsActive && !x.Project.IsActive).Select(x => x.Project));
     }
 
-    /// <summary>Its SBOM is replaced, so no other one is checked instead.</summary>
+    /// <summary>Whoever uploads the SBOM of a VM wants to have it checked, until its own time is over.</summary>
     [Fact]
-    public void AnInactiveVmBecomesActive()
+    public void AnInactiveVmBecomesActiveWithAnUpload()
     {
         var vm = Build("web-01", "", isActive: false) with { IsVm = true, Version = null };
         var before = Build("WEB-01", "22.04", isActive: false) with { IsVm = true };
@@ -196,7 +197,12 @@ public sealed class LinkCalculationTests
         var retired = vm with { Uuid = Guid.NewGuid(), Name = "web-03", Tags = ["prune"] };
         var empty = vm with { Uuid = Guid.NewGuid(), Name = "web-04", LastImport = null };
 
-        var changes = ActivityPlanner.FindChanges(Create(new InventoryAnswer([vm, before, alone, retired, empty], [])));
+        var over = vm with { Uuid = Guid.NewGuid(), Name = "web-05" };
+        var snapshot = Create(new InventoryAnswer([vm, before, alone, retired, empty, over], []));
+        BuildTime CreateTime(HubProject project, int days) => new(ExpiryRecord.CreateTarget(project), snapshot.ReadAt.AddDays(days), snapshot.ReadAt, "Key a", null);
+        var times = new[] { CreateTime(vm, 20), CreateTime(retired, 20), CreateTime(over, -1) }.ToDictionary(x => x.Build.Key);
+
+        var changes = ActivityPlanner.FindChanges(snapshot.AddExpiry(new ExpiryRecord { Builds = times }, snapshot.ReadAt));
 
         // Nobody uploads the old devices any more, so what somebody switched off stays off
         Assert.Equal([vm], changes.Where(x => x.IsActive).Select(x => x.Project));

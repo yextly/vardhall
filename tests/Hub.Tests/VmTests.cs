@@ -46,7 +46,7 @@ public sealed class VmTests : IAsyncLifetime
     public async Task ANewSbomReplacesTheOneBefore()
     {
         await UploadAsync(VmFile.Create());
-        Assert.Equal("Uploaded web-01, vm, 2 components\nvms/web-01 has only this SBOM now. The next upload replaces it\n", _output.ToString());
+        Assert.Equal("Uploaded web-01, vm, 2 components\nvms/web-01 has only this SBOM now. The next upload replaces it. It counts by itself until 2026-01-31, and longer while something has it or runs on it\n", _output.ToString());
         // Another release is no other VM, and neither is another spelling
         await UploadAsync(VmFile.Create(time: Later, release: "26.04"), "WEB-01");
 
@@ -291,6 +291,11 @@ public sealed class VmTests : IAsyncLifetime
         await RefuseAsync("clusters/cluster-1 is there already, so vms/cluster-1 cannot be.", VmFile.Create(time: time), "cluster-1");
         await RefuseAsync("clusters/Cluster-2 is there already, so vms/cluster-2 cannot be.", VmFile.Create(time: time), "cluster-2");
         await RefuseAsync("vms/web-01 is there already, so clusters/web-01 cannot be.", CreateCluster(), "Web-01", "1.33.4", isVm: false);
+        // Without any SBOM
+        await LinkAsync("environments/contoso/test", "vms/Web-02");
+        await LinkAsync("vms/web-03", $"containers/{EnvironmentFile.Shop}/2.0");
+        await RefuseAsync("vms/Web-02 is there already, so clusters/web-02 cannot be.", CreateCluster(), "WEB-02", "1.33.4", isVm: false);
+        await RefuseAsync("vms/web-03 is there already, so clusters/web-03 cannot be.", CreateCluster(), "Web-03", "1.33.4", isVm: false);
         foreach (var place in new[] { "environments/web-01", "clusters/Web-01" })
         {
             _error.GetStringBuilder().Clear();
@@ -301,32 +306,6 @@ public sealed class VmTests : IAsyncLifetime
         _error.GetStringBuilder().Clear();
         Assert.Equal(LinkCommand.Failed, await RunLinkAsync("environments/other", "clusters/web-01"));
         Assert.Contains("vms/web-01 is there already", _error.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task WhatIsNotPossibleYetSaysSo()
-    {
-        await UploadAsync(VmFile.Create());
-
-        Assert.Equal(LinkCommand.Failed, await RunLinkAsync("environments/contoso/test", "vms/web-01"));
-        Assert.Contains("VMs cannot be linked yet", _error.ToString(), StringComparison.Ordinal);
-        Assert.Equal(LinkCommand.Failed, await RetireCommand.RunAsync(_host.CreateClient(), new RetireRequest { Paths = ["vms/web-01"] }, _output, _error, Token));
-        Assert.Contains("VMs cannot be retired yet", _error.ToString(), StringComparison.Ordinal);
-        Assert.Equal(LinkCommand.Failed, await RenewCommand.RunAsync(_host.CreateClient(), new RenewRequest { Paths = ["vms/web-01"] }, _output, _error, Token));
-        Assert.Contains("there is nothing to renew", _error.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task AVmStaysHoweverOldItIs()
-    {
-        await UploadAsync(VmFile.Create());
-        Hub.Server.Projects[0]["lastBomImport"] = 1_767_225_600_000;
-
-        _host.Time.Now += TimeSpan.FromDays(1000);
-        await _host.Services.GetRequiredService<LinkWorker>().RunOnceAsync(Token);
-
-        Assert.True(Hub.Server.Projects[0]["active"]!.GetValue<bool>());
-        Assert.Equal("vms/web-01\n", await ShowAsync("vms/web-01"));
     }
 
     [Fact]
@@ -390,16 +369,23 @@ public sealed class VmTests : IAsyncLifetime
         await host.Database.ReadAsync<int>("""
             INSERT INTO decisions ("Id", "Vulnerability", "Component", "Kind", "Scope", "Product", "IsContainer", "IsCluster", "IsVm", "WasExploited", "Reason", "MadeBy", "MadeAt")
             SELECT gen_random_uuid(), 'CVE-2026-1', 'pkg:nuget/Quill@1.0', 'NotAffected', 'Product', 'web-01', false, false, is_vm, false, 'x', 'x', now() FROM unnest(ARRAY[true, false]) AS is_vm;
+            INSERT INTO places ("Id", "Kind", "Name", "IsKindKnown") SELECT gen_random_uuid(), kind, lower(kind), true FROM unnest(ARRAY['Vm', 'Environment']) AS kind;
+            INSERT INTO links ("Id", "PlaceId", "Kind", "Name", "Version", "RenewedAt", "RenewedBy", "EndsAt")
+            SELECT gen_random_uuid(), p."Id", x.kind, x.name, x.version, now(), 'x', now() FROM places AS p, (VALUES ('Vm', 'web-01', NULL), ('Vm', 'router', '1.0'), ('Vm', 'camera', '1'), ('Application', 'Camera', '1')) AS x (kind, name, version);
             INSERT INTO builds ("Kind", "Key", "Version", "Name", "EndsAt", "RenewedAt", "RenewedBy", "RetiredAt", "RetiredBy")
-            SELECT kind, 'CAMERA', version, 'camera', now(), now(), 'Vardhall', now(), 'Vardhall' FROM (VALUES ('Vm', '1'), ('Vm', '2'), ('Application', '2')) AS x (kind, version);
+            SELECT kind, 'CAMERA', version, 'camera', now(), now(), 'Vardhall', retired, 'Vardhall' FROM (VALUES ('Vm', '1', now()), ('Vm', '2', now()), ('Application', '2', NULL)) AS x (kind, version, retired);
             SELECT 1
             """);
 
         await host.UseAsync(x => x.GetRequiredService<VardhallDbContext>().GetService<IMigrator>().MigrateAsync("20261230070000_Retirements", Token));
 
         Assert.Equal(1L, await host.Database.ReadAsync<long>("SELECT count(*) FROM decisions"));
+        Assert.Equal(2L, await host.Database.ReadAsync<long>("SELECT count(*) FROM builds WHERE \"RetiredAt\" IS NOT NULL"));
         // It knew the old devices as applications
         Assert.Equal("Application 1, Application 2", await host.Database.ReadAsync<string>("SELECT string_agg(\"Kind\" || ' ' || \"Version\", ', ' ORDER BY \"Version\") FROM builds"));
+        // It cannot read where a VM is, or what runs on it
+        Assert.Equal("Environment Application Camera 1, Environment Application router 1.0", await host.Database.ReadAsync<string>("SELECT string_agg(concat_ws(' ', p.\"Kind\", l.\"Kind\", l.\"Name\", l.\"Version\"), ', ' ORDER BY upper(l.\"Name\")) FROM places AS p JOIN links AS l ON l.\"PlaceId\" = p.\"Id\""));
+        Assert.Equal(1L, await host.Database.ReadAsync<long>("SELECT count(*) FROM places"));
         await host.UseAsync(x => x.GetRequiredService<VardhallDbContext>().GetService<IMigrator>().MigrateAsync(cancellationToken: Token));
         Assert.Equal(0L, await host.Database.ReadAsync<long>("SELECT count(*) FROM decisions WHERE \"IsVm\""));
     }

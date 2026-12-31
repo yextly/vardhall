@@ -10,7 +10,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Links;
 
-/// <summary>Records what runs in an environment or a cluster. It answers when that is saved, and <see cref="LinkWorker"/> tells Dependency-Track later.</summary>
+/// <summary>Records what runs in an environment, in a cluster or on a VM. It answers when that is saved, and <see cref="LinkWorker"/> tells Dependency-Track later.</summary>
 internal sealed class LinkService(HubReader reader, IPlaceStore store, IExpiryStore times, LinkWorker worker, LimitCache limits, TimeProvider clock)
 {
     /// <param name="request">What the command sent.</param>
@@ -46,10 +46,14 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, IExpirySt
         var now = clock.GetUtcNow();
         var current = await limits.GetAsync(cancellationToken).ConfigureAwait(false);
         var duration = request.Days is { } days ? TimeSpan.FromDays(days) : current.Expiry;
-        PlaceChange Change(Place? old) => isLinking ? PlaceEditor.Link(old, place.Kind, name, targets, request.File, duration, now, who) : PlaceEditor.Unlink(old, targets);
+        var vms = targets.Where(x => x.Kind == ItemKind.Vm).Select(x => EnvironmentTags.Normalize(x.Name)).ToList();
 
         // Before the change, so that nothing is saved when the builds cannot be read
         var snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
+        // An earlier version knew a device as an application, and a pipeline can still name it like that
+        var nothing = new Place { Kind = place.Kind, Name = name, IsKindKnown = true, Links = [] };
+        List<LinkTarget> Resolve(Place? old) => [.. targets.Select(x => snapshot.Usage.Resolve(old ?? nothing, x))];
+        PlaceChange Change(Place? old) => isLinking ? PlaceEditor.Link(old, place.Kind, name, Resolve(old), request.File, duration, now, who) : PlaceEditor.Unlink(old, Resolve(old));
         if (isLinking)
         {
             PlaceNames.Check(snapshot, place.Kind, name);
@@ -57,25 +61,29 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, IExpirySt
             {
                 PlaceNames.Check(snapshot, ItemKind.Cluster, cluster);
             }
+
+            PlaceNames.Check(snapshot, ItemKind.Vm, vms);
         }
 
         // Whoever says that it runs wants to have it checked
-        List<LinkTarget> running = isLinking ? [.. targets, .. place.Kind == ItemKind.Cluster ? new[] { new LinkTarget(place.Kind, place.Name, null) } : []] : [];
-        // This names no device, although an earlier version knew one as an application and could retire it
-        var devices = snapshot.Projects.Where(x => x.IsVm || x.IsApplication).ToLookup(x => BundleLinks.GetKey(x.Name, x.Version));
-        running.RemoveAll(x => (x.Kind == ItemKind.Application) && devices[x.Key.Key].Any() && devices[x.Key.Key].All(p => p.IsVm));
+        var resolved = Resolve(snapshot.Usage.Places.FirstOrDefault(x => (x.Kind == place.Kind) && (x.Name == name)));
+        List<LinkTarget> running = isLinking ? [.. targets.Concat(resolved).Distinct(), .. place.Kind is ItemKind.Cluster or ItemKind.Vm ? new[] { new LinkTarget(place.Kind, place.Name, null) } : []] : [];
+        // The retirement and the call can have different names for an old device
+        running.AddRange(snapshot.Projects.Where(x => x.IsVm && snapshot.IsRetired(x) && running.Exists(r => r.IsFor(ExpiryRecord.CreateTarget(x)))).Select(x => snapshot.Expiry!.Record.GetStored(x)).ToList());
         PlaceChange change;
         if (request.IsDryRun)
         {
             await store.CheckTakeOverAsync(snapshot.Projects.Count > 0, cancellationToken).ConfigureAwait(false);
             var copy = new MemoryPlaceStore();
             await copy.TakeOverAsync(snapshot.Usage.Places, snapshot.Projects.Count > 0, cancellationToken).ConfigureAwait(false);
+            await copy.NameDevicesAsync(snapshot.Usage.OldDevices, cancellationToken).ConfigureAwait(false);
             change = await copy.ChangeAsync(place.Kind, name, isLinking ? cluster : null, Change, running, who, cancellationToken).ConfigureAwait(false);
-            change = change with { Back = [.. snapshot.Projects.Where(snapshot.IsRetired).Select(ExpiryRecord.CreateTarget).Where(x => running.Exists(r => r.IsFor(x)))] };
+            change = change with { Back = [.. snapshot.Projects.Where(snapshot.IsRetired).Select(snapshot.Expiry!.Record.GetStored).Where(x => running.Exists(r => r.IsFor(x)))] };
         }
         else
         {
             await store.TakeOverAsync(snapshot.Usage.Places, snapshot.Projects.Count > 0, cancellationToken).ConfigureAwait(false);
+            await store.NameDevicesAsync(snapshot.Usage.OldDevices, cancellationToken).ConfigureAwait(false);
             await times.TakeOverRetirementsAsync(RetireService.FindMarked(snapshot), now + current.ExpiryWarning, cancellationToken).ConfigureAwait(false);
             try
             {
@@ -89,20 +97,24 @@ internal sealed class LinkService(HubReader reader, IPlaceStore store, IExpirySt
             }
 
             // What was over there counts again, although nothing is new
-            var wasOver = isLinking && (snapshot.Expiry?.Links.Any(x => (x.Place.Name == name) && (x.State == EndState.Over)) == true);
+            var wasOver = isLinking && (snapshot.Expiry?.Links.Any(x => (x.Place.Kind == place.Kind) && (x.Place.Name == name) && (x.State == EndState.Over)) == true);
             if (wasOver || (change.Added.Count + change.Removed.Count + change.Back.Count > 0))
             {
                 worker.Signal();
             }
         }
 
-        return Describe(snapshot, change, request.File, isLinking, current.Expiry) with { Back = GetPaths(change.Back) };
+        return Describe(snapshot, change, request.File, isLinking, current.Expiry) with
+        {
+            Back = GetPaths(change.Back),
+            Renamed = !isLinking ? [] : [.. targets.Zip(resolved, (from, to) => (From: from, To: to)).Where(x => x.To.Kind != x.From.Kind).Select(x => new RenamedItem(x.From.Path, x.To.Path)).Distinct()],
+        };
     }
 
     private static LinkResult Describe(Snapshot snapshot, PlaceChange change, EnvironmentSbom? file, bool isLinking, TimeSpan oldest)
     {
-        // What the cluster shares is said when the cluster is linked
-        var content = change.Place == null ? new PlaceContent() : snapshot.Usage.Follow(change.Place with { Links = [.. change.Place.Links.Where(x => x.Target.Kind != ItemKind.Cluster)] });
+        // What the cluster shares, or runs on a VM, is said when that is linked
+        var content = change.Place == null ? new PlaceContent() : snapshot.Usage.FollowOwn(change.Place);
         var missing = content.Containers.Values
             .SelectMany(x => snapshot.Links.GetApplications(x.Name, x.Version))
             .Where(x => !snapshot.Links.GetProjects(x).Any())

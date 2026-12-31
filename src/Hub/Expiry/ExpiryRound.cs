@@ -67,7 +67,7 @@ internal sealed partial class ExpiryRound(IExpiryStore store, LimitCache limits,
         var links = plan.Links.Select(x => new LinkAnnouncement(x.Place.Name, x.Link, x.State == EndState.Live ? null : x.Link.AnnouncedAt ?? now)).Where(x => x.At != x.Link.AnnouncedAt).ToList();
         var builds = plan.Builds.Where(x => x.Time != null).Select(x => new BuildAnnouncement(x.Time!, x.State == EndState.Live ? null : x.Time!.AnnouncedAt ?? now)).Where(x => x.At != x.Time.AnnouncedAt).ToList();
         // A tag of an earlier version can be on one without an SBOM, and that has no time of its own
-        var known = snapshot.Projects.ToLookup(x => (record.Find(x)?.Build ?? ExpiryRecord.CreateTarget(x)).Key);
+        var known = snapshot.Projects.ToLookup(x => record.GetStored(x).Key);
         var gone = record.Builds.Values.Where(x => ((x.RetiredAt + _memory ?? x.EndsAt) < now) && !known[x.Build.Key].Any(p => (x.RetiredAt != null) || p.IsCluster || p.IsVm || ExpiryRecord.CanEnd(p))).ToList();
         var over = plan.Links.Where(x => (x.State == EndState.Over) && (x.EndsAt > record.LastRoundAt)).ToList();
         await store.FinishRoundAsync(links, builds, gone, over, plan.At, cancellationToken).ConfigureAwait(false);

@@ -30,6 +30,8 @@ internal sealed class ExpiryPlan
     private readonly HashSet<Guid> _describing = [];
     private readonly HashSet<Guid> _waiting = [];
     private readonly Dictionary<(string Place, (ItemKind Kind, (string Name, string? Version) Key) Target), LinkEnd> _links = [];
+    // The links to old devices, by the VM that they lead to
+    private readonly Dictionary<(string Place, (ItemKind Kind, (string Name, string? Version) Key) Target), LinkEnd> _renamed = [];
 
     private ExpiryPlan(ExpiryRecord record, DateTimeOffset at)
     {
@@ -43,7 +45,7 @@ internal sealed class ExpiryPlan
 
     public IReadOnlyCollection<LinkEnd> Links => _links.Values;
 
-    /// <summary>What the environments and clusters run, and the bundles that say what is inside of it or of a container that somebody renewed. A report that is over does not count when the expiry is on.</summary>
+    /// <summary>What the environments, clusters and VMs run, and the bundles that say what is inside of it or of a container that somebody renewed. A report that is over does not count when the expiry is on.</summary>
     public IEnumerable<Guid> Running => _running.Keys.Concat(_describing);
 
     /// <summary>The containers that run and do not say themselves what is inside, with the paths of the places. Only a bundle says it.</summary>
@@ -52,7 +54,7 @@ internal sealed class ExpiryPlan
     /// <summary>A container that counts, and nothing says which applications are inside. Null when there is none.</summary>
     public ContainerReference? Unknown { get; private set; }
 
-    /// <summary>The paths of the environments and clusters that run a build.</summary>
+    /// <summary>The paths of the environments, clusters and VMs that run a build.</summary>
     public IReadOnlyCollection<string> GetPlaces(HubProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -76,12 +78,13 @@ internal sealed class ExpiryPlan
         return _builds.GetValueOrDefault(project.Uuid);
     }
 
-    /// <param name="place">The name of the environment or cluster, in small letters.</param>
+    /// <param name="place">The name of the environment, cluster or VM, in small letters.</param>
     /// <param name="target">What runs there.</param>
     public LinkEnd? Find(string place, LinkTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return _links.GetValueOrDefault((place, target.Key));
+        var (link, renamed) = (_links.GetValueOrDefault((place, target.Key)), _renamed.GetValueOrDefault((place, target.Key)));
+        return (link == null) || (renamed?.EndsAt > link.EndsAt) ? renamed : link;
     }
 
     public static ExpiryPlan Create(Snapshot snapshot, ExpiryRecord record, InstanceLimits limits, DateTimeOffset now)
@@ -172,6 +175,11 @@ internal sealed class ExpiryPlan
                 Close(project, doubt);
             }
 
+            foreach (var project in snapshot.Projects.Where(x => x.IsVm && ExpiryRecord.CanEnd(x)))
+            {
+                Close(project, null);
+            }
+
             foreach (var project in snapshot.Projects.Where(x => x.IsActive && plan.Record.IsRetiredByTag(x)))
             {
                 Announce(project);
@@ -199,14 +207,22 @@ internal sealed class ExpiryPlan
         private void Follow(Place place, PlaceLink link)
         {
             var end = GetEnd(link.EndsAt, link.AnnouncedAt);
-            plan._links[(place.Name, link.Target.Key)] = new LinkEnd(place, link, end, GetState(link.EndsAt, end));
+            var linkEnd = new LinkEnd(place, link, end, GetState(link.EndsAt, end));
+            plan._links[(place.Name, link.Target.Key)] = linkEnd;
+            var target = snapshot.Usage.Resolve(place, link.Target) is { Kind: ItemKind.Vm } vm ? vm with { Version = null } : link.Target;
+            if ((target.Key != link.Target.Key) && !(plan._renamed.GetValueOrDefault((place.Name, target.Key))?.EndsAt > end))
+            {
+                plan._renamed[(place.Name, target.Key)] = linkEnd;
+            }
+
             // What a cluster shares counts there, with its own links
             if (link.Target.Kind == ItemKind.Cluster)
             {
                 return;
             }
 
-            var content = snapshot.Usage.Follow(place with { Kind = ItemKind.Environment, Links = [link] });
+            // A VM is needed as long as something runs on it
+            var content = snapshot.Usage.FollowOwn(place with { Kind = place.Kind == ItemKind.Vm ? place.Kind : ItemKind.Environment, Links = [link] });
             var held = GetHeldUntil(link.EndsAt, link.AnnouncedAt);
             // A report that is over holds nothing any more
             var counts = !plan.Record.IsOn || (end > now);
