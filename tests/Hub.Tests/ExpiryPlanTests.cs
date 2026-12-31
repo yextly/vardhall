@@ -256,6 +256,30 @@ public sealed class ExpiryPlanTests
         Assert.All(changes, x => Assert.True(x.IsActive));
     }
 
+    /// <summary>Its age decides whether a VM without an environment is in use, and not the other way round. A retired one is announced before the end.</summary>
+    [Theory]
+    [InlineData(20, null, false, true, true)]
+    [InlineData(3, -4.0, false, true, true)]
+    [InlineData(-9, -9.0, false, false, false)]
+    [InlineData(20, null, true, false, true)]
+    public void AVmWithoutAnEnvironmentIsInUseUntilItIsOver(double left, double? announced, bool isRetired, bool isInUse, bool staysActive)
+    {
+        var vm = Build("web-01", "x") with { Version = null, IsVm = true };
+        var record = CreateRecord((vm, left, announced)) with { Mode = CheckMode.On, HasRetirements = true };
+        if (isRetired)
+        {
+            record = record with { Builds = record.Builds.ToDictionary(x => x.Key, x => x.Value with { RetiredAt = _now }) };
+        }
+
+        var snapshot = Create([vm], [], []).AddExpiry(record, _now);
+
+        Assert.Equal((isInUse, false), (snapshot.IsInUse(vm), snapshot.IsLinked(vm)));
+        Assert.Equal(staysActive, !ActivityPlanner.FindChanges(snapshot).Any(x => !x.IsActive));
+        // An environment that has it holds it
+        var linked = Create([vm], [], [CreatePlace("test", (new(ItemKind.Vm, "web-01", null), 20, null))]).AddExpiry(record, _now);
+        Assert.Equal((true, true), (linked.IsInUse(vm), linked.IsLinked(vm)));
+    }
+
     private static ExpiryPlan Plan(IReadOnlyList<HubProject> projects, IReadOnlyList<Place> places, params (HubProject Project, double Left, double? Announced)[] times) => Plan(projects, places, [], times);
 
     private static ExpiryPlan Plan(IReadOnlyList<HubProject> projects, IReadOnlyList<Place> places, IReadOnlyList<Bundle> bundles, params (HubProject Project, double Left, double? Announced)[] times) =>

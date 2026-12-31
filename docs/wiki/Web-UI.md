@@ -47,7 +47,7 @@ A question mark on a page explains a word or a number. At the top right, choose 
 | Set aside by a rule | Not urgent, because of a [rule](Rules.md). It can still affect you |
 | False alarm | The maker [proves](False-alarms.md) that this version does not have it |
 | Probably a false alarm | The same proof, but it [stays open](False-alarms.md#what-always-stays-open), or the check only counts |
-| In use | [`vardhall link`](Commands.md#link) named the build, or something that contains it, for an environment |
+| In use | [`vardhall link`](Commands.md#link) named the build, or something that contains it, for an environment. A [VM](#vms) that sends its packages is in use without that, and so is what was reported on it |
 | VM | A server, virtual or physical. "(VM)" after a name says that it is the server, and not an application with that name |
 | Old SBOM | The SBOM of the VM was made, or last imported, more than 30 days ago ([by default](Limits.md)), so what was installed or updated since then is not checked |
 | Ends soon, over | Nobody repeated the upload or the report in [time](Expiry.md) |
@@ -76,9 +76,8 @@ A question mark on a page explains a word or a number. At the top right, choose 
 - The page of an environment has the tab "VMs" when it has some. Those of its cluster are there too
 - A vulnerability in a package of a VM names the VM. One in a container names the container, and [`vardhall ls --holders`](Commands.md#ls) says on which VM that runs
 - In the numbers of environments, a VM that is in an environment does not count apart. One in no environment, on which something runs, is in the list of the environments, with a note
-- A VM that nobody [linked](Commands.md#link) is in "Newest builds only", and not in "In use"
-- **An exception for one environment is not enough when something runs on a VM there.** Then the VM and what runs on it stay open in "In use", because the VM is a place of its own. Choose the VM in the form too.
-  A VM on which nothing runs is covered, and stays open only in "Newest builds only"
+- **A VM that sent its SBOM is "In use", also when nobody [linked](Commands.md#link) it.** It is shown with "No known environment". In the numbers of environments it counts only when something was reported on it. When its [time](Expiry.md) is over, or somebody retired it, it is not in use by itself any more
+- An [exception](Decisions.md#exceptions-for-products-without-support) for an environment also covers its VMs and what runs on them, when it covers every environment that has the VM
 
 ## End of life
 

@@ -2,7 +2,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 
 public sealed record Overview
 {
-    /// <summary>The open findings in builds that an environment uses. Null when the findings could not be read.</summary>
+    /// <summary>The open findings in builds that an environment uses, and in VMs that run. Null when the findings could not be read.</summary>
     public required int? FindingsInUse { get; init; }
 
     /// <summary>How many of them are urgent. Null when the findings could not be read.</summary>

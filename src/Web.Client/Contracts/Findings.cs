@@ -2,7 +2,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 
 public enum FindingUse
 {
-    /// <summary>In a build that an environment uses.</summary>
+    /// <summary>In a build that an environment uses, or in a VM that runs.</summary>
     InUse,
 
     /// <summary>Not in use, but in the newest build of something.</summary>

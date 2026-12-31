@@ -16,7 +16,7 @@
         <SupportBadge Value="x.Summary.State" Day="x.Summary.LastDay" />
         @if (x.ToleratedIn.Count > 0)
         {
-            <span class="badge low">Tolerated in @Text.Number(x.ToleratedIn.Count) of @Text.Count(x.Usage.Count + x.VmsInside.Count, x.VmsInside.Count == 0 ? "environment" : "environment or VM", x.VmsInside.Count == 0 ? null : "environments and VMs")</span>
+            <span class="badge low">Tolerated in @Text.Number(x.ToleratedIn.Count) of @Text.Count(x.Usage.Count, "environment")</span>
         }
         @if (x.Summary.PolicyLink is { } policy)
         {

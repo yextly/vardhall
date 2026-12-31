@@ -55,7 +55,7 @@ vardhall upload --sbom web-01.cdx.json --type vm --name web-01 --hub https://var
   The containers need [SBOMs of their own](#a-container)
 - **Leave out more when you have it:** container disks in another folder, such as the one that `docker info --format '{{.DockerRootDir}}'` prints, backups, and network drives. Each path starts with `./`
 - Repeat it, such as every night, because the packages change. **Without a new upload, the pages say that the SBOM is old,** 30 days [by default](Limits.md) after it was made or last imported
-- **[Link](#link) it to its environment,** such as with `vardhall link environments/contoso/test vms/web-01`. Without that, nobody knows that it is in use, and its vulnerabilities are not in the numbers of what is
+- **[Link](#link) it to its environment,** such as with `vardhall link environments/contoso/test vms/web-01`. Without that, it is in use, but nobody knows where: the pages say "No known environment"
 - **Only packages of Ubuntu are compared with the recommended settings.** A server with Debian or another distribution shows 0 vulnerabilities until you [add its ecosystem](Hub.md#which-packages-are-compared)
 - Compare the number of packages once with `dpkg --list` or `rpm --query --all`
 - Windows servers were not tried
@@ -279,6 +279,6 @@ vardhall affected CVE-2026-1000 --hub https://vardhall.example.com
 - It also searches the other numbers of the same problem, such as its GHSA number, when Dependency-Track [knows them](Hub.md#which-packages-are-compared). JVN never names a CVE number, so search for both
 - **It ends with 2 when nobody knows the number.** That does not mean that nothing is affected
 - When a plugin does not answer, the search fails, because a short list would look complete
-- A container that no environment runs is not shown as in use
+- A container that no environment, cluster or VM runs is not shown as in use
 - Obsolete builds are listed apart. They are not checked any more, so there can be others
 - What was suppressed in Dependency-Track, or could not be checked, is left out

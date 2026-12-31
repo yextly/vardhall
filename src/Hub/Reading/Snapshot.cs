@@ -28,6 +28,7 @@ internal sealed class Snapshot
     private readonly Lazy<LinkedNumbers> _exploited;
     private readonly Lazy<IReadOnlySet<string>> _shared;
     private IReadOnlyDictionary<(Guid Project, string Vulnerability), bool>? _affected;
+    private IReadOnlySet<Guid>? _running;
     private readonly FalseAlarmSet _falseAlarmSet = FalseAlarmSet.Empty;
     private readonly CoverSet _coverSet = CoverSet.Empty;
     private readonly QuietSet _quietSet = QuietSet.Off;
@@ -321,7 +322,9 @@ internal sealed class Snapshot
     public bool NeedsNewLook(Finding finding) => GetDecisions(finding).ToList() is { Count: > 0 } decisions && decisions.TrueForAll(x => !DecisionRules.KnowsAttackers(x, IsExploited(finding)));
 
     /// <summary>The exceptions that count for a finding in at least one environment.</summary>
-    public IReadOnlyList<SupportException> GetExceptions(Finding finding) => RemembersAttacks(finding) ? [] : _coverSet.Find(finding);
+    public IReadOnlyList<SupportException> GetExceptions(Finding finding) => GetCover(finding).Exceptions;
+
+    private Cover GetCover(Finding finding) => RemembersAttacks(finding) ? Cover.None : _coverSet.Find(finding);
 
     /// <summary>The environments where a finding is in this group. An exception can count for only some of those that use the build.</summary>
     /// <param name="finding">One that is in the group.</param>
@@ -329,11 +332,11 @@ internal sealed class Snapshot
     public IEnumerable<string> GetEnvironments(Finding finding, FindingGroup? group)
     {
         var environments = _environments[finding.Project];
-        var exceptions = GetExceptions(finding);
+        var covered = GetCover(finding).Places;
         return group switch
         {
-            FindingGroup.Open or FindingGroup.SetAside or FindingGroup.WouldSetAside when exceptions.Count > 0 => environments.Where(x => !exceptions.Any(e => ExceptionRules.Includes(e, x))),
-            FindingGroup.Covered => environments.Where(x => exceptions.Any(e => ExceptionRules.Includes(e, x))),
+            FindingGroup.Open or FindingGroup.SetAside or FindingGroup.WouldSetAside when covered.Count > 0 => environments.Except(covered, StringComparer.Ordinal),
+            FindingGroup.Covered => covered,
             _ => environments,
         };
     }
@@ -372,7 +375,34 @@ internal sealed class Snapshot
     /// <summary>The same for names from <see cref="GetEnvironments(Finding, FindingGroup?)"/>.</summary>
     public IReadOnlyList<string> LeaveOutVms(IEnumerable<string> names) => Usage.LeaveOutVms(names);
 
-    public bool IsInUse(HubProject project) => _environments[project.Uuid].Count > 0;
+    /// <summary>Whether an environment, a cluster or a VM has it, also when it is a VM with something on it.</summary>
+    public bool IsLinked(HubProject project) => _environments[project.Uuid].Count > 0;
+
+    /// <summary>Whether something has it, or it is a VM that runs. A VM sends its packages itself, so it is there without any environment.</summary>
+    public bool IsInUse(HubProject project) => IsInUse(project, _environments[project.Uuid]);
+
+    /// <summary>The same when only some of the places count.</summary>
+    /// <param name="project">The build.</param>
+    /// <param name="places">The ones that count, such as those that no exception covers.</param>
+    public bool IsInUse(HubProject project, IEnumerable<string> places)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+
+        // What runs on a VM says nothing about its age
+        return !project.IsVm ? places.Any()
+            : Running.Contains(project.Uuid) ? !IsLinked(project) || places.Any()
+            : places.Any(x => (x != EnvironmentTags.Normalize(project.Name)) || !Usage.IsVm(x));
+    }
+
+    /// <summary>The same for a finding in this group.</summary>
+    /// <param name="finding">One that is in the group.</param>
+    /// <param name="group">Null for all of them.</param>
+    public bool IsInUse(Finding finding, FindingGroup? group) => IsInUse(_byId[finding.Project], GetEnvironments(finding, group));
+
+    // The VMs with a time of their own that is not over
+    private IReadOnlySet<Guid> Running => WithoutDecisions == this
+        ? LazyInitializer.EnsureInitialized(ref _running, () => Projects.Where(x => x.IsVm && x.IsActive && HasSbom(x) && IsNewest(x) && !IsRetired(x) && (Expiry?.Find(x)?.State != EndState.Over)).Select(x => x.Uuid).ToHashSet())
+        : WithoutDecisions.Running;
 
     public bool IsUsedIn(HubProject project, string environment) => _environments[project.Uuid].Contains(EnvironmentTags.Normalize(environment), StringComparer.Ordinal);
 
@@ -528,12 +558,12 @@ internal sealed class Snapshot
     /// <summary>Whether attackers used it once, and somebody decided about it. Also when no source says it now.</summary>
     public bool RemembersAttacks(Finding finding) => _decisions?.RemembersAttacks(this, finding) == true;
 
-    // The newest build stays open, because the next delivery would bring it to the others
+    // The newest build stays open, because the next delivery would bring it to the others. A VM is not delivered
     private bool IsCoveredCompletely(Finding finding)
     {
-        var exceptions = GetExceptions(finding);
-        return (exceptions.Count > 0)
-            && (exceptions.Any(x => x.IsEverywhere) || (!IsNewest(_byId[finding.Project]) && _environments[finding.Project].All(x => exceptions.Any(e => ExceptionRules.Includes(e, x)))));
+        var (cover, project) = (GetCover(finding), _byId[finding.Project]);
+        return (cover.Exceptions.Count > 0)
+            && (cover.Exceptions.Any(x => x.IsEverywhere) || ((project.IsVm || !IsNewest(project)) && (cover.Places.Count == _environments[project.Uuid].Count)));
     }
 
     // A VM is not in itself

@@ -116,7 +116,7 @@ internal static class FindingViews
                     Exploited = x.Count(f => f.IsExploited),
                     Worst = x.Select(f => f.Rating).MaxBy(r => (r.Severity, r.Score ?? 0))!,
                     Environments = snapshot.LeaveOutVms(environments.SelectMany(e => e).SelectMany(e => e)).Count,
-                    Products = GetProducts(snapshot, GetProjects(snapshot, findings[x.Key]), p => environments[p.Uuid].Any(e => e.Count > 0)),
+                    Products = GetProducts(snapshot, GetProjects(snapshot, findings[x.Key]), p => snapshot.IsInUse(p, environments[p.Uuid].SelectMany(e => e))),
                 };
             })
             .OrderByDescending(x => x.Exploited > 0)
@@ -230,7 +230,7 @@ internal static class FindingViews
     {
         var projects = GetProjects(snapshot, findings);
         var environments = findings.ToLookup(x => x.Project, x => snapshot.GetEnvironments(x, group).ToList());
-        bool IsInUse(HubProject project) => environments[project.Uuid].Any(x => x.Count > 0);
+        bool IsInUse(HubProject project) => snapshot.IsInUse(project, environments[project.Uuid].SelectMany(x => x));
         var newest = projects.DistinctBy(x => x.ProductKey).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability).IsAffected).ToList();
         var worst = findings.MaxBy(x => (x.Vulnerability.GetRating().Severity, x.Vulnerability.GetRating().Score ?? 0))!;
         var rating = worst.Vulnerability.GetRating();

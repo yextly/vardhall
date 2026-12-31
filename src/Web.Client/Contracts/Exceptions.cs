@@ -78,6 +78,9 @@ public sealed record ExceptionInfo
     /// <summary>Whether something it counts for still runs the product. Null when that is not known.</summary>
     public bool? IsNeeded { get; init; }
 
+    /// <summary>What it names runs the product, but it counts nowhere, because an environment without an exception has the VM too.</summary>
+    public bool IsWithoutEffect { get; init; }
+
     /// <summary>Whether a build still has the release line. Without one it has no page.</summary>
     public bool HasPage { get; init; }
 

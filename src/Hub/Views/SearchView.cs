@@ -69,7 +69,7 @@ internal static partial class SearchView
             IsKnown = names.Count > 0,
             Names = names,
             Usage = FindingViews.GetUsage(snapshot, active),
-            Unused = snapshot.CreateLinks(active.Where(x => !snapshot.IsInUse(x))),
+            Unused = snapshot.CreateLinks(active.Where(x => !snapshot.IsLinked(x))),
             ObsoleteBuilds = projects.Count - active.Count,
         };
     }
@@ -112,7 +112,7 @@ internal static partial class SearchView
             Rating = findings.Select(x => x.Vulnerability.GetRating()).MaxBy(x => (x.Severity, x.Score ?? 0)),
             Vulnerabilities = known.Contains(null) || ((findings.Count == 0) && !projects.TrueForAll(snapshot.KnowsFindings)) ? null : [.. findings.Select(x => x.Vulnerability.Id).Distinct().Order(StringComparer.Ordinal)],
             Usage = FindingViews.GetUsage(snapshot, projects),
-            Unused = snapshot.CreateLinks(projects.Where(x => !snapshot.IsInUse(x))),
+            Unused = snapshot.CreateLinks(projects.Where(x => !snapshot.IsLinked(x))),
         };
     }
 

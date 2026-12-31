@@ -1,7 +1,11 @@
 <div class="badges">
     <b>@Text.Cause(Value.Cause)</b>
     <span class="badge low">@DescribeState(Value)</span>
-    @if (Value is { State: ExceptionState.Active, IsNeeded: false })
+    @if (Value is { State: ExceptionState.Active, IsWithoutEffect: true })
+    {
+        <span class="badge low">Does not count now</span>
+    }
+    else if (Value is { State: ExceptionState.Active, IsNeeded: false })
     {
         <span class="badge low">No longer needed</span>
     }

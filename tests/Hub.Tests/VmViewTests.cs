@@ -277,6 +277,62 @@ public sealed class VmViewTests : IAsyncLifetime
         Assert.Equal((7, 2), (build.Vm!.ComponentsBefore, build.Vm.Components));
     }
 
+    /// <summary>It sent its packages, so it runs, whatever somebody linked.</summary>
+    [Fact]
+    public async Task AVmIsInUseWithoutAnEnvironment()
+    {
+        var vm = await UploadAsync("web-01", release: "20.04");
+        Hub.AddFinding(vm, Hub.AddComponent(vm, "openssl", "3.0.13-0ubuntu3", OpenSsl), "CVE-2026-1", isExploited: true);
+        Hub.Vulnerabilities["NVD/CVE-2026-1"] = ([], [vm]);
+        vm["lastVulnerabilityAnalysis"] = _host.Time.Now.ToUnixTimeMilliseconds();
+        await GetVmsAsync();
+
+        var overview = await GetAsync<Overview>("overview");
+        Assert.Equal((1, 1, 1, 0), (overview.UrgentInUse, overview.FindingsInUse, overview.BuildsInUse, overview.Environments));
+        Assert.Equal((FindingUse.InUse, 0), Assert.Single((await GetAsync<FindingList>("vulnerabilities?use=InUse")).Items.Select(x => (x.Use, x.Environments))));
+        Assert.Empty((await GetAsync<FindingList>("vulnerabilities?use=Newest")).Items);
+        Assert.Equal(1, Assert.Single((await GetAsync<FindingList>("vulnerabilities?use=InUse&byComponent=true")).Components!).Vulnerabilities);
+        Assert.Equal("ubuntu", Assert.Single((await GetAsync<SupportList>("support?use=InUse&toFix=true")).Items).Product);
+        Assert.Equal((1, 0, 1), Assert.Single((await GetAsync<ProductList>("products")).Vms.Select(x => (x.VersionsInUse, x.Environments, x.FindingsInUse))));
+
+        // No environment appears that nobody named
+        Assert.Empty(await GetAsync<IReadOnlyList<EnvironmentSummary>>("environments"));
+        Assert.Empty((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Environments);
+        Assert.Empty(Assert.Single(await GetVmsAsync()).Environments);
+        var version = Assert.Single(Assert.Single((await GetAsync<SearchResult>("search?q=openssl")).Components).Versions);
+        Assert.Equal((0, "web-01"), (version.Usage.Count, Assert.Single(version.Unused).Name));
+        Assert.Equal("web-01", Assert.Single((await GetAsync<SearchResult>("search?q=CVE-2026-1")).Vulnerability!.Unused).Name);
+    }
+
+    [Fact]
+    public async Task AVmThatNobodyLookedAtLeavesTheNumbersInUseOpen()
+    {
+        await UploadAsync("web-01");
+
+        Assert.Null((await GetAsync<Overview>("overview")).UrgentInUse);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AVmThatIsNotActiveIsNotInUseByItself(bool runsSomething)
+    {
+        var shop = Hub.AddBuild("CONTAINER", "registry.example.com/shop", "2.0", latest: true);
+        var vm = await UploadAsync("web-01");
+        Hub.AddFinding(vm, Hub.AddComponent(vm, "openssl", "3.0.13-0ubuntu3", OpenSsl), "CVE-2026-1");
+        Hub.AddFinding(shop, Hub.AddComponent(shop, "curl", "8.5", "pkg:deb/ubuntu/curl@8.5"), "CVE-2026-2");
+        if (runsSomething)
+        {
+            await LinkAsync("vms/web-01", Shop);
+        }
+
+        vm["active"] = false;
+        _host.Time.Now += TimeSpan.FromMinutes(6);
+
+        Assert.Equal(runsSomething ? 1 : 0, (await GetAsync<Overview>("overview")).BuildsInUse);
+        Assert.Equal(runsSomething ? ["CVE-2026-2"] : [], (await GetAsync<FindingList>("vulnerabilities?use=InUse")).Items.Select(x => x.Vulnerability));
+    }
+
     [Fact]
     public async Task ALinkedVmWithoutAnSbomIsNotCheckedInTheEnvironment()
     {

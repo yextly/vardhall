@@ -42,6 +42,7 @@ internal sealed class HubReader : IDisposable
     private readonly List<PluginContainer> _containers;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _fileSearch = new(1);
+    private readonly SemaphoreSlim _componentSearch = new(1);
     private (string Version, Task<Reading> Reading)? _current;
 
     private volatile IReadOnlyList<Source> _sources = [];
@@ -145,11 +146,28 @@ internal sealed class HubReader : IDisposable
         return await source.Container.ReadComponentsAsync(source.Plugin!, project, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>How long a search waits for the one before. A browser gives up after 100 seconds, and the search itself takes time too. A test makes it shorter.</summary>
+    public TimeSpan LongestSearchWait { get; set; } = TimeSpan.FromSeconds(20);
+
     /// <returns>No items when there are more than the limit.</returns>
-    public Task<(IReadOnlyList<(ComponentName Component, Guid Build)> Items, int Total)> FindComponentsAsync(string text, int limit, CancellationToken cancellationToken)
+    /// <exception cref="SearchBusyException">Another one takes too long.</exception>
+    public async Task<(IReadOnlyList<(ComponentName Component, Guid Build)> Items, int Total)> FindComponentsAsync(string text, int limit, CancellationToken cancellationToken)
     {
-        var source = FindInventory();
-        return source.Container.FindComponentsAsync(source.Plugin!, text, limit, cancellationToken);
+        // One can read thousands of entries. Whoever leaves the page makes room for the next one
+        if (!await _componentSearch.WaitAsync(LongestSearchWait, cancellationToken).ConfigureAwait(false))
+        {
+            throw new SearchBusyException();
+        }
+
+        try
+        {
+            var source = FindInventory();
+            return await source.Container.FindComponentsAsync(source.Plugin!, text, limit, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _componentSearch.Release();
+        }
     }
 
     /// <summary>The files that contain a component, for a page that is complete without them.</summary>
@@ -266,6 +284,7 @@ internal sealed class HubReader : IDisposable
     {
         _containers.ForEach(x => x.Dispose());
         _fileSearch.Dispose();
+        _componentSearch.Dispose();
     }
 
     // An earlier container that never answered can be the one with the builds, and then this is another inventory

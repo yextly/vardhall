@@ -293,8 +293,8 @@
         : Environment != null ? $"In the builds that {Environment} uses."
         : CurrentUse switch
         {
-            FindingUse.InUse => "In builds that an environment uses.",
-            FindingUse.Newest => "No environment uses these builds, but the next delivery of an application or a container would bring them. VMs that nobody linked are here too.",
+            FindingUse.InUse => "In builds that an environment uses, and in VMs that send their packages.",
+            FindingUse.Newest => "No environment uses these builds, but the next delivery would bring them.",
             _ => "In active builds that no environment uses and that are not the newest.",
         };
 

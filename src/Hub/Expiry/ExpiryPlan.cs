@@ -190,7 +190,7 @@ internal sealed class ExpiryPlan
         private void Announce(HubProject project)
         {
             var time = plan.Record.Find(project);
-            var isNeeded = _kept.Contains(project.Uuid) || (_ends.GetValueOrDefault(project.Uuid) > now) || (project.IsCluster && snapshot.IsInUse(project));
+            var isNeeded = _kept.Contains(project.Uuid) || (_ends.GetValueOrDefault(project.Uuid) > now) || (project.IsCluster && snapshot.IsLinked(project));
             var end = (time?.AnnouncedAt ?? now) + limits.ExpiryWarning;
             var isOver = plan.Record.IsCounting && !isNeeded && (end <= now);
             if (!isOver)

@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Hub.Decisions;
+using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Hub.Views;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -215,7 +218,7 @@ public sealed class ViewTests : IAsyncLifetime
     {
         foreach (var (classifier, version) in new[] { ("APPLICATION", "1"), ("DEVICE", "(vm)") })
         {
-            var build = Hub.AddBuild(classifier, "web-01", version);
+            var build = Hub.AddBuild(classifier, "web-01", version, tags: classifier == "DEVICE" ? [] : ["env:east"]);
             Hub.AddFinding(build, Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0"), "CVE-2026-1");
         }
 
@@ -238,7 +241,7 @@ public sealed class ViewTests : IAsyncLifetime
         }
 
         var finding = (await _host.GetAsync<FindingDetail>("vulnerability?vulnerability=CVE-2026-1&component=pkg%3Anuget%2FQuill%401.0")).Content;
-        Assert.Equal((NewestState.Affected, FindingUse.Newest), (finding.Summary.Newest, finding.Summary.Use));
+        Assert.Equal((NewestState.Affected, FindingUse.InUse), (finding.Summary.Newest, finding.Summary.Use));
         // Its name opens this one
         Assert.Equal(FakeHub.GetId(vm), Assert.Single(finding.Summary.Products, x => x.Name == "web-01").Build);
         Assert.Equal([FakeHub.GetId(application), FakeHub.GetId(vm)], finding.NewestBuilds.Select(x => x.Build!.Id!.Value));
@@ -248,9 +251,9 @@ public sealed class ViewTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task AVmThatWasNeverCheckedIsNotSilent(bool isChecked, bool canBeMore)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AVmThatWasNeverCheckedIsNotSilent(bool isChecked)
     {
         var vm = Hub.AddBuild("DEVICE", "web-01", "(vm)");
         if (!isChecked)
@@ -258,7 +261,8 @@ public sealed class ViewTests : IAsyncLifetime
             vm.Remove("lastVulnerabilityAnalysis");
         }
 
-        Assert.Equal(canBeMore, (await _host.GetAsync<FindingList>("vulnerabilities")).Content.CanBeMore);
+        // Without the counts, the page says that nothing is known
+        Assert.Equal(isChecked, (await _host.GetAsync<FindingList>("vulnerabilities")).Content.Counts != null);
     }
 
     [Theory]
@@ -605,6 +609,62 @@ public sealed class ViewTests : IAsyncLifetime
         Assert.Single(Hub.Paths, x => x.StartsWith("/v1/component/identity", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task OnlyOneSearchReadsComponentsAtATimeAndLeavingStopsIt()
+    {
+        var gate = new TaskCompletionSource();
+        await _host.GetAsync<Overview>("overview");
+        Hub.Slow = ("/v1/component/identity", gate.Task);
+        var searched = new ConcurrentQueue<string>();
+        Hub.Asked = x => searched.Enqueue(x.Query);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+
+        var first = _host.Client.GetAsync(new Uri("api/search?q=openssl", UriKind.Relative), stop.Token);
+        await WaitForAsync(() => !searched.IsEmpty);
+        var second = _host.GetAsync<SearchResult>("search?q=quill");
+        using var stopWaiting = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var third = _host.Client.GetAsync(new Uri("api/search?q=umbra", UriKind.Relative), stopWaiting.Token);
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Contains("openssl", Assert.Single(searched), StringComparison.Ordinal);
+
+        // Whoever only waits can leave too
+        await stopWaiting.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => third);
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+
+        await WaitForAsync(() => searched.Count == 2);
+        Assert.True(Hub.IsGivenUp);
+        gate.SetResult();
+        Assert.Empty((await second).Content.Components);
+        Assert.DoesNotContain(searched, x => x.Contains("umbra", StringComparison.Ordinal));
+    }
+
+    /// <summary>The browser gives up later, and would say that the host cannot be reached.</summary>
+    [Fact]
+    public async Task ASearchThatWaitsTooLongSaysWhy()
+    {
+        var gate = new TaskCompletionSource();
+        await _host.GetAsync<Overview>("overview");
+        _host.Services.GetRequiredService<HubReader>().LongestSearchWait = TimeSpan.Zero;
+        Hub.Slow = ("/v1/component/identity", gate.Task);
+        var searched = new ConcurrentQueue<string>();
+        Hub.Asked = x => searched.Enqueue(x.Query);
+
+        var first = _host.GetAsync<SearchResult>("search?q=openssl");
+        await WaitForAsync(() => !searched.IsEmpty);
+        using var response = await _host.Client.GetAsync(new Uri("api/search?q=quill", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("Another search is still running. Try again in a moment.", JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["reason"]!.GetValue<string>());
+        Assert.Single(searched);
+
+        // The place is not lost
+        gate.SetResult();
+        Assert.Empty((await first).Content.Components);
+        Assert.Empty((await _host.GetAsync<SearchResult>("search?q=quill")).Content.Components);
+    }
+
     /// <summary>Whoever typed the whole name cannot type more of it.</summary>
     [Theory]
     [InlineData("openssl", 1)]
@@ -730,5 +790,13 @@ public sealed class ViewTests : IAsyncLifetime
         var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("[{}]") };
         response.Headers.Add("X-Total-Count", total.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return response;
+    }
+
+    private static async Task WaitForAsync(Func<bool> isDone)
+    {
+        while (!isDone())
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
     }
 }

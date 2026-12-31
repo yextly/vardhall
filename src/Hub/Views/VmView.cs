@@ -37,7 +37,7 @@ internal static class VmView
     public static int Count(Snapshot snapshot, string? environment = null) =>
         Find(snapshot, environment).Count(x => x.IsActive || snapshot.IsInUse(x)) + FindMissing(snapshot, environment).Count();
 
-    /// <summary>The ones that somebody linked, and whose SBOM is old.</summary>
+    /// <summary>The ones in use whose SBOM is old.</summary>
     public static IReadOnlyList<string> FindOld(Snapshot snapshot) =>
         [.. Find(snapshot, null).Where(x => snapshot.IsInUse(x) && snapshot.IsSbomOld(x)).Select(x => x.Name).Order(StringComparer.OrdinalIgnoreCase)];
 

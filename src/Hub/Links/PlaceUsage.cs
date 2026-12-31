@@ -19,7 +19,9 @@ internal sealed class PlaceUsage
     private readonly Dictionary<(string Name, string? Version), HubProject> _devices;
     private readonly Dictionary<(ItemKind Kind, string Name), Place> _places;
     private readonly ILookup<Guid, string> _placesOf;
-    // The environments and clusters around each VM that something runs on
+    // The environments and clusters that have each VM
+    private readonly Dictionary<string, HashSet<string>> _having;
+    // The same for those that something runs on
     private readonly Dictionary<string, HashSet<string>> _around;
     private readonly ILookup<(string Name, string? Version), string> _placesOfContainer;
 
@@ -52,7 +54,8 @@ internal sealed class PlaceUsage
         var contents = Places.Select(x => (x.Name, Content: Follow(x))).ToList();
         _placesOf = contents.SelectMany(x => x.Content.Builds.Select(b => (Build: b, x.Name))).ToLookup(x => x.Build, x => x.Name);
         _placesOfContainer = contents.SelectMany(x => x.Content.Containers.Keys.Select(c => (Container: c, x.Name))).ToLookup(x => x.Container, x => x.Name);
-        _around = FindAround();
+        _having = FindHaving();
+        _around = Places.Where(x => x.Kind == ItemKind.Vm).Select(x => x.Name).Except(Places.Where(x => x.Kind != ItemKind.Vm).Select(x => x.Name), StringComparer.Ordinal).ToDictionary(x => x, x => _having.GetValueOrDefault(x) ?? [], StringComparer.Ordinal);
         Unchecked = [.. contents.SelectMany(x => x.Content.Unchecked.Values.Select(t => new UncheckedItem(x.Name, t)))];
     }
 
@@ -78,6 +81,27 @@ internal sealed class PlaceUsage
 
     /// <summary>Whether it is the name of a VM that something runs on, and of nothing else.</summary>
     public bool IsVm(string name) => _around.ContainsKey(name);
+
+    /// <summary>The environments and clusters that all need an exception, so that a build is covered in a place. An exception is about a whole server, so for a VM and what runs on it, these are all the environments that have the VM.</summary>
+    /// <remarks>What is on a cluster needs an exception for the cluster too, and so does a VM there. Only a VM that is nowhere needs one for itself.</remarks>
+    /// <param name="project">The build.</param>
+    /// <param name="place">One that uses it.</param>
+    public IReadOnlySet<string> FindNeeded(HubProject project, string place)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+
+        if (_around.TryGetValue(place, out var around))
+        {
+            return around.Count == 0 ? new HashSet<string>(StringComparer.Ordinal) { place } : around;
+        }
+
+        var vms = _placesOf[project.Uuid].Where(IsVm).Concat(project.IsVm ? [EnvironmentTags.Normalize(project.Name)] : []);
+        return vms.Select(x => _having.GetValueOrDefault(x)).OfType<HashSet<string>>()
+            .Where(x => x.Contains(place))
+            .SelectMany(x => x.Where(e => _places.ContainsKey((ItemKind.Environment, e))))
+            .Append(place)
+            .ToHashSet(StringComparer.Ordinal);
+    }
 
     /// <summary>The VMs in an environment or on its cluster that something runs on.</summary>
     public IEnumerable<string> GetVms(string name) => _around.Where(x => x.Value.Contains(name)).Select(x => x.Key);
@@ -159,23 +183,24 @@ internal sealed class PlaceUsage
         return content;
     }
 
-    private Dictionary<string, HashSet<string>> FindAround()
+    private Dictionary<string, HashSet<string>> FindHaving()
     {
-        var others = Places.Where(x => x.Kind != ItemKind.Vm).ToList();
-        var around = Places.Where(x => x.Kind == ItemKind.Vm).Select(x => x.Name).Except(others.Select(x => x.Name), StringComparer.Ordinal).ToDictionary(x => x, _ => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
-        foreach (var place in others)
+        var having = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        foreach (var place in Places.Where(x => x.Kind != ItemKind.Vm))
         {
             var clusters = place.Links.Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => _places.GetValueOrDefault((ItemKind.Cluster, EnvironmentTags.Normalize(x.Target.Name)))).OfType<Place>();
-            foreach (var vm in clusters.Prepend(place).SelectMany(GetTargets).Where(x => x.Kind == ItemKind.Vm))
+            foreach (var vm in clusters.Prepend(place).SelectMany(GetTargets).Where(x => x.Kind == ItemKind.Vm).Select(x => EnvironmentTags.Normalize(x.Name)))
             {
-                if (around.TryGetValue(EnvironmentTags.Normalize(vm.Name), out var names))
+                if (!having.TryGetValue(vm, out var names))
                 {
-                    names.Add(place.Name);
+                    having.Add(vm, names = new(StringComparer.Ordinal));
                 }
+
+                names.Add(place.Name);
             }
         }
 
-        return around;
+        return having;
     }
 
     private void AddVmPlaces(PlaceContent content, Place place)

@@ -24,7 +24,7 @@ internal static class RuleView
     /// <summary>As in the lists, where a line can be in many builds. What an exception holds in one environment can be in use in another.</summary>
     public static (int All, int InUse) CountLines(Snapshot snapshot, IEnumerable<Finding> findings)
     {
-        var lines = findings.GroupBy(FindingKey.Create).Select(x => x.Any(f => snapshot.GetEnvironments(f, FindingGroup.Open).Any())).ToList();
+        var lines = findings.GroupBy(FindingKey.Create).Select(x => x.Any(f => snapshot.IsInUse(f, FindingGroup.Open))).ToList();
         return (lines.Count, lines.Count(x => x));
     }
 }

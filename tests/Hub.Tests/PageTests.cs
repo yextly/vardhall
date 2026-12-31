@@ -618,16 +618,16 @@ public sealed class PageTests : BunitContext
         Assert.Contains("Too many components match openssl.", page.Find("[role=status]").TextContent, StringComparison.Ordinal);
     }
 
-    /// <summary>A server gets no delivery. It runs already.</summary>
+    /// <summary>A server runs, also when nobody linked it.</summary>
     [Fact]
-    public void TheNewestBuildsSayThatVmsAreThereToo()
+    public void TheListOfWhatIsInUseSaysThatVmsAreThere()
     {
-        Answer("vulnerabilities?use=Newest&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
-        Go("vulnerabilities?use=Newest");
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
+        Go("vulnerabilities?use=InUse");
 
         var page = Render<FindingsPage>();
 
-        page.WaitForAssertion(() => Assert.Contains("VMs that nobody linked are here too.", page.Markup, StringComparison.Ordinal));
+        page.WaitForAssertion(() => Assert.Contains("In builds that an environment uses, and in VMs that send their packages.", page.Markup, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1097,6 +1097,70 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Contains(expected, Normalize(page.Find(".side-column section").TextContent), StringComparison.Ordinal));
         Assert.Empty(page.Find(".side-column section").QuerySelectorAll(".fact"));
         Assert.DoesNotContain(_host.Paths, x => x.Contains("support?", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1, "2 vulnerabilities in use", "0 are urgent. Counted only in builds that an environment uses, and in VMs that send their packages.")]
+    [InlineData(0, "No build is in use", "The hub does not know which builds run somewhere.")]
+    public void AVmIsInUseWithoutAnyEnvironment(int builds, string expected, string text)
+    {
+        Answer("overview", CreateOverview() with { Environments = 0, Vms = 1, BuildsInUse = builds, FindingsInUse = builds * 2, UrgentInUse = 0, Top = [] });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(expected, page.Find("h1").TextContent));
+        Assert.StartsWith(text, Normalize(page.Find(".head p").TextContent), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASearchThatCouldNotStartSaysWhy()
+    {
+        _host.Answers["search?q=openssl"] = (HttpStatusCode.ServiceUnavailable, """{"reason":"Another search is still running. Try again in a moment."}""");
+        Go("search?q=openssl");
+
+        var page = Render<SearchPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Another search is still running. Try again in a moment.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnExceptionThatIsNotEnoughSaysWhy()
+    {
+        const string Address = "support-line?product=quill&line=1%2B";
+        await SignInAsync(Role.Editor);
+        Answer(Address, CreateLine() with { Usage = [CreateUsage("east"), CreateUsage("west")], NotEnoughIn = ["east"], Exceptions = [CreateException() with { IsNeeded = false, IsWithoutEffect = true }] });
+        Go(Address);
+        var page = Render<SupportLinePage>(x => x.Add(p => p.TabId, "exceptions"));
+
+        page.WaitForAssertion(() => Assert.Contains("An exception is not enough in east, because a VM there is also in another environment without one. So it is still open there.", page.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("Tolerated in", page.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Every environment that runs it has an exception", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("Does not count now", page.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("No longer needed", page.Markup, StringComparison.Ordinal);
+        // It has one already
+        Assert.Equal(["west", "Everywhere, also in the newest builds and in later environments"], page.FindAll("fieldset label").Select(x => x.TextContent.Trim()));
+
+        _host.Answers["exceptions"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        Answer(Address, CreateLine() with { Usage = [CreateUsage("east"), CreateUsage("west")], NotEnoughIn = ["east", "west"], Exceptions = [CreateException()] });
+        page.Find("fieldset input").Change(true);
+        page.Find("form").Submit();
+        page.WaitForAssertion(() => Assert.Contains("The exception is saved, but it is not enough yet.", page.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("The exception counts now.", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheFormOfAnExceptionSaysWhatItCoversOnVms(bool isOnVms)
+    {
+        await SignInAsync(Role.Administrator);
+        Answer("support-line?product=quill&line=1", new SupportDetail { Summary = CreateSupport() with { State = SupportState.Ended }, IsOwn = false, LatestVersion = null, Components = [], Containers = [], Applications = [], Bundles = [], Usage = [CreateUsage("east")], NewestBuilds = [], OnVms = isOnVms, Files = [] });
+        Go("support-line?product=quill&line=1&tab=exceptions");
+
+        var page = Render<SupportLinePage>();
+
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("form")));
+        Assert.Equal(isOnVms, page.Markup.Contains("An exception for an environment also covers its VMs and what runs on them.", StringComparison.Ordinal));
     }
 
     [Fact]
