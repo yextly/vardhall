@@ -14,6 +14,18 @@ flock --nonblock 9 || {
   exit 1
 }
 
+# What the last ./start.sh used. Without the file, it was a version that always included both
+last() {
+  if [ -e last-start ]; then sed -n "s/^$1=//p" last-start; else echo true; fi
+}
+config=$(docker compose config)
+for name in VARDHALL_POSTGRESQL_INSTALL VARDHALL_DEPENDENCY_TRACK_INSTALL; do
+  grep "^ *$name: \"$(last "$name")\"\$" <<< "$config" > /dev/null || {
+    echo "No backup was made. $name in the file .env is not what the last ./start.sh used. Write $(last "$name") there, and make the backup before the change" >&2
+    exit 1
+  }
+done
+
 parent=${1:-$PWD/backups}
 [[ $parent = /* ]] || parent=$caller/$parent
 folder=$parent/$(date +%Y-%m-%d-%H%M%S)
@@ -24,16 +36,30 @@ mkdir -p "$parent"
 mkdir "$partial"
 
 inside() { docker compose exec -T database "$@"; }
-for database in vardhall dtrack; do
-  inside pg_dump --format custom "$database" > "$partial/$database.dump"
-  # Reads everything back, so a dump that is cut off is noticed
-  test -s "$partial/$database.dump"
-  inside pg_restore --file /dev/null < "$partial/$database.dump"
-done
+missing=
+if [ "$(last VARDHALL_POSTGRESQL_INSTALL)" = true ]; then
+  for database in vardhall dtrack; do
+    inside pg_dump --format custom "$database" > "$partial/$database.dump"
+    # Reads everything back, so a dump that is cut off is noticed
+    test -s "$partial/$database.dump"
+    inside pg_restore --file /dev/null < "$partial/$database.dump"
+  done
+else
+  missing="the databases on your own PostgreSQL"
+fi
+if [ "$(last VARDHALL_DEPENDENCY_TRACK_INSTALL)" != true ]; then
+  missing="${missing:+$missing, and }the data of your own Dependency-Track"
+fi
 cp -r .env secrets own "$partial"
-test ! -e version || cp version "$partial"
+for file in version last-start; do
+  test ! -e "$file" || cp "$file" "$partial"
+done
 sync
 test ! -e "$folder"
 mv "$partial" "$folder"
 trap - ERR
-echo "The backup in $folder is complete"
+if [ -n "$missing" ]; then
+  echo "The backup in $folder does NOT have $missing. Back that up yourself, at about the same time. The rest is there"
+else
+  echo "The backup in $folder is complete"
+fi

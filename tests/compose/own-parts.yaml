@@ -1,0 +1,11 @@
+# Where the invented PostgreSQL and Dependency-Track of the test are, which run on the computer itself. The included Dependency-Track must not
+# reach the internet through the network of its database either
+services:
+  hub: &postgresql { extra_hosts: ["postgresql.example.com:${TEST_ADDRESS}"] }
+  setup: *postgresql
+  tables: &postgresql-inside { extra_hosts: ["postgresql.example.com:${TEST_DATABASE_NETWORK}.1"] }
+  registries: *postgresql-inside
+  dependency-track: *postgresql-inside
+  dependency-track-plugin: { extra_hosts: ["dependency-track.example.com:${TEST_ADDRESS}"] }
+networks:
+  dependency-track-database: { internal: true, ipam: { config: [{ subnet: "${TEST_DATABASE_NETWORK}.0/28", gateway: "${TEST_DATABASE_NETWORK}.1" }] } }

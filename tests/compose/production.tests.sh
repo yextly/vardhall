@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs compose/production with invented data, makes a backup, and restores it in an empty place. It needs docker, openssl, curl and jq,
-# and the ports 80, 443, 18443 and 18444
+# and the ports 80, 443 and 18443 to 18448
 #   production.tests.sh          builds the images from the source
 #   production.tests.sh 1.2.3    takes the published ones of that version
 # KEEP=true leaves everything for a look
@@ -12,8 +12,9 @@ version=${1:-}
 work=$(mktemp -d)
 one=vh-compose-one
 two=vh-compose-two
-helpers=(vh-compose-mirror vh-compose-acme vh-compose-tools vh-compose-listener)
-bridges=(vh-compose-delivered vh-compose-plain)
+three=vh-compose-three
+helpers=(vh-compose-mirror vh-compose-acme vh-compose-tools vh-compose-listener vh-compose-postgresql vh-compose-dependency-track vh-compose-other-proxy)
+bridges=(vh-compose-delivered vh-compose-plain vh-compose-other)
 wiki=docs/wiki/One-server.md
 nginx=docker.io/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 
@@ -29,7 +30,7 @@ remove() {
   docker rm --force --volumes "${helpers[@]}" > /dev/null 2>&1 || true
   docker network rm "${bridges[@]}" > /dev/null 2>&1 || true
   local project
-  for project in "$one" "$two"; do
+  for project in "$one" "$two" "$three"; do
     docker ps --all --quiet --filter "label=com.docker.compose.project=$project" | xargs -r docker rm --force --volumes > /dev/null
     docker network ls --quiet --filter "label=com.docker.compose.project=$project" | xargs -r docker network rm > /dev/null
     docker volume ls --quiet --filter "label=com.docker.compose.project=$project" | xargs -r docker volume rm > /dev/null
@@ -39,7 +40,9 @@ finish() {
   local status=$?
   if [ "$status" -ne 0 ]; then
     step "Failed. What the parts say"
-    docker ps --all --format 'table {{.Names}}\t{{.Status}}' || true
+    docker ps --all --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' || true
+    # Only root sees the programs of others
+    sudo -n ss -ltnp || ss -ltnp || true
     for name in $(docker ps --all --filter name=vh-compose- --format '{{.Names}}'); do
       echo "-- $name"
       docker logs --tail 5 "$name" 2>&1 | cut -c 1-400 || true
@@ -402,6 +405,10 @@ dependency-track-plugin database dependency-track-database 5432 closed
 LINES
 # From another network of the computer, as from another computer, only the proxy
 test "$(connect bridge "$address" 443)" = open
+# The hub and the plugin for Dependency-Track have no way out, not even to this computer
+for part in hub dependency-track-plugin; do
+  test "$(connect "container:$(id "$part")" "$address" 443)" = closed || fail "$part has a way out"
+done
 expect bridge "$(id hub)" "${one}_front" 8080 closed
 expect bridge "$(id dependency-track)" "${one}_internet" 8080 closed
 expect bridge "$(id database)" "${one}_hub-database" 5432 closed
@@ -429,7 +436,13 @@ state() {
 }
 state > "$work/before"
 from_now
+# An installation of a version without this file always included both
+mv last-start "$work/last-start"
+set_to VARDHALL_POSTGRESQL_INSTALL false
+refused "The data until now stay in the volume ${one}_database" ./start.sh
+set_to VARDHALL_POSTGRESQL_INSTALL true
 time ./start.sh
+same "$work/last-start" last-start "It notes something else"
 state | same "$work/before" - "Something changed"
 again
 shows 'api/vulnerabilities?use=Newest' "$finding"
@@ -574,11 +587,15 @@ set_to COMPOSE_PROJECT_NAME "$two"
 set_to TEST_NETWORK 10.213.44
 set_to VARDHALL_PROXY_NETWORK 10.213.43.0/28
 commands 'dropdb --force' | sed "s#^folder=.*#folder=$backup#" > "$work/restore.sh"
-# Somebody who starts it before the secrets are back gets others, and has to begin again
+same "$backup/last-start" last-start "It did not come back"
 mv secrets "$work/secrets"
+refused 'is missing, but it belongs to the data' ./start.sh database
+# Somebody who starts it before the files are back gets other secrets, and has to begin again
+mv last-start "$work/last-start"
 ./start.sh database > /dev/null 2>&1
 rm -r secrets
 mv "$work/secrets" secrets
+mv "$work/last-start" last-start
 refused 'Not everything started' bash "$work/restore.sh"
 commands 'docker compose down --volumes' | bash 2> /dev/null
 # Only a newer backup is refused. The others get as far as start.sh, which compares the files with .env
@@ -617,6 +634,28 @@ bash "$work/restore.sh" > "$work/said" 2>&1 || {
   fail "The restore over data"
 }
 data | same "$work/data" - "The data are different"
+
+step "Only the volume of the database is deleted, as for a new major version of PostgreSQL"
+notes() { docker run --rm --volume "${two}_closed:/closed:ro" vardhall-tools:compose-test ls /closed | xargs; }
+test "$(notes)" = 'registries tables'
+names() { docker volume ls --quiet | sort; }
+names > "$work/volumes"
+docker compose down 2> /dev/null
+names | same "$work/volumes" - "\"down\" leaves or deletes a volume"
+docker volume rm "${two}_database" > /dev/null
+# The next database can only come from start.sh, which first deletes the notes about the one before
+./start.sh database > /dev/null 2>&1
+test -z "$(notes)" || fail "There are notes about a database that is gone: $(notes)"
+from_now
+docker compose up --no-deps --detach dependency-track 2> /dev/null
+sleep 5
+says dependency-track 'does not start, because it is not sure that its public package registries are off'
+bash "$work/restore.sh" > "$work/said" 2>&1 || {
+  cat "$work/said"
+  fail "The restore in a new volume"
+}
+data | same "$work/data" - "The data are different"
+test "$(notes)" = 'registries tables'
 
 step "An automatic certificate, other ports on all addresses, and no files of its own"
 cat > "$work/acme" <<'CADDY'
@@ -659,5 +698,299 @@ rm -r own/support-dates.json own/rules own/plugins.env own/dependency-track.json
 curl --silent --head --resolve "vardhall.example.com:18080:$address" http://vardhall.example.com:18080/ | tr -d '\r' | grep -i '^location: https://vardhall.example.com/$'
 curl --silent --fail --output /dev/null --cacert "$work/ca.crt" --resolve "vardhall.example.com:18446:$address" https://vardhall.example.com:18446/
 curl --silent --fail --output /dev/null --cacert "$work/ca.crt" --resolve "vardhall.example.com:18446:127.0.0.1" https://vardhall.example.com:18446/
+
+step "Your own PostgreSQL and Dependency-Track"
+docker compose stop > /dev/null 2>&1
+sql_there() { docker exec vh-compose-postgresql psql --port 18447 --username postgres --no-psqlrc --no-align --tuples-only --set ON_ERROR_STOP=1 --dbname "$1" --command "$2"; }
+certificate postgresql.example.com postgresql
+certificate dependency-track.example.com dependency-track
+mkdir "$work/postgresql"
+cp "$work/postgresql.crt" "$work/postgresql.key" "$work/postgresql"
+chmod -R a+rX "$work/postgresql"
+# PostgreSQL wants to own its key
+docker run --detach --name vh-compose-postgresql --network host --volume "$work/postgresql:/tls:ro" --env POSTGRES_PASSWORD=invented --entrypoint bash \
+  "$(sed -n 's/^ *image: \(.*postgres:.*\)/\1/p' compose.yaml)" \
+  -c 'mkdir /keys && install -o postgres -m 600 /tls/* /keys && exec docker-entrypoint.sh postgres -c port=18447 -c ssl=on -c ssl_cert_file=/keys/postgresql.crt -c ssl_key_file=/keys/postgresql.key' > /dev/null
+for _ in $(seq 60); do
+  # The first server, which makes the data, does not listen for others
+  if docker exec vh-compose-postgresql pg_isready --quiet --host 127.0.0.1 --port 18447; then break; fi
+  sleep 1
+done
+# The third one is for the other Dependency-Track. The characters are those that Compose or Java could change
+password='Inv$ented "1'"'"'#%{x}'
+doubled=$(sed "s/'/''/g" <<< "$password")
+for name in vardhall:vh_account dtrack:dt_account other:other; do
+  sql_there postgres "CREATE ROLE ${name#*:} LOGIN PASSWORD '$doubled'" > /dev/null
+  sql_there postgres "CREATE DATABASE ${name%:*} OWNER ${name#*:}" > /dev/null
+done
+accounts() { sql_there postgres "SELECT rolname, rolpassword FROM pg_authid ORDER BY 1; SELECT datname FROM pg_database ORDER BY 1"; }
+accounts > "$work/accounts"
+
+docker network create --internal --subnet 10.213.47.0/28 --gateway 10.213.47.1 vh-compose-other > /dev/null
+docker run --detach --name vh-compose-dependency-track --network vh-compose-other --env DT_DATASOURCE_URL="jdbc:postgresql://10.213.47.1:18447/other?sslmode=require" \
+  --env DT_DATASOURCE_USERNAME=other --env DT_DATASOURCE_PASSWORD="$password" --env DT_SECRET_MANAGEMENT_DATABASE_KEK="$(openssl rand -base64 32)" \
+  "$(sed -n 's/^ *image: .*\(docker.io\/dependencytrack.*\)/\1/p' compose.yaml)" > /dev/null
+other=$(address_in vh-compose-dependency-track vh-compose-other)
+docker run --rm --network vh-compose-other --user "$(command id -u)" --volume "$PWD/files:/files:ro" --volume "$work/keys:/keys" --env VARDHALL_DEPENDENCY_TRACK_PASSWORD=invented-password_of-the-other \
+  "yextly/vardhall-dependency-track-plugin:$version" prepare "--dependency-track=http://$other:8080" --settings=/files/dependency-track.json --key-file=/keys/reading-key
+cat > "$work/other.conf" <<NGINX
+events {}
+http {
+  client_max_body_size 200m;
+  server {
+    listen 18448 ssl;
+    ssl_certificate /tls/dependency-track.crt;
+    ssl_certificate_key /tls/dependency-track.key;
+    location / { proxy_pass http://$other:8080; }
+  }
+}
+NGINX
+cp "$work/dependency-track.crt" "$work/dependency-track.key" "$work/tls"
+chmod -R a+rX "$work/tls" "$work/other.conf"
+docker run --detach --name vh-compose-other-proxy --network host --volume "$work/other.conf:/etc/nginx/nginx.conf:ro" --volume "$work/tls:/tls:ro" "$nginx" > /dev/null
+
+place three
+cp .env.example .env
+set_to COMPOSE_PROJECT_NAME "$three"
+set_to COMPOSE_FILE "compose.yaml:$source/tests/compose/offline.yaml:$source/tests/compose/own-parts.yaml"
+set_to TEST_NETWORK 10.213.46
+set_to TEST_DATABASE_NETWORK 10.213.48
+set_to TEST_ADDRESS "$address"
+set_to VARDHALL_LISTEN "$address"
+set_to VARDHALL_PROXY_NETWORK 10.213.45.0/28
+set_to VARDHALL_HOST vardhall.example.com
+set_to VARDHALL_CERTIFICATE own
+set_to VARDHALL_KUBERNETES_VERSION 1.33
+cp -r "$work/one/vardhall-compose/own" .
+mv own/dependency-track.json "$work/settings.json"
+set_to VARDHALL_POSTGRESQL_INSTALL no
+refused 'service "no" not found in files/true-or-false.yaml' ./start.sh
+set_to VARDHALL_POSTGRESQL_INSTALL true
+mkdir own/postgresql own/dependency-track
+refused 'own/postgresql has no effect' ./start.sh
+set_to VARDHALL_POSTGRESQL_INSTALL false
+refused 'own/postgresql/connection is missing' ./start.sh
+connection="Host=postgresql.example.com;Port=18447;Database=vardhall;Username=vh_account;Password='$doubled';SSL Mode=VerifyFull;Maximum Pool Size=50"
+echo "${connection/postgresql.example.com/localhost}" > own/postgresql/connection
+refused 'leads to the container itself' ./start.sh
+echo "${connection/Password/Other}" > own/postgresql/connection
+refused 'own/postgresql/connection has no password' ./start.sh
+echo "$connection" > own/postgresql/connection
+refused 'own/postgresql/dependency-track-username is missing' ./start.sh
+set_to VARDHALL_DEPENDENCY_TRACK_ADDRESS https://dependency-track.example.com:18448
+echo dt_account > own/postgresql/dependency-track-username
+echo "$password" > own/postgresql/dependency-track-password
+echo 'jdbc:postgresql://postgresql.example.com:18447/dtrack?sslmode=verify-full&sslrootcert=/certificates/none.crt' > own/postgresql/dependency-track-url
+refused 'sslrootcert in own/postgresql/dependency-track-url' ./start.sh
+sed -i 's/none/ca/' own/postgresql/dependency-track-url
+refused 'VARDHALL_DEPENDENCY_TRACK_ADDRESS in the file .env has no effect' ./start.sh
+set_to VARDHALL_DEPENDENCY_TRACK_INSTALL false
+refused 'own/postgresql/dependency-track-url has no effect' ./start.sh
+mkdir "$work/kept"
+mv own/postgresql/dependency-track-* "$work/kept"
+refused 'own/dependency-track/reading-key is missing' ./start.sh
+cp "$work/keys/reading-key" own/dependency-track/reading-key
+set_to VARDHALL_DEPENDENCY_TRACK_DESTINATIONS external
+refused 'VARDHALL_DEPENDENCY_TRACK_DESTINATIONS in the file .env has no effect' ./start.sh
+set_to VARDHALL_DEPENDENCY_TRACK_DESTINATIONS ''
+refused 'only everything can be started' ./start.sh database
+test -z "$(docker compose ps --all --quiet)"
+
+parts() { docker compose ps --all --format '{{.Service}}' | sort | xargs; }
+first_visit() {
+  visit=$(commands 'recover --account admin' | bash | grep '^link#\|/link#' | tail -1)
+  tools pwsh -NoProfile /test/visit.ps1 -Hub https://vardhall.example.com -Link "$visit" -Address "$address"
+}
+other_state() { sql_there other 'SELECT count(*) FROM "APIKEY"; SELECT "TYPE", "IDENTIFIER", "ENABLED" FROM "REPOSITORY" ORDER BY 1, 2'; }
+project_there() { test "$(sql_there "$1" "SELECT count(*) FROM \"PROJECT\" WHERE \"NAME\" LIKE '%shop-cart' AND \"VERSION\" = '$2'")" = 1 || fail "$1 has no shop-cart $2"; }
+encrypted() { test "$(sql_there postgres "SELECT bool_and(ssl) FROM pg_stat_ssl JOIN pg_stat_activity USING (pid) WHERE usename = '$1'")" = t || fail "$1 is not encrypted"; }
+other_state > "$work/other-state"
+# The attempts with the included parts made theirs
+rm -r secrets
+time ./start.sh 2> /dev/null
+test "$(parts)" = 'dependency-track-plugin end-of-life-plugin files fixed-versions-plugin hub kubernetes-plugin proxy setup' || fail "The parts are: $(parts)"
+test "$(ls secrets)" = plugin.env
+first_visit
+upload shop-cart-3.1.0.cdx.json registry.example.com/web/shop-cart 3.1.0
+project_there other 3.1.0
+encrypted vh_account
+running | grep -v '^dependency-track-plugin ' > "$work/before"
+./start.sh > /dev/null 2>&1
+running | grep -v '^dependency-track-plugin ' | same "$work/before" - "Something changed"
+other_state | same "$work/other-state" - "The other Dependency-Track was changed"
+# The last backup, and what it says
+saved() {
+  commands './backup.sh' | bash > "$work/said" 2>&1
+  grep "$1" "$work/said"
+  if grep 'is complete' "$work/said"; then fail "It is not complete"; fi
+  for backup in "$PWD"/backups/20*; do :; done
+  sleep 1
+}
+saved 'does NOT have the databases on your own PostgreSQL, and the data of your own Dependency-Track. Back'
+test "$(ls "$backup")" = "$(printf 'last-start\nown\nsecrets\nversion')"
+set_to VARDHALL_DEPENDENCY_TRACK_INSTALL true
+refused 'No backup was made. VARDHALL_DEPENDENCY_TRACK_INSTALL in the file .env is not what the last ./start.sh used' ./backup.sh
+set_to VARDHALL_DEPENDENCY_TRACK_INSTALL false
+
+# A switch that is different from the last start. Then ./start.sh says which one, and where the data until now stay
+other_switch() {
+  running > "$work/before"
+  cp last-start "$work/last-start"
+  refused "VARDHALL_$1_INSTALL is $2 in the file .env now, and was not at the last start. The data until now stay in $3." ./start.sh
+  running | same "$work/before" - "Something changed"
+  same "$work/last-start" last-start "It was noted"
+}
+other_switch_after_down() {
+  other_switch "$@"
+  docker compose down 2> /dev/null
+  other_switch "$@"
+}
+dependency_track_is() {
+  if [ "$1" = included ]; then
+    mv own/dependency-track "$work/kept-key"
+    cp "$work/settings.json" own/dependency-track.json
+    set_to VARDHALL_DEPENDENCY_TRACK_ADDRESS ''
+    set_to VARDHALL_DEPENDENCY_TRACK_DESTINATIONS external,mirror.example.com
+    set_to VARDHALL_DEPENDENCY_TRACK_INSTALL true
+  else
+    mv "$work/kept-key" own/dependency-track
+    rm own/dependency-track.json
+    set_to VARDHALL_DEPENDENCY_TRACK_ADDRESS https://dependency-track.example.com:18448
+    set_to VARDHALL_DEPENDENCY_TRACK_DESTINATIONS ''
+    set_to VARDHALL_DEPENDENCY_TRACK_INSTALL false
+  fi
+}
+restore() {
+  sed "s#^folder=.*#folder=$1#" "$work/restore.sh" | bash > "$work/said" 2>&1 || {
+    cat "$work/said"
+    fail "The restore of $1"
+  }
+}
+project_here() { test "$(sql dtrack "SELECT count(*) FROM \"PROJECT\" WHERE \"NAME\" LIKE '%shop-cart' AND \"VERSION\" = '$1'")" = 1 || fail "The included Dependency-Track has no shop-cart $1"; }
+people='SELECT "Id", "UserName" FROM accounts ORDER BY 1'
+
+step "PostgreSQL is the included one again, with other data"
+mv own/postgresql "$work/kept-postgresql"
+set_to VARDHALL_POSTGRESQL_INSTALL true
+other_switch POSTGRESQL true 'your own PostgreSQL'
+time ./start.sh change 2> /dev/null
+refused '.env says the same as at the last start' ./start.sh change
+test -z "$(docker compose ps --all --quiet dependency-track trust tables registries prepare)" || fail "The included Dependency-Track is there"
+test "$(xargs <<< "$(ls secrets)")" = 'dependency-track-database-password plugin.env vardhall-database-password'
+first_visit
+upload shop-cart-3.2.0.cdx.json registry.example.com/web/shop-cart 3.2.0
+project_there other 3.2.0
+sql vardhall "$people" > "$work/people"
+saved 'does NOT have the data of your own Dependency-Track. Back'
+restore "$backup"
+sql vardhall "$people" | same "$work/people" - "The accounts are different"
+# Somebody starts it without ./start.sh, and then goes back
+set_to VARDHALL_POSTGRESQL_INSTALL false
+if docker compose up --detach 2> /dev/null; then fail "It started without ./start.sh"; fi
+set_to VARDHALL_POSTGRESQL_INSTALL true
+./start.sh > /dev/null 2>&1
+sql vardhall "$people" | same "$work/people" - "The accounts are different"
+
+step "The included Dependency-Track after your own, which never had its secrets"
+dependency_track_is included
+other_switch_after_down DEPENDENCY_TRACK true 'your own Dependency-Track'
+from_now
+./start.sh change 2> /dev/null
+says registries 'Only the registries of the settings can be on'
+test "$(ls secrets | wc -l)" = 5
+upload shop-cart-3.1.0.cdx.json registry.example.com/web/shop-cart 3.1.0
+project_here 3.1.0
+
+step "The data go to your own PostgreSQL, with the commands of the wiki"
+# The commands for one database, with the names of this test. The first argument is the folder
+client() {
+  {
+    echo "folder=$1"
+    commands 'client()' | sed "/^folder=/d; s/--tty/--env PGPASSWORD --add-host postgresql.example.com:$address/; s/port=5432/port=18447/; s/user=vardhall/user=$4/; s/postgresql\.crt/ca.crt/"
+    commands "client $2" | sed "s/vardhall/$3/g"
+  } > "$work/client.sh"
+  PGPASSWORD=$password bash -e "$work/client.sh"
+}
+docker compose stop proxy 2> /dev/null
+commands './backup.sh' | bash | grep 'is complete'
+for backup in "$PWD"/backups/20*; do :; done
+docker compose stop 2> /dev/null
+sql_there postgres 'DROP DATABASE vardhall WITH (FORCE)' > /dev/null
+sql_there postgres 'CREATE DATABASE vardhall OWNER vh_account' > /dev/null
+client "$backup" pg_restore vardhall vh_account
+client "$backup" pg_restore dtrack dt_account
+mv "$work/kept-postgresql" own/postgresql
+cp "$work"/kept/* own/postgresql
+set_to VARDHALL_POSTGRESQL_INSTALL false
+other_switch_after_down POSTGRESQL false "the volume ${three}_database"
+from_now
+./start.sh change 2> /dev/null
+says registries 'Only the registries of the settings can be on'
+test "$(sql_there dtrack 'SELECT count(*) FROM "REPOSITORY" WHERE "ENABLED"')" = 0
+test -z "$(docker compose ps --all --quiet database databases)" || fail "The included PostgreSQL is there"
+sql_there vardhall "$people" | same "$work/people" - "The accounts are different"
+project_there dtrack 3.1.0
+encrypted vh_account
+encrypted dt_account
+# The secrets belong to the data, with and without containers
+mv secrets/secret-store-key "$work/secret"
+refused 'The file secrets/secret-store-key is missing, but it belongs to the data' ./start.sh
+docker compose down 2> /dev/null
+refused 'The file secrets/secret-store-key is missing, but it belongs to the data' ./start.sh
+test ! -e secrets/secret-store-key
+mv "$work/secret" secrets/secret-store-key
+./start.sh > /dev/null 2>&1
+docker compose restart > /dev/null 2>&1
+for _ in $(seq 60); do
+  if upload shop-cart-3.2.0.cdx.json registry.example.com/web/shop-cart 3.2.0 2> /dev/null; then break; fi
+  sleep 3
+done
+project_there dtrack 3.2.0
+# A restore into the same address, of a database with a registry that is on
+docker compose stop > /dev/null 2>&1
+sql_there dtrack "UPDATE \"REPOSITORY\" SET \"ENABLED\" = true WHERE \"IDENTIFIER\" = 'nuget-gallery'" > /dev/null
+from_now
+./start.sh > /dev/null 2>&1
+says registries NUGET/nuget-gallery
+test "$(sql_there dtrack 'SELECT count(*) FROM "REPOSITORY" WHERE "ENABLED"')" = 0
+saved 'does NOT have the databases on your own PostgreSQL. Back'
+accounts | same "$work/accounts" - "The accounts or databases were changed"
+
+step "The data come back to the included PostgreSQL, with the commands of the wiki"
+docker compose down 2> /dev/null
+mv own/postgresql "$work/kept-postgresql"
+set_to VARDHALL_POSTGRESQL_INSTALL true
+other_switch POSTGRESQL true 'your own PostgreSQL'
+./start.sh change > /dev/null 2>&1
+docker compose stop proxy 2> /dev/null
+commands './backup.sh' | bash | grep 'is complete'
+for backup in "$PWD"/backups/20*; do :; done
+cp -r "$backup" backups/way-back
+rm backups/way-back/{vardhall,dtrack}.dump
+client backups/way-back pg_dump vardhall vh_account
+client backups/way-back pg_dump dtrack dt_account
+restore backups/way-back
+sql vardhall "$people" | same "$work/people" - "The accounts are different"
+project_here 3.2.0
+test "$(sql dtrack "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'dtrack'")" = 0
+upload shop-cart-3.1.0.cdx.json registry.example.com/web/shop-cart 3.1.0
+
+step "Dependency-Track is your own again"
+dependency_track_is own
+other_switch_after_down DEPENDENCY_TRACK false "the volume ${three}_database"
+./start.sh change > /dev/null 2>&1
+sql vardhall "$people" | same "$work/people" - "The accounts are different"
+upload shop-cart-3.1.0.cdx.json registry.example.com/web/shop-cart 3.1.0
+project_there other 3.1.0
+other_state | same "$work/other-state" - "The other Dependency-Track was changed"
+# A backup that was made with the other value
+sed "s#^folder=.*#folder=$backup#" "$work/restore.sh" > "$work/refused.sh"
+refused 'VARDHALL_DEPENDENCY_TRACK_INSTALL=true' bash "$work/refused.sh"
+sql vardhall "$people" | same "$work/people" - "The accounts are different"
+# Not needed now, but it still belongs to the data in the volume
+rm secrets/secret-store-key
+./start.sh > /dev/null 2>&1
+dependency_track_is included
+refused 'The file secrets/secret-store-key is missing, but it belongs to the data' ./start.sh change
 
 step "Everything is right"

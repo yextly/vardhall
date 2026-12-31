@@ -15,6 +15,10 @@ x-once: &once
   restart: "no"
   healthcheck: { disable: true }
 
+# Every command of Compose reads the switches from .env, so "restart" and "down" by hand do the same as start.sh
+x-with-postgresql: &with-postgresql { file: files/true-or-false.yaml, service: "${VARDHALL_POSTGRESQL_INSTALL:-true}" }
+x-with-dependency-track: &with-dependency-track { file: files/true-or-false.yaml, service: "${VARDHALL_DEPENDENCY_TRACK_INSTALL:-true}" }
+
 x-postgresql: &postgresql
   image: docker.io/library/postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
   user: "999:999"
@@ -27,9 +31,8 @@ x-dependency-track: &dependency-track
   user: "1000:0"
   tmpfs: ["/tmp:exec"]
   mem_limit: 4g
+  # files/dependency-track.sh sets the address of the database and the account
   environment: &dependency-track-variables
-    DT_DATASOURCE_URL: jdbc:postgresql://database:5432/dtrack
-    DT_DATASOURCE_USERNAME: dtrack
     # Dependency-Track replaces them by the content of the files
     DT_DATASOURCE_PASSWORD: $${file::/given/files/dependency-track-database-password}
     DT_SECRET_MANAGEMENT_DATABASE_KEK: $${file::/given/files/secret-store-key}
@@ -41,8 +44,8 @@ x-dependency-track: &dependency-track
 x-hub: &hub
   image: docker.io/yextly/vardhall-hub:${VARDHALL_VERSION:?Write the version of the release into the file .env}
   mem_limit: 2g
-  environment:
-    VARDHALL_DATABASE: Host=database;Database=vardhall;Username=vardhall;Passfile=/given/files/vardhall-database;Maximum Pool Size=50
+  environment: &trusts-certificates { SSL_CERT_DIR: "/etc/ssl/certs:/shared/files/certificates" }
+  volumes: ["hub-files:/given:ro", "shared:/shared:ro"]
 
 x-source-plugin: &source-plugin
   <<: *closed
@@ -51,7 +54,7 @@ x-source-plugin: &source-plugin
     - &plugin-key { path: secrets/plugin.env, required: false }
     # start.sh writes the files in this folder. They make Compose start a part again after a change of its files
     - &certificates { path: given/certificates.env, required: false }
-  environment: { SSL_CERT_DIR: "/etc/ssl/certs:/shared/files/certificates" }
+  environment: *trusts-certificates
   volumes: ["shared:/shared:ro"]
   depends_on:
     files: { condition: service_completed_successfully }
@@ -101,9 +104,13 @@ services:
       - --false-alarms:dotnet-previews=${VARDHALL_FALSE_ALARMS_DOTNET_PREVIEWS:-on}
       - --kubernetes-version=${VARDHALL_KUBERNETES_VERSION:-}
     # The second one has the options for your own support dates and rules, when there are any
-    env_file: [*plugin-key, { path: given/hub.env, required: false }]
+    env_file:
+      - *plugin-key
+      - { path: given/hub.env, required: false }
+      # VARDHALL_DATABASE. Without "raw", Compose would change some passwords
+      - &hub-database { path: given/database.env, required: false, format: raw }
+      - *certificates
     networks: [front, hub-database, dependency-track-plugin, end-of-life-plugin, fixed-versions-plugin, kubernetes-plugin]
-    volumes: ["hub-files:/given:ro"]
     depends_on:
       setup: { condition: service_completed_successfully }
 
@@ -112,25 +119,30 @@ services:
     <<: [*hub, *once]
     command: [setup, --password-file=/first/password.txt]
     tmpfs: [/tmp, "/first:uid=1654,mode=0700"]
+    env_file: [*hub-database]
     networks: [hub-database]
-    volumes: ["hub-files:/given:ro"]
     depends_on:
+      files: { condition: service_completed_successfully }
       database: { condition: service_healthy }
 
   dependency-track-plugin:
     <<: *closed
     image: &dependency-track-plugin docker.io/yextly/vardhall-dependency-track-plugin:${VARDHALL_VERSION}
-    command: [--dependency-track=http://dependency-track:8080, --key-file=/reading-key/key]
+    command: ["--dependency-track=${VARDHALL_DEPENDENCY_TRACK_ADDRESS:-http://dependency-track:8080}", --key-file=/reading-key/key]
     mem_limit: 2g
-    env_file: [*plugin-key]
+    env_file: [*plugin-key, *certificates]
+    environment: *trusts-certificates
     networks: [dependency-track-plugin, sources]
-    volumes: ["reading-key:/reading-key:ro"]
+    # The key is from "prepare", or for your own Dependency-Track from "files"
+    volumes: ["reading-key:/reading-key:ro", "shared:/shared:ro"]
     depends_on:
+      files: { condition: service_completed_successfully }
       prepare: { condition: service_completed_successfully }
 
   # Sets the password of the administrator, applies the settings, and makes a new key for the plugin
   prepare:
     <<: *once
+    extends: *with-dependency-track
     image: *dependency-track-plugin
     command: [prepare, --dependency-track=http://dependency-track:8080, --settings=/shared/files/dependency-track.json, --key-file=/reading-key/key]
     mem_limit: 512m
@@ -160,6 +172,7 @@ services:
 
   dependency-track:
     <<: [*dependency-track, *closed]
+    extends: *with-dependency-track
     entrypoint: [/sbin/tini, --, sh, /shared/files/dependency-track.sh, server]
     command: []
     environment:
@@ -173,8 +186,9 @@ services:
       - shared:/shared:ro
       - trust:/trust:ro
       - dependency-track:/data
-      - { type: volume, source: database, target: /closed, read_only: true, volume: { subpath: closed } }
-    env_file: [*certificates]
+      - closed:/closed:ro
+      - &certificates-here { type: volume, source: shared, target: /certificates, read_only: true, volume: { subpath: files/certificates } }
+    env_file: [*certificates, { path: given/dependency-track.env, required: false }]
     stop_grace_period: 2m
     healthcheck:
       test: [CMD, wget, -q, -T, "5", -O, /dev/null, http://127.0.0.1:9000/health/live]
@@ -188,13 +202,14 @@ services:
   # Java does not read a directory of certificates
   trust:
     <<: [*dependency-track, *once]
+    extends: *with-dependency-track
     entrypoint: [sh, /shared/files/trust.sh]
     command: []
     environment: {}
     network_mode: none
     volumes:
       - shared:/shared:ro
-      - { type: volume, source: shared, target: /certificates, read_only: true, volume: { subpath: files/certificates } }
+      - *certificates-here
       - trust:/trust
     depends_on:
       files: { condition: service_completed_successfully }
@@ -202,6 +217,7 @@ services:
   # Only updates the tables of Dependency-Track, and ends
   tables:
     <<: [*dependency-track, *once]
+    extends: *with-dependency-track
     entrypoint: [/sbin/tini, --, sh, /shared/files/dependency-track.sh, tables]
     command: []
     environment:
@@ -214,7 +230,8 @@ services:
       - shared:/shared:ro
       - trust:/trust:ro
       - dependency-track:/data
-      - &closed-registries { type: volume, source: database, target: /closed, volume: { subpath: closed } }
+      - closed:/closed
+      - *certificates-here
     depends_on:
       database: { condition: service_healthy }
       trust: { condition: service_completed_successfully }
@@ -222,29 +239,36 @@ services:
   # Without its success, Dependency-Track does not start, and cannot ask a public registry
   registries:
     <<: [*postgresql, *once]
+    extends: *with-dependency-track
     entrypoint: [sh, -ec]
     command:
       - |
-        # In tables that are not up to date, it would prove nothing
-        if [ "$$(cat /closed/tables)" != "$$IMAGE" ]; then
+        # In tables that are not up to date, or in those of another database, it would prove nothing
+        proof="$$IMAGE $$(sha256sum < /given/files/dependency-track-url)"
+        if [ "$$(cat /closed/tables)" != "$$proof" ]; then
           echo "The tables of Dependency-Track are not up to date. Run ./start.sh" >&2
           exit 1
         fi
+        export DT_DATASOURCE_URL="$$(cat /given/files/dependency-track-url)" PGUSER="$$(cat /given/files/dependency-track-username)"
         PGPASSWORD=$$(cat /given/files/dependency-track-database-password) sh /shared/files/close-registries.sh
         # Dependency-Track looks for it
-        echo "$$IMAGE" > /closed/registries
-    environment: { DT_DATASOURCE_URL: "jdbc:postgresql://database:5432/dtrack", PGUSER: dtrack, IMAGE: *dependency-track-image }
+        echo "$$proof" > /closed/registries
+    environment: { IMAGE: *dependency-track-image }
+    # The image has a volume for data. Without this, each "down" leaves an empty one
+    tmpfs: &without-data [/tmp, /var/lib/postgresql]
     networks: [dependency-track-database]
     volumes:
       - database-files:/given:ro
       - shared:/shared:ro
       - { type: volume, source: shared, target: /settings, read_only: true, volume: { subpath: files } }
-      - *closed-registries
+      - closed:/closed
+      - *certificates-here
     depends_on:
       tables: { condition: service_completed_successfully }
 
   database:
     <<: [*postgresql, *closed]
+    extends: *with-postgresql
     entrypoint: [postgres]
     tmpfs: &database-folders [/tmp, "/var/run/postgresql:uid=999,mode=0755"]
     networks: [hub-database, dependency-track-database]
@@ -262,6 +286,7 @@ services:
   # Makes the databases, the first time
   databases:
     <<: [*postgresql, *once]
+    extends: *with-postgresql
     entrypoint: [sh, -ec]
     command:
       - |
@@ -279,11 +304,16 @@ services:
       <<: [*postgresql, *once]
       entrypoint: [bash, /files/copy.sh]
       user: "0:0"
+      tmpfs: *without-data
       network_mode: none
       environment:
         STARTED_BY: ${VARDHALL_STARTED_BY:-}
         VARDHALL_HOST: ${VARDHALL_HOST}
         VARDHALL_CERTIFICATE: ${VARDHALL_CERTIFICATE}
+        VARDHALL_POSTGRESQL_INSTALL: ${VARDHALL_POSTGRESQL_INSTALL:-true}
+        VARDHALL_DEPENDENCY_TRACK_INSTALL: ${VARDHALL_DEPENDENCY_TRACK_INSTALL:-true}
+        VARDHALL_DEPENDENCY_TRACK_ADDRESS: ${VARDHALL_DEPENDENCY_TRACK_ADDRESS:-}
+        VARDHALL_DEPENDENCY_TRACK_DESTINATIONS: ${VARDHALL_DEPENDENCY_TRACK_DESTINATIONS:-}
     command: []
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     volumes:
@@ -298,6 +328,7 @@ services:
       - database:/out/database
       - dependency-track:/out/dependency-track
       - trust:/out/trust
+      - closed:/out/closed
       - reading-key:/out/reading-key
       - proxy:/out/proxy
 
@@ -312,10 +343,18 @@ services:
   # For start.sh, before the tables can change. Dependency-Track does not start again until "tables" and "registries" have ended well
   forget:
     <<: *files
-    entrypoint: [rm, -f, /database/closed/tables, /database/closed/registries]
+    entrypoint: [rm, -f, /closed/tables, /closed/registries]
     profiles: [check]
     cap_add: [DAC_OVERRIDE]
-    volumes: ["database:/database"]
+    volumes: ["closed:/closed"]
+
+  # For start.sh. Says "data" when the volume has databases, because it can also be there without
+  look:
+    <<: *files
+    entrypoint: [bash, -c, "if compgen -G '/database/*/docker/PG_VERSION' > /dev/null; then echo data; fi"]
+    profiles: [check]
+    cap_add: [DAC_OVERRIDE]
+    volumes: ["database:/database:ro"]
 
 networks:
   # The hub believes what comes from here about the address of a client, so only the proxy is in it
@@ -328,9 +367,10 @@ networks:
   end-of-life-plugin: { internal: true }
   fixed-versions-plugin: { internal: true }
   kubernetes-plugin: { internal: true }
-  sources: { internal: true }
-  hub-database: { internal: true }
-  dependency-track-database: { internal: true }
+  # These three lead outside only when what they are for is your own
+  sources: { internal: "${VARDHALL_DEPENDENCY_TRACK_INSTALL:-true}" }
+  hub-database: { internal: "${VARDHALL_POSTGRESQL_INSTALL:-true}" }
+  dependency-track-database: { internal: "${VARDHALL_POSTGRESQL_INSTALL:-true}" }
   # Only for the way out. The parts in it do not reach each other
   internet: { driver_opts: { com.docker.network.bridge.enable_icc: "false" } }
 
@@ -346,4 +386,5 @@ volumes:
   database-files:
   dependency-track-files:
   trust:
+  closed:
   reading-key:
