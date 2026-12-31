@@ -53,7 +53,7 @@ internal sealed class DotNetCollector
             using var stream = new MemoryStream(application.DependenciesJson);
             return reader.Read(stream);
         }
-        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or ArgumentException)
         {
             throw new CollectionException($"The deps.json file of \"{application.Name}\" cannot be read: {ex.Message}", ex);
         }

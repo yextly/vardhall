@@ -51,6 +51,17 @@ public sealed class DotNetCollectorTests : IDisposable
     }
 
     [Theory]
+    [InlineData("""{ "x/1": { "type": "package" }, "x/1": { "type": "package" } }""")]
+    [InlineData("""{ "x": { "type": "package" } }""")]
+    public void ADamagedListOfDependenciesFails(string libraries)
+    {
+        SampleManifests.WriteApplication(_folder);
+        _folder.Write("App.deps.json", $$"""{ "runtimeTarget": { "name": "net" }, "targets": { "net": { "x/1": {} } }, "libraries": {{libraries}} }""");
+
+        Assert.Contains("cannot be read", Assert.Throws<CollectionException>(Collect).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("Added.dll")]
     [InlineData("plugins/Added.dll")]
     [InlineData("libadded.so.1.2")]

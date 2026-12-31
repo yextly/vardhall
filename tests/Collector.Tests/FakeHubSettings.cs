@@ -9,6 +9,8 @@ internal sealed class FakeHubSettings : HttpMessageHandler
 {
     public List<JsonObject> Registries { get; } = [CreateRegistry("NPM", "npm-public-registry"), CreateRegistry("NUGET", "nuget-gallery")];
 
+    public bool HasEachPropertyTwice { get; set; }
+
     public Dictionary<string, string?> Properties { get; } = new() { ["maintenance/days"] = "90", ["maintenance/type"] = null };
 
     public Dictionary<string, JsonObject> Extensions { get; } = new()
@@ -56,7 +58,7 @@ internal sealed class FakeHubSettings : HttpMessageHandler
             {
                 "/v1/repository" => Answer(ToArray(Registries), Registries.Count),
                 "/v1/policy" => Answer(ToArray(Policies), Policies.Count),
-                "/v1/configProperty" => Answer(ToArray(Properties.Select(x => new JsonObject { ["groupName"] = x.Key.Split('/')[0], ["propertyName"] = x.Key.Split('/')[1], ["propertyValue"] = x.Value, ["propertyType"] = Booleans.Contains(x.Key) ? "BOOLEAN" : "STRING" }))),
+                "/v1/configProperty" => Answer(ToArray(Properties.Select(x => new JsonObject { ["groupName"] = x.Key.Split('/')[0], ["propertyName"] = x.Key.Split('/')[1], ["propertyValue"] = x.Value, ["propertyType"] = Booleans.Contains(x.Key) ? "BOOLEAN" : "STRING" }).SelectMany(x => HasEachPropertyTwice ? [x, (JsonObject)x.DeepClone()] : (JsonObject[])[x]))),
                 _ when path.EndsWith("-schema", StringComparison.Ordinal) && Extensions.ContainsKey(GetExtension(path)) =>
                     Answer(new JsonObject { ["properties"] = new JsonObject { ["enabled"] = new JsonObject(), ["ecosystems"] = new JsonObject(), ["url"] = new JsonObject(), ["optional"] = new JsonObject() } }),
                 _ => Extensions.TryGetValue(GetExtension(path), out var config) ? Answer(new JsonObject { ["config"] = config.DeepClone() }) : new HttpResponseMessage(HttpStatusCode.NotFound),

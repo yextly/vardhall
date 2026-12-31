@@ -31,6 +31,11 @@ internal static partial class ManifestReader
         {
             throw new CollectionException($"Line {ex.Start.Line} is not valid YAML: {ex.Message} Is it the output of helm template, and not the chart itself?", ex);
         }
+        // YamlDotNet refuses some damaged files with these instead
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            throw new CollectionException($"It is not valid YAML: {ex.Message}", ex);
+        }
 
         return result.Count > 0
             ? [.. result.OrderBy(x => x.Group, StringComparer.Ordinal).ThenBy(x => x.Kind, StringComparer.Ordinal).ThenBy(x => x.Version, StringComparer.Ordinal)]
