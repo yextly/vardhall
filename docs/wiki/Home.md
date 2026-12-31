@@ -4,6 +4,7 @@
 | --- | --- |
 | [Try it](Try-it.md) | Everything on your own computer, with invented examples |
 | [Install](Install.md) | How to run Vardhall for real |
+| [One server](One-server.md) | Install, back up, restore and update it with Docker Compose |
 | [Kubernetes](Kubernetes.md) | Install, update and verify the Helm chart |
 | **Give it data** | |
 | [Commands](Commands.md) | Every command of `vardhall` |

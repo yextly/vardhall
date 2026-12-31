@@ -1,0 +1,349 @@
+# Vardhall on one server, for others to use. docs/wiki/One-server.md explains it. Always start it with ./start.sh
+name: vardhall-production
+
+x-closed: &closed
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  # Keeps the last 100 MB
+  logging: { driver: local }
+
+x-once: &once
+  <<: *closed
+  restart: "no"
+  healthcheck: { disable: true }
+
+x-postgresql: &postgresql
+  image: docker.io/library/postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+  user: "999:999"
+  # Large queries share memory here
+  shm_size: 512mb
+  mem_limit: 2g
+
+x-dependency-track: &dependency-track
+  image: &dependency-track-image docker.io/dependencytrack/apiserver:5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535
+  user: "1000:0"
+  tmpfs: ["/tmp:exec"]
+  mem_limit: 4g
+  environment: &dependency-track-variables
+    DT_DATASOURCE_URL: jdbc:postgresql://database:5432/dtrack
+    DT_DATASOURCE_USERNAME: dtrack
+    # Dependency-Track replaces them by the content of the files
+    DT_DATASOURCE_PASSWORD: $${file::/given/files/dependency-track-database-password}
+    DT_SECRET_MANAGEMENT_DATABASE_KEK: $${file::/given/files/secret-store-key}
+    DT_FILE_STORAGE_LOCAL_DIRECTORY: /data
+    DT_TELEMETRY_SUBMISSION_DEFAULT_ENABLED: "false"
+    DT_OUTBOUND_ALLOWED_DESTINATIONS: ${VARDHALL_DEPENDENCY_TRACK_DESTINATIONS:-external}
+    EXTRA_JAVA_OPTIONS: -Djavax.net.ssl.trustStore=/trust/cacerts
+
+x-hub: &hub
+  image: docker.io/yextly/vardhall-hub:${VARDHALL_VERSION:?Write the version of the release into the file .env}
+  mem_limit: 2g
+  environment:
+    VARDHALL_DATABASE: Host=database;Database=vardhall;Username=vardhall;Passfile=/given/files/vardhall-database;Maximum Pool Size=50
+
+x-source-plugin: &source-plugin
+  <<: *closed
+  env_file:
+    - { path: own/plugins.env, required: false }
+    - &plugin-key { path: secrets/plugin.env, required: false }
+    # start.sh writes the files in this folder. They make Compose start a part again after a change of its files
+    - &certificates { path: given/certificates.env, required: false }
+  environment: { SSL_CERT_DIR: "/etc/ssl/certs:/shared/files/certificates" }
+  volumes: ["shared:/shared:ro"]
+  depends_on:
+    files: { condition: service_completed_successfully }
+
+services:
+  # The only part that others reach
+  proxy:
+    <<: *closed
+    image: docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    command: [caddy, run, --config, /given/files/Caddyfile]
+    user: "1655:1655"
+    # The program has it in its file, and does not start without it
+    cap_add: [NET_BIND_SERVICE]
+    mem_limit: 512m
+    environment:
+      VARDHALL_HOST: ${VARDHALL_HOST:?Write the name of the host into the file .env}
+      VARDHALL_CERTIFICATE: ${VARDHALL_CERTIFICATE:?Write own or automatic into the file .env}
+      VARDHALL_ACME_DIRECTORY: ${VARDHALL_ACME_DIRECTORY:-https://acme-v02.api.letsencrypt.org/directory}
+      VARDHALL_HTTP_PORT: ${VARDHALL_HTTP_PORT:-80}
+      VARDHALL_HTTPS_PORT: ${VARDHALL_HTTPS_PORT:-443}
+      SSL_CERT_DIR: /etc/ssl/certs:/shared/files/certificates
+    ports:
+      # Only IPv4, because Docker would replace the address of an IPv6 client by one of its own
+      - ${VARDHALL_LISTEN:-0.0.0.0}:${VARDHALL_HTTP_PORT:-80}:${VARDHALL_HTTP_PORT:-80}
+      - ${VARDHALL_LISTEN:-0.0.0.0}:${VARDHALL_HTTPS_PORT:-443}:${VARDHALL_HTTPS_PORT:-443}
+    networks: [front, outside]
+    volumes: ["proxy-files:/given:ro", "shared:/shared:ro", "proxy:/data"]
+    env_file: [{ path: given/proxy.env, required: false }, *certificates]
+    # Only about the part itself, here and below. "up" fails at once on a state from before that is not healthy, such as while the hub or the
+    # database was away. start.sh asks the hub
+    healthcheck:
+      test: [CMD-SHELL, 'nc -z 127.0.0.1 "$$VARDHALL_HTTPS_PORT"']
+      interval: 10s
+      start_period: 1m
+      start_interval: 2s
+    depends_on:
+      hub: { condition: service_started }
+
+  hub:
+    <<: [*hub, *closed]
+    command:
+      - --plugins=http://dependency-track-plugin:8080,http://end-of-life-plugin:8080,http://fixed-versions-plugin:8080,http://kubernetes-plugin:8080
+      - --AllowedHosts=${VARDHALL_HOST}
+      - --proxy-network=${VARDHALL_PROXY_NETWORK:-10.213.41.0/28}
+      - --audit-days=${VARDHALL_AUDIT_DAYS:-90}
+      - --false-alarms:ubuntu-fixed=${VARDHALL_FALSE_ALARMS_UBUNTU_FIXED:-on}
+      - --false-alarms:dotnet-previews=${VARDHALL_FALSE_ALARMS_DOTNET_PREVIEWS:-on}
+      - --kubernetes-version=${VARDHALL_KUBERNETES_VERSION:-}
+    # The second one has the options for your own support dates and rules, when there are any
+    env_file: [*plugin-key, { path: given/hub.env, required: false }]
+    networks: [front, hub-database, dependency-track-plugin, end-of-life-plugin, fixed-versions-plugin, kubernetes-plugin]
+    volumes: ["hub-files:/given:ro"]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+
+  # Brings the tables up to date. The first time, it also makes the account "admin", with a password that is gone with the container
+  setup:
+    <<: [*hub, *once]
+    command: [setup, --password-file=/first/password.txt]
+    tmpfs: [/tmp, "/first:uid=1654,mode=0700"]
+    networks: [hub-database]
+    volumes: ["hub-files:/given:ro"]
+    depends_on:
+      database: { condition: service_healthy }
+
+  dependency-track-plugin:
+    <<: *closed
+    image: &dependency-track-plugin docker.io/yextly/vardhall-dependency-track-plugin:${VARDHALL_VERSION}
+    command: [--dependency-track=http://dependency-track:8080, --key-file=/reading-key/key]
+    mem_limit: 2g
+    env_file: [*plugin-key]
+    networks: [dependency-track-plugin, sources]
+    volumes: ["reading-key:/reading-key:ro"]
+    depends_on:
+      prepare: { condition: service_completed_successfully }
+
+  # Sets the password of the administrator, applies the settings, and makes a new key for the plugin
+  prepare:
+    <<: *once
+    image: *dependency-track-plugin
+    command: [prepare, --dependency-track=http://dependency-track:8080, --settings=/shared/files/dependency-track.json, --key-file=/reading-key/key]
+    mem_limit: 512m
+    env_file: [{ path: secrets/administrator.env, required: false }]
+    networks: [sources]
+    volumes: ["shared:/shared:ro", "reading-key:/reading-key"]
+    depends_on:
+      dependency-track: { condition: service_started }
+
+  end-of-life-plugin:
+    <<: *source-plugin
+    image: docker.io/yextly/vardhall-end-of-life-plugin:${VARDHALL_VERSION}
+    mem_limit: 256m
+    networks: [end-of-life-plugin, internet]
+
+  fixed-versions-plugin:
+    <<: *source-plugin
+    image: docker.io/yextly/vardhall-fixed-versions-plugin:${VARDHALL_VERSION}
+    mem_limit: 512m
+    networks: [fixed-versions-plugin, internet]
+
+  kubernetes-plugin:
+    <<: *source-plugin
+    image: docker.io/yextly/vardhall-kubernetes-plugin:${VARDHALL_VERSION}
+    mem_limit: 256m
+    networks: [kubernetes-plugin, internet]
+
+  dependency-track:
+    <<: [*dependency-track, *closed]
+    entrypoint: [/sbin/tini, --, sh, /shared/files/dependency-track.sh, server]
+    command: []
+    environment:
+      <<: *dependency-track-variables
+      # They ran before, and must not add a registry now
+      DT_INIT_TASKS_ENABLED: "false"
+      IMAGE: *dependency-track-image
+    networks: [dependency-track-database, sources, internet]
+    volumes:
+      - dependency-track-files:/given:ro
+      - shared:/shared:ro
+      - trust:/trust:ro
+      - dependency-track:/data
+      - { type: volume, source: database, target: /closed, read_only: true, volume: { subpath: closed } }
+    env_file: [*certificates]
+    stop_grace_period: 2m
+    healthcheck:
+      test: [CMD, wget, -q, -T, "5", -O, /dev/null, http://127.0.0.1:9000/health/live]
+      interval: 10s
+      start_period: 10m
+      start_interval: 2s
+    depends_on:
+      registries: { condition: service_completed_successfully }
+      trust: { condition: service_completed_successfully }
+
+  # Java does not read a directory of certificates
+  trust:
+    <<: [*dependency-track, *once]
+    entrypoint: [sh, /shared/files/trust.sh]
+    command: []
+    environment: {}
+    network_mode: none
+    volumes:
+      - shared:/shared:ro
+      - { type: volume, source: shared, target: /certificates, read_only: true, volume: { subpath: files/certificates } }
+      - trust:/trust
+    depends_on:
+      files: { condition: service_completed_successfully }
+
+  # Only updates the tables of Dependency-Track, and ends
+  tables:
+    <<: [*dependency-track, *once]
+    entrypoint: [/sbin/tini, --, sh, /shared/files/dependency-track.sh, tables]
+    command: []
+    environment:
+      <<: *dependency-track-variables
+      DT_INIT_TASKS_EXIT_AFTER_COMPLETION: "true"
+      IMAGE: *dependency-track-image
+    networks: [dependency-track-database]
+    volumes:
+      - dependency-track-files:/given:ro
+      - shared:/shared:ro
+      - trust:/trust:ro
+      - dependency-track:/data
+      - &closed-registries { type: volume, source: database, target: /closed, volume: { subpath: closed } }
+    depends_on:
+      database: { condition: service_healthy }
+      trust: { condition: service_completed_successfully }
+
+  # Without its success, Dependency-Track does not start, and cannot ask a public registry
+  registries:
+    <<: [*postgresql, *once]
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        # In tables that are not up to date, it would prove nothing
+        if [ "$$(cat /closed/tables)" != "$$IMAGE" ]; then
+          echo "The tables of Dependency-Track are not up to date. Run ./start.sh" >&2
+          exit 1
+        fi
+        PGPASSWORD=$$(cat /given/files/dependency-track-database-password) sh /shared/files/close-registries.sh
+        # Dependency-Track looks for it
+        echo "$$IMAGE" > /closed/registries
+    environment: { DT_DATASOURCE_URL: "jdbc:postgresql://database:5432/dtrack", PGUSER: dtrack, IMAGE: *dependency-track-image }
+    networks: [dependency-track-database]
+    volumes:
+      - database-files:/given:ro
+      - shared:/shared:ro
+      - { type: volume, source: shared, target: /settings, read_only: true, volume: { subpath: files } }
+      - *closed-registries
+    depends_on:
+      tables: { condition: service_completed_successfully }
+
+  database:
+    <<: [*postgresql, *closed]
+    entrypoint: [postgres]
+    tmpfs: &database-folders [/tmp, "/var/run/postgresql:uid=999,mode=0755"]
+    networks: [hub-database, dependency-track-database]
+    volumes: ["database:/var/lib/postgresql"]
+    # One that is not stopped in peace has to repair itself at the next start
+    stop_grace_period: 2m
+    healthcheck:
+      test: [CMD, pg_isready, --quiet]
+      interval: 10s
+      start_period: 10m
+      start_interval: 1s
+    depends_on:
+      databases: { condition: service_completed_successfully }
+
+  # Makes the databases, the first time
+  databases:
+    <<: [*postgresql, *once]
+    entrypoint: [sh, -ec]
+    command:
+      - |
+        export VARDHALL_PASSWORD="$$(cat /given/files/vardhall-database-password)" DEPENDENCY_TRACK_PASSWORD="$$(cat /given/files/dependency-track-database-password)"
+        exec sh /shared/files/make-databases.sh
+    tmpfs: *database-folders
+    network_mode: none
+    volumes: ["database:/var/lib/postgresql", "database-files:/given:ro", "shared:/shared:ro"]
+    depends_on:
+      files: { condition: service_completed_successfully }
+
+  # Copies each file to where only the part that needs it can read it. The accounts in the containers cannot read the files of the owner
+  files:
+    <<: &files
+      <<: [*postgresql, *once]
+      entrypoint: [bash, /files/copy.sh]
+      user: "0:0"
+      network_mode: none
+      environment:
+        STARTED_BY: ${VARDHALL_STARTED_BY:-}
+        VARDHALL_HOST: ${VARDHALL_HOST}
+        VARDHALL_CERTIFICATE: ${VARDHALL_CERTIFICATE}
+    command: []
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    volumes:
+      - &files-here { type: bind, source: ./files, target: /files, read_only: true, bind: { create_host_path: false } }
+      - &own { type: bind, source: ./own, target: /own, read_only: true, bind: { create_host_path: false } }
+      - &secrets { type: bind, source: ./secrets, target: /secrets, read_only: true, bind: { create_host_path: false } }
+      - shared:/out/shared
+      - hub-files:/out/hub-files
+      - proxy-files:/out/proxy-files
+      - database-files:/out/database-files
+      - dependency-track-files:/out/dependency-track-files
+      - database:/out/database
+      - dependency-track:/out/dependency-track
+      - trust:/out/trust
+      - reading-key:/out/reading-key
+      - proxy:/out/proxy
+
+  # For start.sh, before it changes anything
+  check:
+    <<: *files
+    command: [check]
+    profiles: [check]
+    cap_add: [DAC_OVERRIDE]
+    volumes: [*files-here, *own, *secrets]
+
+  # For start.sh, before the tables can change. Dependency-Track does not start again until "tables" and "registries" have ended well
+  forget:
+    <<: *files
+    entrypoint: [rm, -f, /database/closed/tables, /database/closed/registries]
+    profiles: [check]
+    cap_add: [DAC_OVERRIDE]
+    volumes: ["database:/database"]
+
+networks:
+  # The hub believes what comes from here about the address of a client, so only the proxy is in it
+  front:
+    internal: true
+    ipam: { config: [{ subnet: "${VARDHALL_PROXY_NETWORK:-10.213.41.0/28}" }] }
+  outside:
+  # Each plugin has its own, so it cannot reach the others
+  dependency-track-plugin: { internal: true }
+  end-of-life-plugin: { internal: true }
+  fixed-versions-plugin: { internal: true }
+  kubernetes-plugin: { internal: true }
+  sources: { internal: true }
+  hub-database: { internal: true }
+  dependency-track-database: { internal: true }
+  # Only for the way out. The parts in it do not reach each other
+  internet: { driver_opts: { com.docker.network.bridge.enable_icc: "false" } }
+
+volumes:
+  # The data
+  database:
+  dependency-track:
+  proxy:
+  # Made again at each start
+  shared:
+  hub-files:
+  proxy-files:
+  database-files:
+  dependency-track-files:
+  trust:
+  reading-key:

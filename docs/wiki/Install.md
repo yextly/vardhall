@@ -2,7 +2,10 @@
 
 For a look on your own computer, [try it](Try-it.md) with Docker Compose. This page is for an installation that others use.
 
-**On Kubernetes, use the [Helm chart](Kubernetes.md).** It brings what the rest of this page needs: [Dependency-Track](https://dependencytrack.org) 5.1 or later, and a PostgreSQL database. Both ways need a proxy that speaks HTTPS.
+- **On one server, use the [Compose project](One-server.md).** It has everything, with the proxy
+- **On Kubernetes, use the [Helm chart](Kubernetes.md).** It has everything except the proxy
+
+The rest of this page is for an installation that you build yourself. It needs [Dependency-Track](https://dependencytrack.org) 5.1 or later, a PostgreSQL database, and a proxy that speaks HTTPS.
 
 Each release publishes the images `yextly/vardhall-hub`, `yextly/vardhall-dependency-track-plugin`, `yextly/vardhall-end-of-life-plugin`, `yextly/vardhall-fixed-versions-plugin` and `yextly/vardhall-kubernetes-plugin` on Docker Hub, with its version as the tag. To build one from the source:
 

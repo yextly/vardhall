@@ -172,6 +172,21 @@ jobs:
       - name: Publish the chart, install it, and update it
         run: bash tests/chart/publish.tests.sh
 
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the Compose project of the trial
+        run: docker compose --file compose/compose.yaml --file compose/online.yaml config --quiet
+
+      # The files and images as a release has them, without the internet. A restore is a part of it
+      - name: Install the Compose project for one server
+        run: bash tests/compose/production.tests.sh
+
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10

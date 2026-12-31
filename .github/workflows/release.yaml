@@ -106,6 +106,9 @@ jobs:
       - name: Package the chart
         run: bash scripts/package-chart.sh "$VARDHALL_VERSION" "$RUNNER_TEMP/chart"
 
+      - name: Package the Compose project
+        run: bash scripts/package-compose.sh "$VARDHALL_VERSION" "$RUNNER_TEMP/compose"
+
       - name: Build images
         if: hashFiles('src/*/Dockerfile') != ''
         run: |
@@ -149,6 +152,11 @@ jobs:
         with:
           subject-path: ${{ runner.temp }}/chart/*.tgz
 
+      - name: Attest the Compose project
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/compose/*.tar.gz
+
       - name: Keep the files for the next jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -157,6 +165,7 @@ jobs:
             ${{ runner.temp }}/collector
             ${{ runner.temp }}/sbom
             ${{ runner.temp }}/chart
+            ${{ runner.temp }}/compose
           if-no-files-found: error
           retention-days: 7
 
@@ -226,7 +235,10 @@ jobs:
           name: "Release ${{ github.ref_name }}"
           body: |
             On Kubernetes, install `oci://ghcr.io/yextly/charts/vardhall` with this version. [How to install, verify and update it](https://github.com/yextly/vardhall/blob/main/docs/wiki/Kubernetes.md)
+
+            On one server with Docker, use `vardhall-compose-*.tar.gz`. [How to install, back up and update it](https://github.com/yextly/vardhall/blob/main/docs/wiki/One-server.md)
           generate_release_notes: true
           files: |
             ${{ runner.temp }}/release/collector/*
             ${{ runner.temp }}/release/sbom/*.cdx.json
+            ${{ runner.temp }}/release/compose/*.tar.gz

@@ -1,0 +1,30 @@
+{
+	admin off
+	persist_config off
+	http_port {$VARDHALL_HTTP_PORT}
+	https_port {$VARDHALL_HTTPS_PORT}
+	acme_ca {$VARDHALL_ACME_DIRECTORY}
+	servers {
+		# HTTP/3 would need a UDP port too
+		protocols h1 h2
+	}
+}
+
+(own) {
+	tls /given/files/certificate.pem /given/files/key.pem
+}
+
+(automatic) {
+}
+
+# Plain HTTP is redirected by itself
+https://{$VARDHALL_HOST} {
+	import {$VARDHALL_CERTIFICATE}
+	header Strict-Transport-Security max-age=31536000
+	# The largest SBOM that the hub takes
+	request_body {
+		max_size 100MiB
+	}
+	# It replaces X-Forwarded-For, so nobody can choose an address
+	reverse_proxy hub:8080
+}
