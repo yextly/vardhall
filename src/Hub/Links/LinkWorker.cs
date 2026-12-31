@@ -47,6 +47,12 @@ internal sealed partial class LinkWorker(HubReader reader, IPlaceStore store, IE
             await expiry.PrepareAsync(cancellationToken).ConfigureAwait(false);
             var snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
             await store.TakeOverAsync(snapshot.Usage.Places, snapshot.Projects.Count > 0, cancellationToken).ConfigureAwait(false);
+            if (await store.NameDevicesAsync(snapshot.Usage.OldDevices, cancellationToken).ConfigureAwait(false))
+            {
+                // The times of the links are found by what they lead to
+                snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             await expiry.RunAsync(snapshot, cancellationToken).ConfigureAwait(false);
 
             var changes = ActivityPlanner.FindChanges(snapshot);

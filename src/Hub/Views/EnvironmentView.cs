@@ -73,7 +73,7 @@ internal static class EnvironmentView
     private static List<string> GetOldClusters(Snapshot snapshot, string name)
     {
         var clusters = snapshot.Usage.Places.Where(x => x.Name == name).SelectMany(x => x.Links).Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => EnvironmentTags.Normalize(x.Target.Name)).ToHashSet(StringComparer.Ordinal);
-        return [.. (snapshot.Expiry?.Links ?? []).Where(x => (x.State == EndState.Over) && clusters.Contains(x.Place.Name)).Select(x => x.Place.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        return [.. (snapshot.Expiry?.Links ?? []).Where(x => (x.State == EndState.Over) && (x.Place.Kind == ItemKind.Cluster) && clusters.Contains(x.Place.Name)).Select(x => x.Place.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
     }
 
     private static List<HubProject> GetBuilds(Snapshot snapshot, string name) => [.. snapshot.Projects.Where(x => !x.IsBundle && snapshot.IsUsedIn(x, name))];

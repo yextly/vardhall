@@ -18,6 +18,9 @@ internal sealed record LinkResult
     /// <summary>What was retired, and counts again because it runs there.</summary>
     public IReadOnlyList<string> Back { get; init; } = [];
 
+    /// <summary>What was named as an application, and is a device that Vardhall knows as a VM now. The first path is the old one.</summary>
+    public IReadOnlyList<RenamedItem> Renamed { get; init; } = [];
+
     /// <summary>What runs there and has no SBOM in the hub, so nobody checks it.</summary>
     public required IReadOnlyList<string> NotChecked { get; init; }
 
@@ -27,3 +30,7 @@ internal sealed record LinkResult
     /// <summary>What a person should look at.</summary>
     public required IReadOnlyList<string> Problems { get; init; }
 }
+
+/// <param name="From">What the call named.</param>
+/// <param name="To">What it is now.</param>
+internal sealed record RenamedItem(string From, string To);

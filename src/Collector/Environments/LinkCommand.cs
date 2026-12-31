@@ -5,7 +5,7 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Environments;
 
-/// <summary>"vardhall link" and "vardhall unlink". Each call is about one environment or cluster, and says nothing about the others.</summary>
+/// <summary>"vardhall link" and "vardhall unlink". Each call is about one environment, cluster or VM, and says nothing about the others.</summary>
 internal static class LinkCommand
 {
     public const int Done = 0;
@@ -14,14 +14,14 @@ internal static class LinkCommand
     /// <summary>It was done, but a person should look at something.</summary>
     public const int DoneWithProblems = 2;
 
-    private const string PlaceDescription = "The environment or cluster, such as environments/contoso/test or clusters/cluster-1";
+    private const string PlaceDescription = "The environment, cluster or VM, such as environments/contoso/test, clusters/cluster-1 or vms/web-01";
 
     public static Command Create()
     {
         var place = new Argument<string>("place") { Description = PlaceDescription };
         var paths = new Argument<string[]>("path")
         {
-            Description = "What runs there, such as bundles/contoso-suite/7.1. For an environment also its cluster. Can be repeated",
+            Description = "What runs there, such as bundles/contoso-suite/7.1. For an environment also its cluster and its VMs, and for a cluster its nodes. Can be repeated",
             Arity = ArgumentArity.ZeroOrMore,
         };
         var from = new Option<FileInfo>("--from")
@@ -32,7 +32,7 @@ internal static class LinkCommand
         var hub = CreateHubOption();
         var dryRun = CreateDryRunOption();
 
-        var command = new Command("link", "Says what runs in an environment or a cluster") { place, paths, from, days, hub, dryRun };
+        var command = new Command("link", "Says what runs in an environment, in a cluster or on a VM") { place, paths, from, days, hub, dryRun };
         command.SetAction((result, cancellationToken) => RunAsync(
             result.GetRequiredValue(hub),
             client => RunAsync(client, result.GetRequiredValue(place), result.GetValue(paths) ?? [], result.GetValue(from), result.GetValue(days), result.GetValue(dryRun), Console.Out, Console.Error, cancellationToken)));
@@ -50,7 +50,7 @@ internal static class LinkCommand
         var hub = CreateHubOption();
         var dryRun = CreateDryRunOption();
 
-        var command = new Command("unlink", "Says that something does not run in an environment or a cluster any more") { place, paths, hub, dryRun };
+        var command = new Command("unlink", "Says that something does not run in an environment, in a cluster or on a VM any more") { place, paths, hub, dryRun };
         command.SetAction((result, cancellationToken) => RunAsync(
             result.GetRequiredValue(hub),
             client => RunUnlinkAsync(client, result.GetRequiredValue(place), result.GetValue(paths) ?? [], result.GetValue(dryRun), Console.Out, Console.Error, cancellationToken)));
@@ -58,7 +58,7 @@ internal static class LinkCommand
     }
 
     /// <param name="hub">Where it is saved.</param>
-    /// <param name="place">The path of the environment or cluster.</param>
+    /// <param name="place">The path of the environment, cluster or VM.</param>
     /// <param name="paths">What runs there.</param>
     /// <param name="file">Null when the paths say it.</param>
     /// <param name="days">For how long it counts. Null for the time that the instance has chosen.</param>
@@ -162,6 +162,11 @@ internal static class LinkCommand
         foreach (var path in result.NotLinked)
         {
             output.WriteLine($"Nothing to take away, it was not linked: {path}");
+        }
+
+        foreach (var item in result.Renamed)
+        {
+            output.WriteLine($"Counts as the VM {item.To}: {item.From}");
         }
 
         foreach (var path in result.NotChecked)

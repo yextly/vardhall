@@ -2,7 +2,7 @@ using Yextly.Vardhall.Collector.Environments;
 
 namespace Yextly.Vardhall.Hub.Storage;
 
-/// <summary>An environment or a cluster where something runs.</summary>
+/// <summary>An environment, a cluster or a VM where something runs.</summary>
 internal sealed class StoredPlace
 {
     public required Guid Id { get; init; }
@@ -32,7 +32,7 @@ internal sealed class StoredLink
 
     public required string Name { get; init; }
 
-    /// <summary>Null for a cluster.</summary>
+    /// <summary>Null for a cluster and a VM.</summary>
     public string? Version { get; init; }
 
     /// <summary>When it was certainly so. Null when that is not known.</summary>

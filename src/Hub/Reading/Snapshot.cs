@@ -36,7 +36,7 @@ internal sealed class Snapshot
     /// <param name="answers">One for each plugin that ever told its findings.</param>
     /// <param name="isComplete">Whether that is every plugin that has findings.</param>
     /// <param name="problems">What is missing or old, in words for the reader of a page.</param>
-    /// <param name="places">What the environments and clusters run.</param>
+    /// <param name="places">What the environments, clusters and VMs run.</param>
     /// <param name="contents">What the containers say about themselves.</param>
     /// <param name="support">The support dates, which only some pages wait for. Null when nobody asks for them.</param>
     /// <param name="fixes">What the makers fixed, which no page waits long for. Null when nobody asks for it.</param>
@@ -162,7 +162,7 @@ internal sealed class Snapshot
     /// <summary>Also those that run nothing the hub knows.</summary>
     public IReadOnlyList<string> Environments { get; }
 
-    /// <summary>What the environments and clusters run.</summary>
+    /// <summary>What the environments, clusters and VMs run.</summary>
     public PlaceUsage Usage { get; }
 
     /// <summary>When each build and each link ends. Null when that could not be read.</summary>
@@ -310,16 +310,20 @@ internal sealed class Snapshot
     public DateTimeOffset? GetDataTime(string environment)
     {
         var name = EnvironmentTags.Normalize(environment);
-        var own = Usage.Places.Where(x => x.Name == name).SelectMany(x => x.Links).ToList();
+        var here = Usage.Places.Where(x => x.Name == name).ToList();
+        var own = here.SelectMany(x => x.Links).ToList();
         // What a cluster shares runs in the environment too, so the oldest of all counts
         var clusters = own.Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => EnvironmentTags.Normalize(x.Target.Name)).ToHashSet(StringComparer.Ordinal);
-        if (clusters.Any(x => !Usage.Places.Any(p => p.Name == x)))
+        if (clusters.Any(x => !Usage.Places.Any(p => (p.Kind == ItemKind.Cluster) && (p.Name == x))))
         {
             // Nobody reported what the cluster shares
             return null;
         }
 
-        var times = own.Concat(Usage.Places.Where(x => clusters.Contains(x.Name)).SelectMany(x => x.Links)).Select(x => x.DataFrom).ToList();
+        var shared = Usage.Places.Where(x => (x.Kind == ItemKind.Cluster) && clusters.Contains(x.Name)).ToList();
+        // Most servers run nothing that somebody has to report
+        var vms = here.Concat(shared).SelectMany(Usage.GetTargets).Where(x => x.Kind == ItemKind.Vm).Select(x => EnvironmentTags.Normalize(x.Name)).ToHashSet(StringComparer.Ordinal);
+        var times = own.Concat(shared.Concat(Usage.Places.Where(x => (x.Kind == ItemKind.Vm) && vms.Contains(x.Name))).SelectMany(x => x.Links)).Select(x => x.DataFrom).ToList();
         return times.Contains(null) ? null : times.Min();
     }
 
@@ -465,6 +469,7 @@ internal sealed class Snapshot
         {
             ItemKind.Container => CreateLink(target.Container),
             ItemKind.Application => CreateLink(new ApplicationReference { Name = target.Name, Version = target.Version ?? "" }),
+            ItemKind.Vm => Usage.FindVm(target) is { } vm && HasSbom(vm) ? CreateLink(vm) : new BuildLink { Kind = BuildKind.Vm, Name = target.Name, Version = "" },
             _ => new BuildLink { Kind = BuildKind.Bundle, Name = target.Name, Version = target.Version ?? "" },
         };
     }

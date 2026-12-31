@@ -11,7 +11,7 @@ using Yextly.Vardhall.Hub.SignIn;
 namespace Yextly.Vardhall.Hub.Commands;
 
 /// <summary>Reads an SBOM that somebody sent, and passes it on to the plugin that knows the builds.</summary>
-internal sealed class SbomReceiver(HubReader reader, IContainerContents contents, VmUploads vms, IExpiryStore expiry, LimitCache limits, TimeProvider clock, IHostApplicationLifetime lifetime) : IDisposable
+internal sealed class SbomReceiver(HubReader reader, IContainerContents contents, VmUploads vms, IPlaceStore links, IExpiryStore expiry, LimitCache limits, TimeProvider clock, IHostApplicationLifetime lifetime) : IDisposable
 {
     // An SBOM needs several times its size in memory while it is checked, so the others wait
     private const int MaximumAtOnce = 2;
@@ -73,14 +73,14 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
     }
 
     /// <summary>From now on, the build counts for some time by itself. The hub has the SBOM already, so this does not use the token of the request.</summary>
-    /// <returns>Its path, and until when. Null for one that stays: the latest, a cluster and a VM.</returns>
+    /// <returns>Its path, and until when. Null for one that stays: the latest and a cluster.</returns>
     /// <exception cref="PluginFailureException">It could not be kept, so the sender has to repeat all of it.</exception>
     public async Task<(string Path, DateTimeOffset? Until)> StartTimeAsync(SbomUpload upload, string who)
     {
         ArgumentNullException.ThrowIfNull(upload);
 
         var build = CreateTarget(upload);
-        if (build.Kind is ItemKind.Cluster or ItemKind.Vm)
+        if (build.Kind == ItemKind.Cluster)
         {
             return (build.Path, null);
         }
@@ -153,20 +153,27 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
     private async Task CheckNotRetiredAsync(SbomUpload upload, CancellationToken cancellationToken)
     {
         var build = CreateTarget(upload);
-        if ((await expiry.GetAsync(cancellationToken).ConfigureAwait(false)).Builds.GetValueOrDefault(build.Key)?.RetiredAt == null)
+        var times = (await expiry.GetAsync(cancellationToken).ConfigureAwait(false)).Builds;
+        // A device from before has another version, and maybe another kind
+        if (build.Kind == ItemKind.Vm ? !times.Values.Any(x => (x.RetiredAt != null) && (x.Build.Key.Key.Name == build.Key.Key.Name)) : times.GetValueOrDefault(build.Key)?.RetiredAt == null)
         {
             return;
         }
 
         var snapshot = await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false);
-        if (snapshot.Projects.Any(x => ExpiryRecord.CreateTarget(x).Key == build.Key))
+        if (build.Kind == ItemKind.Vm ? snapshot.Usage.FindVm(build) is { } vm && snapshot.IsRetired(vm) : snapshot.Projects.Any(x => ExpiryRecord.CreateTarget(x).Key == build.Key))
         {
-            throw new CollectionException($"This version is retired, so it is not uploaded. Take that back first with \"vardhall retire --undo {build.Path}\".");
+            throw new CollectionException($"This {(build.Kind == ItemKind.Vm ? "VM" : "version")} is retired, so it is not uploaded. Take that back first with \"vardhall retire --undo {build.Path}\".");
         }
 
         // Dependency-Track deleted it, and the worker has not seen that yet
         await expiry.TakeBackAsync([build], null, AuditLog.System, cancellationToken).ConfigureAwait(false);
     }
+
+    // What the database says. A VM can have a link before its first SBOM
+    private async Task<bool> IsVmAsync(string name, CancellationToken cancellationToken) =>
+        await vms.IsKnownAsync(name, cancellationToken).ConfigureAwait(false)
+        || (await links.GetAsync(cancellationToken).ConfigureAwait(false) ?? []).Any(x => ((x.Kind == ItemKind.Vm) && (x.Name == name)) || x.Links.Any(l => (l.Target.Kind == ItemKind.Vm) && (EnvironmentTags.Normalize(l.Target.Name) == name)));
 
     private async Task<(SbomUpload Upload, Guid? Id, string Refusal, string? Note)> PassOnAsync(byte[] received, bool isCompressed, string name, string version, bool isLatest, string? line, IReadOnlyList<string> applications, CancellationToken cancellationToken)
     {
@@ -178,7 +185,7 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
             var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
             await CheckNotRetiredAsync(upload, cancellationToken).ConfigureAwait(false);
             // Reading all builds can fail, and without a VM no cluster needs it
-            if ((upload.Type == SbomUpload.Vm) || ((upload.Type == SbomUpload.Cluster) && await vms.IsKnownAsync(EnvironmentTags.Normalize(upload.Name), cancellationToken).ConfigureAwait(false)))
+            if ((upload.Type == SbomUpload.Vm) || ((upload.Type == SbomUpload.Cluster) && await IsVmAsync(EnvironmentTags.Normalize(upload.Name), cancellationToken).ConfigureAwait(false)))
             {
                 PlaceNames.Check(await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false), CreateTarget(upload).Kind, EnvironmentTags.Normalize(upload.Name));
             }

@@ -7,7 +7,7 @@ using Yextly.Vardhall.Web.Client.Contracts;
 namespace Yextly.Vardhall.Hub.Expiry;
 
 /// <summary>Until when a build counts by itself, without anything that leads to it.</summary>
-/// <param name="Build">A bundle, container or application. It has no id of Dependency-Track, because it can be deleted and uploaded again.</param>
+/// <param name="Build">A bundle, container, application or VM. It has no id of Dependency-Track, because it can be deleted and uploaded again.</param>
 /// <param name="EndsAt">The end of its own time.</param>
 /// <param name="RenewedAt">When somebody uploaded or renewed it last.</param>
 /// <param name="RenewedBy">The key, or Vardhall itself.</param>
@@ -30,7 +30,7 @@ internal sealed record BuildTime(LinkTarget Build, DateTimeOffset EndsAt, DateTi
 }
 
 /// <summary>What is kept about a build that somebody ends.</summary>
-/// <param name="Build">A bundle, container, application or cluster.</param>
+/// <param name="Build">A bundle, container, application, cluster or VM.</param>
 /// <param name="Lines">Its version lines, such as 1.4.</param>
 /// <param name="LastImport">When its last SBOM was imported.</param>
 internal sealed record Retirement(LinkTarget Build, IReadOnlyList<string> Lines, DateTimeOffset? LastImport)
@@ -75,6 +75,9 @@ internal sealed record ExpiryRecord
             ?? (project.IsVm && (project.Version != null) && Builds.GetValueOrDefault((target with { Kind = ItemKind.Application }).Key) is { RetiredAt: not null } time ? time : null);
     }
 
+    /// <summary>What the build is called in <see cref="Builds"/>.</summary>
+    public LinkTarget GetStored(HubProject project) => Find(project)?.Build ?? CreateTarget(project);
+
     /// <summary>Whether somebody ended it. It is still checked while something that runs has it inside.</summary>
     public bool IsRetired(HubProject project) => (Find(project)?.RetiredAt != null) || (!HasRetirements && VersionLines.IsMarkedForPruning(project));
 
@@ -106,10 +109,10 @@ internal sealed record ExpiryRecord
         return new LinkTarget(project.Kind, project.Name, project.Version ?? "");
     }
 
-    /// <summary>A cluster has one version at a time, a VM has none, and an entry without an SBOM has nothing to check.</summary>
+    /// <summary>A cluster has one version at a time, a device with a version stays until the VM has an SBOM, and an entry without one has nothing to check.</summary>
     public static bool CanEnd(HubProject project)
     {
         ArgumentNullException.ThrowIfNull(project);
-        return !project.IsCluster && !project.IsVm && (project.LastImport != null);
+        return !project.IsCluster && !(project.IsVm && (project.Version != null)) && (project.LastImport != null);
     }
 }

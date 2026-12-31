@@ -40,10 +40,10 @@ internal interface IExpiryStore
 
     /// <summary>Ends all of these at once, or none of them.</summary>
     /// <param name="builds">They become inactive when nothing that runs has them inside.</param>
-    /// <param name="places">The environments and clusters that disappear, with what runs there.</param>
+    /// <param name="places">The environments, clusters and VMs that disappear, with what runs there.</param>
     /// <param name="who">The key. The entry in the audit log is saved together with it.</param>
     /// <param name="cancellationToken">Stops it before anything changed.</param>
-    /// <exception cref="CollectionException">Meanwhile, somebody reported that one of the builds or clusters runs somewhere else.</exception>
+    /// <exception cref="CollectionException">Meanwhile, somebody reported that one of the builds, clusters or VMs runs somewhere else.</exception>
     /// <exception cref="UnknownOutcomeException">It may have been saved.</exception>
     Task RetireAsync(IReadOnlyCollection<Retirement> builds, IReadOnlyCollection<Place> places, string who, CancellationToken cancellationToken);
 
@@ -318,14 +318,21 @@ internal sealed class DatabaseExpiryStore(IServiceScopeFactory scopes, TimeProvi
         async (x, audit) =>
         {
             string[] names = [.. places.Select(p => p.Name).Order(StringComparer.Ordinal)];
-            await x.LockPlacesAsync(names, cancellationToken).ConfigureAwait(false);
+            // A cluster and a VM are places too, also when the hub knew nothing that runs there
+            var named = builds.Where(b => b.Build.Kind is ItemKind.Cluster or ItemKind.Vm).Select(b => EnvironmentTags.Normalize(b.Build.Name)).Except(names, StringComparer.Ordinal).ToList();
+            await x.LockPlacesAsync([.. names, .. named], cancellationToken).ConfigureAwait(false);
             // Before the links are read. A report that takes one of the builds back has to be done, or waits and sees that it is retired
             await x.LockBuildsAsync(cancellationToken).ConfigureAwait(false);
+            if ((await x.Places.AsNoTracking().Where(p => named.Contains(p.Name)).ToListAsync(cancellationToken).ConfigureAwait(false)).Find(p => builds.Any(b => (b.Build.Kind == p.Kind) && (EnvironmentTags.Normalize(b.Build.Name) == p.Name))) is { } place)
+            {
+                throw new CollectionException($"Somebody just reported what {ItemPath.Create(place.Kind, place.Name)} runs.");
+            }
+
             var stored = await x.Places.Include(p => p.Links).Where(p => names.Contains(p.Name)).ToListAsync(cancellationToken).ConfigureAwait(false);
             var now = clock.GetUtcNow().ToUniversalTime();
-            // An environment is on a cluster also when its report is over. A build does not run any more then
-            var others = await x.Places.AsNoTracking().Where(p => !names.Contains(p.Name)).SelectMany(p => p.Links.Where(l => (l.Kind == ItemKind.Cluster) || (l.EndsAt > now)).Select(l => new { p.Kind, Place = p.Name, Target = new LinkTarget(l.Kind, l.Name, l.Version) })).ToListAsync(cancellationToken).ConfigureAwait(false);
-            List<LinkTarget> chosen = [.. places.Where(p => p.Kind == ItemKind.Cluster).Select(p => new LinkTarget(p.Kind, p.Name, null)), .. builds.Select(b => b.Build)];
+            // An environment is on a cluster, or has a VM, also when its report is over. A build does not run any more then
+            var others = await x.Places.AsNoTracking().Where(p => !names.Contains(p.Name)).SelectMany(p => p.Links.Where(l => (l.Kind == ItemKind.Cluster) || (l.Kind == ItemKind.Vm) || (l.EndsAt > now)).Select(l => new { p.Kind, Place = p.Name, Target = new LinkTarget(l.Kind, l.Name, l.Version) })).ToListAsync(cancellationToken).ConfigureAwait(false);
+            List<LinkTarget> chosen = [.. places.Where(p => p.Kind is ItemKind.Cluster or ItemKind.Vm).Select(p => new LinkTarget(p.Kind, p.Name, null)), .. builds.Select(b => b.Build)];
             if (others.Find(o => chosen.Exists(o.Target.IsFor)) is { } other)
             {
                 throw new CollectionException($"Somebody just reported that {other.Target.Path} is still needed by {ItemPath.Create(other.Kind, other.Place)}.");

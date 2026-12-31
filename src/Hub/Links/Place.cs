@@ -4,14 +4,14 @@ using Yextly.Vardhall.Hub.SignIn;
 
 namespace Yextly.Vardhall.Hub.Links;
 
-/// <summary>An environment or a cluster, with what runs there.</summary>
+/// <summary>An environment, a cluster or a VM, with what runs there.</summary>
 internal sealed record Place
 {
     public const int MaximumName = 500;
 
     public required ItemKind Kind { get; init; }
 
-    /// <summary>In small letters, and never the same for an environment and a cluster.</summary>
+    /// <summary>In small letters, and never the same for two of these.</summary>
     public required string Name { get; init; }
 
     /// <summary>False when it comes from a tag, which does not say whether it is an environment or a cluster.</summary>

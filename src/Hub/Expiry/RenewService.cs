@@ -38,6 +38,7 @@ internal sealed class RenewService(HubReader reader, IPlaceStore places, IExpiry
         else
         {
             await places.TakeOverAsync(snapshot.Usage.Places, hasBuilds, cancellationToken).ConfigureAwait(false);
+            await places.NameDevicesAsync(snapshot.Usage.OldDevices, cancellationToken).ConfigureAwait(false);
             // A shorter time must not take the first one away, which every active build gets
             var record = snapshot.Expiry!.Record;
             await store.AddAsync([.. choice.Builds.Where(x => x.IsActive && (record.Find(x) == null)).Select(ExpiryRecord.CreateTarget)], now + current.Expiry, cancellationToken).ConfigureAwait(false);
@@ -74,7 +75,7 @@ internal sealed class RenewService(HubReader reader, IPlaceStore places, IExpiry
     {
         private readonly ItemView _view = new(snapshot);
         private readonly HashSet<Guid> _seenBuilds = [];
-        private readonly HashSet<string> _seenPlaces = [];
+        private readonly HashSet<(ItemKind Kind, string Name)> _seenPlaces = [];
 
         public List<HubProject> Builds { get; } = [];
 
@@ -92,11 +93,14 @@ internal sealed class RenewService(HubReader reader, IPlaceStore places, IExpiry
 
             foreach (var (found, name, project) in items)
             {
-                if (path.Kind is ItemKind.Environment or ItemKind.Cluster)
+                // A VM is a place and a build
+                var isPlace = path.Kind is ItemKind.Environment or ItemKind.Cluster || ((path.Kind == ItemKind.Vm) && snapshot.Usage.Places.Any(x => (x.Kind == path.Kind) && (x.Name == EnvironmentTags.Normalize(name))));
+                if (isPlace)
                 {
                     AddPlace(path, found, name);
                 }
-                else
+
+                if (!isPlace || ((path.Kind == ItemKind.Vm) && (project != null) && ExpiryRecord.CanEnd(project)))
                 {
                     AddBuild(path, found, project);
                 }
@@ -106,20 +110,22 @@ internal sealed class RenewService(HubReader reader, IPlaceStore places, IExpiry
         private void AddPlace(ItemPath path, string found, string name)
         {
             var normalized = EnvironmentTags.Normalize(name);
-            if (!_seenPlaces.Add(normalized))
+            if (!_seenPlaces.Add((path.Kind, normalized)))
             {
                 return;
             }
 
-            if (snapshot.Usage.Places.FirstOrDefault(x => x.Name == normalized) is not { Links.Count: > 0 } place)
+            if (snapshot.Usage.Places.FirstOrDefault(x => (x.Kind == path.Kind) && (x.Name == normalized)) is not { Links.Count: > 0 } place)
             {
                 Refuse(path, found, "Nobody reported what runs there, so there is nothing to renew. Use \"vardhall link\".");
                 return;
             }
 
-            foreach (var link in place.Links)
+            foreach (var stored in place.Links)
             {
-                if (snapshot.Expiry!.Find(place.Name, link.Target) is { State: EndState.Over } end)
+                var link = stored with { Target = snapshot.Usage.Resolve(place, stored.Target) };
+                // The plan knows it by its stored name
+                if (snapshot.Expiry!.Find(place.Name, stored.Target) is { State: EndState.Over } end)
                 {
                     Skipped.Add(new(link.Target.Path, place.Path, $"Its time is over since {RenewCommand.FormatDay(end.EndsAt)}. When it still runs there, use \"vardhall link\". Otherwise use \"vardhall unlink\".", NeedsAttention: true));
                 }
@@ -132,7 +138,11 @@ internal sealed class RenewService(HubReader reader, IPlaceStore places, IExpiry
 
         private void AddBuild(ItemPath path, string found, HubProject? project)
         {
-            if ((project == null) || !ExpiryRecord.CanEnd(project))
+            if ((project != null) && project.IsVm && Snapshot.HasSbom(project) && !ExpiryRecord.CanEnd(project))
+            {
+                Refuse(path, found, "It is a device from before Vardhall knew VMs, and stays until the first SBOM of the VM. So there is nothing to renew.");
+            }
+            else if ((project == null) || !ExpiryRecord.CanEnd(project))
             {
                 Refuse(path, found, "It has no SBOM in the hub, so there is nothing to renew. Upload it first.");
             }

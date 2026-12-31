@@ -6,6 +6,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
+using Yextly.Vardhall.Collector.Tests;
+using Yextly.Vardhall.Collector.Uploads;
 using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.Storage;
@@ -336,11 +338,12 @@ public sealed class ExpiryTests : IAsyncLifetime
 
     /// <summary>It would only lose the retirement, and stay inactive.</summary>
     [Fact]
-    public async Task TheOldPathOfARetiredDeviceDoesNotBringItBack()
+    public async Task TheOldPathOfARetiredDeviceBringsItBack()
     {
         var camera = _host.Hub.AddBuild("DEVICE", "camera", "1", active: false, tags: "prune");
         await RunWorkerAsync();
         await _host.Database.ReadAsync<int>("""
+            DELETE FROM builds;
             INSERT INTO builds ("Kind", "Key", "Version", "Name", "EndsAt", "RenewedAt", "RenewedBy", "RetiredAt", "RetiredBy")
             VALUES ('Application', 'CAMERA', '1', 'camera', now(), now(), 'Key a', now(), 'Key a');
             SELECT 1
@@ -350,13 +353,171 @@ public sealed class ExpiryTests : IAsyncLifetime
         foreach (var isDryRun in new[] { true, false })
         {
             var result = await Connect().LinkAsync(request with { IsDryRun = isDryRun }, isLinking: true, Token);
-            Assert.Empty(result.Back);
-            Assert.Equal(["applications/camera/1"], result.NotChecked);
+            Assert.Equal(["applications/camera/1"], result.Back);
+            Assert.Empty(result.NotChecked);
         }
 
         await RunWorkerAsync();
-        Assert.Equal("prune", Assert.Single(camera["tags"]!.AsArray())!["name"]!.GetValue<string>());
-        Assert.Contains((await GetRecordAsync()).Builds.Values, x => (x.Build.Path == "applications/camera/1") && (x.RetiredAt != null));
+        Assert.True(camera["active"]!.GetValue<bool>());
+        Assert.Equal(["env:test"], camera["tags"]!.AsArray().Select(x => x!["name"]!.GetValue<string>()));
+        Assert.DoesNotContain((await GetRecordAsync()).Builds.Values, x => x.RetiredAt != null);
+    }
+
+    /// <summary>The first call after the update can come before the first round, which changes the link.</summary>
+    [Fact]
+    public async Task AnOldLinkToADeviceThatIsOverIsNotRenewed()
+    {
+        _host.Hub.AddBuild("DEVICE", "router", "1.0");
+        _host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0", latest: true);
+        await LinkAsync(null, Shop);
+        await RunWorkerAsync();
+        await TurnOnAsync();
+        await _host.Database.ReadAsync<int>($"""
+            INSERT INTO links ("Id", "PlaceId", "Kind", "Name", "Version", "RenewedAt", "RenewedBy", "EndsAt", "AnnouncedAt")
+            SELECT gen_random_uuid(), "Id", 'Application', 'Router', '1.0', '{_start.AddDays(-50):O}', 'Key a', '{_start.AddDays(-20):O}', '{_start.AddDays(-30):O}' FROM places;
+            SELECT 1
+            """);
+
+        foreach (var isDryRun in new[] { true, false })
+        {
+            var result = await Connect().RenewAsync(new RenewRequest { Paths = ["environments/test"], IsDryRun = isDryRun }, Token);
+            Assert.Equal([Shop], result.Renewed.Select(x => x.Path));
+            Assert.Equal(("vms/router", true), (Assert.Single(result.Skipped).Path, result.Skipped[0].NeedsAttention));
+        }
+
+        Assert.Equal(_start.AddDays(-20), Assert.Single(await GetLinksAsync(), x => x.Target.Kind == ItemKind.Vm).EndsAt);
+    }
+
+    /// <summary>The new path is about the same device.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADeviceRetiredAsAnApplicationComesBackAsAVm(bool isLinked)
+    {
+        var camera = _host.Hub.AddBuild("DEVICE", "camera", "1", active: false, tags: "prune");
+        await RunWorkerAsync();
+        await _host.Database.ReadAsync<int>("""
+            DELETE FROM builds;
+            INSERT INTO builds ("Kind", "Key", "Version", "Name", "EndsAt", "RenewedAt", "RenewedBy", "RetiredAt", "RetiredBy")
+            VALUES ('Application', 'CAMERA', '1', 'camera', now(), now(), 'Key a', now(), 'Key a');
+            SELECT 1
+            """);
+
+        if (isLinked)
+        {
+            Assert.Equal(["applications/camera/1"], (await LinkAsync(null, "vms/camera")).Back);
+        }
+        else
+        {
+            Assert.Equal(["vms/camera"], (await RetireAsync(new RetireRequest { Paths = ["vms/camera"], IsUndo = true })).Changed);
+        }
+
+        await RunWorkerAsync();
+        Assert.DoesNotContain((await GetRecordAsync()).Builds.Values, x => x.RetiredAt != null);
+        Assert.Equal(isLinked, camera["active"]!.GetValue<bool>());
+    }
+
+    /// <summary>It stays while something has it, while something runs on it, and while it still uploads.</summary>
+    [Theory]
+    [InlineData("environments/test", "vms/web-01")]
+    [InlineData("clusters/cluster-1", "vms/web-01")]
+    [InlineData("vms/web-01", Shop)]
+    public async Task AVmEndsAfterItsLastLinkAndItsOwnTime(string place, string path)
+    {
+        var upload = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("tests upload", KeyPurpose.Upload, new DateOnly(2026, 6, 1)))).Key;
+        _host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0", latest: true);
+        await UploadAsync();
+        var vm = _host.Hub.Server.Projects[^1];
+        await RunWorkerAsync();
+        await TurnOnAsync();
+        await PassAsync(20);
+        await Connect().LinkAsync(new LinkRequest { Place = place, Paths = [path] }, isLinking: true, Token);
+
+        // Its own time is over, and the link holds it
+        await PassAsync(42);
+        Assert.True(vm["active"]!.GetValue<bool>());
+        Assert.Empty((await ReadPageAsync()).Builds);
+
+        // The other way round
+        await UploadAsync();
+        await PassAsync(65);
+        Assert.True(vm["active"]!.GetValue<bool>());
+        Assert.Equal(EndState.Over, Assert.Single((await ReadPageAsync()).Reports).State);
+        Assert.Equal((EndState.Soon, "web-01"), (Assert.Single((await ReadPageAsync()).Builds).State, (await ReadPageAsync()).Builds[0].Build.Name));
+
+        await PassAsync(74);
+        Assert.False(vm["active"]!.GetValue<bool>());
+
+        // The next upload brings it back
+        await UploadAsync();
+        await RunWorkerAsync();
+        Assert.True(vm["active"]!.GetValue<bool>());
+
+        Task<UploadReceipt> UploadAsync() => new VardhallClient(_host.Client, _host.Client.BaseAddress!, upload).UploadAsync(SbomUpload.Create(Encoding.UTF8.GetBytes(VmFile.Create(time: _host.Time.Now.ToString("O"))), "web-01", null, false, null, isVm: true), Token);
+    }
+
+    /// <summary>The report arrived after the hub read the links, and its time can even be over.</summary>
+    [Fact]
+    public async Task AVmThatSomebodyJustLinkedIsNotRetired()
+    {
+        await LinkAsync(1, "vms/WEB-01");
+        _host.Time.Now = _start.AddDays(2);
+
+        var place = new Place { Kind = ItemKind.Vm, Name = "web-01", IsKindKnown = true, Links = [] };
+        var retirement = new Retirement(new LinkTarget(ItemKind.Vm, "web-01", ""), [], null);
+        foreach (var (builds, places) in new (Retirement[], Place[])[] { ([retirement], []), ([], [place]) })
+        {
+            var error = await Assert.ThrowsAsync<Yextly.Vardhall.Collector.CollectionException>(() => _host.UseAsync(x => x.GetRequiredService<IExpiryStore>().RetireAsync(builds, places, "Key a", Token)));
+            Assert.Equal("Somebody just reported that vms/WEB-01 is still needed by environments/test.", error.Message);
+        }
+    }
+
+    /// <summary>The hub read the places before, so it did not choose that one.</summary>
+    [Theory]
+    [InlineData("vms/web-01", "Vm")]
+    [InlineData("clusters/web-01", "Cluster")]
+    public async Task WhatSomebodyJustReportedSomethingOnIsNotRetired(string path, string kind)
+    {
+        _host.Hub.AddBuild("CONTAINER", EnvironmentFile.Shop, "2.0", latest: true);
+        await Connect().LinkAsync(new LinkRequest { Place = path, Paths = [Shop] }, isLinking: true, Token);
+        var retirement = new Retirement(new LinkTarget(Enum.Parse<ItemKind>(kind), "WEB-01", ""), [], null);
+
+        var error = await Assert.ThrowsAsync<Yextly.Vardhall.Collector.CollectionException>(() => _host.UseAsync(x => x.GetRequiredService<IExpiryStore>().RetireAsync([retirement], [], "Key a", Token)));
+
+        Assert.Equal($"Somebody just reported what {path} runs.", error.Message);
+        Assert.DoesNotContain((await GetRecordAsync()).Builds.Values, x => x.RetiredAt != null);
+    }
+
+    /// <summary>What runs on a VM has its own links, so the one of the VM does not hold it.</summary>
+    [Fact]
+    public async Task ALinkedVmDoesNotHoldWhatRanOnIt()
+    {
+        var old = _host.Hub.AddBuild("APPLICATION", "agent", "1");
+        _host.Hub.AddBuild("APPLICATION", "agent", "2", latest: true);
+        await Connect().LinkAsync(new LinkRequest { Place = "vms/web-01", Paths = ["applications/agent/1"] }, isLinking: true, Token);
+        await LinkAsync(200, "vms/web-01");
+        await RunWorkerAsync();
+        await TurnOnAsync();
+
+        await PassAsync(29);
+        Assert.True(old["active"]!.GetValue<bool>());
+        await PassAsync(39);
+        Assert.False(old["active"]!.GetValue<bool>());
+    }
+
+    /// <summary>It is from before Vardhall knew VMs, and nobody can renew it.</summary>
+    [Fact]
+    public async Task AnOldDeviceStaysAsItIs()
+    {
+        var (active, inactive) = (_host.Hub.AddBuild("DEVICE", "camera", "1"), _host.Hub.AddBuild("DEVICE", "router", "1", active: false));
+        await RunWorkerAsync();
+        await TurnOnAsync();
+
+        await PassAsync(45);
+
+        Assert.True(active["active"]!.GetValue<bool>());
+        Assert.False(inactive["active"]!.GetValue<bool>());
+        Assert.Empty((await ReadPageAsync()).Builds);
     }
 
     /// <summary>What a report holds goes when nobody repeats the report, and never without an announcement.</summary>

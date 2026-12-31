@@ -4,7 +4,7 @@ using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Environments;
 
-/// <summary>"vardhall retire". It ends builds, environments and clusters at once.</summary>
+/// <summary>"vardhall retire". It ends builds, environments, clusters and VMs at once.</summary>
 internal static class RetireCommand
 {
     public static Command Create()
@@ -20,7 +20,7 @@ internal static class RetireCommand
         var hub = VardhallConnection.CreateOption("Retiring what is obsolete");
         var dryRun = LinkCommand.CreateDryRunOption();
 
-        var command = new Command("retire", "Ends builds, environments or clusters at once, when nothing holds them any more") { paths, line, recursive, undo, hub, dryRun };
+        var command = new Command("retire", "Ends builds, environments, clusters or VMs at once, when nothing holds them any more") { paths, line, recursive, undo, hub, dryRun };
         command.SetAction((result, cancellationToken) => LinkCommand.RunAsync(
             result.GetRequiredValue(hub),
             client => RunAsync(

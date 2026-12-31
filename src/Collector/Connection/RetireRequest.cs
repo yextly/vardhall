@@ -41,11 +41,6 @@ internal sealed record RetireRequest
             throw new CollectionException($"{path} has no version lines. Name all versions of something with a / at the end, such as bundles/contoso-suite/.");
         }
 
-        if (paths.Find(x => x.Kind == ItemKind.Vm) is { } vm)
-        {
-            throw new CollectionException($"{vm} is a VM, and VMs cannot be retired yet.");
-        }
-
         if (IsUndo && (paths.Find(x => x.Kind == ItemKind.Environment) is { } environment))
         {
             throw new CollectionException($"{environment} cannot come back, because nobody knows what runs there. Use \"vardhall link\".");

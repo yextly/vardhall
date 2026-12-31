@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Links;
@@ -428,6 +429,24 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.Equal(expected, (await GetFindingsAsync("&use=Newest")).Items.Count);
         var row = Assert.Single((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Support!.Rows);
         Assert.Equal((SupportState.Ended, isEverywhere), (row.State, row.Tolerated != null));
+    }
+
+    /// <summary>The next SBOM replaces this one everywhere, so it is not finished where it is.</summary>
+    [Fact]
+    public async Task ALinkedVmStaysOpenAsTheNewestBuildDoes()
+    {
+        var vm = _host.Hub.AddBuild("DEVICE", "web-01", "(vm)");
+        var system = _host.Hub.AddComponent(vm, "umbra", "1", null);
+        system["classifier"] = "OPERATING_SYSTEM";
+        _host.Hub.AddFinding(vm, system, "CVE-2026-1", likelihood: 0.001);
+        var mark = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("tests mark", KeyPurpose.Mark, new DateOnly(2026, 6, 1)))).Key;
+        await new VardhallClient(_host.Client, _host.Client.BaseAddress!, mark).LinkAsync(new LinkRequest { Place = "environments/east", Paths = ["vms/web-01"] }, isLinking: true, TestContext.Current.CancellationToken);
+        await MakeAsync(Good with { Product = "umbra" });
+
+        Assert.Single((await GetListAsync("&use=Newest&toFix=true")).Items);
+        Assert.Single((await GetFindingsAsync("&use=Newest")).Items);
+        Assert.Empty((await GetFindingsAsync("&environment=east")).Items);
+        Assert.True(Assert.Single((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Support!.Rows).IsOpenForNext);
     }
 
     [Fact]

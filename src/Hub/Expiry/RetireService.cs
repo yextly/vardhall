@@ -9,7 +9,7 @@ using Yextly.Vardhall.Hub.Views;
 
 namespace Yextly.Vardhall.Hub.Expiry;
 
-/// <summary>Ends builds, environments and clusters at once, in every mode of the expiry. <see cref="LinkWorker"/> tells Dependency-Track later.</summary>
+/// <summary>Ends builds, environments, clusters and VMs at once, in every mode of the expiry. <see cref="LinkWorker"/> tells Dependency-Track later.</summary>
 internal sealed class RetireService(HubReader reader, IPlaceStore places, IExpiryStore store, LinkWorker worker, LimitCache limits, TimeProvider clock)
 {
     // A message names some of them, because a folder can hold hundreds
@@ -57,7 +57,7 @@ internal sealed class RetireService(HubReader reader, IPlaceStore places, IExpir
             try
             {
                 await (request.IsUndo
-                    ? store.TakeBackAsync([.. builds.Select(x => x.Build)], clock.GetUtcNow() + current.Expiry, who, cancellationToken)
+                    ? store.TakeBackAsync([.. choice.Builds.Select(x => snapshot.Expiry!.Record.GetStored(x)).DistinctBy(x => x.Key)], clock.GetUtcNow() + current.Expiry, who, cancellationToken)
                     : store.RetireAsync(builds, choice.Places, who, cancellationToken)).ConfigureAwait(false);
             }
             finally
@@ -97,7 +97,7 @@ internal sealed class RetireService(HubReader reader, IPlaceStore places, IExpir
         public void Add(ItemPath path)
         {
             var (items, reason) = _view.Select(path);
-            if (path.Kind is ItemKind.Environment or ItemKind.Cluster)
+            if (!ItemPath.HasVersions(path.Kind))
             {
                 if (items.Count == 0)
                 {
@@ -153,8 +153,13 @@ internal sealed class RetireService(HubReader reader, IPlaceStore places, IExpir
                 AddHeld(ItemPath.Create(ItemKind.Cluster, cluster).ToString(), "still has the environments", snapshot.Usage.Places.Where(x => x.Links.Any(l => (l.Target.Kind == ItemKind.Cluster) && (EnvironmentTags.Normalize(l.Target.Name) == cluster))).Select(x => x.Path).Where(x => !places.Contains(x)));
             }
 
+            foreach (var vm in Places.Where(x => x.Kind == ItemKind.Vm).Select(x => x.Name).Concat(Builds.Where(x => x.IsVm).Select(x => EnvironmentTags.Normalize(x.Name))).Distinct(StringComparer.Ordinal))
+            {
+                AddHeld(ItemPath.Create(ItemKind.Vm, vm).ToString(), "is still in", snapshot.Usage.GetPlacesOfVm(vm).Select(x => x.Path).Where(x => !places.Contains(x)).Order(StringComparer.Ordinal));
+            }
+
             // What runs stays in any case, so it can still hold something, or say what is inside of it
-            foreach (var build in Builds)
+            foreach (var build in Builds.Where(x => !x.IsVm))
             {
                 Check(build, (snapshot.Expiry?.GetPlaces(build) ?? []).Order(StringComparer.Ordinal).Concat(FindHolders(build, Builds.Select(x => x.Uuid).ToHashSet())));
             }
@@ -225,21 +230,25 @@ internal sealed class RetireService(HubReader reader, IPlaceStore places, IExpir
                 Places.Add(place);
             }
 
-            if (path.Kind != ItemKind.Cluster)
+            if (path.Kind == ItemKind.Environment)
             {
                 return;
             }
 
-            var versions = snapshot.Projects.Where(x => x.IsCluster && (EnvironmentTags.Normalize(x.Name) == normalized)).ToList();
+            var versions = snapshot.Projects.Where(x => (x.Kind == path.Kind) && (EnvironmentTags.Normalize(x.Name) == normalized)).ToList();
             foreach (var version in versions.Where(x => IsToDo(x) && _seen.Add(x.Uuid)))
             {
                 Builds.Add(version);
             }
 
-            // Only an environment names it, or an SBOM that is done already
+            // Only another place names it, or an SBOM that is done already
             if (!Places.Exists(x => (x.Name == normalized) && (x.Kind == path.Kind)) && !Builds.Exists(versions.Contains))
             {
-                if (!request.IsUndo && snapshot.Usage.Places.Any(x => x.Links.Any(l => (l.Target.Kind == ItemKind.Cluster) && (EnvironmentTags.Normalize(l.Target.Name) == normalized))))
+                if (!request.IsUndo && (path.Kind == ItemKind.Vm) && snapshot.Usage.GetPlacesOfVm(normalized).Any())
+                {
+                    Refuse(path, found, "It has no SBOM, and an environment or a cluster still has it. Use \"vardhall unlink\" there.");
+                }
+                else if (!request.IsUndo && snapshot.Usage.Places.Any(x => x.Links.Any(l => (l.Target.Kind == ItemKind.Cluster) && (EnvironmentTags.Normalize(l.Target.Name) == normalized))))
                 {
                     Refuse(path, found, "Nobody reported what it runs, and an environment is still on it.");
                 }

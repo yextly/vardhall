@@ -47,8 +47,6 @@ internal static class ActivityPlanner
         var kept = bundles.Concat(FindNewest(snapshot, record, ItemKind.Container, snapshot.Projects.Where(x => x.IsContainer))).Concat(FindNewest(snapshot, record, ItemKind.Application, snapshot.Projects.Where(x => x.IsApplication && (x.LastImport != null)))).ToHashSet();
         // A cluster has one version at a time
         kept.UnionWith(snapshot.Projects.Where(x => x.IsCluster && x.IsLatest && Snapshot.HasSbom(x) && !IsRetired(record, x)).Select(x => x.Uuid));
-        // A VM has one SBOM, and whoever uploads it wants to have it checked. A device with a version is from before Vardhall knew VMs, and stays as it is
-        kept.UnionWith(snapshot.Projects.Where(x => x.IsVm && (x.Version == null) && Snapshot.HasSbom(x) && !IsRetired(record, x)).Select(x => x.Uuid));
         AddContent(snapshot, record, kept, bundles);
         return kept;
     }
