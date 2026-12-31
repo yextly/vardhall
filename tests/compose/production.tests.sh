@@ -158,6 +158,9 @@ cp .env.example .env
   echo "COMPOSE_PROJECT_NAME=$one"
   echo "COMPOSE_FILE=compose.yaml:$source/tests/compose/offline.yaml"
   echo "TEST_NETWORK=10.213.42"
+  # Not all addresses, because some runners of GitHub have a program of their own on 127.0.0.2:443
+  # https://github.com/actions/runner-images/issues/15496
+  echo "VARDHALL_LISTEN=$address"
 } >> .env
 # One at a time, because Compose names any of those that are missing
 set_to VARDHALL_CERTIFICATE own
@@ -615,7 +618,7 @@ bash "$work/restore.sh" > "$work/said" 2>&1 || {
 }
 data | same "$work/data" - "The data are different"
 
-step "An automatic certificate, other ports, and no files of its own"
+step "An automatic certificate, other ports on all addresses, and no files of its own"
 cat > "$work/acme" <<'CADDY'
 {
 	admin off
@@ -650,9 +653,11 @@ answer 'api/vulnerabilities?use=Newest' > /dev/null
 set_to VARDHALL_CERTIFICATE own
 set_to VARDHALL_HTTP_PORT 18080
 set_to VARDHALL_HTTPS_PORT 18446
+sed -i '/^VARDHALL_LISTEN=/d' .env
 rm -r own/support-dates.json own/rules own/plugins.env own/dependency-track.json own/certificates
 ./start.sh > /dev/null 2>&1
 curl --silent --head --resolve "vardhall.example.com:18080:$address" http://vardhall.example.com:18080/ | tr -d '\r' | grep -i '^location: https://vardhall.example.com/$'
 curl --silent --fail --output /dev/null --cacert "$work/ca.crt" --resolve "vardhall.example.com:18446:$address" https://vardhall.example.com:18446/
+curl --silent --fail --output /dev/null --cacert "$work/ca.crt" --resolve "vardhall.example.com:18446:127.0.0.1" https://vardhall.example.com:18446/
 
 step "Everything is right"
