@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.2.1",
+  "total": 1,
+  "result": [
+    { "name": "ubuntu", "label": "Ubuntu", "category": "os", "releases": [{ "name": "24.04", "label": "24.04", "isEol": false, "eolFrom": "2029-05-31" }] }
+  ]
+}

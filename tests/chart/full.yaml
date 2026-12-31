@@ -1,0 +1,33 @@
+# Every setting that minimal.yaml does not have
+image:
+  registry: registry.example.com/mirror
+  tag: 1.2.3
+  pullSecrets: [registry-account]
+certificates:
+  configMap: company-certificates
+hub:
+  kubernetesVersion: "1.30"
+  auditDays: 365
+  falseAlarms:
+    ubuntuFixed: count
+    dotnetPreviews: "off"
+  supportDates:
+    configMap: support-dates
+  rules:
+    configMap: rules
+  resources:
+    requests: { cpu: 200m, memory: 512Mi }
+    limits: { cpu: "2", memory: 3Gi }
+plugins:
+  endOfLife:
+    source: https://mirror.example.com/products.json
+  fixedVersions:
+    ubuntuReleases: [noble, resolute]
+    dotnetReleases: ["10.0", "11.0"]
+    ubuntuSource: https://mirror.example.com/oval/
+    dotnetSource: https://mirror.example.com/dotnet/
+  kubernetes:
+    source: https://mirror.example.com/versions.yaml
+nodeSelector:
+  kubernetes.io/os: linux
+  pool: tools

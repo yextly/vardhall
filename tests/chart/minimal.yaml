@@ -1,0 +1,9 @@
+host: vardhall.example.com
+proxyNetworks: [192.0.2.0/24]
+postgresql:
+  existingSecret: vardhall-postgresql
+dependencyTrack:
+  address: http://dependency-track.sources:8080
+  existingSecret: vardhall-dependency-track
+pluginKey:
+  existingSecret: vardhall-plugins

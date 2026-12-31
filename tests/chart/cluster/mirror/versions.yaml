@@ -1,0 +1,7 @@
+deprecated-versions:
+  - version: policy/v1beta1
+    kind: PodDisruptionBudget
+    deprecated-in: v1.21.0
+    removed-in: v1.25.0
+    replacement-api: policy/v1
+    component: k8s

@@ -1,0 +1,91 @@
+# What an installation of the chart needs: a database, copies of the public sources, and the tools of the Compose project
+apiVersion: v1
+kind: Service
+metadata: { name: database }
+spec:
+  selector: { app: database }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: database }
+spec:
+  selector: { matchLabels: { app: database } }
+  template:
+    metadata: { labels: { app: database } }
+    spec:
+      securityContext: { fsGroup: 999 }
+      containers:
+        - name: database
+          image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+          args: [-c, ssl=on, -c, ssl_cert_file=/tls/tls.crt, -c, ssl_key_file=/tls/tls.key]
+          env: [{ name: POSTGRES_PASSWORD, value: postgres }]
+          readinessProbe:
+            exec: { command: [sh, -c, "PGPASSWORD=dtrack psql -h 127.0.0.1 -U dtrack -c 'SELECT 1'"] }
+          volumeMounts:
+            - { name: databases, mountPath: /docker-entrypoint-initdb.d }
+            - { name: tls, mountPath: /tls }
+            - { name: data, mountPath: /var/lib/postgresql }
+      volumes:
+        - { name: databases, configMap: { name: databases } }
+        - { name: tls, secret: { secretName: tls, defaultMode: 0440 } }
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: mirror }
+spec:
+  selector: { app: mirror }
+  ports: [{ port: 8443 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: mirror }
+spec:
+  selector: { matchLabels: { app: mirror } }
+  template:
+    metadata: { labels: { app: mirror } }
+    spec:
+      containers:
+        - name: mirror
+          image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+          command: [sh, -ec]
+          args:
+            - |
+              mkdir -p /files/oval /files/dotnet/11.0
+              cp /mirror/products.json /mirror/versions.yaml /files
+              cp /mirror/releases.json /files/dotnet/11.0
+              bzip2 -c /mirror/noble.xml > /files/oval/com.ubuntu.noble.cve.oval.xml.bz2
+              exec nginx -c /mirror/nginx.conf -g 'daemon off;'
+          readinessProbe:
+            tcpSocket: { port: 8443 }
+          volumeMounts:
+            - { name: mirror, mountPath: /mirror }
+            - { name: tls, mountPath: /tls }
+      volumes:
+        - { name: mirror, configMap: { name: mirror } }
+        - { name: tls, secret: { secretName: tls } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: tools }
+spec:
+  selector: { matchLabels: { app: tools } }
+  template:
+    metadata: { labels: { app: tools } }
+    spec:
+      terminationGracePeriodSeconds: 0
+      containers:
+        - name: tools
+          image: vardhall-tools:test
+          command: [sleep, infinity]
+          volumeMounts:
+            - { name: scripts, mountPath: /compose }
+            - { name: examples, mountPath: /work }
+            - { name: keys, mountPath: /keys }
+            - { name: prepared, mountPath: /prepared }
+      volumes:
+        - { name: scripts, configMap: { name: scripts } }
+        - { name: examples, configMap: { name: examples } }
+        - { name: keys, emptyDir: {} }
+        - { name: prepared, emptyDir: {} }

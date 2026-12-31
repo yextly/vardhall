@@ -1,0 +1,10 @@
+# Nothing in a test reaches the internet, so Dependency-Track cannot send the name of a package there
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: offline
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: {} }]

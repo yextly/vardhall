@@ -1,0 +1,18 @@
+# With minimal.yaml. The mirror has a certificate that only certificates.configMap makes valid
+certificates:
+  configMap: certificates
+hub:
+  supportDates:
+    configMap: support-dates
+  rules:
+    configMap: rules
+plugins:
+  endOfLife:
+    source: https://mirror.sources:8443/products.json
+  fixedVersions:
+    ubuntuReleases: [noble]
+    dotnetReleases: ["11.0"]
+    ubuntuSource: https://mirror.sources:8443/oval/
+    dotnetSource: https://mirror.sources:8443/dotnet/
+  kubernetes:
+    source: https://mirror.sources:8443/versions.yaml
