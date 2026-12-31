@@ -4,7 +4,7 @@
     @foreach (var failure in Plugin.Failures)
     {
         <dl class="facts">
-            <Fact Name="What failed">Vardhall reaches the plugin, but the plugin could not read @(failure.Source.Length == 0 ? "its source" : failure.Source)</Fact>
+            <Fact Name="What failed">Vardhall reaches the plugin, but the plugin could not read @(Plugin.State == PluginState.OldData ? "everything from " : "")@(failure.Source.Length == 0 ? "its source" : failure.Source)</Fact>
             <Fact Name="Cause">@Explain(failure)</Fact>
             @if (failure.HttpStatus is { } status)
             {
@@ -57,7 +57,7 @@
             }
             @if (Plugin.IsAnswerMissing || (Plugin.Failures.Count > 0))
             {
-                <text>In the log of the plugin, search for "was not updated" or "failed". </text>
+                <text>In the log of the plugin, search for "was not updated", "was not read completely" or "failed". </text>
             }
             It is "@Plugin.Container", and the number is its place in --plugins
         </Fact>

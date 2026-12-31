@@ -73,6 +73,28 @@ public sealed class PluginTests : IAsyncLifetime
         Assert.Equal((PluginState.Failed, "Dependency-Track", later.ReadAt), (status.State, status.Name, status.AnsweredAt));
     }
 
+    /// <summary>The rest of the answer is used.</summary>
+    [Fact]
+    public async Task APluginThatCouldReadOnlyAPartHasOldDataUntilItCanReadAll()
+    {
+        await StartAsync(withSecond: false);
+        AddShop();
+        Host.Hub.Override = x => x.RequestUri!.AbsolutePath.EndsWith("/violation", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.ServiceUnavailable) : null;
+
+        Assert.Equal(1, (await Host.GetAsync<Overview>("overview")).Content.FindingsInUse);
+        var status = Assert.Single((await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content);
+
+        Assert.Equal(PluginState.OldData, status.State);
+        Assert.StartsWith("Which components could not be checked is not known.", status.Reason, StringComparison.Ordinal);
+        var failure = Assert.Single(status.Failures);
+        Assert.Equal(("Dependency-Track", PluginFailureKind.HttpStatus, 503), (failure.Source, failure.Kind, failure.HttpStatus));
+        Assert.False(status.IsAnswerMissing);
+
+        Host.Hub.Override = _ => null;
+        Host.Time.Now += HubReader.Lifetime;
+        Assert.Equal(PluginState.Working, Assert.Single((await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content).State);
+    }
+
     [Fact]
     public async Task AnAnswerThatStopsInTheMiddleIsNotUsed()
     {

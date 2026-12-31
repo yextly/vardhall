@@ -390,6 +390,7 @@ internal sealed partial class PluginContainer : IDisposable
 
     private static V1.SourceFailure? FindFailure<TPart>(TPart part) => part switch
     {
+        V1.FindingsPart x => x.Failure,
         V1.LifecyclePart x => x.Failure,
         V1.RetirementsPart x => x.Failure,
         V1.FixesPart x => x.Failure,
