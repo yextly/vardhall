@@ -1,0 +1,16 @@
+# The least, with your own PostgreSQL and Dependency-Track
+host: vardhall.example.com
+proxyNetworks: [192.0.2.0/24]
+postgresql:
+  install: false
+  existingSecret: vardhall-postgresql
+dependencyTrack:
+  install: false
+  address: http://dependency-track.sources:8080
+  existingSecret: vardhall-dependency-track
+pluginKey:
+  existingSecret: vardhall-plugins
+networkPolicies:
+  dependencyTrack:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: sources } }, podSelector: { matchLabels: { app: dependency-track } } }]
+      ports: [{ port: 8080 }]

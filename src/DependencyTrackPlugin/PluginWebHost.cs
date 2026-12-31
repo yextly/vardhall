@@ -8,6 +8,7 @@ namespace Yextly.Vardhall.DependencyTrackPlugin;
 internal static class PluginWebHost
 {
     public const string AddressOption = "dependency-track";
+    public const string KeyFileOption = "key-file";
 
     /// <summary>Short, because every upload changes what it says.</summary>
     public static readonly TimeSpan Validity = TimeSpan.FromMinutes(5);
@@ -41,6 +42,12 @@ internal static class PluginWebHost
                 endpoints.MapGrpcService<InventoryService>();
                 endpoints.MapGrpcService<CveFindingsService>();
             });
+
+        if (app.Configuration[KeyFileOption] is { Length: > 0 } file)
+        {
+            // Everything reads it from here, also what keeps it out of the logs
+            Environment.SetEnvironmentVariable(DependencyTrackConnection.KeyVariable, File.ReadAllText(file));
+        }
 
         // Fails now and not at the first request, when the address or the key is missing
         app.Services.GetRequiredService<DependencyTrackClient>();

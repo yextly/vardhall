@@ -8,6 +8,13 @@ When it does not get ready, one of these says why. The first one names a missing
   kubectl --namespace {{ .Release.Namespace }} describe pods --selector app.kubernetes.io/instance={{ .Release.Name }}
   kubectl --namespace {{ .Release.Namespace }} logs {{ $hub }}-0 --container setup
   kubectl --namespace {{ .Release.Namespace }} logs {{ $hub }}-0 --container hub
+{{- if .Values.dependencyTrack.install }}
+
+The plugin for Dependency-Track waits until that one is ready, which takes some minutes. These say why it does not get ready:
+
+  kubectl --namespace {{ .Release.Namespace }} logs deployment/{{ include "vardhall.fullname" . }}-dependency-track --all-containers
+  kubectl --namespace {{ .Release.Namespace }} logs deployment/{{ include "vardhall.fullname" . }}-dependency-track-plugin --container prepare
+{{- end }}
 {{- if .Values.networkPolicies.enabled }}
 
 When one of them cannot find a name, see "When a name cannot be found" in the README of the chart: some clusters need other rules for DNS.
@@ -17,10 +24,14 @@ People reach it only with HTTPS, at https://{{ .Values.host }}.
 {{- if not .Values.ingress.enabled }} Your proxy sends the requests to the Service {{ $hub }}, port 8080.{{ end }}
 {{- if not .Values.networkPolicies.enabled }}
 
-The network rules are off. Without rules of your own, the whole cluster reaches the plugins, and what they say is not encrypted.
+The network rules are off. Without rules of your own, the whole cluster reaches the plugins, Dependency-Track and PostgreSQL, and what they say is not encrypted.
 {{- end }}
 
 {{- if .Release.IsInstall }}
+{{- if or .Values.postgresql.install .Values.dependencyTrack.install }}
+
+Nothing makes a backup by itself. The README of the chart has the commands. The volumes and the Secrets stay after "helm uninstall".
+{{- end }}
 
 For the first sign-in, this prints a link for the account "admin". It works once, for 15 minutes. Open it below https://{{ .Values.host }}:
 

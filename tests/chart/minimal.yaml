@@ -1,13 +1,3 @@
+# The least, with everything installed
 host: vardhall.example.com
 proxyNetworks: [192.0.2.0/24]
-postgresql:
-  existingSecret: vardhall-postgresql
-dependencyTrack:
-  address: http://dependency-track.sources:8080
-  existingSecret: vardhall-dependency-track
-pluginKey:
-  existingSecret: vardhall-plugins
-networkPolicies:
-  dependencyTrack:
-    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: sources } }, podSelector: { matchLabels: { app: dependency-track } } }]
-      ports: [{ port: 8080 }]

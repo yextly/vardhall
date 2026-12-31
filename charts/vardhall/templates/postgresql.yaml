@@ -1,0 +1,107 @@
+{{- if .Values.postgresql.install }}
+{{- $name := printf "%s-postgresql" (include "vardhall.fullname" .) }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vardhall.labels" (list . "postgresql") | nindent 4 }}
+spec:
+  replicas: 1
+  serviceName: {{ $name }}
+  # With the default, a correction would wait until the broken one is ready
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "vardhall.selector" (list . "postgresql") | nindent 6 }}
+  # Kubernetes keeps the volume when the StatefulSet is deleted
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "vardhall.selector" (list . "postgresql") | nindent 10 }}
+        # The label can make Argo CD take it for a part of its application, which it deletes when the StatefulSet is gone
+        annotations:
+          argocd.argoproj.io/sync-options: Prune=false,Delete=false
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.postgresql.storage.className }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources: { requests: { storage: {{ .Values.postgresql.storage.size | quote }} } }
+  template:
+    metadata:
+      labels:
+        {{- include "vardhall.selector" (list . "postgresql") | nindent 8 }}
+    spec:
+      {{- include "vardhall.pod" (list . 999) | nindent 6 }}
+      # A database that is not stopped in peace has to repair itself at the next start
+      terminationGracePeriodSeconds: 120
+      initContainers:
+        - name: databases
+          image: {{ .Values.postgresql.image | quote }}
+          command: [sh, -c]
+          args:
+            - |
+              {{- .Files.Get "files/make-databases.sh" | nindent 14 }}
+          env:
+            - name: VARDHALL_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "vardhall.postgresqlSecret" . | quote }}, key: vardhall-password } }
+            - name: DEPENDENCY_TRACK_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ include "vardhall.postgresqlSecret" . | quote }}, key: dependency-track-password } }
+          resources:
+            {{- toYaml .Values.postgresql.resources | nindent 12 }}
+          securityContext: &account
+            # The one of the image
+            runAsUser: 999
+            runAsGroup: 999
+            {{- include "vardhall.securityContext" . | nindent 12 }}
+          volumeMounts: &mounts
+            - { name: data, mountPath: /var/lib/postgresql }
+            - { name: tmp, mountPath: /tmp }
+            - { name: run, mountPath: /var/run/postgresql }
+            - { name: memory, mountPath: /dev/shm }
+      containers:
+        - name: postgresql
+          image: {{ .Values.postgresql.image | quote }}
+          command: [postgres]
+          ports:
+            - { name: postgresql, containerPort: 5432 }
+          # After a crash, it repairs itself before it takes connections
+          startupProbe:
+            exec: &ready { command: [pg_isready, --quiet] }
+            periodSeconds: 2
+            failureThreshold: 300
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: postgresql }
+            timeoutSeconds: 5
+            failureThreshold: 6
+          readinessProbe:
+            exec: *ready
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.postgresql.resources | nindent 12 }}
+          securityContext: *account
+          volumeMounts: *mounts
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+        # Large queries share memory here, and the 64 MB of a container are not enough. It counts for the limit of the memory
+        - name: memory
+          emptyDir: { medium: Memory, sizeLimit: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "vardhall.labels" (list . "postgresql") | nindent 4 }}
+spec:
+  selector:
+    {{- include "vardhall.selector" (list . "postgresql") | nindent 4 }}
+  ports:
+    - { name: postgresql, port: 5432, targetPort: postgresql }
+{{- end }}

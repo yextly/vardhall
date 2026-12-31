@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.6.0",
+  "id": "GHSA-0000-0000-0000",
+  "modified": "2026-12-01T08:00:00Z",
+  "published": "2026-12-01T08:00:00Z",
+  "aliases": ["CVE-2026-0000"],
+  "summary": "An invented vulnerability",
+  "severity": [{ "type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" }],
+  "affected": [
+    {
+      "package": { "ecosystem": "NuGet", "name": "Newtonsoft.Json", "purl": "pkg:nuget/Newtonsoft.Json" },
+      "ranges": [{ "type": "ECOSYSTEM", "events": [{ "introduced": "0" }, { "fixed": "13.0.1" }] }]
+    }
+  ],
+  "database_specific": { "severity": "CRITICAL" }
+}
