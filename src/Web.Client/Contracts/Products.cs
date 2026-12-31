@@ -8,6 +8,8 @@ public sealed record ProductList
 
     public IReadOnlyList<Product> Clusters { get; init; } = [];
 
+    public IReadOnlyList<Product> Vms { get; init; } = [];
+
     public required IReadOnlyList<BundleSummary> Bundles { get; init; }
 }
 

@@ -75,6 +75,18 @@ public sealed class DecisionTests : IAsyncLifetime
         Assert.Equal(BuildKind.Cluster, (await GetFindingAsync()).Builds.Single(x => !x.IsDecided).Build.Kind);
     }
 
+    [Theory]
+    [InlineData("APPLICATION", BuildKind.Vm)]
+    [InlineData("DEVICE", BuildKind.Application)]
+    public async Task ADecisionAboutAVmIsOnlyForVms(string decided, BuildKind open)
+    {
+        var builds = new Dictionary<string, JsonObject> { ["APPLICATION"] = AddBuild("web-01", "1"), ["DEVICE"] = AddBuild("web-01", "(vm)", "DEVICE") };
+
+        await DecideAsync(DecisionScope.Product, builds[decided]);
+
+        Assert.Equal(open, (await GetFindingAsync()).Builds.Single(x => !x.IsDecided).Build.Kind);
+    }
+
     [Fact]
     public async Task WhatAnOldDecisionDoesNotCoverCanBeDecided()
     {

@@ -210,6 +210,57 @@ public sealed class ViewTests : IAsyncLifetime
         }
     }
 
+    [Fact]
+    public async Task AVmIsNoApplicationWithTheSameName()
+    {
+        foreach (var (classifier, version) in new[] { ("APPLICATION", "1"), ("DEVICE", "(vm)") })
+        {
+            var build = Hub.AddBuild(classifier, "web-01", version);
+            Hub.AddFinding(build, Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0"), "CVE-2026-1");
+        }
+
+        var products = (await _host.GetAsync<ProductList>("products")).Content;
+        Assert.Equal((1, 1), (products.Applications.Count, products.Vms.Count));
+        var finding = (await _host.GetAsync<FindingDetail>("vulnerability?vulnerability=CVE-2026-1&component=pkg%3Anuget%2FQuill%401.0")).Content;
+        Assert.Equal(2, finding.Summary.Products.Count);
+        Assert.Equal([(BuildKind.Application, "1"), (BuildKind.Vm, "")], finding.Builds.Select(x => (x.Build.Kind, x.Build.Version)).Order());
+    }
+
+    [Fact]
+    public async Task TheOneSbomOfAVmIsItsNewestBuild()
+    {
+        var application = Hub.AddBuild("APPLICATION", "Orders", "1", latest: true);
+        var vm = Hub.AddBuild("DEVICE", "web-01", "(vm)");
+        var before = Hub.AddBuild("DEVICE", "web-01", "22.04");
+        foreach (var build in new[] { application, before, vm })
+        {
+            Hub.AddFinding(build, Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0"), "CVE-2026-1");
+        }
+
+        var finding = (await _host.GetAsync<FindingDetail>("vulnerability?vulnerability=CVE-2026-1&component=pkg%3Anuget%2FQuill%401.0")).Content;
+        Assert.Equal((NewestState.Affected, FindingUse.Newest), (finding.Summary.Newest, finding.Summary.Use));
+        // Its name opens this one
+        Assert.Equal(FakeHub.GetId(vm), Assert.Single(finding.Summary.Products, x => x.Name == "web-01").Build);
+        Assert.Equal([FakeHub.GetId(application), FakeHub.GetId(vm)], finding.NewestBuilds.Select(x => x.Build!.Id!.Value));
+        Assert.Equal(1, Assert.Single((await _host.GetAsync<ProductList>("products")).Content.Vms).FindingsInNewest);
+        Assert.True((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(vm)}")).Content.IsLatest);
+        Assert.False((await _host.GetAsync<BuildDetail>($"builds/{FakeHub.GetId(before)}")).Content.IsLatest);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AVmThatWasNeverCheckedIsNotSilent(bool isChecked, bool canBeMore)
+    {
+        var vm = Hub.AddBuild("DEVICE", "web-01", "(vm)");
+        if (!isChecked)
+        {
+            vm.Remove("lastVulnerabilityAnalysis");
+        }
+
+        Assert.Equal(canBeMore, (await _host.GetAsync<FindingList>("vulnerabilities")).Content.CanBeMore);
+    }
+
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]

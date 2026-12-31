@@ -98,7 +98,7 @@ internal static class AffectedCommand
         }
 
         output.WriteLine("Not included: vulnerabilities that somebody suppressed, what the hub could not check, and builds that the inventory does not show to Vardhall.");
-        if (result.Builds.Any(x => !x.IsContainer && !x.IsCluster))
+        if (result.Builds.Any(x => !x.IsContainer && !x.IsCluster && !x.IsVm))
         {
             output.WriteLine("An application can also run outside of the containers that the hub knows.");
         }
@@ -109,7 +109,7 @@ internal static class AffectedCommand
     private static string DescribeUsage(AffectedBuild build)
     {
         var usage = build.Environments.Count > 0 ? string.Join(", ", build.Environments)
-            : build.IsContainer || build.IsCluster ? "not marked as in use"
+            : build.IsContainer || build.IsCluster || build.IsVm ? "not marked as in use"
             : build.IsShipped ? "in no container marked as in use"
             : "in no known container, so where it runs is not known";
 

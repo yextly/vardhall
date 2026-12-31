@@ -44,8 +44,10 @@ internal sealed class ItemView
             .DistinctBy(x => x.Key)];
         var containers = listed.Where(x => x.Kind == ItemKind.Container).Select(x => x.Key).ToHashSet();
         // After a failed upload the hub does not know what a build is, but a bundle or an environment can
-        _known = [.. snapshot.Projects.Where(x => !x.IsCluster)
-            .Select(x => new Item(x.IsEmpty && containers.Contains((ItemKind.Container, BundleLinks.GetKey(x.Name, x.Version))) ? ItemKind.Container : GetKind(x), x.Name, x.Version, x))];
+        _known = [.. snapshot.Projects.Where(x => !x.IsCluster && !x.IsVm)
+            .Select(x => new Item(x.IsEmpty && containers.Contains((ItemKind.Container, BundleLinks.GetKey(x.Name, x.Version))) ? ItemKind.Container : x.Kind, x.Name, x.Version, x)),
+            // It has one SBOM
+            .. snapshot.Projects.Where(x => x.IsVm).GroupBy(x => x.ProductKey).Select(x => snapshot.GetNewest(x.First()) ?? x.OrderBy(p => p.Version != null).First()).Select(x => new Item(ItemKind.Vm, x.Name, null, x))];
         var keys = _known.Select(x => x.Key).ToHashSet();
         _builds = _known.Concat(listed.Where(x => !keys.Contains(x.Key))).ToLookup(x => x.Key);
 
@@ -238,8 +240,6 @@ internal sealed class ItemView
 
     private static IEnumerable<Item> Sort(IEnumerable<Item> items) =>
         items.OrderBy(x => x.Kind).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Version, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Path, StringComparer.Ordinal);
-
-    private static ItemKind GetKind(HubProject project) => project.IsBundle ? ItemKind.Bundle : project.IsContainer ? ItemKind.Container : ItemKind.Application;
 
     private static Item CreateCluster(string name) => new(ItemKind.Cluster, name, null, null);
 

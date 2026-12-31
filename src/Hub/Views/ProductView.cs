@@ -12,6 +12,7 @@ internal static class ProductView
         Applications = CreateProducts(snapshot, snapshot.Projects.Where(x => x.IsApplication)),
         Containers = CreateProducts(snapshot, snapshot.Projects.Where(x => x.IsContainer)),
         Clusters = CreateProducts(snapshot, snapshot.Projects.Where(x => x.IsCluster)),
+        Vms = CreateProducts(snapshot, snapshot.Projects.Where(x => x.IsVm)),
         Bundles = [.. snapshot.Bundles
             .OrderByDescending(x => x.Project.IsActive)
             .ThenBy(x => x.Project.Name, StringComparer.OrdinalIgnoreCase)
@@ -29,7 +30,7 @@ internal static class ProductView
     private static Product CreateProduct(Snapshot snapshot, string name, IReadOnlyList<HubProject> versions)
     {
         var used = versions.Where(snapshot.IsInUse).ToList();
-        var newest = versions.FirstOrDefault(x => x.IsLatest);
+        var newest = snapshot.GetNewest(versions[0]);
         var findings = used.Select(snapshot.GetFindings).ToList();
 
         return new Product

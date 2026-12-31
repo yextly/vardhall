@@ -11,7 +11,7 @@ using Yextly.Vardhall.Hub.SignIn;
 namespace Yextly.Vardhall.Hub.Commands;
 
 /// <summary>Reads an SBOM that somebody sent, and passes it on to the plugin that knows the builds.</summary>
-internal sealed class SbomReceiver(HubReader reader, IContainerContents contents, IExpiryStore expiry, LimitCache limits, TimeProvider clock, IHostApplicationLifetime lifetime) : IDisposable
+internal sealed class SbomReceiver(HubReader reader, IContainerContents contents, VmUploads vms, IExpiryStore expiry, LimitCache limits, TimeProvider clock, IHostApplicationLifetime lifetime) : IDisposable
 {
     // An SBOM needs several times its size in memory while it is checked, so the others wait
     private const int MaximumAtOnce = 2;
@@ -27,8 +27,8 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
     private readonly SemaphoreSlim _places = new(MaximumAtOnce);
     private int _waiting;
 
-    /// <returns>With the id to ask for the end of the import, or why the SBOM is refused.</returns>
-    public async Task<(SbomUpload Upload, Guid? Id, string Refusal)> ReceiveAsync(HttpRequest request, string name, string version, bool isLatest, string? line, IReadOnlyList<string> applications, CancellationToken cancellationToken)
+    /// <returns>With the id to ask for the end of the import, or why the SBOM is refused. And what the sender should know, or null.</returns>
+    public async Task<(SbomUpload Upload, Guid? Id, string Refusal, string? Note)> ReceiveAsync(HttpRequest request, string name, string version, bool isLatest, string? line, IReadOnlyList<string> applications, CancellationToken cancellationToken)
     {
         try
         {
@@ -73,18 +73,18 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
     }
 
     /// <summary>From now on, the build counts for some time by itself. The hub has the SBOM already, so this does not use the token of the request.</summary>
-    /// <returns>Its path, and until when. Null for the latest one, which stays.</returns>
+    /// <returns>Its path, and until when. Null for one that stays: the latest, a cluster and a VM.</returns>
     /// <exception cref="PluginFailureException">It could not be kept, so the sender has to repeat all of it.</exception>
     public async Task<(string Path, DateTimeOffset? Until)> StartTimeAsync(SbomUpload upload, string who)
     {
         ArgumentNullException.ThrowIfNull(upload);
 
-        if (upload.Type == SbomUpload.Cluster)
+        var build = CreateTarget(upload);
+        if (build.Kind is ItemKind.Cluster or ItemKind.Vm)
         {
-            return (ItemPath.Create(ItemKind.Cluster, upload.Name).ToString(), null);
+            return (build.Path, null);
         }
 
-        var build = CreateTarget(upload);
         try
         {
             var until = clock.GetUtcNow() + (await limits.GetAsync(lifetime.ApplicationStopping).ConfigureAwait(false)).Expiry;
@@ -147,7 +147,7 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
     }
 
     private static LinkTarget CreateTarget(SbomUpload upload) =>
-        new(upload.Type switch { SbomUpload.Bundle => ItemKind.Bundle, SbomUpload.Container => ItemKind.Container, SbomUpload.Cluster => ItemKind.Cluster, _ => ItemKind.Application }, upload.Name, upload.Version);
+        new(upload.Type switch { SbomUpload.Bundle => ItemKind.Bundle, SbomUpload.Container => ItemKind.Container, SbomUpload.Cluster => ItemKind.Cluster, SbomUpload.Vm => ItemKind.Vm, _ => ItemKind.Application }, upload.Name, upload.Version);
 
     /// <exception cref="CollectionException">Somebody ended this version, and it is still there.</exception>
     private async Task CheckNotRetiredAsync(SbomUpload upload, CancellationToken cancellationToken)
@@ -168,7 +168,7 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
         await expiry.TakeBackAsync([build], null, AuditLog.System, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<(SbomUpload Upload, Guid? Id, string Refusal)> PassOnAsync(byte[] received, bool isCompressed, string name, string version, bool isLatest, string? line, IReadOnlyList<string> applications, CancellationToken cancellationToken)
+    private async Task<(SbomUpload Upload, Guid? Id, string Refusal, string? Note)> PassOnAsync(byte[] received, bool isCompressed, string name, string version, bool isLatest, string? line, IReadOnlyList<string> applications, CancellationToken cancellationToken)
     {
         await _places.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -177,17 +177,29 @@ internal sealed class SbomReceiver(HubReader reader, IContainerContents contents
             var upload = SbomUpload.Create(isCompressed ? Decompress(received) : received, name, version, isLatest, line, applications);
             var source = await reader.GetInventoryAsync(cancellationToken).ConfigureAwait(false);
             await CheckNotRetiredAsync(upload, cancellationToken).ConfigureAwait(false);
+            // Reading all builds can fail, and without a VM no cluster needs it
+            if ((upload.Type == SbomUpload.Vm) || ((upload.Type == SbomUpload.Cluster) && await vms.IsKnownAsync(EnvironmentTags.Normalize(upload.Name), cancellationToken).ConfigureAwait(false)))
+            {
+                PlaceNames.Check(await reader.ReadCurrentBuildsAsync(cancellationToken).ConfigureAwait(false), CreateTarget(upload).Kind, EnvironmentTags.Normalize(upload.Name));
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             // Not with the token of the request. The SBOM can be stored although the sender is gone, and then nobody would know who sent it
-            var (id, refusal) = await source.Container.UploadAsync(source.Plugin, upload, lifetime.ApplicationStopping).ConfigureAwait(false);
-            return (upload, id, refusal);
+            Task<(Guid? Id, string Refusal)> SendAsync() => source.Container.UploadAsync(source.Plugin, upload, lifetime.ApplicationStopping);
+            if (upload.Type == SbomUpload.Vm)
+            {
+                var (sent, reason, note) = await vms.SendAsync(upload, SendAsync, cancellationToken).ConfigureAwait(false);
+                return (upload, sent, reason, note);
+            }
+
+            var (id, refusal) = await SendAsync().ConfigureAwait(false);
+            return (upload, id, refusal, null);
         }
         finally
         {
             _places.Release();
         }
     }
-
 
     private static async Task<byte[]> ReadInTimeAsync(HttpRequest request, CancellationToken cancellationToken)
     {

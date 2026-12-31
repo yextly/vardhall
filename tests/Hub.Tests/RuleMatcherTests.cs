@@ -157,6 +157,7 @@ public sealed class RuleMatcherTests
     [InlineData(BuildKind.Container, "other.example/shop", false)]
     [InlineData(BuildKind.Container, "shop", false)]
     [InlineData(BuildKind.Application, "registry.example/shop", false)]
+    [InlineData(BuildKind.Vm, "registry.example/shop", false)]
     public void AProductIsItsKindAndItsFullName(BuildKind kind, string name, bool expected) =>
         Assert.Equal(expected ? 1 : 0, Count(SetAside() with { ComponentNames = ["linux-*"], IsEverywhere = false, Products = [new() { Kind = kind, Name = name }] }, Create()).Matching);
 

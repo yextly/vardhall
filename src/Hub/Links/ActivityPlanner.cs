@@ -47,6 +47,8 @@ internal static class ActivityPlanner
         var kept = bundles.Concat(FindNewest(snapshot, record, ItemKind.Container, snapshot.Projects.Where(x => x.IsContainer))).Concat(FindNewest(snapshot, record, ItemKind.Application, snapshot.Projects.Where(x => x.IsApplication && (x.LastImport != null)))).ToHashSet();
         // A cluster has one version at a time
         kept.UnionWith(snapshot.Projects.Where(x => x.IsCluster && x.IsLatest && Snapshot.HasSbom(x) && !IsRetired(record, x)).Select(x => x.Uuid));
+        // A VM has one SBOM, and whoever uploads it wants to have it checked. A device with a version is from before Vardhall knew VMs, and stays as it is
+        kept.UnionWith(snapshot.Projects.Where(x => x.IsVm && (x.Version == null) && Snapshot.HasSbom(x) && !IsRetired(record, x)).Select(x => x.Uuid));
         AddContent(snapshot, record, kept, bundles);
         return kept;
     }
@@ -85,11 +87,15 @@ internal static class ActivityPlanner
 
     private static bool HasEnded(Snapshot snapshot, HubProject project) =>
         (snapshot.IsRetired(project) && (snapshot.Expiry?.IsWaitingToEnd(project) != true))
-        || (snapshot.Expiry is { Record.IsOn: true } plan && ((plan.Find(project)?.State == EndState.Over) || (project.IsCluster && HasNewerCluster(snapshot, project))));
+        || (snapshot.Expiry is { Record.IsOn: true } plan && ((plan.Find(project)?.State == EndState.Over) || (project.IsCluster && HasNewerCluster(snapshot, project)) || (project.IsVm && HasNewerVm(snapshot, project))));
 
     // It has one version at a time
     private static bool HasNewerCluster(Snapshot snapshot, HubProject cluster) =>
         !cluster.IsLatest && snapshot.Projects.Any(x => x.IsCluster && x.IsLatest && Snapshot.HasSbom(x) && (x.Name == cluster.Name));
+
+    // Without an SBOM of the VM, nothing else is checked instead of the old devices
+    private static bool HasNewerVm(Snapshot snapshot, HubProject vm) =>
+        (vm.Version != null) && snapshot.GetVersions(vm).Any(x => (x.Version == null) && Snapshot.HasSbom(x));
 
     private static HashSet<Guid> FindNewest(Snapshot snapshot, ExpiryRecord? record, ItemKind kind, IEnumerable<HubProject> projects)
     {

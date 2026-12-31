@@ -5,6 +5,7 @@ internal enum ItemKind
 {
     Environment,
     Cluster,
+    Vm,
     Bundle,
     Container,
     Application,

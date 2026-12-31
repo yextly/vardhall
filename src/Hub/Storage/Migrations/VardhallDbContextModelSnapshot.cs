@@ -17,7 +17,7 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230070000_Retirements";
+    public override string LastMigrationId => "20261230230000_Vms";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -324,6 +324,9 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("boolean");
 
                 b.Property<bool>("IsContainer")
+                    .HasColumnType("boolean");
+
+                b.Property<bool>("IsVm")
                     .HasColumnType("boolean");
 
                 b.Property<string>("Kind")
@@ -765,6 +768,28 @@ partial class VardhallDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("own_rules");
+            });
+
+        modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.StoredVm", b =>
+            {
+                b.Property<string>("Name")
+                    .HasColumnType("text");
+
+                b.Property<int>("Components")
+                    .HasColumnType("integer");
+
+                b.Property<DateTimeOffset>("SbomCreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("ShortUploads")
+                    .HasColumnType("integer");
+
+                b.Property<int>("UsualComponents")
+                    .HasColumnType("integer");
+
+                b.HasKey("Name");
+
+                b.ToTable("vms", (string)null);
             });
 
         modelBuilder.Entity("Yextly.Vardhall.Hub.Storage.SupportException", b =>

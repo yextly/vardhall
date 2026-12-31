@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Yextly.Vardhall.Collector;
+using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.SignIn;
@@ -64,6 +65,26 @@ internal static class PlaceNames
         if (known.FirstOrDefault(x => (x.Name == cluster) && x.IsKindKnown && (x.Kind == ItemKind.Environment)) is { } environment)
         {
             throw new CollectionException($"{environment.Path} is an environment, so there cannot be a cluster with the same name.");
+        }
+    }
+
+    /// <summary>The same for a VM, which has no place of its own. What is there already can go on, or an old device would stop its reports.</summary>
+    /// <param name="snapshot">The builds and places as they are now.</param>
+    /// <param name="kind">What the call says about the name.</param>
+    /// <param name="name">The name in small letters.</param>
+    public static void Check(Snapshot snapshot, ItemKind kind, string name)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        List<(ItemKind Kind, string Name)> places = [.. snapshot.Usage.Places.Select(x => (x.Kind, x.Name))
+            .Concat(snapshot.Usage.Places.SelectMany(x => x.Links).Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => (x.Target.Kind, x.Target.Name)))
+            .Concat(snapshot.Projects.Where(x => x.IsCluster).Select(x => (x.Kind, x.Name)))
+            .Where(x => EnvironmentTags.Normalize(x.Name) == name)];
+        List<HubProject> vms = [.. snapshot.Projects.Where(x => x.IsVm && (EnvironmentTags.Normalize(x.Name) == name))];
+        var isThere = kind == ItemKind.Vm ? vms.Exists(x => x.Version == null) : places.Count > 0;
+        if (!isThere && (kind == ItemKind.Vm ? places : [.. vms.Select(x => (x.Kind, x.Name))]).FirstOrDefault() is { Name: not null } other)
+        {
+            throw new CollectionException($"{ItemPath.Create(other.Kind, other.Name)} is there already, so {ItemPath.Create(kind, name)} cannot be. An environment, a cluster and a VM cannot have the same name.");
         }
     }
 }

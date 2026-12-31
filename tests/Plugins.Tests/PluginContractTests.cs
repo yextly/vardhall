@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Text;
 using Grpc.Core;
+using Yextly.Vardhall.Collector.Tests;
 using Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.Plugins.Tests;
@@ -229,6 +231,24 @@ public abstract class PluginContractTests
             Assert.Equal((header.Version, true, true), (build.Version, build.IsNewest, build.IsActive));
             Assert.Equal(["2"], build.VersionLines);
             Assert.Equal(UploadState.Imported, (await plugin.Inventory.GetUploadAsync(new UploadStateRequest { PluginId = id, UploadId = result.UploadId }, TestedPlugin.Headers())).State);
+        }
+    }
+
+    [Fact]
+    public async Task AVmHasNoVersionAndOneBuild()
+    {
+        await using var plugin = await StartAsync();
+
+        foreach (var id in await GetInventoriesAsync(plugin))
+        {
+            var header = new UploadHeader { PluginId = id, Name = "web-01" };
+            foreach (var release in new[] { "24.04", "26.04" })
+            {
+                Assert.Empty((await plugin.UploadAsync(header, Encoding.UTF8.GetBytes(VmFile.Create("device", release: release)), TestedPlugin.Headers())).Refusal);
+            }
+
+            var build = Assert.Single(await GetBuildsAsync(plugin, id), x => x.Name == header.Name);
+            Assert.Equal((BuildKind.Vm, "", false, true), (build.Kind, build.Version, build.IsNewest, build.IsActive));
         }
     }
 

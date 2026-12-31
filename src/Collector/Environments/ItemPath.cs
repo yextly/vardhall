@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Yextly.Vardhall.Collector.Environments;
 
-/// <summary>The one address of an environment, a cluster or a build, such as bundles/contoso-suite/7.1. With a "/" at the end it is a folder: everything whose path starts with it.</summary>
+/// <summary>The one address of an environment, a cluster, a VM or a build, such as bundles/contoso-suite/7.1. With a "/" at the end it is a folder: everything whose path starts with it.</summary>
 internal sealed record ItemPath
 {
     public const int MaximumLength = 2000;
@@ -14,6 +14,7 @@ internal sealed record ItemPath
     {
         [ItemKind.Environment] = "environments",
         [ItemKind.Cluster] = "clusters",
+        [ItemKind.Vm] = "vms",
         [ItemKind.Bundle] = "bundles",
         [ItemKind.Container] = "containers",
         [ItemKind.Application] = "applications",
@@ -29,13 +30,13 @@ internal sealed record ItemPath
     /// <summary>For a folder, only the first part of a name, or nothing.</summary>
     public string Name { get; }
 
-    /// <summary>Null for an environment, a cluster and a folder, because they have none.</summary>
+    /// <summary>Null for an environment, a cluster, a VM and a folder, because they have none.</summary>
     public string? Version { get; }
 
     public bool IsFolder { get; }
 
-    /// <summary>Environments and clusters have no versions, so everything after the kind is their name.</summary>
-    public static bool HasVersions(ItemKind kind) => kind is not (ItemKind.Environment or ItemKind.Cluster);
+    /// <summary>Environments, clusters and VMs have no versions, so everything after the kind is their name.</summary>
+    public static bool HasVersions(ItemKind kind) => kind is not (ItemKind.Environment or ItemKind.Cluster or ItemKind.Vm);
 
     /// <param name="kind">What it is.</param>
     /// <param name="name">Its name.</param>
@@ -148,6 +149,7 @@ internal sealed record ItemPath
     {
         ItemKind.Environment => "environments/contoso/test",
         ItemKind.Cluster => "clusters/cluster-1",
+        ItemKind.Vm => "vms/web-01",
         ItemKind.Container => "containers/registry.example.com/web/shop/1.4.0",
         ItemKind.Application => "applications/shop-cart/3.1.0",
         _ => Example,

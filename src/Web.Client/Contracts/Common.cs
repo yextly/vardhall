@@ -30,6 +30,7 @@ public enum BuildKind
     Container,
     Bundle,
     Cluster,
+    Vm,
 }
 
 public enum Severity

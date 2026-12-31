@@ -189,7 +189,11 @@ internal sealed class FakeDependencyTrack : HttpMessageHandler
                 other["isLatest"] = false;
             }
 
-            Add(name, version, latest, tags: tags);
+            var added = Add(name, version, latest, tags: tags);
+            if (JsonNode.Parse(content.ToArray())!["metadata"]?["component"]?["type"]?.GetValue<string>() == "device")
+            {
+                (added["classifier"], added["lastBomImport"]) = ("DEVICE", 1_767_225_600_000);
+            }
         }
 
         return new JsonObject { ["token"] = Token.ToString() };

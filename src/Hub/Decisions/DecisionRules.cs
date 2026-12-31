@@ -40,7 +40,7 @@ internal static class DecisionRules
         _ => false,
     };
 
-    private static bool IsProduct(Decision decision, HubProject project) => (decision.IsContainer == project.IsContainer) && (decision.IsCluster == project.IsCluster) && !project.IsBundle
+    private static bool IsProduct(Decision decision, HubProject project) => (decision.IsContainer == project.IsContainer) && (decision.IsCluster == project.IsCluster) && (decision.IsVm == project.IsVm) && !project.IsBundle
         // As in the key of the product
         && string.Equals(decision.Product, project.Name, project.IsCluster ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 

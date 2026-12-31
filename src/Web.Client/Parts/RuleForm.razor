@@ -171,7 +171,7 @@
         {
             var (answer, failure) = await Api.GetPartAsync<ProductList>("products", _stop.Token).ConfigureAwait(true);
             _missing = failure;
-            _offered = answer == null ? [] : [.. Name(BuildKind.Application, answer.Content.Applications), .. Name(BuildKind.Container, answer.Content.Containers), .. Name(BuildKind.Cluster, answer.Content.Clusters)];
+            _offered = answer == null ? [] : [.. Name(BuildKind.Application, answer.Content.Applications), .. Name(BuildKind.Container, answer.Content.Containers), .. Name(BuildKind.Cluster, answer.Content.Clusters), .. Name(BuildKind.Vm, answer.Content.Vms)];
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {

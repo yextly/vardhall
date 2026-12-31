@@ -186,6 +186,22 @@ public sealed class LinkCalculationTests
         Assert.Equal([cluster, old], changes.Where(x => x.IsActive && !x.Project.IsActive).Select(x => x.Project));
     }
 
+    /// <summary>Its SBOM is replaced, so no other one is checked instead.</summary>
+    [Fact]
+    public void AnInactiveVmBecomesActive()
+    {
+        var vm = Build("web-01", "", isActive: false) with { IsVm = true, Version = null };
+        var before = Build("WEB-01", "22.04", isActive: false) with { IsVm = true };
+        var alone = Build("web-02", "22.04", isActive: false) with { IsVm = true };
+        var retired = vm with { Uuid = Guid.NewGuid(), Name = "web-03", Tags = ["prune"] };
+        var empty = vm with { Uuid = Guid.NewGuid(), Name = "web-04", LastImport = null };
+
+        var changes = ActivityPlanner.FindChanges(Create(new InventoryAnswer([vm, before, alone, retired, empty], [])));
+
+        // Nobody uploads the old devices any more, so what somebody switched off stays off
+        Assert.Equal([vm], changes.Where(x => x.IsActive).Select(x => x.Project));
+    }
+
     [Fact]
     public void TheTagsFollowTheLinksAndOthersStay()
     {

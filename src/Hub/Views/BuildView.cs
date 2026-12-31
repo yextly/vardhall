@@ -11,7 +11,7 @@ namespace Yextly.Vardhall.Hub.Views;
 internal static class BuildView
 {
     // More would only make the page slower. A product that became smaller on purpose warns until as many builds came after that
-    private const int MostBefore = 5;
+    public const int MostBefore = 5;
 
     private static readonly TimeSpan _wait = TimeSpan.FromSeconds(10);
 
@@ -38,7 +38,7 @@ internal static class BuildView
         return (new BuildDetail
         {
             Build = snapshot.CreateLink(project),
-            IsLatest = project.IsLatest,
+            IsLatest = snapshot.IsNewest(project),
             Lines = [.. VersionLines.GetLines(project).Order(StringComparer.Ordinal)],
             IsClosed = snapshot.IsRetired(project),
             ImportedAt = project.LastImport,
@@ -111,7 +111,7 @@ internal static class BuildView
         }
     }
 
-    private static bool IsShorter(int before, int after, int percent) => (before > 0) && ((before - after) * 100L >= before * (long)percent);
+    public static bool IsShorter(int before, int after, int percent) => (before > 0) && ((before - after) * 100L >= before * (long)percent);
 
     /// <summary>The last ones that were uploaded before, the oldest first. A build of a version line follows those of the same line, because a correction of an old version can come after a new one.</summary>
     private static IEnumerable<HubProject> FindBefore(Snapshot snapshot, HubProject project)

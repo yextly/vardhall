@@ -9,7 +9,7 @@ public enum RuleEffect
     Urgent,
 }
 
-/// <summary>All the versions of an application, a container or a cluster.</summary>
+/// <summary>All the versions of an application, a container or a cluster, or a VM.</summary>
 public sealed record ProductName
 {
     public required BuildKind Kind { get; init; }

@@ -205,7 +205,7 @@ internal static class FindingViews
     /// <param name="projects">The builds.</param>
     /// <param name="isInUse">Which of them count as in use. Null for all that are.</param>
     public static FindingUse GetUse(Snapshot snapshot, IReadOnlyCollection<HubProject> projects, Func<HubProject, bool>? isInUse = null) =>
-        projects.Any(isInUse ?? snapshot.IsInUse) ? FindingUse.InUse : projects.Any(x => x.IsLatest) ? FindingUse.Newest : FindingUse.Other;
+        projects.Any(isInUse ?? snapshot.IsInUse) ? FindingUse.InUse : projects.Any(snapshot.IsNewest) ? FindingUse.Newest : FindingUse.Other;
 
     /// <summary>The applications and clusters in use, or the containers when there is no application. Those that are not in use only when nothing is.</summary>
     public static IReadOnlyList<ProductLink> GetProducts(Snapshot snapshot, IReadOnlyCollection<HubProject> projects, Func<HubProject, bool>? isInUse = null)
@@ -215,9 +215,9 @@ internal static class FindingViews
         var products = shown.Exists(x => x.IsApplication) ? shown.Where(x => !x.IsContainer) : shown;
         // A product has no page of its own, so its name opens the build in the most environments
         return [.. products
-            .GroupBy(x => (x.IsCluster, Name: x.IsCluster ? snapshot.CreateLink(x).ShortName : snapshot.CreateLink(x).ShortName.ToUpperInvariant()))
+            .GroupBy(x => (x.IsCluster, x.IsVm, Name: x.IsCluster ? snapshot.CreateLink(x).ShortName : snapshot.CreateLink(x).ShortName.ToUpperInvariant()))
             .OrderBy(x => x.Key.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(x => (Name: snapshot.CreateLink(x.First()).ShortName, Build: x.OrderByDescending(p => snapshot.GetEnvironments(p).Count).ThenByDescending(p => p.IsLatest).ThenByDescending(p => p.Version, StringComparer.OrdinalIgnoreCase).First()))
+            .Select(x => (Name: snapshot.CreateLink(x.First()).ShortName, Build: x.OrderByDescending(p => snapshot.GetEnvironments(p).Count).ThenByDescending(snapshot.IsNewest).ThenByDescending(p => p.Version, StringComparer.OrdinalIgnoreCase).First()))
             .Select(x => new ProductLink(x.Name, x.Build.Uuid, x.Build.Version ?? ""))];
     }
 
