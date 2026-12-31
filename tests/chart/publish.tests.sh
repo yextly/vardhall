@@ -15,11 +15,13 @@ all_ready() {
   v rollout status deployment --timeout=15m
   hub_is_ready
 }
+# Without those of before that are still stopping. They go away by themselves
+running() { v get pods --output json | jq -r ".items[] | select(.metadata.deletionTimestamp == null) | $1"; }
 runs() {
-  test "$(v get pods --output jsonpath='{range .items[*]}{range .spec.containers[*]}{.image}{"\n"}{end}{end}' | grep yextly/ | sort -u | sed 's/.*://' | sort -u)" = "$1"
+  test "$(running '.spec.containers[].image' | grep yextly/ | sort -u | sed 's/.*://' | sort -u)" = "$1"
   h list --output json | jq -e --arg version "$1" '.[0] | .chart == "vardhall-\($version)" and .app_version == $version'
 }
-pods() { v get pods --output jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort; }
+pods() { running .metadata.uid | sort; }
 
 first=98.7.5
 second=98.7.6
