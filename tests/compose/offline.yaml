@@ -1,0 +1,9 @@
+# Without the internet, so Dependency-Track cannot send the name of a package there. The parts reach only the computer itself, which has the mirror
+services:
+  dependency-track: &mirror { extra_hosts: ["mirror.example.com:${TEST_NETWORK}.1"] }
+  end-of-life-plugin: *mirror
+  fixed-versions-plugin: *mirror
+  kubernetes-plugin: *mirror
+  proxy: { extra_hosts: ["acme.example.com:host-gateway"] }
+networks:
+  internet: { internal: true, ipam: { config: [{ subnet: "${TEST_NETWORK}.0/28", gateway: "${TEST_NETWORK}.1" }] } }

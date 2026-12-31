@@ -322,8 +322,11 @@ done
 # Copies, because a chart cannot read files outside of it
 cmp "$here/../../config/dependency-track.json" "$chart/files/dependency-track.json" || fail "the recommended settings differ"
 cmp "$here/../../compose/trust.sh" "$chart/files/trust.sh" || fail "trust.sh differs"
+for file in "$chart"/files/*; do
+  cmp "$here/../../compose/production/files/${file##*/}" "$file" || fail "${file##*/} differs in compose/production"
+done
 for image in postgres dependencytrack/apiserver; do
-  digest=$(grep -ohE "$image:[^ ]+@sha256:[0-9a-f]{64}" "$chart/values.yaml" "$here/../../compose/"*.yaml "$here/cluster/"*.yaml | sort -u)
+  digest=$(grep -ohE "$image:[^ ]+@sha256:[0-9a-f]{64}" "$chart/values.yaml" "$here/../../compose/"*.yaml "$here/../../compose/production/compose.yaml" "$here/cluster/"*.yaml | sort -u)
   [ "$(wc -l <<< "$digest")" = 1 ] || fail "not everything uses the same image: $digest"
 done
 

@@ -1,0 +1,41 @@
+{
+  "registries": [],
+  "properties": {
+    "maintenance/metrics.retention.days": 7,
+    "maintenance/projects.retention.days": 30,
+    "maintenance/projects.retention.type": "AGE",
+    "telemetry/submission.enabled": false
+  },
+  "extensions": {
+    "vuln-data-source/nvd": { "enabled": true },
+    "vuln-data-source/osv": { "enabled": true, "ecosystems": ["NuGet", "npm", "Ubuntu"], "aliasSyncEnabled": true },
+    "vuln-data-source/github": { "enabled": false },
+    "vuln-data-source/jvn": { "enabled": false },
+    "kev-data-source/cisa": { "enabled": true },
+    "kev-data-source/enisa": { "enabled": true },
+    "vuln-analyzer/internal": { "enabled": true },
+    "vuln-analyzer/checkmarx": { "enabled": false },
+    "vuln-analyzer/oss-index": { "enabled": false },
+    "vuln-analyzer/snyk": { "enabled": false },
+    "vuln-analyzer/trivy": { "enabled": false },
+    "vuln-analyzer/vuln-db": { "enabled": false }
+  },
+  "policies": {
+    "Not checked: unidentified library": {
+      "state": "WARN",
+      "expression": "component.properties.exists(p, p.group == \"vardhall\" && p.name == \"identified\" && p.value == \"false\")"
+    },
+    "Not checked: no package URL and no CPE": {
+      "state": "WARN",
+      "expression": "component.purl == \"\" && component.cpe == \"\" && component.classifier != \"FILE\" && component.classifier != \"OPERATING_SYSTEM\" && project.classifier != \"PLATFORM\" && !component.properties.exists(p, p.group == \"vardhall\" && ((p.name == \"dotnet:kind\" && p.value == \"project\") || (p.name == \"dotnet:runtime\" && p.value == \"shared-minimum\")))"
+    },
+    "No public source: own project, operating system or lowest runtime": {
+      "state": "INFO",
+      "expression": "component.purl == \"\" && component.cpe == \"\" && project.classifier != \"PLATFORM\" && (component.classifier == \"OPERATING_SYSTEM\" || component.properties.exists(p, p.group == \"vardhall\" && ((p.name == \"dotnet:kind\" && p.value == \"project\") || (p.name == \"dotnet:runtime\" && p.value == \"shared-minimum\"))))"
+    },
+    "Not checked: no vulnerability data for this type": {
+      "state": "WARN",
+      "expression": "component.purl.startsWith(\"pkg:generic/\") && !component.properties.exists(p, p.group == \"vardhall\" && p.name == \"kind\" && p.value == \"api\")"
+    }
+  }
+}

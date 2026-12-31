@@ -1,0 +1,6 @@
+/.env
+/secrets/
+/own/
+/given/
+/backups/
+/version
