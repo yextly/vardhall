@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using Yextly.Vardhall.Collector;
 using Yextly.Vardhall.Collector.Clusters;
@@ -88,11 +87,7 @@ static int Complete(FileInfo sbom, FileInfo output)
         var cluster = ClusterBomCompleter.AddPublishedNames(bom);
         var sources = ImageBomCompleter.AddSourcePackages(bom);
 
-        using (var stream = output.Create())
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
-        {
-            bom.WriteTo(writer);
-        }
+        File.WriteAllBytes(output.FullName, ImageBomCompleter.Write(bom));
 
         Console.WriteLine($"{added.Count} runtime names added");
         foreach (var purl in added)
