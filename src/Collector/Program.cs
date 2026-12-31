@@ -34,7 +34,16 @@ var sbomOption = new Option<FileInfo>("--sbom")
 var complete = new Command("complete", "Adds the names under which vulnerabilities are published to the SBOM of a container, a server or a cluster") { sbomOption, outputOption };
 complete.SetAction(result => Complete(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
 
-return await new RootCommand("Vardhall") { collect, complete, ApisCommand.Create(), ConfigureCommand.Create(), UploadCommand.Create(), LinkCommand.Create(), LinkCommand.CreateUnlink(), RenewCommand.Create(), RetireCommand.Create(), ListCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync().ConfigureAwait(false);
+// Help and the details of an unexpected error have several lines, the messages of the commands do not
+var configuration = new InvocationConfiguration
+{
+    Output = new PlainTextWriter(Console.Out, keepsLines: true),
+    Error = new PlainTextWriter(Console.Error, keepsLines: true),
+};
+Console.SetOut(new PlainTextWriter(Console.Out, keepsLines: false));
+Console.SetError(new PlainTextWriter(Console.Error, keepsLines: false));
+
+return await new RootCommand("Vardhall") { collect, complete, ApisCommand.Create(), ConfigureCommand.Create(), UploadCommand.Create(), LinkCommand.Create(), LinkCommand.CreateUnlink(), RenewCommand.Create(), RetireCommand.Create(), ListCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync(configuration).ConfigureAwait(false);
 
 static int Collect(DirectoryInfo folder, FileInfo output)
 {
