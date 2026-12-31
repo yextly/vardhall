@@ -13,6 +13,7 @@ concurrency:
 
 env:
   REGISTRY_NAMESPACE: yextly
+  CHART: yextly/charts/vardhall
 
 jobs:
   tests:
@@ -23,8 +24,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      contents: write
-      # For the attestation
+      contents: read
+      packages: read
+      # For the attestations
       id-token: write
       attestations: write
 
@@ -42,7 +44,7 @@ jobs:
           fi
           echo "VARDHALL_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
-      # The last step would replace the files of a release that people already use
+      # The last job would replace the files of a release that people already use
       - name: Ensure the version is not released yet
         env:
           GH_TOKEN: ${{ github.token }}
@@ -87,6 +89,23 @@ jobs:
           chmod +x scripts/find-images.sh
           ./scripts/find-images.sh "$REGISTRY_NAMESPACE" "$VARDHALL_VERSION" > "$RUNNER_TEMP/images.txt"
 
+      - name: Ensure the chart is not published yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/find-chart.sh https://ghcr.io "$CHART" "$VARDHALL_VERSION"
+
+      - name: Install Helm
+        run: &helm |
+          mkdir "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          curl -sSfL --retry 3 --retry-all-errors -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+          echo '6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  helm.tar.gz' | sha256sum --check --strict
+          tar -xzf helm.tar.gz --strip-components=1 linux-amd64/helm
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      - name: Package the chart
+        run: bash scripts/package-chart.sh "$VARDHALL_VERSION" "$RUNNER_TEMP/chart"
+
       - name: Build images
         if: hashFiles('src/*/Dockerfile') != ''
         run: |
@@ -125,7 +144,23 @@ jobs:
         with:
           subject-checksums: ${{ runner.temp }}/collector/SHA256SUMS
 
-      # Last, so nothing is published unless every image and SBOM was built
+      - name: Attest the chart
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/chart/*.tgz
+
+      - name: Keep the files for the next jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            ${{ runner.temp }}/collector
+            ${{ runner.temp }}/sbom
+            ${{ runner.temp }}/chart
+          if-no-files-found: error
+          retention-days: 7
+
+      # Last, so nothing is published unless every image, SBOM and chart was built
       - name: Push images
         if: hashFiles('src/*/Dockerfile') != ''
         run: |
@@ -133,11 +168,65 @@ jobs:
             docker push "$image" < /dev/null
           done < "$RUNNER_TEMP/images.txt"
 
+  # After the images, because an installation needs them. When only this fails, run the failed jobs again
+  chart:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Helm
+        run: *helm
+
+      - name: Get the files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
+      - name: Publish the chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          bash scripts/push-chart.sh https://ghcr.io "$CHART" "$VERSION" "$RUNNER_TEMP/release/chart/vardhall-$VERSION.tgz"
+
+      # A new package can be private. This only warns, because the chart is published already
+      - name: Say when nobody else can download it
+        run: |
+          STATUS=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://ghcr.io/token?service=ghcr.io&scope=repository:$CHART:pull") || true
+          if [ "$STATUS" != "200" ]; then
+            echo "::warning::The chart is published, but it could not be read without an account (HTTP $STATUS). CONTRIBUTING.md, \"The first release with the chart\", says what to do"
+          fi
+
+  github-release:
+    needs: [release, chart]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Get the files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           name: "Release ${{ github.ref_name }}"
+          body: |
+            On Kubernetes, install `oci://ghcr.io/yextly/charts/vardhall` with this version. [How to install, verify and update it](https://github.com/yextly/vardhall/blob/main/docs/wiki/Kubernetes.md)
           generate_release_notes: true
           files: |
-            ${{ runner.temp }}/collector/*
-            ${{ runner.temp }}/sbom/*.cdx.json
+            ${{ runner.temp }}/release/collector/*
+            ${{ runner.temp }}/release/sbom/*.cdx.json

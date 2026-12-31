@@ -4,6 +4,7 @@
 | --- | --- |
 | [Try it](Try-it.md) | Everything on your own computer, with invented examples |
 | [Install](Install.md) | How to run Vardhall for real |
+| [Kubernetes](Kubernetes.md) | Install, update and verify the Helm chart |
 | **Give it data** | |
 | [Commands](Commands.md) | Every command of `vardhall` |
 | [Collecting SBOMs](Collecting-SBOMs.md) | Which tool to use for which build, and what makes an SBOM complete |

@@ -41,6 +41,9 @@ jobs:
       - name: Test the search for published images
         run: bash tests/scripts/find-images.tests.sh
 
+      - name: Test the search for a published chart
+        run: bash tests/scripts/find-chart.tests.sh
+
       # Skipped until the repository has a solution
       - name: Run tests
         if: hashFiles('*.slnx') != ''
@@ -130,7 +133,7 @@ jobs:
 
   chart:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -164,6 +167,10 @@ jobs:
 
       - name: Install the chart with its own PostgreSQL and Dependency-Track
         run: bash tests/chart/included.tests.sh
+
+      # With the scripts of the release, in a registry of its own
+      - name: Publish the chart, install it, and update it
+        run: bash tests/chart/publish.tests.sh
 
   lint:
     runs-on: ubuntu-latest

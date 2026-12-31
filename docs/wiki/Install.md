@@ -2,14 +2,12 @@
 
 For a look on your own computer, [try it](Try-it.md) with Docker Compose. This page is for an installation that others use.
 
-It needs [Dependency-Track](https://dependencytrack.org) 5.1 or later, a PostgreSQL database, and a proxy that speaks HTTPS. No images are published yet, so build them from the root of the repository:
+**On Kubernetes, use the [Helm chart](Kubernetes.md).** It brings what the rest of this page needs: [Dependency-Track](https://dependencytrack.org) 5.1 or later, and a PostgreSQL database. Both ways need a proxy that speaks HTTPS.
+
+Each release publishes the images `yextly/vardhall-hub`, `yextly/vardhall-dependency-track-plugin`, `yextly/vardhall-end-of-life-plugin`, `yextly/vardhall-fixed-versions-plugin` and `yextly/vardhall-kubernetes-plugin` on Docker Hub, with its version as the tag. To build one from the source:
 
 ```bash
 docker build -t vardhall-hub -f src/Hub/Dockerfile .
-docker build -t vardhall-dependency-track-plugin -f src/DependencyTrackPlugin/Dockerfile .
-docker build -t vardhall-end-of-life-plugin -f src/EndOfLifePlugin/Dockerfile .
-docker build -t vardhall-fixed-versions-plugin -f src/FixedVersionsPlugin/Dockerfile .
-docker build -t vardhall-kubernetes-plugin -f src/KubernetesPlugin/Dockerfile .
 ```
 
 The hub has the pages, and is the only part that people and pipelines reach. Only the [plugin](Plugins.md) for Dependency-Track is required. Without the others, the pages miss the support dates, the false alarms or
