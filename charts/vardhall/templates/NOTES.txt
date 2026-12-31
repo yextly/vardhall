@@ -8,8 +8,17 @@ When it does not get ready, one of these says why. The first one names a missing
   kubectl --namespace {{ .Release.Namespace }} describe pods --selector app.kubernetes.io/instance={{ .Release.Name }}
   kubectl --namespace {{ .Release.Namespace }} logs {{ $hub }}-0 --container setup
   kubectl --namespace {{ .Release.Namespace }} logs {{ $hub }}-0 --container hub
+{{- if .Values.networkPolicies.enabled }}
 
-People reach it only through your proxy, with HTTPS, at https://{{ .Values.host }}. The proxy sends the requests to the Service {{ $hub }}, port 8080.
+When one of them cannot find a name, see "When a name cannot be found" in the README of the chart: some clusters need other rules for DNS.
+{{- end }}
+
+People reach it only with HTTPS, at https://{{ .Values.host }}.
+{{- if not .Values.ingress.enabled }} Your proxy sends the requests to the Service {{ $hub }}, port 8080.{{ end }}
+{{- if not .Values.networkPolicies.enabled }}
+
+The network rules are off. Without rules of your own, the whole cluster reaches the plugins, and what they say is not encrypted.
+{{- end }}
 
 {{- if .Release.IsInstall }}
 

@@ -21,9 +21,18 @@ retry() { "$@" || { sleep 10; "$@"; } || { sleep 30; "$@"; }; }
 hub_is_ready() { k --namespace vardhall rollout status statefulset/vardhall-hub --timeout=10m; }
 hub_id() { k --namespace vardhall get pod vardhall-hub-0 --output jsonpath='{.metadata.uid}'; }
 
+# For the size of the computer that runs this
+resources() {
+  step "$1"
+  # Git Bash does not have it
+  free -m 2> /dev/null || true
+  df -h . || true
+}
+
 created=false
 finish() {
   local status=$?
+  resources "Memory and disk at the end"
   if [ "$status" -ne 0 ] && [ "$created" = true ]; then
     step "Failed. What the cluster says"
     k get pods --all-namespaces || true
@@ -41,6 +50,7 @@ finish() {
   exit "$status"
 }
 trap finish EXIT
+resources "Memory and disk at the start"
 
 clusters=$(kind get clusters)
 if grep -qx "$name" <<< "$clusters"; then
@@ -70,10 +80,9 @@ for build in "${builds[@]}"; do
   wait "$build"
 done
 kind load docker-image --name "$name" "${images[@]}"
-for namespace in sources vardhall; do
+for namespace in sources vardhall ingress; do
   k create namespace "$namespace"
 done
-k --namespace vardhall apply -f "$files/offline.yaml"
 k label namespace vardhall pod-security.kubernetes.io/enforce=restricted
 
 step "What the installation needs"
@@ -88,7 +97,7 @@ basicConstraints = critical, CA:true
 keyUsage = critical, keyCertSign
 subjectKeyIdentifier = hash
 [server]
-subjectAltName = DNS:mirror.sources, DNS:database-of-vardhall.sources
+subjectAltName = DNS:mirror.sources, DNS:database-of-vardhall.sources, DNS:vardhall.example.com
 extendedKeyUsage = serverAuth
 CNF
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -config "$work/openssl.cnf" -extensions authority -keyout "$work/ca.key" -out "$work/ca.crt" 2> /dev/null
@@ -96,6 +105,7 @@ openssl req -newkey rsa:2048 -nodes -config "$work/openssl.cnf" -keyout "$work/t
 openssl x509 -req -days 2 -in "$work/tls.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial -extfile "$work/openssl.cnf" -extensions server -out "$work/tls.crt" 2> /dev/null
 
 k --namespace sources create secret tls tls --cert "$work/tls.crt" --key "$work/tls.key"
+k --namespace sources create configmap authority --from-file="$work/ca.crt"
 k --namespace sources create configmap databases --from-file=compose/databases.sql
 k --namespace sources create configmap mirror --from-file="$files/mirror"
 k --namespace sources create configmap examples --from-file=compose/examples
@@ -137,9 +147,21 @@ k --namespace vardhall create configmap certificates --from-file="$work/ca.crt"
 k --namespace vardhall create configmap support-dates --from-file="$files/support-dates.json"
 k --namespace vardhall create configmap rules --from-file="$files/rules.json"
 
+# A controller that is maintained. The chart does not depend on it
+step "Ingress controller"
+retry helm pull oci://ghcr.io/nginx/charts/nginx-ingress --version 2.9.2 --destination "$work"
+echo "aaea9aebc0a5ae9449a3d9961c78f75b943448103c053547e7f7dd9621b61688  $work/nginx-ingress-2.9.2.tgz" | sha256sum --check --strict
+helm --kube-context "kind-$name" --namespace ingress install ingress "$work/nginx-ingress-2.9.2.tgz" --skip-crds \
+  --set controller.image.digest=sha256:5046c5cee00a3e97eac2b402307a763f48f031663bb144c29c92a6a8fa7b81e3 \
+  --set controller.enableCustomResources=false,controller.telemetryReporting.enable=false,controller.service.type=ClusterIP,controller.service.externalTrafficPolicy= > /dev/null
+k --namespace ingress rollout status deployment --timeout=10m
+proxy=$(k --namespace ingress get pods --output jsonpath='{.items[0].status.podIP}')
+k --namespace vardhall create secret tls vardhall-tls --cert "$work/tls.crt" --key "$work/tls.key"
+
 step "Without its database, the hub does not start"
-values=(--values tests/chart/minimal.yaml --values "$files/values.yaml" --set "image.tag=$version")
-h install vardhall charts/vardhall "${values[@]}"
+values=(--values tests/chart/minimal.yaml --values "$files/values.yaml" --set "image.tag=$version,proxyNetworks[0]=$proxy/32")
+mirror=(--values "$files/mirror.yaml")
+h install vardhall charts/vardhall "${values[@]}" "${mirror[@]}"
 for _ in $(seq 60); do
   k --namespace vardhall logs vardhall-hub-0 --container setup > "$work/setup.log" 2> /dev/null || true
   if grep -q 'The database cannot be used' "$work/setup.log"; then
@@ -158,12 +180,29 @@ hub_is_ready
 k --namespace vardhall get pods
 
 step "The first visit"
-address=$(k --namespace vardhall get service vardhall-hub --output jsonpath='{.spec.clusterIP}')
+address=$(k --namespace ingress get services --output jsonpath='{.items[0].spec.clusterIP}')
 tools sh -c "echo '$address vardhall.example.com' >> /etc/hosts"
-hub=http://vardhall.example.com:8080
+hub=https://vardhall.example.com
 link=$(k --namespace vardhall exec vardhall-hub-0 --container hub -- dotnet vardhall-hub.dll recover --account admin | grep '^link#')
-tools pwsh -NoProfile /compose/visit.ps1 -Hub "$hub" -Link "$link"
-test "$(tools curl --silent --output /dev/null --write-out '%{http_code}' "http://$address:8080/")" = 400
+tools pwsh -NoProfile /compose/visit.ps1 -Hub "$hub" -Link "$link" -Address "$(k --namespace sources get pods --selector app=tools --output jsonpath='{.items[0].status.podIP}')"
+# The largest body that the hub takes is 30 MB. It has read this one when it says that it is no SBOM
+send_zeros() {
+  tools sh -c "head -c 28M /dev/zero | curl --silent --cacert /authority/ca.crt --output /dev/null --write-out '%{http_code}' --header \"Authorization: Bearer \$(cat /keys/Upload)\" --data-binary @- '$hub/api/v1/uploads?name=invented&version=1'"
+}
+# The first argument is the expected answer. A new setting of the Ingress needs a moment
+expect_answer() {
+  local answer
+  for _ in $(seq 10); do
+    answer=$(send_zeros) || true
+    if [ "$answer" = "$1" ]; then
+      return
+    fi
+    sleep 2
+  done
+  echo "The answer to 28 MB is $answer, not $1"
+  return 1
+}
+expect_answer 400
 
 step "The plugins read their sources, with the certificate that only the chart gave them"
 for plugin in end-of-life fixed-versions kubernetes; do
@@ -184,7 +223,7 @@ step "The same again changes nothing"
 pods() { k --namespace vardhall get pods --output jsonpath='{range .items[*]}{.metadata.uid} {.status.containerStatuses[*].restartCount}{"\n"}{end}' | sort; }
 pods > "$work/before"
 test "$(grep -c ' 0$' "$work/before")" = 5
-h upgrade vardhall charts/vardhall "${values[@]}" > /dev/null
+h upgrade vardhall charts/vardhall "${values[@]}" "${mirror[@]}" > /dev/null
 sleep 5
 pods | diff "$work/before" -
 
@@ -192,10 +231,10 @@ step "Never two hubs: an update, a broken one, back to the one before, and a del
 # What runs on the node, because a pod that ends still counts
 docker exec "$name-control-plane" sh -c 'while [ ! -e /stop ]; do crictl ps --quiet --name "^(setup|hub)$" | wc -l; sleep 0.2; done' > "$work/hubs" &
 watch=$!
-h upgrade vardhall charts/vardhall "${values[@]}" --set hub.auditDays=30 > /dev/null
+h upgrade vardhall charts/vardhall "${values[@]}" "${mirror[@]}" --set hub.auditDays=30 > /dev/null
 hub_is_ready
 updated=$(hub_id)
-h upgrade vardhall charts/vardhall "${values[@]}" --set hub.rules.configMap=missing > /dev/null
+h upgrade vardhall charts/vardhall "${values[@]}" "${mirror[@]}" --set hub.rules.configMap=missing > /dev/null
 for _ in $(seq 60); do
   k --namespace vardhall get events --field-selector involvedObject.name=vardhall-hub-0,reason=FailedMount > "$work/events" 2> /dev/null
   if grep -q '"missing" not found' "$work/events"; then
@@ -224,7 +263,7 @@ test "$(sort -nu "$work/hubs" | tail -1)" = 1
 step "The upload, with an own support date"
 # The own date, and not the one of the mirror
 for _ in $(seq 60); do
-  tools sh -c "curl --silent --fail --header \"Authorization: Bearer \$(cat /keys/Read)\" '$hub/api/support?use=Newest'" > "$work/support.json" || true
+  tools sh -c "curl --silent --fail --cacert /authority/ca.crt --header \"Authorization: Bearer \$(cat /keys/Read)\" '$hub/api/support?use=Newest'" > "$work/support.json" || true
   if grep -q '2032-04-30' "$work/support.json"; then
     break
   fi
@@ -232,9 +271,132 @@ for _ in $(seq 60); do
 done
 grep -o '"lastDay":"2032-04-30"' "$work/support.json"
 
+step "Who can connect to whom"
+# With the default rule for the sources, while the rest of the test has the one for the mirror.
+# The proxy has no network of its own, so only its name keeps the other pods away from the hub
+inside=(--set "proxyNetworks[0]=$(k get nodes --output jsonpath='{.items[0].spec.podCIDR}')")
+named=(--set-json 'networkPolicies.proxy=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"ingress"}}}]')
+h upgrade vardhall charts/vardhall "${values[@]}" "${inside[@]}" "${named[@]}" > /dev/null
+hub_is_ready
+plugins=(dependency-track-plugin end-of-life-plugin fixed-versions-plugin kubernetes-plugin)
+declare -A pod ip
+echo '{"securityContext":{"runAsUser":1654}}' > "$work/probe.json"
+for part in hub "${plugins[@]}"; do
+  read -r "pod[$part]" "ip[$part]" <<< "$(k --namespace vardhall get pods --selector "app.kubernetes.io/component=$part" --output jsonpath='{.items[0].metadata.name} {.items[0].status.podIP}')"
+  # The images have no shell, so a second container in the same pod asks. The rules are for the whole pod
+  k --namespace vardhall debug "pod/${pod[$part]}" --image vardhall-tools:test --container probe --profile restricted --custom "$work/probe.json" -- sh -c 'trap exit TERM; sleep infinity & wait'
+done
+for app in database mirror dependency-track; do
+  ip[$app]=$(k --namespace sources get pods --selector "app=$app" --output jsonpath='{.items[0].status.podIP}')
+done
+ip[dns]=$(k --namespace kube-system get pods --selector k8s-app=kube-dns --output jsonpath='{.items[0].status.podIP}')
+ip[proxy]=$proxy
+ip[kubernetes]=$(k --namespace default get service kubernetes --output jsonpath='{.spec.clusterIP}')
+ip[internet]=$internet
+
+# Prints "open" when somebody answers, and "blocked" when nobody does in time. Everything else is no answer to the question
+connect() {
+  local command=(timeout 4 bash -c ": < /dev/tcp/${ip[$2]}/$3") code=0
+  if [ "$1" = other-namespace ]; then
+    tools "${command[@]}" < /dev/null > /dev/null 2>&1 || code=$?
+  else
+    k --namespace vardhall exec "${pod[$1]}" --container probe -- "${command[@]}" > /dev/null 2>&1 || code=$?
+  fi
+  case $code in
+    0) echo open ;;
+    124) echo blocked ;;
+    *) echo "error $code" ;;
+  esac
+}
+# From, to, port and what is expected. A new rule needs a moment
+expect_connection() {
+  local result
+  for _ in $(seq 10); do
+    result=$(connect "$1" "$2" "$3")
+    if [ "$result" = "$4" ]; then
+      echo "$1 -> $2:$3 $result"
+      return
+    fi
+    sleep 2
+  done
+  echo "FAILED: $1 -> $2:$3 is $result, not $4"
+  return 1
+}
+# Reads lines of the same four words, and asks all at once
+expect_connections() {
+  local checks=() check from to port expected
+  while read -r from to port expected; do
+    expect_connection "$from" "$to" "$port" "$expected" < /dev/null &
+    checks+=($!)
+  done
+  for check in "${checks[@]}"; do
+    wait "$check"
+  done
+}
+
+for part in hub "${plugins[@]}"; do
+  echo "$part dns 53"
+done > "$work/needed"
+for plugin in "${plugins[@]}"; do
+  echo "hub $plugin 8080"
+done >> "$work/needed"
+cat >> "$work/needed" <<'LINES'
+hub database 5432
+dependency-track-plugin dependency-track 8080
+LINES
+{
+  echo "other-namespace hub 8080"
+  echo "hub dependency-track 8080"
+  for plugin in "${plugins[@]}"; do
+    echo "other-namespace $plugin 8080"
+    echo "$plugin hub 8080"
+    echo "$plugin database 5432"
+    for other in "${plugins[@]}"; do
+      if [ "$plugin" != "$other" ]; then
+        echo "$plugin $other 8080"
+      fi
+    done
+    if [ "$plugin" != dependency-track-plugin ]; then
+      echo "$plugin dependency-track 8080"
+      # The port of the public sources, at a private address
+      echo "$plugin proxy 443"
+    fi
+    echo "$plugin internet 80"
+    echo "$plugin kubernetes 443"
+  done
+  for part in hub dependency-track-plugin; do
+    echo "$part mirror 8443"
+    echo "$part internet 443"
+  done
+} > "$work/forbidden"
+expect() { sed "s/\$/ $2/" "$work/$1" | expect_connections; }
+
+expect needed open
+expect forbidden blocked
+expect_connections <<'LINES'
+end-of-life-plugin internet 443 open
+fixed-versions-plugin internet 443 open
+kubernetes-plugin internet 443 open
+end-of-life-plugin mirror 8443 blocked
+LINES
+expect_answer 400
+
+step "Without the name of the proxy, every pod in its network reaches the hub"
+h upgrade vardhall charts/vardhall "${values[@]}" "${inside[@]}" > /dev/null
+expect_connection other-namespace hub 8080 open
+
+step "The same without the rules, otherwise the failures prove nothing"
+h upgrade vardhall charts/vardhall "${values[@]}" "${inside[@]}" "${mirror[@]}" \
+  --set networkPolicies.enabled=false --set-json 'ingress.annotations={"nginx.org/client-max-body-size":"1m"}' > /dev/null
+expect needed open
+expect forbidden open
+test "$(tools curl --silent --output /dev/null --write-out '%{http_code}' "http://${ip[hub]}:8080/")" = 400
+expect_answer 413
+
 step "Without the other plugins"
-h upgrade vardhall charts/vardhall "${values[@]}" --set plugins.endOfLife.enabled=false,plugins.fixedVersions.enabled=false,plugins.kubernetes.enabled=false > /dev/null
+h upgrade vardhall charts/vardhall "${values[@]}" "${mirror[@]}" --set plugins.endOfLife.enabled=false,plugins.fixedVersions.enabled=false,plugins.kubernetes.enabled=false > /dev/null
 hub_is_ready
 k --namespace vardhall get deployments --output name | diff <(echo deployment.apps/vardhall-dependency-track-plugin) -
+k --namespace vardhall get networkpolicies --output name | sort | diff <(printf 'networkpolicy.networking.k8s.io/%s\n' vardhall-dependency-track-plugin vardhall-hub) -
 
 step "All of it works"
