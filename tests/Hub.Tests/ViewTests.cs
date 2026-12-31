@@ -634,7 +634,7 @@ public sealed class ViewTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
 
         await WaitForAsync(() => searched.Count == 2);
-        Assert.True(Hub.IsGivenUp);
+        await WaitForAsync(() => Hub.IsGivenUp);
         gate.SetResult();
         Assert.Empty((await second).Content.Components);
         Assert.DoesNotContain(searched, x => x.Contains("umbra", StringComparison.Ordinal));
