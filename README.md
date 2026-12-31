@@ -4,7 +4,7 @@
 
 Vardhall shows which of your products and environments contain a vulnerable or unsupported component. It collects an SBOM of each build (a software bill of materials: the list of everything inside), has it checked, and shows the result on web pages.
 
-> **Status:** a first version. The command-line tool can be downloaded. The web pages run from the source or with Docker Compose.
+> **Status:** a first version. The command-line tool can be downloaded. For the web pages, releases after 0.2.0 have a [Helm chart](docs/wiki/Kubernetes.md) and a [Compose project for one server](docs/wiki/One-server.md). Both are a preview.
 
 - **Vulnerabilities**, with those that attackers use first
 - **End of life:** products that get no more security fixes, and Kubernetes APIs that are retired

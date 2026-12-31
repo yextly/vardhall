@@ -1,7 +1,7 @@
 # Try Vardhall on your computer
 
 The folder [`compose`](../../compose) has everything in containers: the pages, the plugins, Dependency-Track and a database. It needs only Docker, with about 4 GB of memory.
-**It is not for a real installation.** The passwords of the databases are in the files, and nothing makes a backup.
+**It is not for a real installation.** The passwords of the databases are in the files, and nothing makes a backup. For that, use [one server](One-server.md) or [Kubernetes](Kubernetes.md).
 
 ## Start it
 
