@@ -10,8 +10,11 @@ internal static partial class SearchView
 {
     public const int MinimumLength = 3;
 
-    /// <summary>More than this is a word that is in half of all the names, and no person reads the result.</summary>
-    public const int MaximumComponents = 5000;
+    /// <summary>More than this is a word that is in half of all the names, and is not read.</summary>
+    public const int MaximumComponents = 10_000;
+
+    /// <summary>With more than this, no person reads the result, and only what has exactly the name is shown.</summary>
+    public const int MaximumShown = 5000;
 
     /// <returns>The result, and what is missing in it.</returns>
     public static async Task<(SearchResult Result, IReadOnlyList<Problem> Problems)> CreateAsync(HubReader reader, Snapshot snapshot, string query, CancellationToken cancellationToken)
@@ -23,21 +26,32 @@ internal static partial class SearchView
         }
 
         var (items, total) = await reader.FindComponentsAsync(query, MaximumComponents, cancellationToken).ConfigureAwait(false);
-        var isTooMany = total > MaximumComponents;
+        var isTooMany = total > MaximumShown;
+        if (isTooMany)
+        {
+            List<(ComponentName Component, Guid Build)> exact = [.. items.Where(x => HasName(x.Component, query))];
+            items = exact.Count > MaximumShown ? [] : exact;
+        }
 
         return (new SearchResult
         {
             Query = query,
-            Components = isTooMany ? [] : CreateHits(snapshot, query, items),
+            Components = CreateHits(snapshot, query, items),
             TooMany = isTooMany ? total : null,
             Builds = [.. snapshot.Projects
                 .Where(x => x.IsActive && x.ToString().Contains(query, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(x => x.Name.Equals(query, StringComparison.OrdinalIgnoreCase))
                 .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenByDescending(x => x.LastImport)
-                .Select(x => new BuildHit { Build = Snapshot.HasSbom(x) || x.IsBundle ? snapshot.CreateLink(x) : snapshot.CreateLink(x) with { Id = null }, Environments = snapshot.GetEnvironments(x) })],
+                .Select(x => new BuildHit { Build = Snapshot.HasSbom(x) || x.IsBundle ? snapshot.CreateLink(x) : snapshot.CreateLink(x) with { Id = null }, Environments = snapshot.GetShownEnvironments(x) })],
         }, FindUnknown(snapshot, items.Select(x => x.Build)));
     }
+
+    // The name can have a group before it, and a package URL a version after it
+    private static bool HasName(ComponentName component, string query) =>
+        component.Name.Equals(query, StringComparison.OrdinalIgnoreCase)
+        || component.Name.EndsWith($"/{query}", StringComparison.OrdinalIgnoreCase)
+        || (component.Purl is { } purl && (purl.Equals(query, StringComparison.OrdinalIgnoreCase) || purl.StartsWith($"{query}@", StringComparison.OrdinalIgnoreCase)));
 
     // The search is newer than the list of builds
     private static IReadOnlyList<Problem> FindUnknown(Snapshot snapshot, IEnumerable<Guid> builds) =>
@@ -55,7 +69,7 @@ internal static partial class SearchView
             IsKnown = names.Count > 0,
             Names = names,
             Usage = FindingViews.GetUsage(snapshot, active),
-            Unused = snapshot.CreateLinks(active.Where(x => !snapshot.IsInUse(x))),
+            Unused = snapshot.CreateLinks(active.Where(x => !snapshot.IsLinked(x))),
             ObsoleteBuilds = projects.Count - active.Count,
         };
     }
@@ -98,7 +112,7 @@ internal static partial class SearchView
             Rating = findings.Select(x => x.Vulnerability.GetRating()).MaxBy(x => (x.Severity, x.Score ?? 0)),
             Vulnerabilities = known.Contains(null) || ((findings.Count == 0) && !projects.TrueForAll(snapshot.KnowsFindings)) ? null : [.. findings.Select(x => x.Vulnerability.Id).Distinct().Order(StringComparer.Ordinal)],
             Usage = FindingViews.GetUsage(snapshot, projects),
-            Unused = snapshot.CreateLinks(projects.Where(x => !snapshot.IsInUse(x))),
+            Unused = snapshot.CreateLinks(projects.Where(x => !snapshot.IsLinked(x))),
         };
     }
 

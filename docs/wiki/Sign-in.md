@@ -15,7 +15,7 @@ Each address that reads or changes data asks for a claim, and never for a role. 
 | Claim | Opens | Viewer | Editor | Administrator |
 | --- | --- | --- | --- | --- |
 | `risks.read` | Overview, vulnerabilities, end of life, platforms, exceptions, expiry | Yes | Yes | Yes |
-| `inventory.read` | Search, applications, containers, bundles, clusters, environments, builds | Yes | Yes | Yes |
+| `inventory.read` | Search, applications, containers, bundles, clusters, VMs, environments, builds | Yes | Yes | Yes |
 | `rules.read` | The rules and the checks for false alarms | Yes | Yes | Yes |
 | `limits.read` | The page "Limits". The values are in the texts of all pages, so every reader gets them | Yes | Yes | Yes |
 | `plugins.read` | The plugins and their state | Yes | Yes | Yes |

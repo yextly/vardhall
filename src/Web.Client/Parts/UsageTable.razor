@@ -3,7 +3,7 @@
     <Row Context="row">
         <th scope="row"><a href="@Text.EnvironmentAddress(row.Environment)">@row.Environment</a></th>
         <td><BuildRefs Builds="row.Applications" Empty="No application is listed" /></td>
-        <td><BuildRefs Builds="row.Containers" Empty="@(row.Applications.Any(x => x.Kind != BuildKind.Cluster) || (row.Applications.Count == 0) ? "Not known" : "Not in a container")" /></td>
+        <td><BuildRefs Builds="row.Containers" Empty="@(row.Applications.Any(x => x.Kind is not (BuildKind.Cluster or BuildKind.Vm)) || (row.Applications.Count == 0) ? "Not known" : "Not in a container")" /></td>
     </Row>
 </LongTable>
 

@@ -52,4 +52,11 @@ internal static class MissingBuilds
             .ThenBy(x => x.Build.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Build.Version, StringComparer.OrdinalIgnoreCase)];
     }
+
+    /// <summary>For a page, where a VM in an environment is no other environment, and is not in itself.</summary>
+    public static MissingBuild Show(Snapshot snapshot, MissingBuild build)
+    {
+        ArgumentNullException.ThrowIfNull(build);
+        return build with { Environments = [.. snapshot.LeaveOutVms(build.Environments).Where(x => (build.Build.Kind != BuildKind.Vm) || (x != EnvironmentTags.Normalize(build.Build.Name)) || !snapshot.Usage.IsVm(x))] };
+    }
 }

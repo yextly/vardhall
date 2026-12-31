@@ -1,0 +1,78 @@
+@inherits LimitsComponent
+
+<section class="card">
+    @if (Items.Count > Few)
+    {
+        <div class="search">
+            <Icon Name="IconName.Search" />
+            <input type="search" placeholder="Find by name" aria-label="Find in VMs" maxlength="200" @bind="_filter" @bind:event="oninput" />
+        </div>
+    }
+    <LongTable Items="Shown" Label="VMs" Empty="@(Items.Count == 0 ? Empty : "No name here contains that text.")">
+        <Header>
+            <th scope="col" class="w20">Name</th><th scope="col">Operating system</th>
+            @if (WithEnvironments)
+            {
+                <th scope="col">Environments</th>
+            }
+            <th scope="col" class="number">Urgent vulnerabilities</th><th scope="col">Security fixes</th><th scope="col"><div class="title">SBOM from <Help About="SBOM from" Text="@($"When the SBOM was made. What was installed or updated since then is not checked. After {Limits.Days(LimitNames.Expiry)} it is marked as old.")" /></div></th>
+        </Header>
+        <Row Context="vm">
+            <th scope="row">
+                <BuildRef Build="vm.Build" WithoutKind="true" />
+                @if ((vm.Build.Id == null) && vm.RunsSomething)
+                {
+                    <small><a href="@Text.EnvironmentAddress(vm.Build.Name)">What runs on it</a></small>
+                }
+            </th>
+            <td>@Text.OperatingSystem(vm.System)</td>
+            @if (WithEnvironments)
+            {
+                <td>@(vm.Environments.Count > 0 ? Text.List(vm.Environments) : "No known environment")</td>
+            }
+            <td class="number"><b class="big">@(vm.Build.Id == null ? "Not checked" : Text.Number(vm.Urgent))</b></td>
+            <td>
+                @if (vm.System is { } system)
+                {
+                    <SupportBadge Value="system.State" Day="system.LastDay" />
+                }
+                else
+                {
+                    @Text.NotKnown
+                }
+            </td>
+            <td>
+                @if (vm.SbomFrom is { } time)
+                {
+                    <Moment Value="time" WithSeconds="false" />
+                    @if (vm.IsOld)
+                    {
+                        @(" ")<span class="badge medium">Old</span>
+                    }
+                }
+                else
+                {
+                    <text>None was uploaded</text>
+                }
+            </td>
+        </Row>
+    </LongTable>
+</section>
+
+@code {
+    private const int Few = 10;
+
+    private string _filter = "";
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<VmSummary> Items { get; set; } = [];
+
+    /// <summary>Said when there are no items.</summary>
+    [Parameter, EditorRequired]
+    public string Empty { get; set; } = "";
+
+    [Parameter]
+    public bool WithEnvironments { get; set; }
+
+    private IReadOnlyList<VmSummary> Shown => _filter.Trim() is { Length: > 0 } text ? [.. Items.Where(x => x.Build.Name.Contains(text, StringComparison.OrdinalIgnoreCase))] : Items;
+}

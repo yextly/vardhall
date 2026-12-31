@@ -89,6 +89,8 @@ internal static class SupportViews
             Containers = snapshot.CreateLinks(projects.Where(x => x.IsContainer).Concat(projects.Where(x => x.IsApplication).SelectMany(snapshot.GetContainers))),
             Applications = snapshot.CreateLinks(projects.Where(x => x.IsApplication)),
             Clusters = snapshot.CreateLinks(projects.Where(x => x.IsCluster)),
+            Vms = snapshot.CreateLinks(projects.Where(x => x.IsVm)),
+            OnVms = projects.Exists(x => !x.IsVm && snapshot.GetEnvironments(x).Any(snapshot.Usage.IsVm)),
             Bundles = snapshot.CreateLinks(projects.SelectMany(snapshot.GetBundles).Where(x => x.IsActive)),
             Usage = FindingViews.GetUsage(snapshot, projects),
             NewestBuilds = [.. GetNewest(snapshot, report, key, projects)],
@@ -153,23 +155,21 @@ internal static class SupportViews
     // The page is about where the build runs. So the newest one can be tolerated here, while the list keeps it open for the next delivery
     private static BuildSupportRow AddExceptions(Snapshot snapshot, HubProject project, IReadOnlyList<SupportException> exceptions, BuildSupportRow row)
     {
-        var environments = snapshot.GetEnvironments(project);
-        var active = row.State is SupportState.Ended or SupportState.EndsSoon
-            ? exceptions.Where(x => (x.Product == row.Product) && (x.Line == row.Line) && (x.IsEverywhere || environments.Any(e => ExceptionRules.Includes(x, e)))).ToList()
-            : [];
+        var mine = row.State is SupportState.Ended or SupportState.EndsSoon ? exceptions.Where(x => (x.Product == row.Product) && (x.Line == row.Line)).ToList() : [];
+        var (active, covered) = ExceptionRules.FindCover(snapshot, project, mine);
         if (active.Count == 0)
         {
             return row;
         }
 
-        List<string> open = [.. environments.Where(x => !active.Exists(e => ExceptionRules.Includes(e, x)))];
+        List<string> open = active.Any(x => x.IsEverywhere) ? [] : [.. snapshot.GetEnvironments(project).Except(covered, StringComparer.Ordinal)];
         if (open.Count > 0)
         {
             return row with { OpenIn = open };
         }
 
         var first = active.MinBy(ExceptionRules.GetLastDay)!;
-        return row with { Tolerated = new ExceptionMark(first.Cause, ExceptionRules.GetLastDay(first)), IsOpenForNext = snapshot.IsNewest(project) && !active.Exists(x => x.IsEverywhere) };
+        return row with { Tolerated = new ExceptionMark(first.Cause, ExceptionRules.GetLastDay(first)), IsOpenForNext = !project.IsVm && snapshot.IsNewest(project) && !active.Any(x => x.IsEverywhere) };
     }
 
     /// <summary>The different components in each kind of build. One is counted where it is most needed, as an entry is.</summary>
@@ -224,6 +224,22 @@ internal static class SupportViews
             .ToLookup(x => x.Key, x => x.Environment);
     }
 
+    /// <summary>Where the exceptions count for each build with their release lines.</summary>
+    /// <param name="snapshot">The reading.</param>
+    /// <param name="report">What the support dates say about its builds.</param>
+    /// <param name="exceptions">The ones that count now.</param>
+    public static IReadOnlyList<(HubProject Project, Cover Cover)> FindCovers(Snapshot snapshot, SupportReport report, IReadOnlyList<SupportException> exceptions)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+
+        var byLine = exceptions.ToLookup(x => (x.Product, (string?)x.Line));
+        return [.. GetEntries(snapshot, report)
+            .Select(x => (Line: (x.Key.Product, x.Key.Line), x.Entry.Project))
+            .Where(x => byLine.Contains(x.Line))
+            .Distinct()
+            .Select(x => (x.Project, ExceptionRules.FindCover(snapshot, x.Project, [.. byLine[x.Line]])))];
+    }
+
     // What has an exception, and what is still open. The same build can be in both, when it runs in two environments
     private static IEnumerable<SupportSummary> Split(Snapshot snapshot, SupportReport report, SupportKey key, List<(HubProject Project, ComponentName Component, SupportMatch Match)> entries, IReadOnlyList<SupportException> exceptions)
     {
@@ -235,20 +251,20 @@ internal static class SupportViews
         }
 
         var everywhere = active.Exists(x => x.IsEverywhere);
-        bool Includes(string environment) => active.Exists(x => ExceptionRules.Includes(x, environment));
+        var covers = entries.Select(x => x.Project).DistinctBy(x => x.Uuid).ToDictionary(x => x.Uuid, x => ExceptionRules.FindCover(snapshot, x, active));
 
-        var tolerated = everywhere ? entries : entries.FindAll(x => snapshot.GetEnvironments(x.Project).Any(Includes));
+        var tolerated = everywhere ? entries : entries.FindAll(x => covers[x.Project.Uuid].Places.Count > 0);
         if (tolerated.Count > 0)
         {
-            var counting = active.Where(x => x.IsEverywhere || tolerated.Exists(t => snapshot.GetEnvironments(t.Project).Any(e => ExceptionRules.Includes(x, e)))).MinBy(ExceptionRules.GetLastDay)!;
-            yield return Summarize(snapshot, report, key, tolerated, Includes) with { Tolerated = new ExceptionMark(counting.Cause, ExceptionRules.GetLastDay(counting)) };
+            var counting = tolerated.SelectMany(x => covers[x.Project.Uuid].Exceptions).MinBy(ExceptionRules.GetLastDay)!;
+            yield return Summarize(snapshot, report, key, tolerated, x => covers[x.Uuid].Places) with { Tolerated = new ExceptionMark(counting.Cause, ExceptionRules.GetLastDay(counting)) };
         }
 
-        // The newest build stays open, because the next delivery would bring it to the others
-        var open = everywhere ? [] : entries.FindAll(x => snapshot.IsNewest(x.Project) || !snapshot.IsInUse(x.Project) || !snapshot.GetEnvironments(x.Project).All(Includes));
+        // The newest build stays open, because the next delivery would bring it to the others. A VM is not delivered
+        var open = everywhere ? [] : entries.FindAll(x => (!x.Project.IsVm && snapshot.IsNewest(x.Project)) || !snapshot.IsLinked(x.Project) || (covers[x.Project.Uuid].Places.Count < snapshot.GetEnvironments(x.Project).Count));
         if (open.Count > 0)
         {
-            yield return Summarize(snapshot, report, key, open, x => !Includes(x));
+            yield return Summarize(snapshot, report, key, open, x => snapshot.GetEnvironments(x).Except(covers[x.Uuid].Places, StringComparer.Ordinal));
         }
     }
 
@@ -256,12 +272,13 @@ internal static class SupportViews
     /// <param name="report">What the support dates say about its builds.</param>
     /// <param name="key">The entry.</param>
     /// <param name="entries">The components of it.</param>
-    /// <param name="counts">Which environments count. Null for all.</param>
-    private static SupportSummary Summarize(Snapshot snapshot, SupportReport report, SupportKey key, List<(HubProject Project, ComponentName Component, SupportMatch Match)> entries, Func<string, bool>? counts = null)
+    /// <param name="getPlaces">The places of a build that count. Null for all.</param>
+    private static SupportSummary Summarize(Snapshot snapshot, SupportReport report, SupportKey key, List<(HubProject Project, ComponentName Component, SupportMatch Match)> entries, Func<HubProject, IEnumerable<string>>? getPlaces = null)
     {
         var match = entries[0].Match;
         List<HubProject> projects = [.. entries.Select(x => x.Project).DistinctBy(x => x.Uuid)];
-        var used = projects.FindAll(x => snapshot.GetEnvironments(x).Any(counts ?? (_ => true)));
+        getPlaces ??= snapshot.GetEnvironments;
+        var used = projects.FindAll(x => snapshot.IsInUse(x, getPlaces(x)));
 
         return new SupportSummary
         {
@@ -275,7 +292,7 @@ internal static class SupportViews
             ExtendedLastDay = match.Release?.Extended?.LastDay,
             PolicyLink = match.Product.PolicyLink,
             SourceLink = match.Product.SourceLink,
-            Environments = used.SelectMany(snapshot.GetEnvironments).Where(counts ?? (_ => true)).Distinct(StringComparer.Ordinal).Count(),
+            Environments = snapshot.LeaveOutVms(used.SelectMany(getPlaces)).Count,
             Products = FindingViews.GetProducts(snapshot, used.Count > 0 ? used : projects),
             Use = used.Count > 0 ? FindingUse.InUse : projects.Exists(snapshot.IsNewest) ? FindingUse.Newest : FindingUse.Other,
             Newest = FindingViews.Summarize([.. GetNewest(snapshot, report, key, projects).Select(x => x.IsAffected)]),
@@ -313,7 +330,7 @@ internal static class SupportViews
         return GetState(match, report.Today, report.SoonDays);
     }
 
-    private static SupportState GetState(SupportMatch match, DateOnly today, int soonDays) => match.Release?.GetState(today, soonDays) ?? SupportState.NotKnown;
+    public static SupportState GetState(SupportMatch match, DateOnly today, int soonDays) => match.Release?.GetState(today, soonDays) ?? SupportState.NotKnown;
 
     // The name of a line often repeats the one of the product
     private static string GetName(SupportMatch match) =>

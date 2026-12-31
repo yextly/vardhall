@@ -106,7 +106,7 @@ public sealed record OwnRuleChange(CheckMode? Mode, uint? Version);
 
 /// <summary>What a rule matches now.</summary>
 /// <param name="Matching">Null when nobody can say it, because an answer is missing or too old, or because another rule cannot be used.</param>
-/// <param name="MatchingInUse">Those of them that an environment uses.</param>
+/// <param name="MatchingInUse">Those of them that are in use.</param>
 /// <param name="MissingValues">How many it could be about, and a value is not known or a source did not look at the build.</param>
 /// <param name="Examples">Some of them.</param>
 public sealed record RuleCounts(int? Matching, int? MatchingInUse, int MissingValues, IReadOnlyList<RuleExample> Examples);

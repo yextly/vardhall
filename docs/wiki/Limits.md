@@ -4,7 +4,7 @@ An administrator can change these numbers on the page "Limits". A change counts 
 
 | Limit | Default | Can be | Less strict is | What it does |
 | --- | --- | --- | --- | --- |
-| `expiry-days` | 30 | 7 to 365 | Higher | An upload or a report of `vardhall link` [counts for so long](Expiry.md), unless somebody renews it. What has a time already keeps it |
+| `expiry-days` | 30 | 7 to 365 | Higher | An upload or a report of `vardhall link` [counts for so long](Expiry.md), unless somebody renews it. What has a time already keeps it. The SBOM of a [VM](Web-UI.md#vms) is old after so many days |
 | `expiry-warning-days` | 7 | 1 to 30 | Lower | So many days before something ends, the pages say so |
 | `support-data-age-days` | 30 | 1 to 365 | Higher | Support dates, and entries of a platform, that no source confirmed for longer get a warning |
 | `support-ends-soon-days` | 90 | 1 to 730 | Lower | So many days before its last day with security fixes, the support of a product "ends soon", and it can get an [exception](Decisions.md#exceptions-for-products-without-support) |

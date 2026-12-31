@@ -9,10 +9,10 @@ public sealed record SearchResult
 
     public required IReadOnlyList<ComponentHit> Components { get; init; }
 
-    /// <summary>The applications, containers and bundles with that name.</summary>
+    /// <summary>The applications, containers, VMs and bundles with that name.</summary>
     public required IReadOnlyList<BuildHit> Builds { get; init; }
 
-    /// <summary>How many places have such a component, when they are too many to read. The components are left out then.</summary>
+    /// <summary>How many places have such a component, when they are too many to show. The components are then only those with exactly that name, or none.</summary>
     public int? TooMany { get; init; }
 }
 

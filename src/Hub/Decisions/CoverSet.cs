@@ -9,7 +9,7 @@ namespace Yextly.Vardhall.Hub.Decisions;
 /// <summary>The vulnerabilities in one reading that belong to a product with an exception.</summary>
 internal sealed class CoverSet
 {
-    private readonly Dictionary<Finding, IReadOnlyList<SupportException>> _exceptions = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Finding, Cover> _covers = new(ReferenceEqualityComparer.Instance);
 
     private CoverSet()
     {
@@ -39,17 +39,18 @@ internal sealed class CoverSet
             }
 
             var project = snapshot.Find(build.Key)!;
-            var environments = snapshot.GetEnvironments(project);
             var components = matches.Matches
                 // Until the end, the maker still fixes them
                 .Where(x => (x.Match.Release != null) && (SupportViews.GetState(x.Match, report) == SupportState.Ended))
                 .SelectMany(x => byLine[(x.Match.Product.Id, x.Match.Release!.Version)].Select(e => (x.Component.Key, Exception: e)))
-                .Where(x => x.Exception.IsEverywhere || environments.Any(e => ExceptionRules.Includes(x.Exception, e)))
-                .ToLookup(x => x.Key, x => x.Exception);
+                .GroupBy(x => x.Key, x => x.Exception)
+                .Select(x => (x.Key, Cover: ExceptionRules.FindCover(snapshot, project, [.. x.Distinct()])))
+                .Where(x => x.Cover.Exceptions.Count > 0)
+                .ToDictionary(x => x.Key, x => x.Cover);
 
-            foreach (var finding in build.Where(x => components.Contains(x.Component.Key) && rated.Contains(x.Vulnerability.Id) && !dangerous.Include(x.Vulnerability)))
+            foreach (var finding in build.Where(x => components.ContainsKey(x.Component.Key) && rated.Contains(x.Vulnerability.Id) && !dangerous.Include(x.Vulnerability)))
             {
-                result._exceptions.Add(finding, [.. components[finding.Component.Key].Distinct()]);
+                result._covers.Add(finding, components[finding.Component.Key]);
             }
         }
 
@@ -61,8 +62,7 @@ internal sealed class CoverSet
     public static HashSet<string> FindRated(IEnumerable<Finding> findings) =>
         findings.Where(x => (x.Vulnerability.Likelihood != null) && (Vulnerability.ChooseIds(x.Vulnerability.Names).Count == 1)).Select(x => x.Vulnerability.Id).ToHashSet(StringComparer.Ordinal);
 
-    /// <summary>The exceptions that count for a finding in at least one environment.</summary>
-    public IReadOnlyList<SupportException> Find(Finding finding) => _exceptions.GetValueOrDefault(finding) ?? [];
+    public Cover Find(Finding finding) => _covers.GetValueOrDefault(finding) ?? Cover.None;
 
     // What nobody says this of could be used by attackers
     private static bool IsDangerous(Vulnerability vulnerability, double likely) => (vulnerability.IsExploited != false) || (vulnerability.Likelihood >= likely);

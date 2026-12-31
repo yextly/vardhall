@@ -9,6 +9,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 [JsonSerializable(typeof(Answer<FindingDetail>))]
 [JsonSerializable(typeof(Answer<SearchResult>))]
 [JsonSerializable(typeof(Answer<ProductList>))]
+[JsonSerializable(typeof(Answer<IReadOnlyList<VmSummary>>))]
 [JsonSerializable(typeof(Answer<BuildDetail>))]
 [JsonSerializable(typeof(Answer<IReadOnlyList<EnvironmentSummary>>))]
 [JsonSerializable(typeof(Answer<EnvironmentDetail>))]

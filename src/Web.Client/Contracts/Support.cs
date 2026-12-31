@@ -117,6 +117,11 @@ public sealed record SupportDetail
     /// <summary>The clusters that have it in Kubernetes itself or on their nodes.</summary>
     public IReadOnlyList<BuildLink> Clusters { get; init; } = [];
 
+    public IReadOnlyList<BuildLink> Vms { get; init; } = [];
+
+    /// <summary>Whether a build that has it runs on a VM.</summary>
+    public bool OnVms { get; init; }
+
     public required IReadOnlyList<BuildLink> Bundles { get; init; }
 
     public required IReadOnlyList<UsageRow> Usage { get; init; }
@@ -126,8 +131,11 @@ public sealed record SupportDetail
     /// <summary>The ones that count first.</summary>
     public IReadOnlyList<ExceptionInfo> Exceptions { get; init; } = [];
 
-    /// <summary>The environments that run it and have an exception.</summary>
+    /// <summary>The environments that run it where exceptions cover all of it.</summary>
     public IReadOnlyList<string> ToleratedIn { get; init; } = [];
+
+    /// <summary>The environments that have an exception and are still open, because a VM there is also in another environment without one.</summary>
+    public IReadOnlyList<string> NotEnoughIn { get; init; } = [];
 
     /// <summary>Null when they are not known, or there are too many to look them up.</summary>
     public IReadOnlyList<ContainingFile>? Files { get; init; }

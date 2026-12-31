@@ -166,7 +166,7 @@
 
     private string Introduction => CurrentUse switch
     {
-        FindingUse.InUse => "When the products in builds that an environment uses stop getting security fixes.",
+        FindingUse.InUse => "When the products in builds that an environment uses, and in VMs that send their packages, stop getting security fixes.",
         FindingUse.Newest => "When products stop getting security fixes that no environment uses, but the next delivery would bring.",
         _ => "When products stop getting security fixes that are only in builds that no environment uses and that are not the newest.",
     };

@@ -2,7 +2,7 @@
 @* The address before there was a page of this name *@
 @page "/components"
 
-<Loaded T="SearchResult" Address="@Address" Title="Search" Intro="Find out where a package, a vulnerability, a container, an application or a bundle is used.">
+<Loaded T="SearchResult" Address="@Address" Title="Search" Intro="Find out where a package, a vulnerability, a container, an application, a VM or a bundle is used.">
     <BeforeContent>
         <SearchBox Query="@Query" />
         @* Always there, because a screen reader only says what changes inside *@
@@ -45,7 +45,7 @@
         {
             @if (x.TooMany is { } count)
             {
-                <section class="notice"><h2>Too many components</h2><p>@Text.Number(count) entries in the builds match "@x.Query". Type more of the name to see them.</p></section>
+                <section class="notice"><h2>Too many components</h2><p>@Text.Number(count) entries in the builds match "@x.Query". @(x.Components.Count > 0 ? "Below are only those with exactly this name." : "Type more of the name to see them, or the start of a package URL, such as pkg:deb/ubuntu/openssl.")</p></section>
             }
             else if (x.Components.Count == 0)
             {
@@ -61,7 +61,7 @@
             }
             @if (x.Builds.Count > 0)
             {
-                <Card Title="Applications, containers and bundles" Note="@($"With \"{x.Query}\" in the name.")" IsFlush="true">
+                <Card Title="@(x.Builds.Any(b => b.Build.Kind == BuildKind.Vm) ? "Applications, containers, VMs and bundles" : "Applications, containers and bundles")" Note="@($"With \"{x.Query}\" in the name.")" IsFlush="true">
                     <LongTable Items="x.Builds" Label="Applications, containers and bundles" Empty="">
                         <Header><th scope="col" class="w45">Build</th><th scope="col">In use at</th></Header>
                         <Row Context="build">
@@ -90,6 +90,7 @@
     {
         { Vulnerability.IsKnown: false } => $"{result.Query} is not known.",
         { Vulnerability: { } hit } => $"{result.Query} is in {Text.Count(hit.Usage.Count, "environment")}.",
+        { TooMany: not null, Components.Count: > 0 } => $"Too many components match {result.Query}. Shown are only those with exactly this name.",
         { TooMany: not null } => $"Too many components match {result.Query}.",
         _ => $"{Text.Count(result.Components.Count, "component")} and {Text.Count(result.Builds.Count, "build")} found for {result.Query}.",
     };

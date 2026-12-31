@@ -24,6 +24,8 @@ public sealed class PageTests : BunitContext
     private static readonly DateTimeOffset _moment = new(2026, 1, 1, 14, 30, 5, TimeSpan.FromHours(2));
     private static readonly BuildLink _orders = new() { Id = new Guid("018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d11"), Kind = BuildKind.Application, Name = "Orders", Version = "4.2.96", IsActive = true };
 
+    private static readonly BuildLink _vm = new() { Id = new Guid("018f3f5e-5d0a-7c44-9f3b-5a7c1f0e2d12"), Kind = BuildKind.Vm, Name = "web-01", Version = "", IsActive = true };
+
     private readonly AnswerHandler _host = new();
 
     public PageTests()
@@ -600,6 +602,34 @@ public sealed class PageTests : BunitContext
         Assert.Contains("The vulnerabilities are not known", page.Find(".summary").TextContent, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true, "Below are only those with exactly this name.")]
+    [InlineData(false, "or the start of a package URL")]
+    public void ASearchWithTooManyResultsSaysWhatIsShown(bool hasExact, string expected)
+    {
+        var hit = new ComponentHit { Name = "openssl", Type = "deb", Versions = [new ComponentVersion { Version = "3.0", Vulnerabilities = [], Usage = [], Unused = [_orders] }] };
+        Answer("search?q=openssl", new SearchResult { Query = "openssl", Builds = [], Components = hasExact ? [hit] : [], TooMany = 5001 });
+        Go("search?q=openssl");
+
+        var page = Render<SearchPage>();
+
+        page.WaitForAssertion(() => Assert.Contains(expected, page.Find(".notice").TextContent, StringComparison.Ordinal));
+        Assert.Equal(hasExact ? 1 : 0, page.FindComponents<ComponentCard>().Count);
+        Assert.Contains("Too many components match openssl.", page.Find("[role=status]").TextContent, StringComparison.Ordinal);
+    }
+
+    /// <summary>A server runs, also when nobody linked it.</summary>
+    [Fact]
+    public void TheListOfWhatIsInUseSaysThatVmsAreThere()
+    {
+        Answer("vulnerabilities?use=InUse&take=50", new FindingList { Counts = CreateCounts(), Items = [CreateFinding()], Total = 1 });
+        Go("vulnerabilities?use=InUse");
+
+        var page = Render<FindingsPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("In builds that an environment uses, and in VMs that send their packages.", page.Markup, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void AnUnknownVulnerabilityIsNotCalledSafe()
     {
@@ -940,6 +970,37 @@ public sealed class PageTests : BunitContext
 
     private static ExpiryInfo CreateExpiry() => new() { Mode = CheckMode.Count, HasStarted = true, Reports = [], Builds = [], Kept = [] };
 
+    private static VmSummary CreateVm() => new() { Build = _vm, Environments = ["test"], System = new VmSystem("ubuntu", "24.04", SupportState.Supported, new DateOnly(2029, 5, 31)), Urgent = 3, SbomFrom = _readAt };
+
+    private static BuildDetail CreateVmPage() => new()
+    {
+        Build = _vm,
+        IsLatest = true,
+        Lines = [],
+        IsClosed = false,
+        Environments = ["test"],
+        Contents = [],
+        Bundles = [],
+        Related = [],
+        Components = [],
+        Vm = new VmDetail
+        {
+            System = CreateVm().System,
+            SbomFrom = _readAt,
+            Applications = [],
+            Containers = [new EnvironmentBuild { Build = _orders with { Kind = BuildKind.Container, Name = "registry.example.com/shop" }, Findings = 1 }],
+            Bundles = [],
+            Missing = [],
+            Reports = [],
+        },
+    };
+
+    private static EnvironmentDetail CreateEnvironment(params VmSummary[] vms) => new() { Name = "test", Applications = [], Containers = [], Vms = vms, Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 0, NotIdentifiedComponents = 0 };
+
+    /// <summary>The first one of a table, without the time of the day.</summary>
+    private static IEnumerable<string> GetRow(IRenderedComponent<IComponent> page) =>
+        page.Find("tbody tr").Children.Select(x => string.Join(' ', Normalize(x.TextContent).Split(' ').Where(w => !w.Contains(':', StringComparison.Ordinal))));
+
     private static ReportedItem CreateReport(EndState state) => new("test", "containers/registry.example/shop/1.0", null, _readAt, state, _readAt, "Key a");
 
     [Fact]
@@ -1036,6 +1097,70 @@ public sealed class PageTests : BunitContext
         page.WaitForAssertion(() => Assert.Contains(expected, Normalize(page.Find(".side-column section").TextContent), StringComparison.Ordinal));
         Assert.Empty(page.Find(".side-column section").QuerySelectorAll(".fact"));
         Assert.DoesNotContain(_host.Paths, x => x.Contains("support?", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1, "2 vulnerabilities in use", "0 are urgent. Counted only in builds that an environment uses, and in VMs that send their packages.")]
+    [InlineData(0, "No build is in use", "The hub does not know which builds run somewhere.")]
+    public void AVmIsInUseWithoutAnyEnvironment(int builds, string expected, string text)
+    {
+        Answer("overview", CreateOverview() with { Environments = 0, Vms = 1, BuildsInUse = builds, FindingsInUse = builds * 2, UrgentInUse = 0, Top = [] });
+
+        var page = Render<OverviewPage>();
+
+        page.WaitForAssertion(() => Assert.Equal(expected, page.Find("h1").TextContent));
+        Assert.StartsWith(text, Normalize(page.Find(".head p").TextContent), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASearchThatCouldNotStartSaysWhy()
+    {
+        _host.Answers["search?q=openssl"] = (HttpStatusCode.ServiceUnavailable, """{"reason":"Another search is still running. Try again in a moment."}""");
+        Go("search?q=openssl");
+
+        var page = Render<SearchPage>();
+
+        page.WaitForAssertion(() => Assert.Contains("Another search is still running. Try again in a moment.", page.Find("[role=alert]").TextContent, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnExceptionThatIsNotEnoughSaysWhy()
+    {
+        const string Address = "support-line?product=quill&line=1%2B";
+        await SignInAsync(Role.Editor);
+        Answer(Address, CreateLine() with { Usage = [CreateUsage("east"), CreateUsage("west")], NotEnoughIn = ["east"], Exceptions = [CreateException() with { IsNeeded = false, IsWithoutEffect = true }] });
+        Go(Address);
+        var page = Render<SupportLinePage>(x => x.Add(p => p.TabId, "exceptions"));
+
+        page.WaitForAssertion(() => Assert.Contains("An exception is not enough in east, because a VM there is also in another environment without one. So it is still open there.", page.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("Tolerated in", page.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("Every environment that runs it has an exception", page.Markup, StringComparison.Ordinal);
+        Assert.Contains("Does not count now", page.Markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("No longer needed", page.Markup, StringComparison.Ordinal);
+        // It has one already
+        Assert.Equal(["west", "Everywhere, also in the newest builds and in later environments"], page.FindAll("fieldset label").Select(x => x.TextContent.Trim()));
+
+        _host.Answers["exceptions"] = (HttpStatusCode.OK, """{"step":"Done"}""");
+        Answer(Address, CreateLine() with { Usage = [CreateUsage("east"), CreateUsage("west")], NotEnoughIn = ["east", "west"], Exceptions = [CreateException()] });
+        page.Find("fieldset input").Change(true);
+        page.Find("form").Submit();
+        page.WaitForAssertion(() => Assert.Contains("The exception is saved, but it is not enough yet.", page.Markup, StringComparison.Ordinal));
+        Assert.DoesNotContain("The exception counts now.", page.Markup, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheFormOfAnExceptionSaysWhatItCoversOnVms(bool isOnVms)
+    {
+        await SignInAsync(Role.Administrator);
+        Answer("support-line?product=quill&line=1", new SupportDetail { Summary = CreateSupport() with { State = SupportState.Ended }, IsOwn = false, LatestVersion = null, Components = [], Containers = [], Applications = [], Bundles = [], Usage = [CreateUsage("east")], NewestBuilds = [], OnVms = isOnVms, Files = [] });
+        Go("support-line?product=quill&line=1&tab=exceptions");
+
+        var page = Render<SupportLinePage>();
+
+        page.WaitForAssertion(() => Assert.Single(page.FindAll("form")));
+        Assert.Equal(isOnVms, page.Markup.Contains("An exception for an environment also covers its VMs and what runs on them.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1442,6 +1567,135 @@ public sealed class PageTests : BunitContext
     }
 
     [Fact]
+    public void AVmHasAListAPageAndAnEnvironment()
+    {
+        Answer<IReadOnlyList<VmSummary>>("vms", [CreateVm()]);
+        Answer("environment?name=test", CreateEnvironment(CreateVm()));
+        Answer($"builds/{_vm.Id}", CreateVmPage());
+
+        var list = Render<VmsPage>();
+        list.WaitForAssertion(() => Assert.Equal(["web-01", "ubuntu 24.04", "test", "3", "Supported until 2029-05-31", "2026-01-01"], GetRow(list)));
+        var address = list.Find("tbody th a").GetAttribute("href");
+        Assert.Contains("Physical servers count too.", list.Markup, StringComparison.Ordinal);
+
+        // The same VM next to the cluster, where nobody has to read the name of the environment again
+        Go("environment?name=test");
+        var environment = Render<EnvironmentPage>(x => x.Add(p => p.TabId, "vms"));
+        environment.WaitForAssertion(() => Assert.Equal(["web-01", "ubuntu 24.04", "3", "Supported until 2029-05-31", "2026-01-01"], GetRow(environment)));
+        Assert.Equal(["Applications 0", "Containers 0", "Cluster 0", "VMs 1", "Bundles 0", "Not checked 0", "Reported"], GetTabs(environment));
+        Assert.Equal(address, environment.Find("tbody th a").GetAttribute("href"));
+
+        Assert.Equal($"build/{_vm.Id}", address);
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _vm.Id!.Value));
+        page.WaitForAssertion(() => Assert.Equal("web-01", page.Find("h1").TextContent));
+        Assert.Contains("Operating system: ubuntu 24.04. It is in 1 environment.", Normalize(page.Find(".head p").TextContent), StringComparison.Ordinal);
+        Assert.Equal(["Summary", "Packages 0", "End of life", "What runs on it 1", "Where it is 1"], GetTabs(page));
+        // It has no other one, so nothing is newer or older than this
+        Assert.Empty(page.FindAll(".badges .badge"));
+        Assert.Empty(page.FindAll(".notice"));
+        Assert.Equal("vms", Services.GetRequiredService<PagePlace>().Menu);
+
+        page.Render(x => x.Add(p => p.TabId, "runs"));
+        Assert.Equal("shop", page.Find("tbody th").TextContent);
+        page.Render(x => x.Add(p => p.TabId, "usage"));
+        Assert.Empty(page.FindAll(".side-column"));
+    }
+
+    [Fact]
+    public void AVulnerablePackageLeadsToItsVm()
+    {
+        var application = _orders with { Name = "web-01", Version = "1.0" };
+        ShowFinding(CreateDetail() with
+        {
+            Applications = [application],
+            Vms = [_vm],
+            Usage = [new UsageRow { Environment = "test", Applications = [_vm], Containers = [] }],
+        });
+
+        var page = Render<FindingPage>(x => x.Add(p => p.TabId, "usage"));
+
+        page.WaitForAssertion(() => Assert.Equal(["0 containers", "1 application", "1 VM", "0 bundles", "1 environment"], page.FindAll(".step").Select(x => Normalize($"{x.Children[0].TextContent} {x.Children[1].TextContent}"))));
+        var link = page.FindAll(".step a")[1];
+        Assert.Equal(("web-01 (VM)", $"build/{_vm.Id}"), (link.TextContent, link.GetAttribute("href")));
+        Assert.Equal("Not in a container", page.FindAll("tbody td")[1].TextContent.Trim());
+        IReadOnlyList<ProductLink> products = [new ProductLink("web-01", application.Id!.Value, "1.0"), new ProductLink("web-01", _vm.Id!.Value, "") { IsVm = true }];
+        Assert.Equal("In web-01, web-01 (VM)", Normalize(Render<InProducts>(x => x.Add(p => p.Items, products)).Nodes.Aggregate("", (x, node) => x + node.TextContent)));
+    }
+
+    [Fact]
+    public void AVmThatNobodyCheckedNeverLooksSafe()
+    {
+        var vm = new VmSummary { Build = _vm with { Id = null }, Environments = ["test"], RunsSomething = true };
+        Answer<IReadOnlyList<VmSummary>>("vms", [vm]);
+        Answer("environment?name=test", CreateEnvironment(vm) with { Findings = null, Missing = [new MissingBuild { Build = vm.Build, Bundles = [], Environments = ["test"] }] });
+        Go("environment?name=test");
+
+        var list = Render<VmsPage>();
+        list.WaitForAssertion(() => Assert.Equal(["web-01 No SBOMWhat runs on it", "Not known", "test", "Not checked", "Not known", "None was uploaded"], GetRow(list)));
+        Assert.Empty(list.FindAll(".badge.good"));
+        Assert.Equal("environment?name=web-01", list.Find("tbody th a").GetAttribute("href"));
+
+        var environment = Render<EnvironmentPage>(x => x.Add(p => p.TabId, "not-checked"));
+        environment.WaitForAssertion(() => Assert.Contains("1 build without an SBOM.", environment.Find(".head p").TextContent, StringComparison.Ordinal));
+        Assert.Equal("web-01 (VM) No SBOM VM", Normalize(string.Join(' ', environment.Find("tbody th").Children.Select(x => x.TextContent))));
+    }
+
+    [Fact]
+    public void OldAndShortDataAreOnEachPageOfAVm()
+    {
+        var vm = CreateVm() with { IsOld = true, System = new VmSystem("arch", "", SupportState.NotKnown, null), Urgent = 0 };
+        Answer<IReadOnlyList<VmSummary>>("vms", [vm]);
+        Answer("environment?name=test", CreateEnvironment(vm) with { VmsWithOldReports = ["web-01"] });
+        Answer("overview", CreateOverview() with { Vms = 3, OldVms = ["web-01"], OverVms = ["web-02"], EndingVms = ["web-03"] });
+        Answer($"builds/{_vm.Id}", CreateVmPage() with { Vm = CreateVmPage().Vm! with { IsOld = true, System = vm.System, Components = 400, ComponentsBefore = 1000, Containers = [] } });
+        Go("environment?name=test");
+
+        var list = Render<VmsPage>();
+        list.WaitForAssertion(() => Assert.Equal(["web-01", "arch, version not known", "test", "0", "Not known", "2026-01-01 Old"], GetRow(list)));
+
+        var environment = Render<EnvironmentPage>();
+        environment.WaitForAssertion(() => Assert.Equal(
+            ["For 1 VM here, nobody repeated in time what runs on it, so something else can run there now: web-01", "The SBOM of 1 VM here is old, so what was installed or updated there since then is not checked: web-01"],
+            environment.FindAll(".notice").Select(x => Normalize(x.TextContent))));
+
+        var overview = Render<OverviewPage>();
+        overview.WaitForAssertion(() => Assert.Equal(3, overview.FindAll(".notice").Count));
+        Assert.Contains("The SBOM of 1 VM is old", Normalize(overview.Markup.Replace("<a href=\"vms\">", "", StringComparison.Ordinal).Replace("</a>", "", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Contains("The reports of 1 VM: web-03", overview.Markup, StringComparison.Ordinal);
+
+        var page = Render<BuildPage>(x => x.Add(p => p.Id, _vm.Id!.Value));
+        page.WaitForAssertion(() => Assert.Equal(["Old SBOM"], page.FindAll(".badges .badge").Select(x => x.TextContent)));
+        Assert.Contains("It has 400 components, and an earlier one had 1,000.", page.FindAll(".notice")[0].TextContent, StringComparison.Ordinal);
+        Assert.Contains("What was installed or updated since then is not checked.", page.FindAll(".notice")[1].TextContent, StringComparison.Ordinal);
+        page.Render(x => x.Add(p => p.TabId, "runs"));
+        Assert.Contains("Nobody reported what runs on it, so its containers and applications are not checked.", page.Find(".note").TextContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AReportAboutAVmLeadsToWhatRunsOnIt()
+    {
+        Answer("expiry", new ExpiryInfo { Mode = CheckMode.On, HasStarted = true, Reports = [CreateReport(EndState.Over) with { Place = "web-01", Vm = _vm }, CreateReport(EndState.Over)], Builds = [new EndingBuild(_vm, _readAt, EndState.Soon)], Kept = [] });
+
+        var page = Render<ExpiryPage>();
+
+        page.WaitForAssertion(() => Assert.Equal([("web-01 (VM)", $"build/{_vm.Id}/runs"), ("test", "environment?name=test"), ("web-01 (VM)", $"build/{_vm.Id}")], page.FindAll("tbody a").Select(x => (x.TextContent, x.GetAttribute("href")!))));
+    }
+
+    [Fact]
+    public void AVmInNoEnvironmentSaysSoInTheirList()
+    {
+        var row = new EnvironmentSummary { Name = "test", Applications = [], Containers = 2, Findings = 0, Missing = 0, UncheckedComponents = 0 };
+        Answer<IReadOnlyList<EnvironmentSummary>>("environments", [row]);
+        var before = Render<EnvironmentsPage>();
+        before.WaitForAssertion(() => Assert.Equal(6, before.FindAll("thead th").Count));
+
+        Answer<IReadOnlyList<EnvironmentSummary>>("environments", [row with { Name = "db-01", IsVm = true, Vms = 1 }]);
+        var page = Render<EnvironmentsPage>();
+        page.WaitForAssertion(() => Assert.Equal("db-01 A VM that is in no environment", string.Join(' ', page.Find("tbody th").Children.Select(x => x.TextContent))));
+        Assert.Equal(["0", "2", "1"], page.FindAll("tbody td.number").Select(x => x.TextContent.Trim()));
+    }
+
+    [Fact]
     public void ComponentsThatWereNotCheckedAreCountedOnTheTab()
     {
         Answer("environment?name=test", new EnvironmentDetail { Name = "test", Applications = [], Containers = [], Findings = 0, Missing = [], Bundles = [], NotCheckedComponents = 500, NotIdentifiedComponents = 2 });
@@ -1500,7 +1754,7 @@ public sealed class PageTests : BunitContext
         var layout = Render<MainLayout>();
 
         layout.WaitForAssertion(() => Assert.Equal(expected, Assert.Single(layout.FindAll("[aria-current=page]")).TextContent));
-        Assert.Equal(["Overview", "Search", "Vulnerabilities", "End of life", "Exceptions", "Expiry", "Kubernetes", "Invented Cloud", "Applications", "Containers", "Bundles", "Clusters", "Environments"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Overview", "Search", "Vulnerabilities", "End of life", "Exceptions", "Expiry", "Kubernetes", "Invented Cloud", "Applications", "Containers", "Bundles", "Clusters", "VMs", "Environments"], layout.FindAll("#menu > a").Select(x => x.TextContent));
     }
 
     [Theory]
@@ -1789,7 +2043,7 @@ public sealed class PageTests : BunitContext
 
         var layout = Render<MainLayout>();
 
-        Assert.Equal(["Search", "Applications", "Containers", "Bundles", "Clusters", "Environments"], layout.FindAll("#menu > a").Select(x => x.TextContent));
+        Assert.Equal(["Search", "Applications", "Containers", "Bundles", "Clusters", "VMs", "Environments"], layout.FindAll("#menu > a").Select(x => x.TextContent));
         Assert.Equal(["Inventory"], layout.FindAll("#menu > p").Select(x => x.TextContent));
         Go("audit");
         layout.WaitForAssertion(() => Assert.Equal(["Summary", "Audit log"], layout.FindAll("#menu > a").Select(x => x.TextContent)));

@@ -16,6 +16,7 @@ public sealed class ExceptionTests : IAsyncLifetime
     private readonly string _folder = Directory.CreateTempSubdirectory("vardhall-").FullName;
     private SignInHost _host = null!;
     private Visitor _administrator = null!;
+    private string? _mark;
 
     private DateOnly Today => DateOnly.FromDateTime(_host.Time.Now.UtcDateTime);
 
@@ -410,43 +411,224 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.Equal((isEverywhere ? CheckResult.Covered : CheckResult.Found, expected, 1 - expected), (component.Result, component.Findings.Count, component.Covered.Count));
     }
 
-    /// <summary>It has only one SBOM, so that one is the newest.</summary>
+    /// <summary>It runs, so it is in use, but no environment is known that the exception could be for.</summary>
     [Theory]
     [InlineData(false, 1)]
     [InlineData(true, 0)]
-    public async Task AVmStaysOpenAsTheNewestBuildDoes(bool isEverywhere, int expected)
+    public async Task AVmInNoEnvironmentIsOnlyCoveredEverywhere(bool isEverywhere, int expected)
     {
-        var vm = _host.Hub.AddBuild("DEVICE", "web-01", "(vm)");
-        var system = _host.Hub.AddComponent(vm, "umbra", "1", null);
-        system["classifier"] = "OPERATING_SYSTEM";
-        _host.Hub.AddFinding(vm, system, "CVE-2026-1", likelihood: 0.001);
-        var application = _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:east");
-        _host.Hub.AddComponent(application, "umbra", "1", null)["classifier"] = "OPERATING_SYSTEM";
-        var request = Good with { Product = "umbra" };
-        await MakeAsync(isEverywhere ? request with { Environments = [], IsEverywhere = true } : request);
+        AddBuild("Billing", "1", tags: "env:east");
+        AddBuild("Orders", "1");
+        var vm = AddVm("web-01");
+        await LinkAsync("vms/web-01", "applications/Orders/1");
+        await MakeAsync(isEverywhere ? Good with { Environments = [], IsEverywhere = true } : Good);
 
-        Assert.Equal(expected, (await GetListAsync("&use=Newest&toFix=true")).Items.Count);
-        Assert.Equal(expected, (await GetFindingsAsync("&use=Newest")).Items.Count);
+        await AssertOpenAsync(expected, "CVE-2026-1");
         var row = Assert.Single((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Support!.Rows);
         Assert.Equal((SupportState.Ended, isEverywhere), (row.State, row.Tolerated != null));
     }
 
-    /// <summary>The next SBOM replaces this one everywhere, so it is not finished where it is.</summary>
-    [Fact]
-    public async Task ALinkedVmStaysOpenAsTheNewestBuildDoes()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnExceptionForAnEnvironmentCoversItsVmsAndWhatRunsOnThem(bool runsSomething)
     {
-        var vm = _host.Hub.AddBuild("DEVICE", "web-01", "(vm)");
-        var system = _host.Hub.AddComponent(vm, "umbra", "1", null);
-        system["classifier"] = "OPERATING_SYSTEM";
-        _host.Hub.AddFinding(vm, system, "CVE-2026-1", likelihood: 0.001);
-        var mark = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("tests mark", KeyPurpose.Mark, new DateOnly(2026, 6, 1)))).Key;
-        await new VardhallClient(_host.Client, _host.Client.BaseAddress!, mark).LinkAsync(new LinkRequest { Place = "environments/east", Paths = ["vms/web-01"] }, isLinking: true, TestContext.Current.CancellationToken);
-        await MakeAsync(Good with { Product = "umbra" });
+        var vm = AddVm("web-01");
+        var orders = AddBuild("Orders", "1");
+        AddFinding(orders, "CVE-2026-2");
+        await LinkAsync("environments/east", "vms/web-01");
+        if (runsSomething)
+        {
+            await LinkAsync("vms/web-01", "applications/Orders/1");
+        }
 
-        Assert.Single((await GetListAsync("&use=Newest&toFix=true")).Items);
-        Assert.Single((await GetFindingsAsync("&use=Newest")).Items);
+        await MakeAsync(Good);
+
+        await AssertOpenAsync(0, "CVE-2026-1");
+        await AssertOpenAsync(0, "CVE-2026-2");
+        Assert.Equal(runsSomething ? 2 : 1, (await GetFindingsAsync("&use=InUse&covered=true")).Items.Count);
+        // The next SBOM of a server is no delivery to others
+        Assert.DoesNotContain((await GetFindingsAsync("&use=Newest")).Items, x => x.Vulnerability == "CVE-2026-1");
+        var row = Assert.Single((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Support!.Rows);
+        Assert.Equal((true, false, 0), (row.Tolerated != null, row.IsOpenForNext, row.OpenIn.Count));
+        var detail = await GetDetailAsync();
+        Assert.Equal((1, "east"), (detail.Summary.Environments, Assert.Single(detail.Usage).Environment));
+    }
+
+    /// <summary>What is accepted in one environment is not accepted in the other one, and it is the same server.</summary>
+    [Fact]
+    public async Task AVmInTwoEnvironmentsNeedsAnExceptionForBoth()
+    {
+        var vm = AddVm("web-01");
+        AddFinding(AddBuild("Orders", "1"), "CVE-2026-2");
+        await LinkAsync("vms/web-01", "applications/Orders/1");
+        await LinkAsync("environments/east", "vms/web-01");
+        await LinkAsync("environments/west", "vms/web-01");
+
+        await MakeAsync(Good);
+
+        await AssertOpenAsync(2, "CVE-2026-1");
+        await AssertOpenAsync(2, "CVE-2026-2");
+        Assert.Equal(2, (await GetFindingsAsync("&environment=east")).Items.Count);
+        Assert.Empty((await GetFindingsAsync("&covered=true")).Items);
+        Assert.Null(Assert.Single((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Support!.Rows).Tolerated);
+
+        await MakeAsync(Good with { Environments = ["west"], ReviewOn = Today.AddDays(3) });
+
+        await AssertOpenAsync(0, "CVE-2026-1");
+        await AssertOpenAsync(0, "CVE-2026-2");
+        Assert.Equal(Today.AddDays(3), Assert.Single((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Support!.Rows).Tolerated!.LastDay);
+
+        // With the end of one of them, both environments are open again
+        await _administrator.SendAsync("DELETE", $"api/exceptions/{(await GetAllAsync()).Single(x => x.Environments.Contains("west")).Id}");
+        await AssertOpenAsync(2, "CVE-2026-1");
+        await AssertOpenAsync(2, "CVE-2026-2");
+    }
+
+    /// <summary>The exception names no place that is covered as a whole, only the environment around one of the VMs.</summary>
+    [Fact]
+    public async Task OneOfTwoVmsWithTheSameApplicationCanBeCovered()
+    {
+        AddFinding(AddBuild("Orders", "1"), "CVE-2026-2");
+        await LinkAsync("vms/web-01", "applications/Orders/1");
+        await LinkAsync("vms/web-02", "applications/Orders/1");
+        await LinkAsync("environments/east", "vms/web-01", "vms/web-02");
+        await LinkAsync("environments/north", "vms/web-02");
+
+        await MakeAsync(Good);
+
+        Assert.Equal(new ExceptionMark(ExceptionCause.Obligation, Today.AddMonths(6)), Assert.Single((await GetListAsync("&use=InUse&tolerated=true")).Items).Tolerated);
+        Assert.Equal(2, Assert.Single((await GetListAsync("&use=InUse&toFix=true")).Items).Environments);
+        Assert.Single((await GetFindingsAsync("&use=InUse&covered=true")).Items);
+        await AssertOpenAsync(2, "CVE-2026-2");
+        var detail = await GetDetailAsync();
+        Assert.Equal((0, "east"), (detail.ToleratedIn.Count, Assert.Single(detail.NotEnoughIn)));
+        var exception = Assert.Single(detail.Exceptions);
+        Assert.Equal((true, false), (exception.IsNeeded, exception.IsWithoutEffect));
+
+        await MakeAsync(Good with { Environments = ["north"] });
+
+        await AssertOpenAsync(0, "CVE-2026-2");
+        detail = await GetDetailAsync();
+        Assert.Equal((2, 0), (detail.ToleratedIn.Count, detail.NotEnoughIn.Count));
+    }
+
+    [Fact]
+    public async Task TheReleaseLineSaysWhereAnExceptionIsNotEnough()
+    {
+        AddVm("web-01");
+        AddBuild("Billing", "1", tags: "env:south");
+        await LinkAsync("environments/east", "vms/web-01");
+        await LinkAsync("environments/west", "vms/web-01");
+
+        await MakeAsync(Good with { Environments = ["east", "south"] });
+
+        var detail = await GetDetailAsync();
+        Assert.Equal("south", Assert.Single(detail.ToleratedIn));
+        Assert.Equal("east", Assert.Single(detail.NotEnoughIn));
+    }
+
+    [Fact]
+    public async Task AnExceptionForAVmStopsWhenTheVmComesToAnEnvironment()
+    {
+        AddVm("web-01");
+        AddBuild("Orders", "1");
+        await LinkAsync("vms/web-01", "applications/Orders/1");
+        await MakeAsync(Good with { Environments = ["web-01"] });
+        await AssertOpenAsync(0, "CVE-2026-1");
+        var before = Assert.Single(await GetAllAsync());
+        Assert.Equal((true, false), (before.IsNeeded, before.IsWithoutEffect));
+
+        await LinkAsync("environments/east", "vms/web-01");
+        _host.Time.Now += TimeSpan.FromMinutes(6);
+
+        await AssertOpenAsync(1, "CVE-2026-1");
+        var after = Assert.Single(await GetAllAsync());
+        Assert.Equal((ExceptionState.Active, false, true), (after.State, after.IsNeeded, after.IsWithoutEffect));
+    }
+
+    [Fact]
+    public async Task WhatRunsOnAVmStaysOpenWhereItRunsWithoutTheVm()
+    {
+        AddVm("web-01");
+        AddFinding(AddBuild("Orders", "1"), "CVE-2026-2");
+        await LinkAsync("vms/web-01", "applications/Orders/1");
+        await LinkAsync("environments/east", "vms/web-01");
+        await LinkAsync("environments/west", "applications/Orders/1");
+
+        await MakeAsync(Good);
+
+        await AssertOpenAsync(0, "CVE-2026-1");
+        await AssertOpenAsync(1, "CVE-2026-2");
         Assert.Empty((await GetFindingsAsync("&environment=east")).Items);
-        Assert.True(Assert.Single((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Support!.Rows).IsOpenForNext);
+    }
+
+    /// <summary>The report about the old environment is still there, also when it is over, and nobody knows that the server left it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnExceptionStopsWhenTheVmIsLinkedToAnotherEnvironment(bool isUnlinked)
+    {
+        AddVm("web-01");
+        AddFinding(AddBuild("Orders", "1"), "CVE-2026-2");
+        await LinkAsync("vms/web-01", "applications/Orders/1");
+        await LinkAsync("environments/east", "vms/web-01");
+        await MakeAsync(Good);
+        await AssertOpenAsync(0, "CVE-2026-1");
+
+        await LinkAsync("environments/west", "vms/web-01");
+        if (isUnlinked)
+        {
+            await LinkAsync("environments/east", isLinking: false, "vms/web-01");
+        }
+
+        // The pages keep a reading for some minutes
+        _host.Time.Now += TimeSpan.FromMinutes(6);
+        await AssertOpenAsync(isUnlinked ? 1 : 2, "CVE-2026-1");
+        await AssertOpenAsync(isUnlinked ? 1 : 2, "CVE-2026-2");
+    }
+
+    /// <summary>As for everything else on a cluster, the cluster needs the exception too.</summary>
+    [Fact]
+    public async Task ANodeOfAClusterFollowsTheRuleOfTheCluster()
+    {
+        AddVm("node-01");
+        AddFinding(AddBuild("Orders", "1"), "CVE-2026-2");
+        AddFinding(AddBuild("Billing", "1"), "CVE-2026-3");
+        await LinkAsync("vms/node-01", "applications/Orders/1");
+        await LinkAsync("clusters/cluster-1", "vms/node-01", "applications/Billing/1");
+        await LinkAsync("environments/east", "clusters/cluster-1");
+
+        await MakeAsync(Good);
+        foreach (var number in new[] { "CVE-2026-1", "CVE-2026-2", "CVE-2026-3" })
+        {
+            await AssertOpenAsync(1, number);
+        }
+
+        Assert.Empty((await GetFindingsAsync("&environment=east")).Items);
+
+        await MakeAsync(Good with { Environments = ["cluster-1"] });
+        foreach (var number in new[] { "CVE-2026-1", "CVE-2026-2", "CVE-2026-3" })
+        {
+            await AssertOpenAsync(0, number);
+        }
+    }
+
+    [Fact]
+    public async Task AnExceptionForTheEnvironmentOfAVmEndsForTheVmToo()
+    {
+        AddVm("web-01");
+        await LinkAsync("environments/east", "vms/web-01");
+        await MakeAsync(Good with { ReviewOn = Today.AddDays(1) });
+        var visitor = _host.CreateVisitor();
+        // Sessions end after eight hours, so somebody else looks
+        visitor.Key = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("reader", KeyPurpose.Read, Today.AddDays(30)))).Key;
+        Assert.Equal(1, (await GetListAsync("&use=InUse", visitor)).Tolerated);
+
+        _host.Time.Now += TimeSpan.FromDays(2);
+
+        var list = await GetListAsync("&use=InUse", visitor);
+        Assert.Equal((0, 1), (list.Tolerated, list.Counts![SupportState.Ended]));
     }
 
     [Fact]
@@ -750,6 +932,28 @@ public sealed class ExceptionTests : IAsyncLifetime
 
     private void AddFinding(JsonObject build, string number, string severity = "HIGH", bool isExploited = false, double? likelihood = 0.001) =>
         _host.Hub.AddFinding(build, _host.Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0"), number, severity, isExploited: isExploited, likelihood: likelihood);
+
+    private JsonObject AddVm(string name)
+    {
+        var vm = _host.Hub.AddBuild("DEVICE", name, "(vm)");
+        AddFinding(vm, "CVE-2026-1");
+        return vm;
+    }
+
+    private Task LinkAsync(string place, params string[] paths) => LinkAsync(place, isLinking: true, paths);
+
+    private async Task LinkAsync(string place, bool isLinking, params string[] paths)
+    {
+        _mark ??= (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("tests mark", KeyPurpose.Mark, new DateOnly(2026, 6, 1)))).Key;
+        await new VardhallClient(_host.Client, _host.Client.BaseAddress!, _mark).LinkAsync(new LinkRequest { Place = place, Paths = paths }, isLinking, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>In how many environments it is open and in use, in the list of the vulnerabilities. A VM that is in none counts as one.</summary>
+    private async Task AssertOpenAsync(int expected, string number)
+    {
+        var item = (await GetFindingsAsync("&use=InUse")).Items.SingleOrDefault(x => x.Vulnerability == number);
+        Assert.Equal((number, expected), (number, item == null ? 0 : Math.Max(1, item.Environments)));
+    }
 
     private async Task<T> GetAsync<T>(string address) => (await _administrator.GetAsync<Answer<T>>("GET", $"api/{address}")).Content;
 

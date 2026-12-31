@@ -55,7 +55,7 @@ internal static class ActivityPlanner
     private static HashSet<Guid> FindNeeded(Snapshot snapshot)
     {
         var needed = FindKept(snapshot, snapshot.Expiry?.Record);
-        needed.UnionWith(snapshot.Projects.Where(x => ((snapshot.Expiry == null) || x.IsCluster) && snapshot.IsInUse(x)).Select(x => x.Uuid));
+        needed.UnionWith(snapshot.Projects.Where(x => ((snapshot.Expiry == null) || x.IsCluster) && snapshot.IsLinked(x)).Select(x => x.Uuid));
         // Also a bundle that nobody linked, because without it nobody knows what is inside of its containers
         needed.UnionWith(snapshot.Expiry?.Running ?? snapshot.Bundles.Where(x => x.Containers.Keys.Any(c => snapshot.Usage.GetPlaces(c).Any())).Select(x => x.Project.Uuid));
         // Not the first time that Vardhall gave to each build, because nobody asked for that

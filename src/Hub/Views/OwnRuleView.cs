@@ -63,7 +63,7 @@ internal static class OwnRuleView
                 (matching, missing) = ([.. matching.Where(CanSetAside)], [.. missing.Where(CanSetAside)]);
             }
 
-            var lines = matching.GroupBy(FindingKey.Create).Select(x => (x.Key, IsInUse: x.Any(f => snapshot.GetEnvironments(f, FindingGroup.Open).Any()), Worst: x.Max(f => f.Vulnerability.GetRating().Severity))).ToList();
+            var lines = matching.GroupBy(FindingKey.Create).Select(x => (x.Key, IsInUse: x.Any(f => snapshot.IsInUse(f, FindingGroup.Open)), Worst: x.Max(f => f.Vulnerability.GetRating().Severity))).ToList();
             return new RuleCounts(
                 lines.Count,
                 lines.Count(x => x.IsInUse),

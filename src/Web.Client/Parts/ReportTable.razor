@@ -2,14 +2,23 @@
     <Header>
         @if (WithPlace)
         {
-            <th scope="col">Environment or cluster</th>
+            <th scope="col">Environment, cluster or VM</th>
         }
         <th scope="col" class="w45">What runs there</th><th scope="col">Counts until</th><th scope="col">Last reported or renewed</th>
     </Header>
     <Row Context="item">
         @if (WithPlace)
         {
-            <td><a href="@Text.EnvironmentAddress(item.Place)">@item.Place</a></td>
+            <td>
+                @if (item.Vm is { Id: { } id })
+                {
+                    <a href="build/@id/runs">@item.Place (VM)</a>
+                }
+                else
+                {
+                    <a href="@Text.EnvironmentAddress(item.Place)">@item.Place@(item.Vm == null ? "" : " (VM)")</a>
+                }
+            </td>
         }
         <th scope="row">
             @if (item.Build is { } build)

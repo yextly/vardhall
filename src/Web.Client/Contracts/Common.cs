@@ -70,14 +70,18 @@ public sealed record BuildLink
 /// <param name="Name">Without the registry and the folders.</param>
 /// <param name="Build">The build of it to open.</param>
 /// <param name="Version">The version of that build.</param>
-public sealed record ProductLink(string Name, Guid Build, string Version);
+public sealed record ProductLink(string Name, Guid Build, string Version)
+{
+    /// <summary>A VM and an application can have the same name.</summary>
+    public bool IsVm { get; init; }
+}
 
 /// <summary>The affected builds in one environment.</summary>
 public sealed record UsageRow
 {
     public required string Environment { get; init; }
 
-    /// <summary>The cluster too, when it is affected itself.</summary>
+    /// <summary>The cluster and the VMs too, when they are affected themselves.</summary>
     public required IReadOnlyList<BuildLink> Applications { get; init; }
 
     public required IReadOnlyList<BuildLink> Containers { get; init; }

@@ -2,7 +2,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 
 public sealed record Overview
 {
-    /// <summary>The open findings in builds that an environment uses. Null when the findings could not be read.</summary>
+    /// <summary>The open findings in builds that an environment uses, and in VMs that run. Null when the findings could not be read.</summary>
     public required int? FindingsInUse { get; init; }
 
     /// <summary>How many of them are urgent. Null when the findings could not be read.</summary>
@@ -39,6 +39,17 @@ public sealed record Overview
 
     /// <summary>The ones where a report is over, so something else can run there now.</summary>
     public IReadOnlyList<string> OverEnvironments { get; init; } = [];
+
+    /// <summary>The same two for what runs on VMs.</summary>
+    public IReadOnlyList<string> EndingVms { get; init; } = [];
+
+    public IReadOnlyList<string> OverVms { get; init; } = [];
+
+    /// <summary>All the VMs that are checked or run somewhere.</summary>
+    public int Vms { get; init; }
+
+    /// <summary>The ones of them with an old SBOM, so nobody knows what is installed there now.</summary>
+    public IReadOnlyList<string> OldVms { get; init; } = [];
 
     /// <summary>The active builds that end soon.</summary>
     public int EndingBuilds { get; init; }

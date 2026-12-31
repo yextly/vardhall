@@ -4,11 +4,15 @@
     <ChildContent Context="x">
         <Card Title="@Text.Count(x.Count, "environment")" IsFlush="true">
             <LongTable Items="x" Label="Environments" Empty="Nobody reported what runs in an environment. Use &quot;vardhall link&quot;.">
-                <Header><th scope="col" class="w35">Environment</th><th scope="col" class="number">Vulnerabilities</th><th scope="col" class="number">Containers</th><th scope="col">Applications</th><th scope="col" class="w20">To check</th><th scope="col"><div class="title">Last report <Help About="Last report" Text="@AgeText.Explanation" /></div></th></Header>
+                <Header><th scope="col" class="w35">Environment</th><th scope="col" class="number">Vulnerabilities</th><th scope="col" class="number">Containers</th>@if (x.Any(e => e.Vms > 0)) { <th scope="col" class="number">VMs</th> }<th scope="col">Applications</th><th scope="col" class="w20">To check</th><th scope="col"><div class="title">Last report <Help About="Last report" Text="@AgeText.Explanation" /></div></th></Header>
                 <Row Context="environment">
-                    <th scope="row"><a href="@Text.EnvironmentAddress(environment.Name)">@environment.Name</a></th>
+                    <th scope="row"><a href="@Text.EnvironmentAddress(environment.Name)">@environment.Name</a>@if (environment.IsVm) { <small>A VM that is in no environment</small> }</th>
                     <td class="number"><b class="big">@Text.Number(environment.Findings)</b></td>
                     <td class="number">@Text.Number(environment.Containers)</td>
+                    @if (x.Any(e => e.Vms > 0))
+                    {
+                        <td class="number">@Text.Number(environment.Vms)</td>
+                    }
                     <td>@(environment.Applications.Count == 0 ? "None is known" : Text.List(environment.Applications.Select(a => $"{a.Name} {a.Version}")))</td>
                     <td>
                         @if (environment.Missing > 0)

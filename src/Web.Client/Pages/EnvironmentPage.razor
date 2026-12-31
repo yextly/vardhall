@@ -16,6 +16,14 @@
         {
             <p class="notice">For its cluster @foreach (var cluster in x.OldClusters) { <a href="environment?name=@Uri.EscapeDataString(cluster)">@cluster</a> }, nobody repeated in time what it shares, so something else can run there now.</p>
         }
+        @if (x.VmsWithOldReports.Count > 0)
+        {
+            <p class="notice">For @Text.Count(x.VmsWithOldReports.Count, "VM") here, nobody repeated in time what runs on @(x.VmsWithOldReports.Count == 1 ? "it" : "them"), so something else can run there now: @Text.List(x.VmsWithOldReports, 5)</p>
+        }
+        @if (x.Vms.Where(v => v.IsOld).Select(v => v.Build.Name).ToList() is { Count: > 0 } old)
+        {
+            <p class="notice">The SBOM of <a href="@GetAddress(Vms)">@Text.Count(old.Count, "VM")</a> here is old, so what was installed or updated there since then is not checked: @Text.List(old, 5)</p>
+        }
         @switch (Tab.Find(GetTabs(x), TabId).Id)
         {
             case Containers:
@@ -23,6 +31,9 @@
                 break;
             case Clusters:
                 <section class="card"><EnvironmentBuilds Items="x.Clusters" Label="Cluster" Empty="No SBOM of its cluster is known, so nothing about Kubernetes and the nodes was checked." /></section>
+                break;
+            case Vms:
+                <VmTable Items="x.Vms" Empty="No VM is known to be here." />
                 break;
             case Bundles:
                 <section class="card">
@@ -57,6 +68,7 @@
 @code {
     private const string Containers = "containers";
     private const string Clusters = "cluster";
+    private const string Vms = "vms";
     private const string Bundles = "bundles";
     private const string NotChecked = "not-checked";
     private const string Reported = "reported";
@@ -72,6 +84,7 @@
         new("", "Applications", GetAddress(""), environment.Applications.Count),
         new(Containers, "Containers", GetAddress(Containers), environment.Containers.Count),
         new(Clusters, "Cluster", GetAddress(Clusters), environment.Clusters.Count),
+        .. environment.Vms.Count == 0 ? Array.Empty<Tab>() : [new Tab(Vms, "VMs", GetAddress(Vms), environment.Vms.Count)],
         new(Bundles, "Bundles", GetAddress(Bundles), environment.Bundles.Count),
         new(NotChecked, "Not checked", GetAddress(NotChecked), environment.Missing.Count + CountUnchecked(environment)),
         new(Reported, "Reported", GetAddress(Reported), environment.Reports?.Count),

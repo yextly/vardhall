@@ -75,5 +75,5 @@ To deploy rules, start the hub with `--rules-directory <directory>`. Every minut
 | `likelihoodFromPercent` | Only to mark as urgent. Less than 20 |
 | `componentTypes`, `componentNames` | Lists, such as `["deb"]` and `["linux-*"]` |
 | `isEverywhere` | `true`, or `false` together with `products` |
-| `products` | Such as `[{ "kind": "Container", "name": "registry.example/shop" }]`. The kinds are `Application`, `Container` and `Cluster` |
+| `products` | Such as `[{ "kind": "Container", "name": "registry.example/shop" }]`. The kinds are `Application`, `Container`, `Cluster` and `Vm` |
 | `lastDay` | Such as `"2027-01-31"`, in UTC |

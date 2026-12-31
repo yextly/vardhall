@@ -122,6 +122,7 @@ public sealed class AccessTests
             "GET api/v1/affected: risks.read",
             "GET api/v1/items: inventory.read",
             "GET api/v1/uploads/{id:guid}: sboms.upload",
+            "GET api/vms: inventory.read",
             "GET api/vulnerabilities: risks.read",
             "GET api/vulnerability: risks.read",
             "PATCH api/accounts/{id:guid}: accounts.manage",

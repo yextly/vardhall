@@ -4,7 +4,7 @@ An environment SBOM says which containers run in an environment. You supply it, 
 
 ## The file
 
-One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each environment, and one for each cluster. What all environments of a cluster share, such as the ingress, goes in the file of the cluster.
+One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each environment, one for each cluster, and one for each VM that runs containers itself. What all environments of a cluster share, such as the ingress, goes in the file of the cluster.
 
 ```json
 {
@@ -39,29 +39,29 @@ One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each environment, an
 | --- | --- | --- |
 | Name, unique and stable | `metadata.component`, with type `platform` | Yes |
 | When the list was made | `metadata.timestamp` | Yes |
-| `environment` or `cluster` | Property `vardhall:environment:kind` | Yes |
+| `environment`, `cluster` or `vm` | Property `vardhall:environment:kind` | Yes |
 | The cluster it runs on | Property `vardhall:environment:cluster` | For an environment on a cluster |
 | Each container | `components`, with type `container`, the repository with its registry as `name`, and the tag as `version` | Yes |
 | Digest of each container | `purl` of type `oci` | Recommended |
 | What could not be read | One property `vardhall:gap` for each problem | When there is one |
 | Whether the list is complete | `compositions`, as `complete` or `incomplete` | Yes |
 
-It lists containers only. Their applications come from [the uploads of the containers](Commands.md#which-applications-are-inside-a-container) or from the [bundle SBOMs](Bundle-SBOMs.md).
+It lists containers only. The VMs of an environment are not in it, so [link](Commands.md#link) them by their paths. The applications of the containers come from [the uploads of the containers](Commands.md#which-applications-are-inside-a-container) or from the [bundle SBOMs](Bundle-SBOMs.md).
 
 ## What `vardhall link` does with it
 
-[`vardhall link --from`](Commands.md#link) reads one file, for one environment or cluster. The name and the kind in the file have to be the same as in the path. When you have the bundles, linking them needs no file.
+[`vardhall link --from`](Commands.md#link) reads one file, for one environment, cluster or VM. The name and the kind in the file have to be the same as in the path. When you have the bundles, linking them needs no file.
 
-- **In use:** each container is in use there, with [the applications inside](Commands.md#which-applications-are-inside-a-container). What a cluster shares counts for every environment on it
+- **In use:** each container is in use there, with [the applications inside](Commands.md#which-applications-are-inside-a-container). What a cluster shares counts for every environment on it, and what a VM runs for each environment that has the VM
 - **Not there any more:** the containers that a complete file does not list. An incomplete file takes nothing away
-- A container without an SBOM is shown as not checked where it runs, and never as safe
+- A container or VM without an SBOM is shown as not checked where it runs, and never as safe
 - A file that is empty, from the future, or older than the last one is refused, and nothing changes
 - What somebody reported after a file was made stays, although the file does not list it. The command says so
 - When nobody reported what the cluster runs, `vardhall link` says so, and the age of the data is "Not known"
 
 ## What stays checked
 
-Vardhall keeps a build active in Dependency-Track when it is in use, when it is the latest one or the newest of its version line, and when one of these [bundles](Bundle-SBOMs.md#what-follows-from-it) delivers it. A bundle stays active too while one of its containers is in use. So does what somebody uploaded or renewed [lately](Expiry.md). An inactive one that is needed becomes active again.
+Vardhall keeps a build active in Dependency-Track when it is in use, when it is the latest one or the newest of its version line, and when one of these [bundles](Bundle-SBOMs.md#what-follows-from-it) delivers it. A bundle stays active too while one of its containers is in use. So does what somebody uploaded or renewed [lately](Expiry.md). A VM has only one SBOM, which stays active while the VM is in an environment or cluster, while something runs on it, or while its last upload counts. An inactive one that is needed becomes active again.
 
 **A build becomes inactive only** when somebody [retires](Commands.md#retire) it, or when its time is over and the [expiry](Expiry.md) is on. Dependency-Track deletes the entry 30 days later, with the decisions made there. The build itself is never deleted.
 
@@ -70,7 +70,7 @@ Vardhall keeps a build active in Dependency-Track when it is in use, when it is 
 
 ## How old the data is
 
-The pages show the oldest report of something that runs in an environment, or that its cluster shares. A file counts from its `timestamp`, and an incomplete one does not make the data newer. Repeat `vardhall link` with everything that runs there, for example each week. **Without a new report, it is [over](Expiry.md) after 30 days** by default, and the pages say that something else can run there now.
+The pages show the oldest report of something that runs in an environment, on its VMs, or that its cluster shares. A file counts from its `timestamp`, and an incomplete one does not make the data newer. Repeat `vardhall link` with everything that runs there, for example each week. **Without a new report, it is [over](Expiry.md) after 30 days** by default, and the pages say that something else can run there now.
 
 ## After an update from `vardhall mark`
 

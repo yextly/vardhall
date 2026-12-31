@@ -3,11 +3,13 @@ using System.Globalization;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Collector.Kubernetes;
+using Yextly.Vardhall.Hub.Commands;
 using Yextly.Vardhall.Hub.Expiry;
 using Yextly.Vardhall.Hub.FalseAlarms;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Links;
 using Yextly.Vardhall.Hub.SignIn;
+using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Plugins;
 using Yextly.Vardhall.Web.Client;
 using Yextly.Vardhall.Web.Client.Contracts;
@@ -32,6 +34,7 @@ internal sealed class HubReader : IDisposable
     private readonly IHostApplicationLifetime _lifetime;
     private readonly IPlaceStore _places;
     private readonly IExpiryStore _expiry;
+    private readonly IVmStore _vms;
     private readonly IEarlierEnvironments _earlier;
     private readonly LinkState _linkState;
     private readonly IContainerContents _contents;
@@ -39,17 +42,19 @@ internal sealed class HubReader : IDisposable
     private readonly List<PluginContainer> _containers;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _fileSearch = new(1);
+    private readonly SemaphoreSlim _componentSearch = new(1);
     private (string Version, Task<Reading> Reading)? _current;
 
     private volatile IReadOnlyList<Source> _sources = [];
     private volatile Task _support = Task.CompletedTask;
 
-    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IPlaceStore places, IExpiryStore expiry, IEarlierEnvironments earlier, LinkState linkState, IContainerContents contents, LimitCache limits, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
+    public HubReader(PluginSettings settings, TimeProvider clock, AnswerCache cache, IPlaceStore places, IExpiryStore expiry, IVmStore vms, IEarlierEnvironments earlier, LinkState linkState, IContainerContents contents, LimitCache limits, ILogger<PluginContainer> logger, IHostApplicationLifetime lifetime)
     {
         _settings = settings;
         _clock = clock;
         _places = places;
         _expiry = expiry;
+        _vms = vms;
         _earlier = earlier;
         _linkState = linkState;
         _contents = contents;
@@ -141,11 +146,28 @@ internal sealed class HubReader : IDisposable
         return await source.Container.ReadComponentsAsync(source.Plugin!, project, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>How long a search waits for the one before. A browser gives up after 100 seconds, and the search itself takes time too. A test makes it shorter.</summary>
+    public TimeSpan LongestSearchWait { get; set; } = TimeSpan.FromSeconds(20);
+
     /// <returns>No items when there are more than the limit.</returns>
-    public Task<(IReadOnlyList<(ComponentName Component, Guid Build)> Items, int Total)> FindComponentsAsync(string text, int limit, CancellationToken cancellationToken)
+    /// <exception cref="SearchBusyException">Another one takes too long.</exception>
+    public async Task<(IReadOnlyList<(ComponentName Component, Guid Build)> Items, int Total)> FindComponentsAsync(string text, int limit, CancellationToken cancellationToken)
     {
-        var source = FindInventory();
-        return source.Container.FindComponentsAsync(source.Plugin!, text, limit, cancellationToken);
+        // One can read thousands of entries. Whoever leaves the page makes room for the next one
+        if (!await _componentSearch.WaitAsync(LongestSearchWait, cancellationToken).ConfigureAwait(false))
+        {
+            throw new SearchBusyException();
+        }
+
+        try
+        {
+            var source = FindInventory();
+            return await source.Container.FindComponentsAsync(source.Plugin!, text, limit, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _componentSearch.Release();
+        }
     }
 
     /// <summary>The files that contain a component, for a page that is complete without them.</summary>
@@ -262,6 +284,7 @@ internal sealed class HubReader : IDisposable
     {
         _containers.ForEach(x => x.Dispose());
         _fileSearch.Dispose();
+        _componentSearch.Dispose();
     }
 
     // An earlier container that never answered can be the one with the builds, and then this is another inventory
@@ -336,8 +359,9 @@ internal sealed class HubReader : IDisposable
         var contents = await ReadContentsAsync(problems, cancellationToken).ConfigureAwait(false);
         var places = await ReadPlacesAsync(builds, contents, limits, problems, cancellationToken).ConfigureAwait(false);
         var expiry = await ReadExpiryAsync(problems, cancellationToken).ConfigureAwait(false);
+        var vms = await ReadVmsAsync(problems, cancellationToken).ConfigureAwait(false);
         var now = _clock.GetUtcNow();
-        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, places, contents, support, fixes, limits).AddExpiry(expiry, now), now);
+        return new Reading(new Snapshot(builds.ReadAt, builds.Content, answers, isComplete, problems, places, contents, support, fixes, limits).AddExpiry(expiry, now).AddVms(vms), now);
     }
 
     private IEnumerable<Problem> DescribeLinkFailures() => _linkState.Failures is { Count: > 0 } failures
@@ -381,6 +405,19 @@ internal sealed class HubReader : IDisposable
         {
             problems.Add(new("What ends soon could not be read, so nothing here says it.", "The database of Vardhall did not answer."));
             return null;
+        }
+    }
+
+    private async Task<IReadOnlyList<StoredVm>> ReadVmsAsync(List<Problem> problems, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _vms.GetAllAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (SignInSetup.IsFromDatabase(ex))
+        {
+            problems.Add(new("When the SBOMs of the VMs were made could not be read, so an old one can look newer here.", "The database of Vardhall did not answer."));
+            return [];
         }
     }
 

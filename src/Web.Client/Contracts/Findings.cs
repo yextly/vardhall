@@ -2,7 +2,7 @@ namespace Yextly.Vardhall.Web.Client.Contracts;
 
 public enum FindingUse
 {
-    /// <summary>In a build that an environment uses.</summary>
+    /// <summary>In a build that an environment uses, or in a VM that runs.</summary>
     InUse,
 
     /// <summary>Not in use, but in the newest build of something.</summary>
@@ -171,6 +171,8 @@ public sealed record FindingDetail
 
     /// <summary>The clusters that have it in Kubernetes itself or on their nodes.</summary>
     public IReadOnlyList<BuildLink> Clusters { get; init; } = [];
+
+    public IReadOnlyList<BuildLink> Vms { get; init; } = [];
 
     public required IReadOnlyList<BuildLink> Bundles { get; init; }
 

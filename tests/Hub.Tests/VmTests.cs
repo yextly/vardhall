@@ -251,7 +251,7 @@ public sealed class VmTests : IAsyncLifetime
         Assert.Equal(AffectedCommand.Done, await AffectedCommand.RunAsync(_host.CreateClient(), "CVE-2026-1", _output, _error, Token));
         Assert.Contains("web-01:1", _output.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("(vm)", _output.ToString(), StringComparison.Ordinal);
-        Assert.Contains("web-01: not marked as in use\n", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("web-01: in no known environment\n", _output.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>It was uploaded before Vardhall knew VMs.</summary>

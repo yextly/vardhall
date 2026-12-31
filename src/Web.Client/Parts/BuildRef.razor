@@ -19,7 +19,17 @@ else
     [Parameter]
     public bool VersionOnly { get; set; }
 
-    private string FullName => $"{Build.Name} {Build.Version}";
+    /// <summary>Where a title already says that it is a VM.</summary>
+    [Parameter]
+    public bool WithoutKind { get; set; }
 
-    private string Shown => !VersionOnly ? $"{Build.ShortName} {Build.Version}" : Build.Version.Length > 0 ? Build.Version : "No version";
+    private bool IsVm => Build.Kind == BuildKind.Vm;
+
+    private string FullName => $"{Build.Name} {(IsVm ? "(VM)" : Build.Version)}";
+
+    // A device from before has a version, and a VM none
+    private string Shown =>
+        VersionOnly ? Build.Version.Length > 0 ? Build.Version : IsVm ? "Its only SBOM" : "No version"
+        : !IsVm ? $"{Build.ShortName} {Build.Version}"
+        : string.Join(' ', new[] { Build.Name, Build.Version, WithoutKind ? "" : "(VM)" }.Where(x => x.Length > 0));
 }

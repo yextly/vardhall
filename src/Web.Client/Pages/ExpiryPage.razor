@@ -18,7 +18,7 @@
             <Card Title="Environments" Note="What is over can be something else now. When it still runs, use &quot;vardhall link&quot;, or before the end &quot;vardhall renew&quot;. When it does not, use &quot;vardhall unlink&quot;." IsFlush="true">
                 <ReportTable Items="x.Reports" Label="Reports that end" Empty="@($"No report ends in the next {Limits.Days(LimitNames.ExpiryWarning)}.")" WithPlace="true" />
             </Card>
-            <Card Title="Builds" Note="Nothing that runs has them inside, and they are not the newest ones. &quot;vardhall renew&quot; keeps one for longer." IsFlush="true">
+            <Card Title="Builds" Note="Nothing that runs has them inside, and they are not the newest ones. A VM that is in no environment ends too, when nobody uploads it again. &quot;vardhall renew&quot; keeps one for longer." IsFlush="true">
                 <LongTable Items="x.Builds" Label="Builds that end" Empty="@($"No active build ends in the next {Limits.Days(LimitNames.ExpiryWarning)}.")">
                     <Header><th scope="col" class="w45">Build</th><th scope="col">Counts until</th></Header>
                     <Row Context="item"><th scope="row"><BuildRef Build="item.Build" /></th><td><EndText EndsAt="item.EndsAt" State="item.State" /></td></Row>
@@ -38,5 +38,5 @@
 </Loaded>
 
 @code {
-    private string Explain() => $"An upload counts for {Limits.Days(LimitNames.Expiry)}, and so does a report of \"vardhall link\". Each new one, and \"vardhall renew\", starts the time again. What is inside of something counts as long as that does. The newest builds stay without a time.";
+    private string Explain() => $"An upload counts for {Limits.Days(LimitNames.Expiry)}, and so does a report of \"vardhall link\". Each new one, and \"vardhall renew\", starts the time again. What is inside of something counts as long as that does. The newest builds stay without a time, but not a VM.";
 }

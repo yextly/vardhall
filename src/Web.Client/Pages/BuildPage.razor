@@ -1,6 +1,6 @@
 @page "/build/{Id:guid}/{TabId?}"
 
-<Loaded T="BuildDetail" Address="@($"builds/{Id}")" Title="Build" Heading="@(x => $"{x.Build.ShortName} {x.Build.Version}")" IsBelow="true" Menu="GetMenu" Tabs="GetTabs" TabId="@TabId">
+<Loaded T="BuildDetail" Address="@($"builds/{Id}")" Title="Build" Heading="@(x => $"{x.Build.ShortName} {x.Build.Version}".TrimEnd())" IsBelow="true" Menu="GetMenu" Tabs="GetTabs" TabId="@TabId">
     <Lead Context="x">
         @Text.Kind(x.Build.Kind)@(x.Build.Name == x.Build.ShortName ? "" : $" {x.Build.Name}"). @if (x.ImportedAt is { } time)
         {
@@ -10,7 +10,11 @@
         {
             <text>No SBOM was ever imported. </text>
         }
-        @(x.Build.Kind == BuildKind.Bundle ? "" : x.Environments.Count == 0 ? "No environment is known to use it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
+        @if (x.Vm != null)
+        {
+            <text>Operating system: @Text.OperatingSystem(x.Vm.System). </text>
+        }
+        @(x.Build.Kind == BuildKind.Bundle ? "" : x.Vm != null ? (x.Environments.Count == 0 ? "It is in no known environment." : $"It is in {Text.Count(x.Environments.Count, "environment")}.") : x.Environments.Count == 0 ? "No environment is known to use it." : $"In use at {Text.Count(x.Environments.Count, "environment")}.")
         @if (x.Times is { EndsAt: { } end, State: not EndState.Live } times)
         {
             <text> Counts until: <EndText EndsAt="end" State="times.State" />.</text>
@@ -25,7 +29,15 @@
         }
     </Lead>
     <Aside Context="x">
-        @if (x.IsLatest)
+        @if (x.Vm?.System is { State: SupportState.Ended or SupportState.EndsSoon } system)
+        {
+            <SupportBadge Value="system.State" Day="system.LastDay" />
+        }
+        @if (x.Vm?.IsOld == true)
+        {
+            <span class="badge medium">Old SBOM</span>
+        }
+        @if (x.IsLatest && (x.Vm == null))
         {
             <span class="badge good">Newest</span>
         }
@@ -46,6 +58,14 @@
         @if (x.Shorter is { } shorter)
         {
             <p class="notice">This SBOM can be incomplete. It has @Text.Count(shorter.Components, "component"), and an earlier build, <BuildRef Build="shorter.Before" VersionOnly="true" />, has @Text.Number(shorter.ComponentsBefore). What is missing in an SBOM is not checked, so fewer vulnerabilities can be no progress. Look at what creates it.</p>
+        }
+        @if (x.Vm is { ComponentsBefore: { } before } shortVm)
+        {
+            <p class="notice">This SBOM can be incomplete. It has @Text.Count(shortVm.Components, "component"), and an earlier one had @Text.Number(before). What is missing in an SBOM is not checked, so fewer vulnerabilities can be no progress. Look at what creates it.</p>
+        }
+        @if (x.Vm is { IsOld: true, SbomFrom: { } from })
+        {
+            <p class="notice">The SBOM is from <Moment Value="from" WithSeconds="false" />. What was installed or updated since then is not checked. Look whether the server still uploads it.</p>
         }
         @switch (Tab.Find(GetTabs(x), TabId).Id)
         {
@@ -130,6 +150,26 @@
                     </section>
                 }
                 break;
+            case Runs when x.Vm is { } vm:
+                @if ((vm.Reports?.Count == 0) && (CountRuns(vm) == 0))
+                {
+                    <p class="note">Nobody reported what runs on it, so its containers and applications are not checked. Use <code>vardhall link vms/@x.Build.Name</code>.</p>
+                }
+                else
+                {
+                    <Card Title="Containers" IsFlush="true"><EnvironmentBuilds Items="vm.Containers" Label="Containers" Empty="No container with an SBOM is known to run on it." /></Card>
+                    <Card Title="Applications" IsFlush="true"><EnvironmentBuilds Items="vm.Applications" Label="Applications" Empty="No application is known to run on it." /></Card>
+                    @if (vm.Bundles.Count > 0)
+                    {
+                        <Card Title="Bundles"><BuildRefs Builds="vm.Bundles" /></Card>
+                    }
+                    @if (vm.Missing.Count > 0)
+                    {
+                        <Card Title="Builds without an SBOM" Note="They run on it, and nothing about their content was checked." IsFlush="true"><MissingTable Items="vm.Missing" /></Card>
+                    }
+                    <Card Title="Reported" IsFlush="true"><ReportTable Items="vm.Reports ?? []" Label="Reported" Empty="@(vm.Reports == null ? "The reports could not be read." : "Nothing was reported.")" /></Card>
+                }
+                break;
             case Usage:
                 <div class="columns">
                     <div class="wide-column">
@@ -140,7 +180,7 @@
                             </LongTable>
                         </section>
                     </div>
-                    @if (x.Build.Kind != BuildKind.Cluster)
+                    @if (x.Build.Kind is not (BuildKind.Cluster or BuildKind.Vm))
                     {
                         <div class="side-column">
                             <Card Title="@(x.Build.Kind == BuildKind.Container ? "Applications inside" : "Containers that ship it")"><BuildRefs Builds="x.Related" Empty="None is known" /></Card>
@@ -162,6 +202,7 @@
     private const string EndOfLife = "end-of-life";
     private const string Changes = "changes";
     private const string Platforms = "platforms";
+    private const string Runs = "runs";
     private const string Usage = "usage";
 
     [Parameter]
@@ -192,7 +233,7 @@
         List<Tab> tabs =
         [
             new("", "Summary", GetAddress("")),
-            new(Components, "Components", GetAddress(Components), build.Components.Count),
+            new(Components, build.Vm == null ? "Components" : "Packages", GetAddress(Components), build.Components.Count),
             new(EndOfLife, "End of life", GetAddress(EndOfLife), build.Support?.Rows.Count),
         ];
         if (build.Comparison is { } comparison)
@@ -205,9 +246,16 @@
             tabs.Add(new Tab(Platforms, build.Platforms.Count == 1 ? build.Platforms[0].Name : "Platforms", GetAddress(Platforms), build.Platforms.Sum(x => x.Entries.Count)));
         }
 
-        tabs.Add(new Tab(Usage, "Where it is used", GetAddress(Usage), build.Environments.Count));
+        if (build.Vm is { } vm)
+        {
+            tabs.Add(new Tab(Runs, "What runs on it", GetAddress(Runs), CountRuns(vm)));
+        }
+
+        tabs.Add(new Tab(Usage, build.Vm == null ? "Where it is used" : "Where it is", GetAddress(Usage), build.Environments.Count));
         return tabs;
     }
+
+    private static int CountRuns(VmDetail vm) => vm.Containers.Count + vm.Applications.Count + vm.Bundles.Count + vm.Missing.Count;
 
     private string GetAddress(string tab) => tab.Length == 0 ? $"build/{Id}" : $"build/{Id}/{tab}";
 

@@ -8,6 +8,12 @@ public sealed record EnvironmentSummary
 
     public required int Containers { get; init; }
 
+    /// <summary>Also those without an SBOM.</summary>
+    public int Vms { get; init; }
+
+    /// <summary>It is a VM that is in no environment.</summary>
+    public bool IsVm { get; init; }
+
     public required int? Findings { get; init; }
 
     /// <summary>Its containers, and the applications in them, without an SBOM in the hub.</summary>
@@ -34,6 +40,9 @@ public sealed record EnvironmentDetail
     /// <summary>What it runs on. Empty when no SBOM of the cluster is known.</summary>
     public IReadOnlyList<EnvironmentBuild> Clusters { get; init; } = [];
 
+    /// <summary>Its servers, and those of its cluster.</summary>
+    public IReadOnlyList<VmSummary> Vms { get; init; } = [];
+
     public required int? Findings { get; init; }
 
     public required IReadOnlyList<MissingBuild> Missing { get; init; }
@@ -52,6 +61,9 @@ public sealed record EnvironmentDetail
 
     /// <summary>The clusters it is on where nobody repeated in time what they share.</summary>
     public IReadOnlyList<string> OldClusters { get; init; } = [];
+
+    /// <summary>The VMs there where nobody repeated in time what runs on them.</summary>
+    public IReadOnlyList<string> VmsWithOldReports { get; init; } = [];
 }
 
 /// <param name="From">From when everything is that is shown for the environment: the oldest report of something that runs there or in its cluster. Null when that is not known.</param>

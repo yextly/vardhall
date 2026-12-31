@@ -8,7 +8,7 @@ Vardhall shows which of your products and environments contain a vulnerable or u
 
 - **Vulnerabilities**, with those that attackers use first
 - **End of life:** products that get no more security fixes, and Kubernetes APIs that are retired
-- **Where it runs:** which environments, clusters and bundles (what you deliver together) are affected
+- **Where it runs:** which environments, clusters, servers and bundles (what you deliver together) are affected
 - **What could not be checked** is listed apart, and not counted as safe. This needs [sources for the kinds of packages](docs/wiki/Hub.md#which-packages-are-compared) that you use
 
 ## Try it
@@ -43,13 +43,13 @@ install vardhall-linux-x64 /usr/local/bin/vardhall
 | Command | Does |
 | --- | --- |
 | [`vardhall collect`](docs/wiki/Commands.md#collect) | Makes the SBOM of a published .NET application |
-| [`vardhall complete`](docs/wiki/Commands.md#complete) | Adds the missing names to the SBOM of a container or a cluster |
+| [`vardhall complete`](docs/wiki/Commands.md#complete) | Adds the missing names to the SBOM of a container, a server or a cluster |
 | [`vardhall apis`](docs/wiki/Commands.md#apis) | Lists the Kubernetes APIs that a Helm chart uses |
 | [`vardhall upload`](docs/wiki/Commands.md#upload) | Sends an SBOM to Vardhall |
-| [`vardhall link` and `unlink`](docs/wiki/Commands.md#link) | Tell Vardhall what an environment runs |
+| [`vardhall link` and `unlink`](docs/wiki/Commands.md#link) | Tell Vardhall what an environment, a cluster or a VM runs |
 | [`vardhall renew`](docs/wiki/Commands.md#renew) | Says that builds, or what an environment runs, still count |
-| [`vardhall retire`](docs/wiki/Commands.md#retire) | Ends builds, a version line, an environment or a cluster at once |
-| [`vardhall ls`](docs/wiki/Commands.md#ls) | Shows what is inside an environment, a cluster, a bundle or a container |
+| [`vardhall retire`](docs/wiki/Commands.md#retire) | Ends builds, a version line, an environment, a cluster or a VM at once |
+| [`vardhall ls`](docs/wiki/Commands.md#ls) | Shows what is inside an environment, a cluster, a VM, a bundle or a container |
 | [`vardhall affected`](docs/wiki/Commands.md#affected) | Shows where a vulnerability is |
 | [`vardhall configure`](docs/wiki/Commands.md#configure) | Applies safe settings to Dependency-Track. **Run it before the first upload** |
 

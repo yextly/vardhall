@@ -126,6 +126,26 @@ public sealed class ExpiryPlanTests
         Assert.Equal(expected == EndState.Soon, plan.IsWaitingToEnd(cart));
     }
 
+    [Theory]
+    [InlineData(20, new string[0])]
+    [InlineData(-9, new[] { "web-01" })]
+    public void AnEnvironmentSaysWhichOfItsVmsAreOld(double left, string[] expected)
+    {
+        var places = new[]
+        {
+            CreatePlace("test", (new(ItemKind.Cluster, "cluster-1", null), 20, null)),
+            CreatePlace("cluster-1", (new(ItemKind.Vm, "Web-01", null), 20, null)) with { Kind = ItemKind.Cluster },
+            CreatePlace("web-01", (Container(Shop, "1"), left, -9)) with { Kind = ItemKind.Vm },
+            CreatePlace("db-01", (Container(Shop, "1"), left, -9)) with { Kind = ItemKind.Vm },
+        };
+        var snapshot = Create([], [], places).AddExpiry(CreateRecord(), _now);
+
+        Assert.Equal(expected, EnvironmentView.GetDetail(snapshot, "test")!.VmsWithOldReports);
+        Assert.Empty(EnvironmentView.GetDetail(snapshot, "test")!.OldClusters);
+        var overview = OverviewView.Create(snapshot);
+        Assert.Equal((0, left < 0 ? 2 : 0), (overview.OverEnvironments.Count, overview.OverVms.Count));
+    }
+
     [Fact]
     public void AnEnvironmentSaysWhenItsClusterIsOld()
     {
@@ -234,6 +254,30 @@ public sealed class ExpiryPlanTests
 
         Assert.Equal(new[] { cart, shop, suite }.Select(x => x.Uuid).Order(), changes.Select(x => x.Project.Uuid).Order());
         Assert.All(changes, x => Assert.True(x.IsActive));
+    }
+
+    /// <summary>Its age decides whether a VM without an environment is in use, and not the other way round. A retired one is announced before the end.</summary>
+    [Theory]
+    [InlineData(20, null, false, true, true)]
+    [InlineData(3, -4.0, false, true, true)]
+    [InlineData(-9, -9.0, false, false, false)]
+    [InlineData(20, null, true, false, true)]
+    public void AVmWithoutAnEnvironmentIsInUseUntilItIsOver(double left, double? announced, bool isRetired, bool isInUse, bool staysActive)
+    {
+        var vm = Build("web-01", "x") with { Version = null, IsVm = true };
+        var record = CreateRecord((vm, left, announced)) with { Mode = CheckMode.On, HasRetirements = true };
+        if (isRetired)
+        {
+            record = record with { Builds = record.Builds.ToDictionary(x => x.Key, x => x.Value with { RetiredAt = _now }) };
+        }
+
+        var snapshot = Create([vm], [], []).AddExpiry(record, _now);
+
+        Assert.Equal((isInUse, false), (snapshot.IsInUse(vm), snapshot.IsLinked(vm)));
+        Assert.Equal(staysActive, !ActivityPlanner.FindChanges(snapshot).Any(x => !x.IsActive));
+        // An environment that has it holds it
+        var linked = Create([vm], [], [CreatePlace("test", (new(ItemKind.Vm, "web-01", null), 20, null))]).AddExpiry(record, _now);
+        Assert.Equal((true, true), (linked.IsInUse(vm), linked.IsLinked(vm)));
     }
 
     private static ExpiryPlan Plan(IReadOnlyList<HubProject> projects, IReadOnlyList<Place> places, params (HubProject Project, double Left, double? Announced)[] times) => Plan(projects, places, [], times);

@@ -9,7 +9,7 @@
     }
     @if (_done != null)
     {
-        <p role="status">@_done</p>
+        <p role="status">@(_madeFor.Any(Line.NotEnoughIn.Contains) ? "The exception is saved, but it is not enough yet." : _done)</p>
     }
     <ul class="lines">
         @foreach (var item in Line.Exceptions)
@@ -45,6 +45,10 @@
     <p>An exception documents a risk. It does not make it smaller or legal. After the end of support, the maker often publishes no more vulnerabilities, so "nothing found" means little.</p>
     @if (CanDecide && (Line.Summary is { Line: not null, State: SupportState.Ended or SupportState.EndsSoon }))
     {
+        @if (Line.Vms.Count > 0 || Line.OnVms)
+        {
+            <p>An exception for an environment also covers its VMs and what runs on them. When a VM is in several environments, or is a node of a cluster, that needs an exception for each of them. When a VM is in no environment, no exception for an environment covers it.</p>
+        }
         <form class="form" @onsubmit="MakeAsync">
             <fieldset>
                 <legend>Counts for</legend>
@@ -103,6 +107,7 @@
     private DateOnly? _nextReview;
     private string? _failure;
     private string? _done;
+    private IReadOnlyList<string> _madeFor = [];
     private bool _isBusy;
 
     [Parameter, EditorRequired]
@@ -113,7 +118,7 @@
     public EventCallback Changed { get; set; }
 
     // Somebody else can have made one for an environment that is still chosen here
-    private IEnumerable<string> Offered => Line.Usage.Select(x => x.Environment).Where(x => !Line.ToleratedIn.Contains(x));
+    private IEnumerable<string> Offered => Line.Usage.Select(x => x.Environment).Where(x => !Line.ToleratedIn.Contains(x) && !Line.NotEnoughIn.Contains(x));
 
     private bool CanDecide => State.May(Permissions.ExceptionsWrite);
 
@@ -147,6 +152,7 @@
         var request = new ExceptionRequest(Line.Summary.Product, Line.Summary.Line, _isEverywhere ? [] : [.. Offered.Where(_environments.Contains)], _isEverywhere, _cause, _reference, _responsible, _measures, _requiredUntil, _reviewOn);
         if (await ChangeAsync(HttpMethod.Post, "exceptions", request, "The exception counts now.").ConfigureAwait(true))
         {
+            _madeFor = request.Environments ?? [];
             _environments.Clear();
             (_isEverywhere, _cause, _reference, _responsible, _measures, _requiredUntil, _filledIn, _reviewOn) = (false, default, null, null, null, null, null, null);
         }
@@ -164,7 +170,7 @@
 
     private async Task<bool> ChangeAsync(HttpMethod method, string address, object? request, string done)
     {
-        (_isBusy, _failure, _done) = (true, null, null);
+        (_isBusy, _failure, _done, _madeFor) = (true, null, null, []);
         try
         {
             (_, _failure) = await State.AskAsync<SignInAnswer>(method, address, request).ConfigureAwait(true);
@@ -180,7 +186,8 @@
     }
 
     private static string? Describe(SupportDetail line) =>
-        line.ToleratedIn.Count == 0 ? null
+        line.NotEnoughIn.Count > 0 ? $"{(line.ToleratedIn.Count == 0 ? "" : $"It is tolerated in {Text.Number(line.ToleratedIn.Count)} of {Text.Count(line.Usage.Count, "environment")}. ")}An exception is not enough in {Text.List(line.NotEnoughIn, 5)}, because a VM there is also in another environment without one. So it is still open there."
+        : line.ToleratedIn.Count == 0 ? null
         : line.ToleratedIn.Count == line.Usage.Count ? "Every environment that runs it has an exception."
         : $"{Text.Number(line.ToleratedIn.Count)} of {Text.Count(line.Usage.Count, "environment")} {(line.ToleratedIn.Count == 1 ? "has" : "have")} an exception. It is open in the others.";
 

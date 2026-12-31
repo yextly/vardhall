@@ -2,7 +2,7 @@
 
 <Loaded T="Overview" Address="overview" Title="Overview" Heading="GetHeading">
     <Lead Context="x">
-        @if (x.Environments == 0)
+        @if (HasNothingInUse(x))
         {
             <text>The hub does not know which builds run somewhere. Use "vardhall link" to report it.</text>
         }
@@ -16,7 +16,7 @@
                     <text> For @Text.Number(x.WithoutLikelihoodInUse) @(x.WithoutLikelihoodInUse == 1 ? "other" : "others"), that is not known.</text>
                 }
             }
-            <text>@(x.UrgentInUse == null ? "" : " ")Counted only in builds that an environment uses.@(x.CanBeMore ? " Not everything in use was looked at by every source, so there can be more." : "")</text>
+            <text>@(x.UrgentInUse == null ? "" : " ")Counted only in builds that an environment uses@(x.Vms > 0 ? ", and in VMs that send their packages" : "").@(x.CanBeMore ? " Not everything in use was looked at by every source, so there can be more." : "")</text>
         }
     </Lead>
     <ChildContent Context="x">
@@ -24,7 +24,15 @@
         {
             <p class="notice">For <a href="expiry">@Text.Count(x.OverEnvironments.Count, "environment")</a>, nobody repeated in time what runs there, so something else can run there now: @Text.List(x.OverEnvironments, 5)</p>
         }
-        @if ((x.EndingEnvironments.Count > 0) || (x.EndingBuilds > 0) || (x.OverBuilds > 0))
+        @if (x.OverVms.Count > 0)
+        {
+            <p class="notice">For <a href="expiry">@Text.Count(x.OverVms.Count, "VM")</a>, nobody repeated in time what runs on @(x.OverVms.Count == 1 ? "it" : "them"), so something else can run there now: @Text.List(x.OverVms, 5)</p>
+        }
+        @if (x.OldVms.Count > 0)
+        {
+            <p class="notice">The SBOM of <a href="vms">@Text.Count(x.OldVms.Count, "VM")</a> is old, so what was installed or updated there since then is not checked: @Text.List(x.OldVms, 5)</p>
+        }
+        @if ((x.EndingEnvironments.Count > 0) || (x.EndingVms.Count > 0) || (x.EndingBuilds > 0) || (x.OverBuilds > 0))
         {
             <p class="notice"><a href="expiry">What ends soon</a>: @string.Join(". ", DescribeEnds(x)).@if (x.NextEnd is { } next) { <text> The next one ends <Moment Value="next" WithSeconds="false" />.</text> }</p>
         }
@@ -52,7 +60,7 @@
                     <ChildContent>
                         @if (x.Top.Count == 0)
                         {
-                            <p class="empty">@(x.FindingsInUse == null ? "The vulnerabilities are not known." : x.Environments == 0 ? "No build is in use." : (x.DecidedInUse > 0) || (x.FalseAlarmsInUse > 0) || (x.CoveredInUse > 0) || (x.SetAsideInUse > 0) ? "No open vulnerability in the builds in use. What could not be checked is above." : "The hub reports no vulnerability in the builds in use. What it could not check is above.")</p>
+                            <p class="empty">@(x.FindingsInUse == null ? "The vulnerabilities are not known." : HasNothingInUse(x) ? "No build is in use." : (x.DecidedInUse > 0) || (x.FalseAlarmsInUse > 0) || (x.CoveredInUse > 0) || (x.SetAsideInUse > 0) ? "No open vulnerability in the builds in use. What could not be checked is above." : "The hub reports no vulnerability in the builds in use. What it could not check is above.")</p>
                         }
                         <ul class="findings">
                             @foreach (var finding in x.Top)
@@ -88,7 +96,7 @@
                 </Card>
             </div>
             <div class="side-column">
-                <SupportCard NothingToCompare="@(x.Environments == 0 ? "No build is in use." : x.BuildsInUse == 0 ? "No build in use has an SBOM." : null)" HasMissing="x.Missing.Any(m => m.Environments.Count > 0)" />
+                <SupportCard NothingToCompare="@(HasNothingInUse(x) ? "No build is in use." : x.BuildsInUse == 0 ? "No build in use has an SBOM." : null)" HasMissing="x.Missing.Any(m => m.Environments.Count > 0)" />
                 <Card Title="Builds in the hub">
                     <dl class="facts">
                         <Fact Name="In use">@Text.Number(x.BuildsInUse)</Fact>
@@ -96,6 +104,10 @@
                         <Fact Name="Obsolete, not checked any more">@Text.Number(x.ObsoleteBuilds)</Fact>
                         <Fact Name="SBOMs imported in the last 24 hours">@Text.Number(x.ImportedInLastDay)</Fact>
                         <Fact Name="Environments"><a href="environments">@Text.Number(x.Environments)</a></Fact>
+                        @if (x.Vms > 0)
+                        {
+                            <Fact Name="VMs"><a href="vms">@Text.Number(x.Vms)</a></Fact>
+                        }
                     </dl>
                 </Card>
             </div>
@@ -144,6 +156,11 @@
             yield return $"The reports of {Text.Count(x.EndingEnvironments.Count, "environment")}: {Text.List(x.EndingEnvironments, 5)}";
         }
 
+        if (x.EndingVms.Count > 0)
+        {
+            yield return $"The reports of {Text.Count(x.EndingVms.Count, "VM")}: {Text.List(x.EndingVms, 5)}";
+        }
+
         if (x.EndingBuilds > 0)
         {
             yield return Text.Count(x.EndingBuilds, "build");
@@ -155,9 +172,12 @@
         }
     }
 
+    // Only a VM is in use without an environment
+    private static bool HasNothingInUse(Overview x) => (x.Environments == 0) && ((x.Vms == 0) || (x.BuildsInUse == 0));
+
     // A zero is said only when there is something it was counted in
     private static string GetHeading(Overview x) =>
         x.FindingsInUse is not { } count ? "The vulnerabilities are not known"
-        : x.Environments == 0 ? "No build is in use"
+        : HasNothingInUse(x) ? "No build is in use"
         : $"{Text.Count(count, "vulnerability", "vulnerabilities")} in use";
 }

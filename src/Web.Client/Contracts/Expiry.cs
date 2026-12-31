@@ -25,7 +25,7 @@ public sealed record ExpiryInfo
     /// <summary>Whether everything got its first time already. That happens a few minutes after the start.</summary>
     public required bool HasStarted { get; init; }
 
-    /// <summary>The reports about environments and clusters that end soon or are over, the first ones first.</summary>
+    /// <summary>The reports about environments, clusters and VMs that end soon or are over, the first ones first.</summary>
     public required IReadOnlyList<ReportedItem> Reports { get; init; }
 
     /// <summary>The active builds that end soon or are over, the first ones first.</summary>
@@ -35,15 +35,19 @@ public sealed record ExpiryInfo
     public required IReadOnlyList<KeptBuild> Kept { get; init; }
 }
 
-/// <summary>Somebody reported that this runs in an environment or a cluster.</summary>
-/// <param name="Place">The name of the environment or cluster.</param>
+/// <summary>Somebody reported that this runs in an environment or a cluster, or on a VM.</summary>
+/// <param name="Place">The name of the environment, cluster or VM.</param>
 /// <param name="Path">What runs there, as the commands write it.</param>
 /// <param name="Build">Null when the hub has no SBOM of it.</param>
 /// <param name="EndsAt">Until when it counts without a new report.</param>
 /// <param name="State">How near that is.</param>
 /// <param name="RenewedAt">When it was reported or renewed last.</param>
 /// <param name="RenewedBy">By which key.</param>
-public sealed record ReportedItem(string Place, string Path, BuildLink? Build, DateTimeOffset EndsAt, EndState State, DateTimeOffset RenewedAt, string RenewedBy);
+public sealed record ReportedItem(string Place, string Path, BuildLink? Build, DateTimeOffset EndsAt, EndState State, DateTimeOffset RenewedAt, string RenewedBy)
+{
+    /// <summary>When the place is a VM.</summary>
+    public BuildLink? Vm { get; init; }
+}
 
 /// <param name="Build">Which one.</param>
 /// <param name="EndsAt">When its own time is over, and nothing has it inside any more.</param>

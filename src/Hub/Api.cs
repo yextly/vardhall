@@ -6,6 +6,7 @@ using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Hub.Rules;
 using Yextly.Vardhall.Hub.SignIn;
+using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Hub.Views;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -42,8 +43,24 @@ internal static class Api
             var (build, problems) = await BuildView.CreateAsync(reader, support, await limits.GetAsync(token).ConfigureAwait(false), clock, await exceptions.GetActiveAsync(token).ConfigureAwait(false), snapshot, id, token).ConfigureAwait(false);
             return build == null ? FailNotFound(snapshot.Problems) : Results.Ok(CreateAnswer(snapshot, build, problems));
         });
+        inventory.MapGet("/vms", async (DecisionReader reader, SupportReader support, RequestLimits limits, CancellationToken token) =>
+        {
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            var (vms, problems) = await ReadVmsAsync(snapshot, support, await limits.GetAsync(token).ConfigureAwait(false), null, token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, vms, problems));
+        });
         inventory.MapGet("/environments", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
-        inventory.MapGet("/environment", (DecisionReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
+        inventory.MapGet("/environment", async (DecisionReader reader, SupportReader support, RequestLimits limits, string name, CancellationToken token) =>
+        {
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            if (EnvironmentView.GetDetail(snapshot, name) is not { } environment)
+            {
+                return FailNotFound(snapshot.Problems);
+            }
+
+            var (vms, problems) = environment.Vms.Count == 0 ? ([], []) : await ReadVmsAsync(snapshot, support, await limits.GetAsync(token).ConfigureAwait(false), environment.Name, token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, environment with { Vms = vms }, problems));
+        });
         risks.MapGet("/expiry", async (HubReader reader, IExpiryStore expiry, TimeProvider clock, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
@@ -64,7 +81,7 @@ internal static class Api
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
             var report = await support.GetAsync(snapshot, await limits.GetAsync(token).ConfigureAwait(false), token).ConfigureAwait(false);
             var all = await exceptions.GetHistoryAsync(null, null, token).ConfigureAwait(false);
-            return Results.Ok(CreateAnswer(snapshot, AddNeed(snapshot, report, all), report.Problems));
+            return Results.Ok(CreateAnswer(snapshot, AddNeed(snapshot, report, all, await exceptions.GetActiveAsync(token).ConfigureAwait(false)), report.Problems));
         });
         risks.MapGet("/platforms", async (HubReader reader, TimeProvider clock, CancellationToken token) =>
         {
@@ -92,14 +109,18 @@ internal static class Api
                 return FailNotFound(snapshot.Problems.Concat(report.Problems));
             }
 
-            var all = line == null ? [] : AddNeed(snapshot, report, await exceptions.GetHistoryAsync(product, line, token).ConfigureAwait(false));
-            var active = all.Where(x => x.State == ExceptionState.Active).ToList();
+            // As in the list: what is supported needs no exception, also when it had one before the maker changed the date
+            var isTolerable = detail.Summary.State is SupportState.Ended or SupportState.EndsSoon;
+            List<SupportException> active = line == null ? [] : [.. (await exceptions.GetActiveAsync(token).ConfigureAwait(false)).Where(x => (x.Product == product) && (x.Line == line))];
+            var covers = isTolerable ? SupportViews.FindCovers(snapshot, report, active) : [];
+            // The same environment can have a build that is covered and one that is not
+            List<string> tolerated = covers.Count == 0 ? [] : [.. detail.Usage.Select(x => x.Environment).Where(x => covers.All(c => !snapshot.IsUsedIn(c.Project, x) || c.Cover.Places.Contains(x)))];
             detail = detail with
             {
                 Files = await FindFilesAsync(reader, snapshot, detail, token).ConfigureAwait(false),
-                Exceptions = all,
-                // As in the list: what is supported needs no exception, also when it had one before the maker changed the date
-                ToleratedIn = detail.Summary.State is SupportState.Ended or SupportState.EndsSoon ? [.. detail.Usage.Select(x => x.Environment).Where(x => active.Exists(e => Includes(e, x)))] : [],
+                Exceptions = line == null ? [] : AddNeed(snapshot, report, await exceptions.GetHistoryAsync(product, line, token).ConfigureAwait(false), active),
+                ToleratedIn = tolerated,
+                NotEnoughIn = isTolerable ? [.. detail.Usage.Select(x => x.Environment).Where(x => active.Exists(e => ExceptionRules.Includes(e, x))).Except(tolerated)] : [],
             };
             return Results.Ok(CreateAnswer(snapshot, detail, report.Problems));
         });
@@ -125,7 +146,16 @@ internal static class Api
         group.Map("/{**rest}", () => SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such address.")).RequireAuthorization(Access.Reader);
     }
 
-    private static IReadOnlyList<ExceptionInfo> AddNeed(Snapshot snapshot, SupportReport report, IReadOnlyList<ExceptionInfo> exceptions)
+    // The page has more to show than the operating systems, so it waits only a short time
+    private static async Task<(IReadOnlyList<VmSummary> Vms, IReadOnlyList<Problem> Problems)> ReadVmsAsync(Snapshot snapshot, SupportReader support, InstanceLimits limits, string? environment, CancellationToken token)
+    {
+        var report = await support.GetAsync(snapshot.WithoutDecisions, limits, SupportReader.ShortWait, token).ConfigureAwait(false);
+        var vms = VmView.GetList(snapshot, report, environment);
+        var shown = vms.Select(x => x.Build.Id).OfType<Guid>().ToHashSet();
+        return (vms, shown.Count == 0 ? [] : [.. report.DateProblems, .. report.DescribeUnread(snapshot, shown)]);
+    }
+
+    private static IReadOnlyList<ExceptionInfo> AddNeed(Snapshot snapshot, SupportReport report, IReadOnlyList<ExceptionInfo> exceptions, IReadOnlyList<SupportException> active)
     {
         if (exceptions.Count == 0)
         {
@@ -135,16 +165,22 @@ internal static class Api
         var lines = SupportViews.GetLines(snapshot, report);
         var newest = SupportViews.GetLinesOfNewest(snapshot, report);
         var environments = SupportViews.GetEnvironments(snapshot, report);
+        var counting = SupportViews.FindCovers(snapshot, report, active).Where(x => x.Cover.Places.Count > 0).SelectMany(x => x.Cover.Exceptions).Select(x => x.Id).ToHashSet();
         var isComplete = report.IsKnown && snapshot.IsComplete && (snapshot.Problems.Count == 0) && report.IsCertain;
         // A failed upload leaves the newest build of a product without content
         var isNewestKnown = !snapshot.Projects.Any(x => snapshot.IsNewest(x) && !x.IsBundle && !Snapshot.HasSbom(x));
         // What runs there without an SBOM can have the product too
         List<string> notChecked = [.. MissingBuilds.Find(snapshot).SelectMany(x => x.Environments)];
-        return [.. exceptions.Select(x => x with { HasPage = lines.Contains((x.Product, x.Line)), IsNeeded = IsNeeded(x) })];
+        return [.. exceptions.Select(x => x with { HasPage = lines.Contains((x.Product, x.Line)), IsNeeded = IsNeeded(x), IsWithoutEffect = IsWithoutEffect(x) })];
+
+        // Something it names runs the product, and an environment without an exception has the VM too
+        bool IsWithoutEffect(ExceptionInfo exception) =>
+            (exception.State == ExceptionState.Active) && !counting.Contains(exception.Id) && environments[(exception.Product, exception.Line)].Any(x => Includes(exception, x));
 
         // Found is a proof, also in an incomplete reading. Not found is one only in a complete one
         bool? IsNeeded(ExceptionInfo exception) =>
-            environments[(exception.Product, exception.Line)].Any(x => Includes(exception, x)) || (exception.IsEverywhere && newest.Contains((exception.Product, exception.Line))) ? true
+            exception.State != ExceptionState.Active ? null
+            : counting.Contains(exception.Id) || (exception.IsEverywhere && newest.Contains((exception.Product, exception.Line))) ? true
             : isComplete && (isNewestKnown || !exception.IsEverywhere) && !notChecked.Exists(x => Includes(exception, x)) ? false
             : null;
     }
@@ -160,8 +196,15 @@ internal static class Api
         }
 
         var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
-        var (result, problems) = await SearchView.CreateAsync(reader, snapshot, query, token).ConfigureAwait(false);
-        return Results.Ok(CreateAnswer(snapshot, result, problems));
+        try
+        {
+            var (result, problems) = await SearchView.CreateAsync(reader, snapshot, query, token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, result, problems));
+        }
+        catch (SearchBusyException ex)
+        {
+            return SignInApi.Fail(StatusCodes.Status503ServiceUnavailable, ex.Message);
+        }
     }
 
     private static async Task<IResult> AnswerAsync<T>(DecisionReader reader, Func<Snapshot, T> create, CancellationToken token)

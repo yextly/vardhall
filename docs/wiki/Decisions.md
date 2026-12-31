@@ -33,7 +33,13 @@ Some products have to stay after their support has ended, because of a contract 
 - It says why the product has to stay, who answers for it, what reduces the risk, and until when it is needed
 - It is about a **release line,** so an update inside the line does not end it
 - It counts for the chosen environments. **Other environments and the newest build stay open,** so the old product does not get into the next delivery unnoticed. "Everywhere" includes both
+- **An exception for an environment also covers its VMs, and the containers, applications and bundles on them.** But only when the VM is in no other environment, or the exceptions together cover all of them. Otherwise the VM, and what runs on it, stays open in each of them
+  - What also runs somewhere without the VM stays open there
+  - For a VM that is a node of a cluster, choose the cluster too, as for everything on a cluster
+  - No exception for an environment covers a VM that is in none. Choose "Everywhere", or the VM itself when the form shows it
+  - When the VM comes to another environment, the exception does not count for it any more
 - It needs a review at least once a year ([by default](Limits.md)). Without one in time, or after the last day, everything is open again
+- "Does not count now" means that what it names runs the product, but a VM is also in an environment without an exception. Make one for that environment too, or end this one
 - "No longer needed" means that nothing it counts for runs the product any more. End it then, or it counts again when the product comes back
 
 **After the end of support, it covers the vulnerabilities of the product too,** later and critical ones included. They leave the open list, and the filter "Covered by an exception" shows them.

@@ -109,7 +109,8 @@ internal static class AffectedCommand
     private static string DescribeUsage(AffectedBuild build)
     {
         var usage = build.Environments.Count > 0 ? string.Join(", ", build.Environments)
-            : build.IsContainer || build.IsCluster || build.IsVm ? "not marked as in use"
+            : build.IsVm ? "in no known environment"
+            : build.IsContainer || build.IsCluster ? "not marked as in use"
             : build.IsShipped ? "in no container marked as in use"
             : "in no known container, so where it runs is not known";
 
