@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -14,11 +15,13 @@ internal sealed class DependencyTrackClient
     private readonly HttpClient _client;
     private readonly string _root;
     private readonly string _key;
+    private readonly bool _isSession;
 
     /// <param name="client">Must not follow redirects, or the key could be sent to another server.</param>
     /// <param name="address">The address of Dependency-Track, without "/api".</param>
-    /// <param name="key">An API key.</param>
-    public DependencyTrackClient(HttpClient client, Uri address, string key)
+    /// <param name="key">An API key, or what the sign-in of a person answered.</param>
+    /// <param name="isSession">The key is from a sign-in.</param>
+    public DependencyTrackClient(HttpClient client, Uri address, string key, bool isSession = false)
     {
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(address);
@@ -26,6 +29,7 @@ internal sealed class DependencyTrackClient
         _client = client;
         _root = $"{address.AbsoluteUri.TrimEnd('/')}/api";
         _key = key;
+        _isSession = isSession;
     }
 
     /// <summary>Reads all pages of a list. Each item has to have a "uuid".</summary>
@@ -87,9 +91,17 @@ internal sealed class DependencyTrackClient
         try
         {
             using var request = new HttpRequestMessage(method, uri) { Content = content };
-            request.Headers.Add("X-Api-Key", _key);
+            if (_isSession)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _key);
+            }
+            else
+            {
+                request.Headers.Add("X-Api-Key", _key);
+            }
+
             using var response = await _client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (response.StatusCode is HttpStatusCode.NotModified or HttpStatusCode.NoContent)
+            if (response.StatusCode is HttpStatusCode.NotModified or HttpStatusCode.NoContent or HttpStatusCode.Accepted)
             {
                 return (null, 0);
             }

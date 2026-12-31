@@ -62,6 +62,18 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         "internal.example.com");
 
     [Fact]
+    public async Task TheKeyCanComeFromAFile()
+    {
+        using var folder = new TemporaryFolder();
+        folder.Write("key", $"{SourceKey}\n");
+        Environment.SetEnvironmentVariable(DependencyTrackConnection.KeyVariable, null);
+
+        await using var plugin = PluginWebHost.Create([.. TestedPlugin.Options, "--dependency-track", Address, "--key-file", folder.GetPath("key")]);
+
+        Assert.Equal("The answer has (key)", DependencyTrackConnection.Redact($"The answer has {SourceKey}"));
+    }
+
+    [Fact]
     public async Task ABuildHasWhatDependencyTrackKnowsAboutIt()
     {
         var bundle = _source.Server.AddBundle("suite", "7.0", ("registry.example.com/shop", "1.4.0", [("Shop", "2.0")]), ("registry.example.com/empty", "1", []));

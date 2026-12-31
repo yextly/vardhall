@@ -59,6 +59,22 @@ Its key of Dependency-Track needs only these permissions:
 
 Vulnerabilities that somebody suppressed in Dependency-Track are left out.
 
+### Prepare a Dependency-Track that is only for Vardhall
+
+```bash
+export VARDHALL_DEPENDENCY_TRACK_PASSWORD=...
+dotnet run --project src/DependencyTrackPlugin -- prepare --dependency-track http://127.0.0.1:8080 --settings config/dependency-track.json --key-file reading-key
+dotnet run --project src/DependencyTrackPlugin -- --dependency-track http://127.0.0.1:8080 --key-file reading-key --urls http://127.0.0.1:5100
+```
+
+`prepare` runs before each start of the plugin, and waits up to 10 minutes for Dependency-Track:
+
+- A new Dependency-Track has the account `admin` with the password `admin`. It gets the password of the variable. Later runs sign in with it
+- It applies the settings like [`vardhall configure`](Commands.md#configure), and loads the sources that were never loaded, instead of waiting for the night
+- It makes a new key with the permissions above and writes it to the file. **The key of the run before stops working,** so only one such plugin can run
+
+The plugin itself needs only the file, and never the password.
+
 ## The plugin for support dates
 
 It has the dates of about 500 products from [endoflife.date](https://endoflife.date), and links to their makers.

@@ -43,7 +43,7 @@ internal sealed class FakeHubSettings : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        Keys.UnionWith(request.Headers.GetValues("X-Api-Key"));
+        Keys.UnionWith(request.Headers.Authorization is { } session ? [session.ToString()] : request.Headers.GetValues("X-Api-Key"));
         if (Override(request) is { } response)
         {
             return response;
