@@ -32,7 +32,7 @@ The version must be higher than the last release, and the next patch, minor or m
 anything. Nobody can move or delete a tag. When a release fails after its first image is published, use the next version.
 
 The release workflow runs the tests, publishes an image for each `src/<Name>/Dockerfile` to Docker Hub as
-`yextly/vardhall-<name>`, such as `yextly/vardhall-dependency-track-plugin`, then the Helm chart to `ghcr.io/yextly/charts/vardhall`, and creates the GitHub release with the collector, its checksums and the SBOMs. A published
+`yextly/vardhall-<name>`, such as `yextly/vardhall-dependency-track-plugin`, then the Helm chart to `ghcr.io/yextly/charts/vardhall`, and creates the GitHub release with the collector, its checksums, the SBOMs and the Compose project for one server. A published
 version is never overwritten.
 
 When only the job `chart` or `github-release` fails, choose "Re-run failed jobs" on the page of the run, within 7 days. It publishes the same files, so no new version is needed.
