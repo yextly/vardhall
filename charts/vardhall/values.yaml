@@ -1,0 +1,106 @@
+# What is required has no value here, and the chart does not install without it.
+# No setting takes a password or a key: they are in Secrets that you make before, and this file has only their names.
+# Never type one here: Helm can print a value that it refuses, and the log of a pipeline keeps it.
+
+# Required: the name under which browsers and pipelines reach Vardhall, such as vardhall.example.com. It answers to no other name
+host: ""
+
+# Required: the networks of the proxy in front of Vardhall, and of nothing else, such as [192.0.2.0/24].
+# The proxies there say which client a request is from, and the limits of the sign-in count for each client
+proxyNetworks: []
+
+postgresql:
+  # Required: a Secret with the key "connection", such as
+  # Host=postgresql.example.com;Database=vardhall;Username=vardhall;Password=...;SSL Mode=VerifyFull;Maximum Pool Size=50
+  # It needs a direct connection, not a pooler such as PgBouncer
+  existingSecret: ""
+
+dependencyTrack:
+  # Required: where Dependency-Track 5.1 or later answers, such as http://dependency-track-api-server.dependency-track:8080.
+  # Without a user name and a password. Run "vardhall configure" on it before the first upload
+  address: ""
+
+  # Required: a Secret with the key "reading-key", an API key that cannot change settings
+  existingSecret: ""
+
+pluginKey:
+  # Required: a Secret with the key "plugin-key", at least 32 random characters. The hub and all plugins share it
+  existingSecret: ""
+
+image:
+  # Where the images are, for a copy in a registry of your own
+  registry: docker.io/yextly
+  # The version of the images. Empty means the one of the chart
+  tag: ""
+  # Names of Secrets with the account of the registry
+  pullSecrets: []
+
+certificates:
+  # A ConfigMap with certificates in text files (PEM) that are trusted in addition, such as the one of a proxy that replaces certificates.
+  # A change needs a restart
+  configMap: ""
+
+# There is always exactly one hub, because uploads and the limits of the sign-in are coordinated inside of it
+hub:
+  # The oldest release of Kubernetes that you run, such as "1.33", when not every cluster has an SBOM. It needs the quotes
+  kubernetesVersion: ""
+  # How many days the audit log is kept
+  auditDays: 90
+  # What the checks for false alarms do: "on", "count" or "off"
+  falseAlarms:
+    ubuntuFixed: "on"
+    dotnetPreviews: "on"
+  supportDates:
+    # A ConfigMap with your own support dates in the key "support-dates.json". A change needs a restart
+    configMap: ""
+  rules:
+    # A ConfigMap with rules in keys that end with ".json". Vardhall reads a change by itself
+    configMap: ""
+  # The step that prepares the database gets the same. The limit is for two SBOMs of 100 MB at the same time, here and in the plugin for
+  # Dependency-Track. Without uploads, both need less than 200 MB
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 2Gi }
+
+plugins:
+  # Always installed, because it knows the builds
+  dependencyTrack:
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 2Gi }
+
+  # Support dates
+  endOfLife:
+    enabled: true
+    # A copy of https://endoflife.date/api/v1/products/full
+    source: ""
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 256Mi }
+
+  # Versions in which the makers fixed a vulnerability. The checks for false alarms need them
+  fixedVersions:
+    enabled: true
+    # Empty means the releases that the plugin chooses. Each one needs its quotes
+    ubuntuReleases: []
+    dotnetReleases: []
+    # Copies of https://security-metadata.canonical.com/oval/ and https://builds.dotnet.microsoft.com/dotnet/release-metadata/
+    ubuntuSource: ""
+    dotnetSource: ""
+    resources:
+      requests: { cpu: 10m, memory: 128Mi }
+      limits: { memory: 512Mi }
+
+  # Kubernetes APIs that are removed
+  kubernetes:
+    enabled: true
+    # A copy of https://raw.githubusercontent.com/FairwindsOps/pluto/master/versions.yaml
+    source: ""
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 256Mi }
+
+# The images are only for these computers
+nodeSelector:
+  kubernetes.io/os: linux
+  kubernetes.io/arch: amd64
