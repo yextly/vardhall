@@ -1,6 +1,6 @@
 # Vardhall on Kubernetes
 
-Installs the hub of [Vardhall](https://github.com/yextly/vardhall) and its four plugins, with a PostgreSQL and a [Dependency-Track](https://dependencytrack.org) that are only for it. Each of the two can also be [your own](#your-own-postgresql-or-dependency-track). **It is not published yet,** so these commands need the source.
+Installs the hub of [Vardhall](https://github.com/yextly/vardhall) and its four plugins, with a PostgreSQL and a [Dependency-Track](https://dependencytrack.org) that are only for it. Each of the two can also be [your own](#your-own-postgresql-or-dependency-track). [The wiki](https://github.com/yextly/vardhall/blob/main/docs/wiki/Kubernetes.md) says which releases have the chart, how to verify and update it, and how to use it with Argo CD and Flux.
 
 ## Install
 
@@ -19,8 +19,6 @@ ingress:
     nginx.org/client-max-body-size: 30m
     nginx.org/proxy-read-timeout: 120s
   tlsSecret: vardhall-tls
-image:
-  tag: 0.2.0
 ```
 
 The second command stores the certificate for the Ingress:
@@ -28,8 +26,10 @@ The second command stores the certificate for the Ingress:
 ```bash
 kubectl create namespace vardhall
 kubectl --namespace vardhall create secret tls vardhall-tls --cert vardhall.crt --key vardhall.key
-helm install vardhall charts/vardhall --namespace vardhall --values values.yaml --wait --timeout 15m
+helm install vardhall oci://ghcr.io/yextly/charts/vardhall --version 1.2.3 --namespace vardhall --values values.yaml --wait --timeout 15m
 ```
+
+Replace `1.2.3` with the version that you want. The images have the same one. With the source, `charts/vardhall` and `--set image.tag=1.2.3` take the place of the address and the version.
 
 **With Argo CD, or another tool that only renders the chart, make the three [Secrets](#secrets) before.** Otherwise each rendering has new passwords, and the next one locks Vardhall out of its database. Flux installs with Helm itself, so there the chart keeps its Secrets.
 
@@ -102,7 +102,7 @@ postgresql:
 
 The key `connection` of the Secret has one line, such as `Host=postgresql.example.com;Database=vardhall;Username=vardhall;Password=...;SSL Mode=VerifyFull;Maximum Pool Size=50`. The Dependency-Track of the chart also needs the keys `dependency-track-url`, such as `jdbc:postgresql://postgresql.example.com:5432/dtrack?sslmode=verify-full&sslrootcert=/certificates/postgresql.crt`, `dependency-track-username` and `dependency-track-password`. The file is one of `certificates.configMap`, and is needed for a public authority too. An option of this address that the chart cannot check stops the start, and the log of the container `registries` names it.
 
-Dependency-Track has to be 5.1 or later, without an address outside. Run [`vardhall configure`](../../docs/wiki/Commands.md#configure) on it, **before anything is uploaded.** The key `reading-key` of the Secret is another key than for `configure`, with [these permissions](../../docs/wiki/Plugins.md#the-plugin-for-dependency-track).
+Dependency-Track has to be 5.1 or later, without an address outside. Run [`vardhall configure`](https://github.com/yextly/vardhall/blob/main/docs/wiki/Commands.md#configure) on it, **before anything is uploaded.** The key `reading-key` of the Secret is another key than for `configure`, with [these permissions](https://github.com/yextly/vardhall/blob/main/docs/wiki/Plugins.md#the-plugin-for-dependency-track).
 
 ```yaml
 dependencyTrack:

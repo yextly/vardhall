@@ -32,8 +32,26 @@ The version must be higher than the last release, and the next patch, minor or m
 anything. Nobody can move or delete a tag. When a release fails after its first image is published, use the next version.
 
 The release workflow runs the tests, publishes an image for each `src/<Name>/Dockerfile` to Docker Hub as
-`yextly/vardhall-<name>`, such as `yextly/vardhall-dependency-track-plugin`, and creates the GitHub release with the collector, its checksums and the SBOMs. A published
+`yextly/vardhall-<name>`, such as `yextly/vardhall-dependency-track-plugin`, then the Helm chart to `ghcr.io/yextly/charts/vardhall`, and creates the GitHub release with the collector, its checksums and the SBOMs. A published
 version is never overwritten.
+
+When only the job `chart` or `github-release` fails, choose "Re-run failed jobs" on the page of the run, within 7 days. It publishes the same files, so no new version is needed.
+
+### The first release with the chart
+
+The new package can be private, and then nobody else can download the chart. **When the job `chart` has a warning about that,** an owner of the organization does the second step, once:
+
+1. Before the tag: open <https://github.com/organizations/yextly/settings/packages>, and check that "Package Creation" allows **Public**
+2. After the workflow: open <https://github.com/orgs/yextly/packages>, choose `charts/vardhall`, then "Package settings". At the bottom, choose "Change visibility", then **Public**. It cannot be made private again
+3. On the same page, under "Manage Actions access", check that this repository is there with the role "Write" or "Admin"
+
+To see that it worked, run this on a computer that is not signed in to `ghcr.io`, with the version of the tag. It has to print that version twice:
+
+```bash
+helm show chart oci://ghcr.io/yextly/charts/vardhall --version 1.2.3 | grep -i version:
+```
+
+Until it is public, each release has the warning.
 
 ## License
 
