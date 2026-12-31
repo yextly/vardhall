@@ -3,7 +3,7 @@
   "$comment": "Helm prints what a pattern refuses. So values in which somebody could type a password have none, and templates/_helpers.tpl checks them",
   "type": "object",
   "additionalProperties": false,
-  "required": ["host", "proxyNetworks", "postgresql", "dependencyTrack", "pluginKey", "image", "certificates", "hub", "plugins", "nodeSelector"],
+  "required": ["host", "proxyNetworks", "postgresql", "dependencyTrack", "pluginKey", "image", "certificates", "hub", "plugins", "ingress", "networkPolicies", "nodeSelector"],
   "properties": {
     "global": { "type": "object" },
     "host": {
@@ -122,6 +122,32 @@
         }
       }
     },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "className", "annotations", "tlsSecret"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "$ref": "#/definitions/optionalName" },
+        "annotations": { "type": "object", "additionalProperties": { "type": "string" } },
+        "tlsSecret": { "type": "string", "maxLength": 253 }
+      }
+    },
+    "networkPolicies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "proxy", "dependencyTrack", "database", "internet", "dns"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "proxy": { "type": "array", "items": { "type": "object", "minProperties": 1 } },
+        "dependencyTrack": { "$ref": "#/definitions/networkRules" },
+        "database": { "$ref": "#/definitions/networkRules" },
+        "internet": { "$ref": "#/definitions/networkRules" },
+        "dns": { "$ref": "#/definitions/networkRules" }
+      },
+      "if": { "properties": { "enabled": { "const": true } } },
+      "then": { "properties": { "dependencyTrack": { "minItems": 1, "items": { "required": ["to"] } }, "database": { "minItems": 1 }, "internet": { "items": { "required": ["to"] } }, "dns": { "minItems": 1, "items": { "required": ["to"] } } } }
+    },
     "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } }
   },
   "definitions": {
@@ -135,6 +161,19 @@
     },
     "address": { "type": "string", "minLength": 1 },
     "optionalAddress": { "type": "string" },
+    "networkRules": {
+      "description": "Rules for egress of a NetworkPolicy. Without ports, or with an empty one, a rule would open all of them",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ports"],
+        "properties": {
+          "to": { "type": "array", "minItems": 1, "items": { "type": "object", "minProperties": 1 } },
+          "ports": { "type": "array", "minItems": 1, "items": { "type": "object", "required": ["port"], "properties": { "port": { "type": ["integer", "string"], "minimum": 1, "maximum": 65535, "minLength": 1 } } } }
+        }
+      }
+    },
     "checkMode": { "enum": ["on", "count", "off"] },
     "resources": {
       "type": "object",

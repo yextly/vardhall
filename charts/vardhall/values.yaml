@@ -6,6 +6,8 @@
 host: ""
 
 # Required: the networks of the proxy in front of Vardhall, and of nothing else, such as [192.0.2.0/24].
+# Name a proxy that runs in the cluster in networkPolicies.proxy too
+# Kubernetes refuses one that does not start with its first address, such as 192.0.2.1/24
 # The proxies there say which client a request is from, and the limits of the sign-in count for each client
 proxyNetworks: []
 
@@ -99,6 +101,69 @@ plugins:
     resources:
       requests: { cpu: 10m, memory: 64Mi }
       limits: { memory: 256Mi }
+
+# The way to the hub for browsers and pipelines. Without it, a proxy of your own sends the requests to the Service of the hub, port 8080
+ingress:
+  enabled: false
+  # Empty means the default one of the cluster
+  className: ""
+  # The settings of your controller, such as for bodies of 30 MB. README.md has what it has to do
+  annotations: {}
+  # A Secret of the type kubernetes.io/tls for the host. Empty means the default certificate of the controller
+  tlsSecret: ""
+
+# Who may connect to whom. The cluster needs a network plugin that enforces these rules: others ignore them, and nothing says so.
+# Without them, the whole cluster reaches the plugins, and what they and the hub say to each other is not encrypted.
+# Rules have the format of a NetworkPolicy, and their ports are the ones of the pods, which can differ from the ones of a Service
+networkPolicies:
+  enabled: true
+
+  # Who reaches the hub, in place of proxyNetworks. Name a proxy that runs in the cluster here, because its network can have other pods too, such as
+  # [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress } } }]
+  proxy: []
+
+  # Required while the rules are on: where the plugin for Dependency-Track finds it, and nothing else, such as
+  # - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: dependency-track } } }]
+  #   ports: [{ port: 8080 }]
+  dependencyTrack: []
+
+  # Where the hub finds PostgreSQL. This opens the port at every address, so better name yours too, such as
+  # - to: [{ ipBlock: { cidr: 192.0.2.10/32 } }]
+  #   ports: [{ port: 5432 }]
+  database:
+    - ports: [{ protocol: TCP, port: 5432 }]
+
+  # Where the three other plugins find their sources: each public address with HTTPS, because rules cannot have names of hosts.
+  # Copies in your own network need rules here instead. So does a cluster with only IPv6 that reaches IPv4 through NAT64
+  internet:
+    - ports: [{ protocol: TCP, port: 443 }]
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              # Of Azure, for its virtual machines
+              - 168.63.129.16/32
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.0.0.0/24
+              - 192.168.0.0/16
+              - 198.18.0.0/15
+              - 224.0.0.0/3
+        - ipBlock:
+            cidr: 2000::/3
+            except: [2002::/16]
+
+  # CoreDNS, LocalDNS of AKS, and an address that NodeLocal DNSCache often has. README.md says which clusters need other rules
+  dns:
+    - ports: [{ protocol: UDP, port: 53 }, { protocol: TCP, port: 53 }]
+      to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+        - ipBlock: { cidr: 169.254.10.0/24 }
+        - ipBlock: { cidr: 169.254.20.10/32 }
 
 # The images are only for these computers
 nodeSelector:

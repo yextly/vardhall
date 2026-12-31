@@ -142,6 +142,7 @@ capabilities: { drop: [ALL] }
   (list "postgresql.existingSecret" .Values.postgresql.existingSecret $name $isName)
   (list "dependencyTrack.existingSecret" .Values.dependencyTrack.existingSecret $name $isName)
   (list "pluginKey.existingSecret" .Values.pluginKey.existingSecret $name $isName)
+  (list "ingress.tlsSecret" .Values.ingress.tlsSecret $name $isName)
   (list "image.registry" .Values.image.registry $registry "has to be a registry such as registry.example.com/mirror, without https://, a user name and a password")
 -}}
 {{- range $checks -}}
