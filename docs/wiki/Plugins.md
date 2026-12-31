@@ -29,7 +29,7 @@ Without a certificate, the key and the answers are not encrypted. That is only f
 
 - Its last complete answer stays, also after a restart, and every page says from when it is
 - When it never answered, the pages say "not known", and never zero
-- The page "Plugins" shows the state of each. The hub tries again after 30 seconds
+- The page "Plugins" shows the state of each. The hub tries again within 5 minutes, when somebody opens a page
 - **"Failed"** means that the plugin gave no answer that can be used. **"Old data"** means that it answers, but says that it could not read a source of its own the last time, so a part
   of its data is old or missing. A plugin that only names something else that is missing, such as a permission, is "Working", and "What it says" has the rest
 - Administrators can open the details: the cause, the HTTP status, the last and the next attempt, what to do, and what to search for in which log. They never have an address or a key.

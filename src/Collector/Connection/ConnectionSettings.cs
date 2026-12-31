@@ -1,9 +1,10 @@
+using System.Text.RegularExpressions;
 using Yextly.Vardhall.Collector.DependencyTrack;
 
 namespace Yextly.Vardhall.Collector.Connection;
 
 /// <summary>Reads the address and the key of a server, from what the user gave to the command.</summary>
-internal static class ConnectionSettings
+internal static partial class ConnectionSettings
 {
     /// <param name="server">Its name, for the messages.</param>
     /// <param name="address">What the user typed.</param>
@@ -28,4 +29,16 @@ internal static class ConnectionSettings
             ? key
             : throw new HubException($"The environment variable {variable} has no valid API key.");
     }
+
+    /// <summary>The message without a password. .NET repeats the whole address of a proxy that refuses a request. LogText of the plugins does the same for their logs.</summary>
+    public static string GetMessage(Exception exception) => exception switch
+    {
+        // The address has the password, in a form that cannot always be recognized
+        HttpRequestException { HttpRequestError: HttpRequestError.ProxyTunnelError, StatusCode: { } status } => $"The proxy refused the request with the status {(int)status}.",
+        HttpRequestException { HttpRequestError: HttpRequestError.ProxyTunnelError } => "The proxy could not be used.",
+        _ => UserInformation().Replace(exception.Message, "(hidden)@"),
+    };
+
+    [GeneratedRegex(@"(?<=://)[^/\s]*@", RegexOptions.CultureInvariant)]
+    private static partial Regex UserInformation();
 }

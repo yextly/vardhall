@@ -151,6 +151,27 @@ public sealed class PreparationTests : IDisposable
         Assert.True(_keyFile.Exists);
     }
 
+    [Fact]
+    public async Task ThePasswordOfAProxyIsNotInTheOutput()
+    {
+        var isRefused = false;
+        _server.Override = _ =>
+        {
+            if (isRefused)
+            {
+                return null;
+            }
+
+            isRefused = true;
+            throw new HttpRequestException(HttpRequestError.ProxyTunnelError, "The proxy tunnel request to proxy 'http://grace:é secret@proxy.example.com:8080/' failed with status code '403'.", null, HttpStatusCode.Forbidden);
+        };
+
+        await RunAsync();
+
+        Assert.Contains("The proxy refused the request with the status 403.", _log.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("grace", _log.ToString(), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData]
     [InlineData("prepar")]

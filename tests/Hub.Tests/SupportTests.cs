@@ -532,7 +532,11 @@ public sealed class SupportTests : IAsyncLifetime
         _dates.Others.AddRange(Enumerable.Range(0, 50).Select(x => new LifecyclePart { Failure = new SourceFailure { Source = $"Source {x}" } }));
         AddShop("Quill", "1.0", "pkg:nuget/Quill@1.0");
 
-        Assert.Equal(20, (await GetDatesAsync()).Failures.Count);
+        var status = await GetDatesAsync();
+
+        Assert.Equal(20, status.Failures.Count);
+        // This plugin gave no words of its own, and "Nothing is missing" would be wrong
+        Assert.Equal((PluginState.OldData, "It could not read a source of its own the last time."), (status.State, status.Reason));
     }
 
     [Fact]

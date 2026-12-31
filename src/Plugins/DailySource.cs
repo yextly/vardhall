@@ -132,7 +132,7 @@ public sealed class DailySource<T>(string name, Uri address, Func<byte[], IReadO
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && (ex is HttpRequestException or OperationCanceledException or FormatException))
         {
-            Log.NotUpdated(logger, name, ex.InnerException == null ? ex.Message : $"{ex.Message} {ex.InnerException.Message}");
+            Log.NotUpdated(logger, name, ex.InnerException == null ? LogText.GetMessage(ex) : $"{LogText.GetMessage(ex)} {LogText.GetMessage(ex.InnerException)}");
             var now = clock.GetUtcNow();
             var cause = SourceFailures.Create(name, ex, (ex as HttpRequestException)?.StatusCode, now, now + DailySource.PauseAfterFailure);
             _failure = (ex is FormatException ? $"The answer of {name} could not be used." : $"{name} did not answer as expected.", now, cause);

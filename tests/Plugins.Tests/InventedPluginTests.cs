@@ -1,7 +1,9 @@
+using System.Net;
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Yextly.Vardhall.Plugins.V1;
 
 namespace Yextly.Vardhall.Plugins.Tests;
@@ -49,6 +51,27 @@ public sealed class InventedPluginTests : PluginContractTests
 
         Assert.Equal(StatusCode.Internal, failure.StatusCode);
         Assert.DoesNotContain("secret", failure.Status.Detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheLogDoesNotHaveThePasswordOfAProxy(bool isInside)
+    {
+        using var log = new LogLines();
+        var failure = new HttpRequestException(HttpRequestError.ProxyTunnelError, "The proxy tunnel request to proxy 'http://grace:é secret@proxy.example.com:8080/' failed with status code '403'.", null, HttpStatusCode.Forbidden);
+        var source = new Source { Read = _ => throw (isInside ? new PluginException("The source cannot be reached.", failure, canPassByItself: true) : failure) };
+        var app = PluginServer.Create(
+            TestedPlugin.Options,
+            [new PluginDescription { Id = "invented", Kinds = { PluginKind.CveFindings } }],
+            services => services.AddSingleton(source).AddSingleton<ILoggerProvider>(log),
+            endpoints => endpoints.MapGrpcService<Findings>());
+        await using var plugin = await TestedPlugin.StartAsync(app, () => { }, () => Task.CompletedTask);
+
+        await Assert.ThrowsAsync<RpcException>(() => TestedPlugin.ReadAsync(plugin.Findings.GetFindings(new FindingsRequest { PluginId = "invented" }, TestedPlugin.Headers())));
+
+        Assert.Contains(log.All, x => x.Contains("The proxy refused the request with the status 403.", StringComparison.Ordinal));
+        Assert.DoesNotContain(log.All, x => x.Contains("grace", StringComparison.Ordinal));
     }
 
     private sealed class Source

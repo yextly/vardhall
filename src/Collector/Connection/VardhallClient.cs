@@ -116,7 +116,7 @@ internal sealed class VardhallClient
         }
         catch (HttpRequestException ex)
         {
-            throw new HubException($"Vardhall could not be used: {ex.Message}", ex);
+            throw new HubException($"Vardhall could not be used: {ConnectionSettings.GetMessage(ex)}", ex);
         }
         catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {

@@ -72,7 +72,7 @@ internal sealed partial class PluginInterceptor(PluginKey key, ILogger<PluginInt
 
     private RpcException Translate(Exception exception, string method)
     {
-        LogFailure(method, exception.InnerException?.Message ?? exception.Message);
+        LogFailure(method, LogText.GetMessage(exception.InnerException ?? exception));
         return exception is PluginException problem
             ? new RpcException(new Status(problem.CanPassByItself ? StatusCode.Unavailable : StatusCode.FailedPrecondition, problem.Message), CreateTrailers(problem))
             : new RpcException(new Status(StatusCode.Internal, "The plugin failed. Its log says why."));

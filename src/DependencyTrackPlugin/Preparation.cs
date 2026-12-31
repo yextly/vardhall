@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Settings;
 
@@ -130,7 +131,7 @@ internal sealed class Preparation
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException { InnerException: TimeoutException })
         {
-            throw new HubException($"Dependency-Track could not be used: {ex.Message}", ex);
+            throw new HubException($"Dependency-Track could not be used: {ConnectionSettings.GetMessage(ex)}", ex);
         }
     }
 
