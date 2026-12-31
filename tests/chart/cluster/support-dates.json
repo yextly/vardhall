@@ -1,0 +1,5 @@
+{
+  "result": [
+    { "name": "ubuntu", "category": "os", "releases": [{ "name": "24.04", "isEol": false, "eolFrom": "2032-04-30" }] }
+  ]
+}

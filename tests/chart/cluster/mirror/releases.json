@@ -1,0 +1,6 @@
+{
+  "channel-version": "11.0",
+  "releases": [
+    { "cve-list": [{ "cve-id": "CVE-2026-7" }], "runtime": { "version": "11.0.1" }, "aspnetcore-runtime": { "version": "11.0.1" } }
+  ]
+}

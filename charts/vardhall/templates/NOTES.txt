@@ -1,0 +1,22 @@
+{{- $hub := printf "%s-hub" (include "vardhall.fullname" .) -}}
+Vardhall starts. Wait until it is ready:
+
+  kubectl --namespace {{ .Release.Namespace }} rollout status statefulset/{{ $hub }}
+
+When it does not get ready, one of these says why. The first one names a missing Secret or ConfigMap, the second one problems with the database, and the third one wrong settings:
+
+  kubectl --namespace {{ .Release.Namespace }} describe pods --selector app.kubernetes.io/instance={{ .Release.Name }}
+  kubectl --namespace {{ .Release.Namespace }} logs {{ $hub }}-0 --container setup
+  kubectl --namespace {{ .Release.Namespace }} logs {{ $hub }}-0 --container hub
+
+People reach it only through your proxy, with HTTPS, at https://{{ .Values.host }}. The proxy sends the requests to the Service {{ $hub }}, port 8080.
+
+{{- if .Release.IsInstall }}
+
+For the first sign-in, this prints a link for the account "admin". It works once, for 15 minutes. Open it below https://{{ .Values.host }}:
+
+  kubectl --namespace {{ .Release.Namespace }} exec {{ $hub }}-0 --container hub -- dotnet vardhall-hub.dll recover --account admin
+
+The log of the setup names a file with a first password. Ignore it: nobody can read that file here.
+Whoever may run commands in this pod can become an administrator of Vardhall.
+{{- end }}

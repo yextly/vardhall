@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oval_definitions xmlns="http://oval.mitre.org/XMLSchema/oval-definitions-5">
+  <definitions>
+    <definition class="vulnerability"><metadata><title>CVE-2026-1 on Ubuntu 24.04 LTS (noble) - medium.</title></metadata><criteria><criterion test_ref="t" comment="quill source package in noble, is affected and has been fixed (note: '2.0-1ubuntu3.1')." /></criteria></definition>
+  </definitions>
+</oval_definitions>

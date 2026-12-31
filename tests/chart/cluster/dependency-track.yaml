@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: Service
+metadata: { name: dependency-track }
+spec:
+  selector: { app: dependency-track }
+  ports: [{ port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: dependency-track }
+spec:
+  selector: { matchLabels: { app: dependency-track } }
+  template:
+    metadata: { labels: { app: dependency-track } }
+    spec:
+      containers:
+        - name: dependency-track
+          image: dependencytrack/apiserver:5.2.3@sha256:d676e488cd25b4d4fc20c0354521ae0a647778da2c8bb81482b8959c32474535
+          env:
+            - { name: DT_DATASOURCE_URL, value: "jdbc:postgresql://database:5432/dtrack" }
+            - { name: DT_DATASOURCE_USERNAME, value: dtrack }
+            - { name: DT_DATASOURCE_PASSWORD, value: dtrack }
+            - { name: DT_TELEMETRY_SUBMISSION_DEFAULT_ENABLED, value: "false" }
+          readinessProbe:
+            httpGet: { path: /health, port: 9000 }
+          resources:
+            limits: { memory: 3Gi }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - { name: data, emptyDir: {} }

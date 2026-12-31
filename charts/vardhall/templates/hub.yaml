@@ -1,0 +1,118 @@
+{{- include "vardhall.checkValues" . }}
+{{- $fullname := include "vardhall.fullname" . }}
+{{- $addresses := list }}
+{{- range include "vardhall.plugins" . | fromYamlArray }}
+{{- $addresses = append $addresses (printf "http://%s-%s:8080" $fullname .name) }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $fullname }}-hub
+  labels:
+    {{- include "vardhall.labels" (list . "hub") | nindent 4 }}
+spec:
+  # Exactly one. A Deployment would start the next one while a deleted one still stops
+  replicas: 1
+  serviceName: {{ $fullname }}-hub
+  # With the default, a correction would wait until the broken hub is ready
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "vardhall.selector" (list . "hub") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "vardhall.selector" (list . "hub") | nindent 8 }}
+    spec:
+      {{- include "vardhall.pod" . | nindent 6 }}
+      initContainers:
+        # Brings the tables up to date. The first time, it also makes the account "admin", with a password that is gone with the pod
+        - name: setup
+          image: {{ include "vardhall.image" (list . "hub") }}
+          args: [setup, --password-file=/first/password.txt]
+          env:
+            {{- include "vardhall.hubVariables" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.hub.resources | nindent 12 }}
+          securityContext:
+            {{- include "vardhall.securityContext" . | nindent 12 }}
+          volumeMounts:
+            - { name: first, mountPath: /first }
+            {{- include "vardhall.mounts" . | nindent 12 }}
+      containers:
+        - name: hub
+          image: {{ include "vardhall.image" (list . "hub") }}
+          args:
+            - --plugins={{ join "," $addresses }}
+            - --AllowedHosts={{ .Values.host }}
+            - --proxy-network={{ join "," .Values.proxyNetworks }}
+            - --audit-days={{ .Values.hub.auditDays }}
+            - --false-alarms:ubuntu-fixed={{ .Values.hub.falseAlarms.ubuntuFixed }}
+            - --false-alarms:dotnet-previews={{ .Values.hub.falseAlarms.dotnetPreviews }}
+            {{- with .Values.hub.kubernetesVersion }}
+            - --kubernetes-version={{ . }}
+            {{- end }}
+            {{- if .Values.hub.supportDates.configMap }}
+            - --support-dates=/support-dates/support-dates.json
+            {{- end }}
+            {{- if .Values.hub.rules.configMap }}
+            - --rules-directory=/rules
+            {{- end }}
+          env:
+            {{- include "vardhall.pluginKey" . | nindent 12 }}
+            {{- include "vardhall.hubVariables" . | nindent 12 }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          startupProbe:
+            httpGet: &alive
+              path: /alive
+              port: http
+              httpHeaders: [{ name: Host, value: {{ .Values.host | quote }} }]
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: *alive
+            timeoutSeconds: 5
+          # It fails without the database, and a restart does not help then
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+              httpHeaders: [{ name: Host, value: {{ .Values.host | quote }} }]
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.hub.resources | nindent 12 }}
+          securityContext:
+            {{- include "vardhall.securityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- include "vardhall.mounts" . | nindent 12 }}
+            {{- if .Values.hub.supportDates.configMap }}
+            - { name: support-dates, mountPath: /support-dates, readOnly: true }
+            {{- end }}
+            {{- if .Values.hub.rules.configMap }}
+            - { name: rules, mountPath: /rules, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: first
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        {{- include "vardhall.volumes" . | nindent 8 }}
+        {{- with .Values.hub.supportDates.configMap }}
+        - name: support-dates
+          configMap: { name: {{ . | quote }} }
+        {{- end }}
+        {{- with .Values.hub.rules.configMap }}
+        - name: rules
+          configMap: { name: {{ . | quote }} }
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullname }}-hub
+  labels:
+    {{- include "vardhall.labels" (list . "hub") | nindent 4 }}
+spec:
+  selector:
+    {{- include "vardhall.selector" (list . "hub") | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }

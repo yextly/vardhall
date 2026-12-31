@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "rules": [
+    {
+      "name": "Kernel headers",
+      "reason": "No kernel runs in a container",
+      "mode": "Count",
+      "rule": { "effect": "SetAside", "highestSeverity": "Medium", "componentTypes": ["deb"], "componentNames": ["linux-*"], "isEverywhere": true }
+    }
+  ]
+}
