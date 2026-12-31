@@ -11,7 +11,7 @@ At the top, there are two areas. "Daily work" says what to look at now. "Adminis
 | Page | Shows |
 | --- | --- |
 | Overview | How much is urgent, what could not be checked, what to look at first, and how many products lose their support |
-| Search | Where a package, a vulnerability, a container, an application or a bundle is used |
+| Search | Where a package, a vulnerability, a container, an application, a VM or a bundle is used |
 | Vulnerabilities | One line for each vulnerability in each version of a component. Filters choose what is in use, urgent, in one environment, or set aside. "By component" groups them |
 | Vulnerability | What each source says, where it runs, whether the newest builds still have it, and what was decided |
 | End of life | Products in the builds that get no more security fixes, now or soon |
@@ -19,6 +19,7 @@ At the top, there are two areas. "Daily work" says what to look at now. "Adminis
 | Expiry | What [ends soon](Expiry.md) or is over, because nobody uploaded, reported or renewed it |
 | Kubernetes | [APIs](#kubernetes) that charts use and that Kubernetes removes. Each [platform with a plugin](Plugins.md#a-platform-of-your-own) has such a page |
 | Applications, Containers, Bundles, Clusters | Each one with its newest build and what is in use |
+| VMs | The [servers](#vms), virtual or physical, with their operating system and the age of their SBOM |
 | Environments | What runs there, what is newer, and what was not checked |
 
 ### Administration
@@ -47,6 +48,8 @@ A question mark on a page explains a word or a number. At the top right, choose 
 | False alarm | The maker [proves](False-alarms.md) that this version does not have it |
 | Probably a false alarm | The same proof, but it [stays open](False-alarms.md#what-always-stays-open), or the check only counts |
 | In use | [`vardhall link`](Commands.md#link) named the build, or something that contains it, for an environment |
+| VM | A server, virtual or physical. "(VM)" after a name says that it is the server, and not an application with that name |
+| Old SBOM | The SBOM of the VM was made, or last imported, more than 30 days ago ([by default](Limits.md)), so what was installed or updated since then is not checked |
 | Ends soon, over | Nobody repeated the upload or the report in [time](Expiry.md) |
 | Newest build | The build uploaded with `--latest` |
 | No SBOM | Vardhall knows of the build, but has no SBOM. It can contain anything |
@@ -62,7 +65,20 @@ A question mark on a page explains a word or a number. At the top right, choose 
 
 - A CVE and a GHSA number of the same problem count as one, with the highest severity. The same CVE in two versions of a library counts as two
 - "Not found" in the newest build is no proof: it can be suppressed or not checked there
+- The search shows up to 5,000 entries, and each component in each build is one: 200 servers with 25 matching packages each reach that. With more, only those with exactly the typed name are shown, and with more than
+  10,000 none. Then type more of the name, or the start of a package URL, such as `pkg:deb/ubuntu/openssl`
 - For a bundle, the pages count the environments that it is linked to, and those that use **all** its containers
+
+## VMs
+
+- The list and the page of a VM show its operating system, until when that gets security fixes, and from when the SBOM is. The page also has its packages, what runs on it, and where it is
+- **A VM without an SBOM is "Not checked",** and one with an old SBOM has the sign "Old". An operating system without a version, or one that the [support dates](Plugins.md#the-plugin-for-support-dates) do not name, is "Not known"
+- The page of an environment has the tab "VMs" when it has some. Those of its cluster are there too
+- A vulnerability in a package of a VM names the VM. One in a container names the container, and [`vardhall ls --holders`](Commands.md#ls) says on which VM that runs
+- In the numbers of environments, a VM that is in an environment does not count apart. One in no environment, on which something runs, is in the list of the environments, with a note
+- A VM that nobody [linked](Commands.md#link) is in "Newest builds only", and not in "In use"
+- **An exception for one environment is not enough when something runs on a VM there.** Then the VM and what runs on it stay open in "In use", because the VM is a place of its own. Choose the VM in the form too.
+  A VM on which nothing runs is covered, and stays open only in "Newest builds only"
 
 ## End of life
 

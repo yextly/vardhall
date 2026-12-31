@@ -11,6 +11,7 @@ public enum IconName
     Kubernetes,
     Platform,
     Clusters,
+    Vms,
     Applications,
     Containers,
     Bundles,

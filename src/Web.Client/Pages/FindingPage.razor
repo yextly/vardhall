@@ -19,7 +19,7 @@
         @switch (Tab.Find(GetTabs(x), TabId).Id)
         {
             case Usage:
-                <ReachCards Containers="x.Containers" Applications="x.Applications" Clusters="x.Clusters" Bundles="x.Bundles" Usage="x.Usage" />
+                <ReachCards Containers="x.Containers" Applications="x.Applications" Clusters="x.Clusters" Vms="x.Vms" Bundles="x.Bundles" Usage="x.Usage" />
                 break;
             case Newest:
                 <section class="card"><NewestTable Items="x.NewestBuilds" IsVulnerability="true" Decided="@([.. x.Builds.Where(b => b.IsDecided).Select(b => b.Build.Id).OfType<Guid>()])" Covered="@([.. x.Builds.Where(b => b.IsCovered).Select(b => b.Build.Id).OfType<Guid>()])" SetAside="@([.. x.Builds.Where(b => b.IsSetAside).Select(b => b.Build.Id).OfType<Guid>()])" /></section>

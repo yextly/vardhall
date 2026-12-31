@@ -75,6 +75,7 @@ internal static class SupportViews
 
         var release = entries[0].Match.Release;
         List<HubProject> projects = [.. entries.Select(x => x.Project).DistinctBy(x => x.Uuid)];
+        var usage = FindingViews.GetUsage(snapshot, projects);
 
         return new SupportDetail
         {
@@ -89,8 +90,10 @@ internal static class SupportViews
             Containers = snapshot.CreateLinks(projects.Where(x => x.IsContainer).Concat(projects.Where(x => x.IsApplication).SelectMany(snapshot.GetContainers))),
             Applications = snapshot.CreateLinks(projects.Where(x => x.IsApplication)),
             Clusters = snapshot.CreateLinks(projects.Where(x => x.IsCluster)),
+            Vms = snapshot.CreateLinks(projects.Where(x => x.IsVm)),
             Bundles = snapshot.CreateLinks(projects.SelectMany(snapshot.GetBundles).Where(x => x.IsActive)),
-            Usage = FindingViews.GetUsage(snapshot, projects),
+            Usage = usage,
+            VmsInside = [.. projects.SelectMany(snapshot.GetEnvironments).Distinct(StringComparer.Ordinal).Except(usage.Select(x => x.Environment), StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)],
             NewestBuilds = [.. GetNewest(snapshot, report, key, projects)],
         };
     }
@@ -275,7 +278,7 @@ internal static class SupportViews
             ExtendedLastDay = match.Release?.Extended?.LastDay,
             PolicyLink = match.Product.PolicyLink,
             SourceLink = match.Product.SourceLink,
-            Environments = used.SelectMany(snapshot.GetEnvironments).Where(counts ?? (_ => true)).Distinct(StringComparer.Ordinal).Count(),
+            Environments = snapshot.LeaveOutVms(used.SelectMany(snapshot.GetEnvironments).Where(counts ?? (_ => true))).Count,
             Products = FindingViews.GetProducts(snapshot, used.Count > 0 ? used : projects),
             Use = used.Count > 0 ? FindingUse.InUse : projects.Exists(snapshot.IsNewest) ? FindingUse.Newest : FindingUse.Other,
             Newest = FindingViews.Summarize([.. GetNewest(snapshot, report, key, projects).Select(x => x.IsAffected)]),
@@ -313,7 +316,7 @@ internal static class SupportViews
         return GetState(match, report.Today, report.SoonDays);
     }
 
-    private static SupportState GetState(SupportMatch match, DateOnly today, int soonDays) => match.Release?.GetState(today, soonDays) ?? SupportState.NotKnown;
+    public static SupportState GetState(SupportMatch match, DateOnly today, int soonDays) => match.Release?.GetState(today, soonDays) ?? SupportState.NotKnown;
 
     // The name of a line often repeats the one of the product
     private static string GetName(SupportMatch match) =>

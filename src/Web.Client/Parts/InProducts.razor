@@ -1,7 +1,7 @@
 In @for (var i = 0; i < Shown; i++)
 {
     var item = Items[i];
-    @(i > 0 ? ", " : "")<a href="build/@item.Build" title="@($"{item.Name} {item.Version}".TrimEnd())">@item.Name</a>
+    @(i > 0 ? ", " : "")<a href="build/@item.Build" title="@($"{item.Name} {item.Version}".TrimEnd())">@item.Name</a>@(item.IsVm ? " (VM)" : "")
 }
 @if (Items.Count > Shown)
 {

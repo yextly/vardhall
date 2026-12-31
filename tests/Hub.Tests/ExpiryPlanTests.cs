@@ -126,6 +126,26 @@ public sealed class ExpiryPlanTests
         Assert.Equal(expected == EndState.Soon, plan.IsWaitingToEnd(cart));
     }
 
+    [Theory]
+    [InlineData(20, new string[0])]
+    [InlineData(-9, new[] { "web-01" })]
+    public void AnEnvironmentSaysWhichOfItsVmsAreOld(double left, string[] expected)
+    {
+        var places = new[]
+        {
+            CreatePlace("test", (new(ItemKind.Cluster, "cluster-1", null), 20, null)),
+            CreatePlace("cluster-1", (new(ItemKind.Vm, "Web-01", null), 20, null)) with { Kind = ItemKind.Cluster },
+            CreatePlace("web-01", (Container(Shop, "1"), left, -9)) with { Kind = ItemKind.Vm },
+            CreatePlace("db-01", (Container(Shop, "1"), left, -9)) with { Kind = ItemKind.Vm },
+        };
+        var snapshot = Create([], [], places).AddExpiry(CreateRecord(), _now);
+
+        Assert.Equal(expected, EnvironmentView.GetDetail(snapshot, "test")!.VmsWithOldReports);
+        Assert.Empty(EnvironmentView.GetDetail(snapshot, "test")!.OldClusters);
+        var overview = OverviewView.Create(snapshot);
+        Assert.Equal((0, left < 0 ? 2 : 0), (overview.OverEnvironments.Count, overview.OverVms.Count));
+    }
+
     [Fact]
     public void AnEnvironmentSaysWhenItsClusterIsOld()
     {

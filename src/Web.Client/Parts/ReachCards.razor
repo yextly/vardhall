@@ -6,6 +6,10 @@
         {
             <div class="step"><b>@Text.Number(Clusters.Count)</b><span>@(Clusters.Count == 1 ? "cluster" : "clusters")</span><BuildRefs Builds="Clusters" Empty="" /></div>
         }
+        @if (Vms.Count > 0)
+        {
+            <div class="step"><b>@Text.Number(Vms.Count)</b><span>@(Vms.Count == 1 ? "VM" : "VMs")</span><BuildRefs Builds="Vms" Empty="" /></div>
+        }
         <div class="step"><b>@Text.Number(Bundles.Count)</b><span>@(Bundles.Count == 1 ? "bundle" : "bundles")</span><BuildRefs Builds="Bundles" Empty="No active bundle lists them" /></div>
         <div class="step"><b>@Text.Number(Usage.Count)</b><span>@(Usage.Count == 1 ? "environment" : "environments")</span></div>
     </div>
@@ -21,6 +25,9 @@
 
     [Parameter, EditorRequired]
     public IReadOnlyList<BuildLink> Clusters { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<BuildLink> Vms { get; set; } = [];
 
     [Parameter, EditorRequired]
     public IReadOnlyList<BuildLink> Bundles { get; set; } = [];

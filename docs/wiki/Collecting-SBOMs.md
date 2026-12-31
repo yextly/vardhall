@@ -4,7 +4,8 @@ Vardhall can only find problems in components that an SBOM names. Each build mak
 
 | Build | Use | Then |
 | --- | --- | --- |
-| Container or server | [Syft](https://github.com/anchore/syft) | [`vardhall complete`](Commands.md#a-container) |
+| Container | [Syft](https://github.com/anchore/syft) | [`vardhall complete`](Commands.md#a-container) |
+| VM or physical server | Syft, [without the disks of its containers](Commands.md#a-vm) | [`vardhall complete`](Commands.md#a-vm) |
 | .NET application | [`vardhall collect`](Commands.md#collect) | |
 | Python application | [CycloneDX Python](https://github.com/CycloneDX/cyclonedx-python), see [below](#python) | |
 | npm application | Any tool that writes CycloneDX and passes the [check](#is-it-complete) below | |
@@ -13,7 +14,7 @@ Vardhall can only find problems in components that an SBOM names. Each build mak
 
 **Look first whether Dependency-Track [compares the kind of package](Hub.md#which-packages-are-compared).** With the recommended settings, it does so only for NuGet, npm and Ubuntu. For all others, such as Python or Debian, little or nothing is found, and no page says so.
 
-Make the SBOM after the build, from what is delivered. Use fixed versions of the tools, and compare the result before you move to a new one.
+Make the SBOM after the build, from what is delivered. A server changes without a build, so describe it again and again, such as every night. Use fixed versions of the tools, and compare the result before you move to a new one.
 
 ## Is it complete?
 

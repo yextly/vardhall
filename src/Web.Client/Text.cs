@@ -164,7 +164,7 @@ public static partial class Text
     /// <summary>How long something can last, such as "3 months".</summary>
     public static string Months(int value) => value == 12 ? "a year" : Count(value, "month");
 
-    public static string Product(ProductName product) => $"{product.Name} ({Kind(product.Kind).ToLowerInvariant()})";
+    public static string Product(ProductName product) => $"{product.Name} ({(product.Kind == BuildKind.Vm ? Kind(product.Kind) : Kind(product.Kind).ToLowerInvariant())})";
 
     /// <summary>What a rule asks, one sentence for each condition. All of them have to be true.</summary>
     public static IEnumerable<string> RuleConditions(RuleScope scope)
@@ -270,6 +270,12 @@ public static partial class Text
         BuildKind.Vm => "VM",
         _ => "Bundle",
     };
+
+    /// <summary>The operating system of a VM.</summary>
+    public static string OperatingSystem(VmSystem? system) =>
+        system == null ? NotKnown
+        : system.Version.Length == 0 ? $"{system.Name}, version not known"
+        : $"{system.Name} {system.Version}";
 
     public static string List(IEnumerable<string> items, int most = 3)
     {

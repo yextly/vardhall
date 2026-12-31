@@ -56,6 +56,14 @@
                 {
                     <Fact Name="Last checked"><Moment Value="analyzed" /></Fact>
                 }
+                @if (Build.Vm is { } vm)
+                {
+                    <Fact Name="Operating system">@Text.OperatingSystem(vm.System)</Fact>
+                    @if (vm.SbomFrom is { } from)
+                    {
+                        <Fact Name="SBOM from"><Moment Value="from" /></Fact>
+                    }
+                }
                 <Fact Name="Different components">@Text.Number(Build.Components.Count)</Fact>
                 @foreach (var result in Enum.GetValues<CheckResult>())
                 {

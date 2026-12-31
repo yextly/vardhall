@@ -79,8 +79,11 @@ gh attestation verify vardhall-linux-x64 --repo yextly/vardhall --signer-workflo
 
 ## Update
 
-1. Update the hub, the plugins and the command `vardhall` together
-2. **Run `setup` again,** before the hub starts. It brings the tables up to date, and never makes a second administrator
+1. Make a backup of the database
+2. Update the hub, the plugins and the command `vardhall` together. With parts of different versions, [VMs](Commands.md#a-vm) can be shown as applications
+3. **Run `setup` again,** before the hub starts. It brings the tables up to date, and never makes a second administrator
+
+**To go back,** stop the hub, restore the backup, and start all the parts of the version before. That one shows the VMs that Dependency-Track has as applications.
 
 ## Options of the hub
 

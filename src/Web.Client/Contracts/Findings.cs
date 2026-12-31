@@ -172,6 +172,8 @@ public sealed record FindingDetail
     /// <summary>The clusters that have it in Kubernetes itself or on their nodes.</summary>
     public IReadOnlyList<BuildLink> Clusters { get; init; } = [];
 
+    public IReadOnlyList<BuildLink> Vms { get; init; } = [];
+
     public required IReadOnlyList<BuildLink> Bundles { get; init; }
 
     public required IReadOnlyList<UsageRow> Usage { get; init; }

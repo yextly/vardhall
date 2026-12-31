@@ -42,8 +42,24 @@ internal static class Api
             var (build, problems) = await BuildView.CreateAsync(reader, support, await limits.GetAsync(token).ConfigureAwait(false), clock, await exceptions.GetActiveAsync(token).ConfigureAwait(false), snapshot, id, token).ConfigureAwait(false);
             return build == null ? FailNotFound(snapshot.Problems) : Results.Ok(CreateAnswer(snapshot, build, problems));
         });
+        inventory.MapGet("/vms", async (DecisionReader reader, SupportReader support, RequestLimits limits, CancellationToken token) =>
+        {
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            var (vms, problems) = await ReadVmsAsync(snapshot, support, await limits.GetAsync(token).ConfigureAwait(false), null, token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, vms, problems));
+        });
         inventory.MapGet("/environments", (DecisionReader reader, CancellationToken token) => AnswerAsync(reader, EnvironmentView.GetList, token));
-        inventory.MapGet("/environment", (DecisionReader reader, string name, CancellationToken token) => FindAsync(reader, x => Task.FromResult(EnvironmentView.GetDetail(x, name)), token));
+        inventory.MapGet("/environment", async (DecisionReader reader, SupportReader support, RequestLimits limits, string name, CancellationToken token) =>
+        {
+            var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
+            if (EnvironmentView.GetDetail(snapshot, name) is not { } environment)
+            {
+                return FailNotFound(snapshot.Problems);
+            }
+
+            var (vms, problems) = environment.Vms.Count == 0 ? ([], []) : await ReadVmsAsync(snapshot, support, await limits.GetAsync(token).ConfigureAwait(false), environment.Name, token).ConfigureAwait(false);
+            return Results.Ok(CreateAnswer(snapshot, environment with { Vms = vms }, problems));
+        });
         risks.MapGet("/expiry", async (HubReader reader, IExpiryStore expiry, TimeProvider clock, CancellationToken token) =>
         {
             var snapshot = await reader.GetAsync(token).ConfigureAwait(false);
@@ -99,7 +115,7 @@ internal static class Api
                 Files = await FindFilesAsync(reader, snapshot, detail, token).ConfigureAwait(false),
                 Exceptions = all,
                 // As in the list: what is supported needs no exception, also when it had one before the maker changed the date
-                ToleratedIn = detail.Summary.State is SupportState.Ended or SupportState.EndsSoon ? [.. detail.Usage.Select(x => x.Environment).Where(x => active.Exists(e => Includes(e, x)))] : [],
+                ToleratedIn = detail.Summary.State is SupportState.Ended or SupportState.EndsSoon ? [.. detail.Usage.Select(x => x.Environment).Concat(detail.VmsInside).Where(x => active.Exists(e => Includes(e, x)))] : [],
             };
             return Results.Ok(CreateAnswer(snapshot, detail, report.Problems));
         });
@@ -123,6 +139,15 @@ internal static class Api
 
         // Otherwise a wrong address would answer with the start page
         group.Map("/{**rest}", () => SignInApi.Fail(StatusCodes.Status404NotFound, "There is no such address.")).RequireAuthorization(Access.Reader);
+    }
+
+    // The page has more to show than the operating systems, so it waits only a short time
+    private static async Task<(IReadOnlyList<VmSummary> Vms, IReadOnlyList<Problem> Problems)> ReadVmsAsync(Snapshot snapshot, SupportReader support, InstanceLimits limits, string? environment, CancellationToken token)
+    {
+        var report = await support.GetAsync(snapshot.WithoutDecisions, limits, SupportReader.ShortWait, token).ConfigureAwait(false);
+        var vms = VmView.GetList(snapshot, report, environment);
+        var shown = vms.Select(x => x.Build.Id).OfType<Guid>().ToHashSet();
+        return (vms, shown.Count == 0 ? [] : [.. report.DateProblems, .. report.DescribeUnread(snapshot, shown)]);
     }
 
     private static IReadOnlyList<ExceptionInfo> AddNeed(Snapshot snapshot, SupportReport report, IReadOnlyList<ExceptionInfo> exceptions)

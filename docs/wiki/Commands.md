@@ -35,6 +35,31 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 - The [recommended settings](#configure) load the vulnerabilities of Ubuntu, which is about 1 GB the first time. For Debian, add `Debian` to `ecosystems` there. Do not name a single release, such as
   `Ubuntu:24.04:LTS`: those files are old or missing, and a missing one stops Dependency-Track 5.2.3 from loading the rest
 
+### A VM
+
+Run this on the server itself, physical or virtual. It was tried with Syft 1.58.0 on Debian:
+
+```bash
+sudo env SYFT_FILE_METADATA_SELECTION=none syft dir:/ --output cyclonedx-json \
+  --exclude ./proc --exclude ./sys --exclude ./run \
+  --exclude ./var/lib/docker --exclude ./var/lib/containerd --exclude ./var/lib/containers \
+  --exclude ./var/lib/kubelet --exclude ./var/lib/rancher/k3s/agent/containerd \
+  --exclude ./var/snap/docker/common --exclude ./var/snap/microk8s/common \
+  --exclude './**/.local/share/docker' --exclude './**/.local/share/containers' \
+  --exclude ".$(readlink -f "$(command -v syft)")" > web-01.cdx.json
+vardhall complete --sbom web-01.cdx.json --out web-01.cdx.json
+vardhall upload --sbom web-01.cdx.json --type vm --name web-01 --hub https://vardhall.example.com
+```
+
+- **What it leaves out:** `/proc` and `/sys`, the disks of containers (Docker, containerd, Podman, Kubernetes, K3s and MicroK8s), and Syft itself, which has about 300 libraries. Otherwise, their packages count as those of the server.
+  The containers need [SBOMs of their own](#a-container)
+- **Leave out more when you have it:** container disks in another folder, such as the one that `docker info --format '{{.DockerRootDir}}'` prints, backups, and network drives. Each path starts with `./`
+- Repeat it, such as every night, because the packages change. **Without a new upload, the pages say that the SBOM is old,** 30 days [by default](Limits.md) after it was made or last imported
+- **[Link](#link) it to its environment,** such as with `vardhall link environments/contoso/test vms/web-01`. Without that, nobody knows that it is in use, and its vulnerabilities are not in the numbers of what is
+- **Only packages of Ubuntu are compared with the recommended settings.** A server with Debian or another distribution shows 0 vulnerabilities until you [add its ecosystem](Hub.md#which-packages-are-compared)
+- Compare the number of packages once with `dpkg --list` or `rpm --query --all`
+- Windows servers were not tried
+
 ### A Kubernetes cluster
 
 ```bash
@@ -48,7 +73,7 @@ vardhall upload --sbom cluster.cdx.json --name cluster-1 --version 1.33.4 --late
 - **Use the name of the cluster in the [environment SBOMs](Environment-SBOMs.md) as `--name`,** the version of Kubernetes as `--version`, and always `--latest`. `vardhall link` then connects it with
   its environments
 - Upload it again when nodes change, such as every night. After an update of Kubernetes, only the new version counts
-- What has no published name, such as etcd or the operating system of a node, is shown as not checked
+- What has no published name, such as etcd or the operating system of a node, is shown as not checked. For the packages of a node, [describe it as a VM](#a-vm), and [link](#link) it to the cluster
 - **EKS, GKE and OpenShift are not supported,** because they fix problems without changing the version. On AKS, a problem that a hotfix solved can still be reported
 
 ## apis
@@ -102,6 +127,19 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 - An SBOM without components is refused
 - The limit is 100 MB, and 30 MB when it is compressed for the way to Vardhall. A proxy in between can allow less
 
+### A VM has no version
+
+```bash
+vardhall upload --sbom web-01.cdx.json --type vm --name web-01 --hub https://vardhall.example.com
+```
+
+- **`--type vm` says that the SBOM is about a server,** virtual or physical. To Syft, a server and a folder look the same. An SBOM whose subject has the type `device` is stored as a VM without the option
+- **There is only the newest SBOM.** Each upload replaces the one before, so `--version`, `--latest`, `--line` and `--contains` are refused. The pages read the operating system from the SBOM
+- Refused is also an SBOM without an operating system or its packages, because it would look safe, one that is older than the last one, one that does not say when it was made, and one that says it is about something else
+- An environment, a cluster and a VM cannot have the same name. Upper and lower case are the same
+- When the SBOM is much shorter than the ones before, the command and the page of the VM say so
+- In Dependency-Track, the VM has the version `(vm)` and the type `DEVICE`
+
 ### Which applications are inside a container
 
 Vardhall cannot look into a container, so somebody has to say it. **Without that, it does not know where an application runs.** The build of the container knows it best:
@@ -117,14 +155,17 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 
 ## link
 
-Says what runs in **one** environment or cluster, and nothing about the others. So each deployment can report for itself. The key is for "Reporting what runs":
+Says what runs in **one** environment or cluster, or on one VM, and nothing about the others. So each deployment can report for itself. The key is for "Reporting what runs":
 
 ```bash
 vardhall link environments/contoso/test clusters/cluster-1 bundles/contoso-suite/7.1 --hub https://vardhall.example.com
 vardhall link environments/contoso/test --from contoso-test.cdx.json --hub https://vardhall.example.com
+vardhall link environments/contoso/test vms/web-01 --hub https://vardhall.example.com
+vardhall link vms/web-01 containers/registry.example.com/web/shop/1.4.0 applications/shop-reports/2.0.0 --hub https://vardhall.example.com
 ```
 
-- The first [path](#ls) is the environment or cluster. A new one is created. The others say what runs there: bundles, containers, applications such as Helm charts, and for an environment its cluster
+- The first [path](#ls) is the environment, the cluster or the VM. A new one is created. The others say what runs there: bundles, containers, applications such as Helm charts, VMs, and for an environment its cluster
+- **An environment or a cluster can have many VMs,** and a new one replaces none. A VM can be in more than one. What runs on it counts wherever it is. On a VM, there can be no other VM and no cluster
 - **A bundle brings its containers and their applications.** What a cluster runs counts for each environment on it
 - **A new version of a bundle replaces the old one,** and a new cluster the old cluster. Everything else stays, also another version of the same container, until `unlink` takes it away
 - `--from` reads an [environment SBOM](Environment-SBOMs.md) with all containers. When it is complete, containers that it does not list are not there any more. Bundles and applications stay
@@ -138,7 +179,7 @@ vardhall link environments/contoso/test --from contoso-test.cdx.json --hub https
 
 ## unlink
 
-Says that something does not run there any more. The key is the same:
+Says that something does not run there any more, or that a VM is not there. The key is the same:
 
 ```bash
 vardhall unlink environments/contoso/test containers/registry.example.com/web/shop/1.4.0 --hub https://vardhall.example.com
@@ -157,6 +198,7 @@ vardhall renew bundles/contoso-suite/7.1 --days 90 --hub https://vardhall.exampl
 
 - For a build, that is its own time. Everything inside stays as long
 - For an environment or a cluster, it is all that was reported there. **Use it only when that still runs.** What its cluster shares has to be renewed with the path of the cluster
+- For a VM, it is what was reported on it, and its own time. What runs on it is not renewed with the path of its environment. **It does not make the SBOM newer**
 - A [path](#ls) with a `/` at the end renews everything that starts with it
 - What is over in an environment is not renewed. The command names it, and ends with 2. When it still runs, use `vardhall link`
 - An inactive build becomes active again when its own path is given. A folder leaves it out, and names it
@@ -177,17 +219,18 @@ vardhall retire environments/contoso/test --hub https://vardhall.example.com
 - **A build** becomes inactive in Dependency-Track, also when it is the newest one. What is inside keeps its own time. Dependency-Track deletes the build later, with the decisions made there
 - **An environment** is gone, with everything that was reported for it. Its builds stay until their own time is over
 - **A cluster** is gone too, and its SBOMs become inactive. Retire its environments first, or in the same call
+- **A VM** is the same: with what was reported on it, and its SBOM. Take it out of its environments and clusters first
 - **What is still needed is refused,** and the command says by what: an environment, or another build that has it inside. Then nothing changes. `vardhall unlink` says that something does not run any more
 - `--line 26.2` retires all builds of a version line. A build that is uploaded to it later counts again
 - A path with a `/` at the end is a folder. The command only shows what is in it and ends with 1, until you add `--recursive`. `--undo`, and `--line` for one product, do not need it
-- `--undo` takes it back for a build or the SBOMs of a cluster, until Dependency-Track deletes them. An environment has to be linked again
+- `--undo` takes it back for a build, or for the SBOM of a cluster or VM, until Dependency-Track deletes them. What ran there has to be linked again
 - `vardhall link` takes it back too for what it names, because what runs has to be checked. What a bundle that somebody needs has inside is checked anyway. `vardhall renew` and `vardhall upload` refuse a retired build
 - It ends with 2 when something needs attention, such as a container that runs and nobody knows what is inside
 - `--dry-run` shows what would change. It is safe to repeat
 
 ## ls
 
-Shows an environment, a cluster, a bundle or a container with everything inside. The key is for "Reading":
+Shows an environment, a cluster, a VM, a bundle or a container with everything inside. The key is for "Reading":
 
 ```bash
 vardhall ls environments/contoso/test --hub https://vardhall.example.com
@@ -209,6 +252,7 @@ Everything has one path:
 | --- | --- |
 | `environments/<name>` | An environment |
 | `clusters/<name>` | A cluster |
+| `vms/<name>` | A [VM](#a-vm), virtual or physical |
 | `bundles/<name>/<version>` | A bundle |
 | `containers/<registry and repository>/<tag>` | A container |
 | `applications/<name>/<version>` | An application, or a chart |

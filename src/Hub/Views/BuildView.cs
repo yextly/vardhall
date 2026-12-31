@@ -13,6 +13,9 @@ internal static class BuildView
     // More would only make the page slower. A product that became smaller on purpose warns until as many builds came after that
     public const int MostBefore = 5;
 
+    // Still tells the operating system
+    private static readonly SupportCalendar _noDates = new([], [], []);
+
     private static readonly TimeSpan _wait = TimeSpan.FromSeconds(10);
 
     /// <returns>Null when the hub has no such build. With what is missing in the support dates.</returns>
@@ -26,7 +29,8 @@ internal static class BuildView
         }
 
         var components = project.IsBundle ? [] : await reader.GetComponentsAsync(snapshot, project, cancellationToken).ConfigureAwait(false);
-        var other = project.IsBundle ? null : FindMostUsed(snapshot, project);
+        // A VM has no other versions to compare with
+        var other = project.IsBundle || project.IsVm ? null : FindMostUsed(snapshot, project);
         var (calendar, problems) = project.IsBundle ? (null, []) : await support.GetCalendarAsync(snapshot.WithoutDecisions, limits, cancellationToken).ConfigureAwait(false);
         var matches = calendar == null ? null : SupportReader.Compare(calendar, components);
         var bundle = snapshot.Bundles.FirstOrDefault(x => x.Project.Uuid == id);
@@ -45,7 +49,7 @@ internal static class BuildView
             AnalyzedAt = project.LastAnalysis,
             IsAnalyzed = IsAnalyzed(snapshot, project),
             NotCheckedBy = snapshot.GetNotLooking(project),
-            Environments = snapshot.GetEnvironments(project),
+            Environments = snapshot.GetShownEnvironments(project),
             Times = ExpiryView.GetTimes(snapshot, project),
             Contents = [.. (bundle?.Containers ?? new Dictionary<ContainerReference, IReadOnlySet<ApplicationReference>>())
                 .OrderBy(x => x.Key.Name, StringComparer.OrdinalIgnoreCase)
@@ -59,6 +63,7 @@ internal static class BuildView
             Support = calendar is { Products.Count: > 0 } ? SupportViews.CreateForBuild(snapshot, project, matches!, exceptions, support.Today, limits.SupportEndsSoonDays) : null,
             Platforms = matches == null ? [] : PlatformViews.CreateForBuild(matches, calendar!.Platforms, x => support.FindLowestRelease(x, snapshot), support.Today),
             Comparison = compared == null ? null : Compare(snapshot, other!, compared, project, components),
+            Vm = project.IsVm ? VmView.CreateDetail(snapshot, project, matches ?? SupportReader.Compare(_noDates, components), support.Today, limits.SupportEndsSoonDays) : null,
             Shorter = shorter,
         }, [.. problems, .. new[] { notRead, notCompared }.OfType<Problem>()]);
     }
@@ -129,7 +134,7 @@ internal static class BuildView
     // Only when it is another one, because that is what a delivery would replace
     private static HubProject? FindMostUsed(Snapshot snapshot, HubProject project)
     {
-        var most = snapshot.GetVersions(project).Where(snapshot.IsInUse).MaxBy(x => snapshot.GetEnvironments(x).Count);
+        var most = snapshot.GetVersions(project).Where(snapshot.IsInUse).MaxBy(x => snapshot.GetShownEnvironments(x).Count);
         return most?.Uuid == project.Uuid ? null : most;
     }
 

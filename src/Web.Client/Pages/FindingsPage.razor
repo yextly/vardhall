@@ -294,7 +294,7 @@
         : CurrentUse switch
         {
             FindingUse.InUse => "In builds that an environment uses.",
-            FindingUse.Newest => "No environment uses these builds, but the next delivery would bring them.",
+            FindingUse.Newest => "No environment uses these builds, but the next delivery of an application or a container would bring them. VMs that nobody linked are here too.",
             _ => "In active builds that no environment uses and that are not the newest.",
         };
 

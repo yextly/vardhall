@@ -6,7 +6,7 @@ public static class Permissions
     /// <summary>Overview, vulnerabilities, end of life, platforms, exceptions and expiry.</summary>
     public const string RisksRead = "risks.read";
 
-    /// <summary>Search, applications, containers, bundles, clusters, environments and builds.</summary>
+    /// <summary>Search, applications, containers, bundles, clusters, VMs, environments and builds.</summary>
     public const string InventoryRead = "inventory.read";
 
     public const string DecisionsWrite = "decisions.write";

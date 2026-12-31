@@ -13,6 +13,8 @@ internal interface IVmStore
 
     Task<StoredVm?> FindAsync(string name, CancellationToken cancellationToken);
 
+    Task<IReadOnlyList<StoredVm>> GetAllAsync(CancellationToken cancellationToken);
+
     Task SaveAsync(StoredVm vm, CancellationToken cancellationToken);
 
     Task RemoveAsync(string name, CancellationToken cancellationToken);
@@ -27,6 +29,8 @@ internal sealed class MemoryVmStore : IVmStore
     public Task<IAsyncDisposable?> TryLockAsync(string name, CancellationToken cancellationToken) => Task.FromResult<IAsyncDisposable?>(_locked.TryAdd(name, true) ? new Turn(_locked, name) : null);
 
     public Task<StoredVm?> FindAsync(string name, CancellationToken cancellationToken) => Task.FromResult(_vms.GetValueOrDefault(name));
+
+    public Task<IReadOnlyList<StoredVm>> GetAllAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<StoredVm>>([.. _vms.Values]);
 
     public Task SaveAsync(StoredVm vm, CancellationToken cancellationToken)
     {
@@ -77,6 +81,9 @@ internal sealed class DatabaseVmStore(IServiceScopeFactory scopes) : IVmStore
 
     public Task<StoredVm?> FindAsync(string name, CancellationToken cancellationToken) =>
         UseAsync(x => x.Vms.AsNoTracking().SingleOrDefaultAsync(v => v.Name == name, cancellationToken));
+
+    public Task<IReadOnlyList<StoredVm>> GetAllAsync(CancellationToken cancellationToken) =>
+        UseAsync<IReadOnlyList<StoredVm>>(async x => await x.Vms.AsNoTracking().ToListAsync(cancellationToken).ConfigureAwait(false));
 
     public Task SaveAsync(StoredVm vm, CancellationToken cancellationToken)
     {

@@ -77,6 +77,9 @@ public sealed record BuildDetail
 
     public Comparison? Comparison { get; init; }
 
+    /// <summary>Only for a VM.</summary>
+    public VmDetail? Vm { get; init; }
+
     /// <summary>An earlier build, when this one has far fewer components. Null when it does not, and when nobody knows.</summary>
     public ShorterSbom? Shorter { get; init; }
 }

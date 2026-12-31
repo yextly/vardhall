@@ -44,7 +44,7 @@ internal sealed class ExceptionService(HubReader reader, SupportReader support, 
         }
 
         // Only where it runs, so nobody makes one for the wrong environment by mistake
-        if (environments.Find(x => !detail.Usage.Any(u => u.Environment.Equals(x, StringComparison.OrdinalIgnoreCase))) is { } unknown)
+        if (environments.Find(x => !detail.Usage.Select(u => u.Environment).Concat(detail.VmsInside).Contains(x, StringComparer.OrdinalIgnoreCase)) is { } unknown)
         {
             return (StatusCodes.Status400BadRequest, $"The environment {unknown} does not run it.");
         }

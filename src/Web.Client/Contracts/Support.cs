@@ -117,16 +117,21 @@ public sealed record SupportDetail
     /// <summary>The clusters that have it in Kubernetes itself or on their nodes.</summary>
     public IReadOnlyList<BuildLink> Clusters { get; init; } = [];
 
+    public IReadOnlyList<BuildLink> Vms { get; init; } = [];
+
     public required IReadOnlyList<BuildLink> Bundles { get; init; }
 
     public required IReadOnlyList<UsageRow> Usage { get; init; }
+
+    /// <summary>The VMs in these environments where it runs too. An exception for the environment does not count for them, so it can name them.</summary>
+    public IReadOnlyList<string> VmsInside { get; init; } = [];
 
     public required IReadOnlyList<NewestBuild> NewestBuilds { get; init; }
 
     /// <summary>The ones that count first.</summary>
     public IReadOnlyList<ExceptionInfo> Exceptions { get; init; } = [];
 
-    /// <summary>The environments that run it and have an exception.</summary>
+    /// <summary>The environments, and the VMs inside, that run it and have an exception.</summary>
     public IReadOnlyList<string> ToleratedIn { get; init; } = [];
 
     /// <summary>Null when they are not known, or there are too many to look them up.</summary>

@@ -50,7 +50,7 @@
                 <legend>Counts for</legend>
                 @foreach (var name in Offered)
                 {
-                    <label class="check"><input type="checkbox" checked="@_environments.Contains(name)" disabled="@_isEverywhere" @onchange="() => Toggle(name)" /> @name</label>
+                    <label class="check"><input type="checkbox" checked="@_environments.Contains(name)" disabled="@_isEverywhere" @onchange="() => Toggle(name)" /> @name@(Line.VmsInside.Contains(name) ? " (VM)" : "")</label>
                 }
                 <label class="check"><input type="checkbox" @bind="_isEverywhere" /> Everywhere, also in the newest builds and in later environments</label>
             </fieldset>
@@ -113,7 +113,7 @@
     public EventCallback Changed { get; set; }
 
     // Somebody else can have made one for an environment that is still chosen here
-    private IEnumerable<string> Offered => Line.Usage.Select(x => x.Environment).Where(x => !Line.ToleratedIn.Contains(x));
+    private IEnumerable<string> Offered => Line.Usage.Select(x => x.Environment).Concat(Line.VmsInside).Where(x => !Line.ToleratedIn.Contains(x));
 
     private bool CanDecide => State.May(Permissions.ExceptionsWrite);
 
@@ -181,7 +181,8 @@
 
     private static string? Describe(SupportDetail line) =>
         line.ToleratedIn.Count == 0 ? null
-        : line.ToleratedIn.Count == line.Usage.Count ? "Every environment that runs it has an exception."
+        : line.ToleratedIn.Count == line.Usage.Count + line.VmsInside.Count ? "Every environment that runs it has an exception."
+        : line.VmsInside.Count > 0 ? $"{Text.Number(line.ToleratedIn.Count)} of {Text.Number(line.Usage.Count + line.VmsInside.Count)} environments and VMs {(line.ToleratedIn.Count == 1 ? "has" : "have")} an exception. It is open in the others."
         : $"{Text.Number(line.ToleratedIn.Count)} of {Text.Count(line.Usage.Count, "environment")} {(line.ToleratedIn.Count == 1 ? "has" : "have")} an exception. It is open in the others.";
 
     private static string? Write(DateOnly? day) => day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);

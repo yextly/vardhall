@@ -1,0 +1,5 @@
+@page "/vms"
+
+<Loaded T="IReadOnlyList<VmSummary>" Address="vms" Title="VMs" Intro="The packages of your servers, as &quot;vardhall upload&quot; and &quot;vardhall link&quot; reported them." Help="Physical servers count too. The containers and applications on a server have SBOMs of their own, and its page lists those that somebody linked to it.">
+    <VmTable Items="context" WithEnvironments="true" Empty="Nobody uploaded or linked a VM. Use &quot;vardhall upload --type vm&quot;." />
+</Loaded>

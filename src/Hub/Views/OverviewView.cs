@@ -1,4 +1,5 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
+using Yextly.Vardhall.Collector.Environments;
 using Yextly.Vardhall.Hub.Reading;
 using Yextly.Vardhall.Web.Client.Contracts;
 
@@ -12,7 +13,7 @@ internal static class OverviewView
 
     public static Overview Create(Snapshot snapshot)
     {
-        var ends = (snapshot.Expiry?.Links ?? []).Select(x => (x.Place.Name, x.State)).Distinct().OrderBy(x => x.Name, StringComparer.Ordinal).ToList();
+        var ends = (snapshot.Expiry?.Links ?? []).Select(x => (x.Place.Name, x.State, IsVm: x.Place.Kind == ItemKind.Vm)).Distinct().OrderBy(x => x.Name, StringComparer.Ordinal).ToList();
         var ending = snapshot.Expiry == null ? [] : ExpiryView.FindEnding(snapshot.Expiry).ToList();
         // A bundle has no content of its own, and counting it would count its containers twice
         var builds = snapshot.Projects.Where(x => !x.IsBundle && Snapshot.HasSbom(x)).ToList();
@@ -37,20 +38,24 @@ internal static class OverviewView
             CoveredInUse = FindingViews.Summarize(snapshot, group: FindingGroup.Covered).Count(x => x.Use == FindingUse.InUse),
             SetAsideInUse = FindingViews.Summarize(snapshot, group: FindingGroup.SetAside).Count(x => x.Use == FindingUse.InUse),
             Top = [.. findings.Take(TopFindings)],
-            Environments = snapshot.Environments.Count,
-            EndingEnvironments = [.. ends.Where(x => x.State == EndState.Soon).Select(x => x.Name)],
-            OverEnvironments = [.. ends.Where(x => x.State == EndState.Over).Select(x => x.Name)],
+            Environments = snapshot.ShownEnvironments.Count,
+            EndingEnvironments = [.. ends.Where(x => (x.State == EndState.Soon) && !x.IsVm).Select(x => x.Name)],
+            OverEnvironments = [.. ends.Where(x => (x.State == EndState.Over) && !x.IsVm).Select(x => x.Name)],
+            EndingVms = [.. ends.Where(x => (x.State == EndState.Soon) && x.IsVm).Select(x => x.Name)],
+            OverVms = [.. ends.Where(x => (x.State == EndState.Over) && x.IsVm).Select(x => x.Name)],
+            Vms = VmView.Count(snapshot),
+            OldVms = VmView.FindOld(snapshot),
             EndingBuilds = ending.Count(x => x.State == EndState.Soon),
             OverBuilds = ending.Count(x => x.State == EndState.Over),
             NextEnd = (snapshot.Expiry?.Links ?? []).Where(x => x.State == EndState.Soon).Select(x => (DateTimeOffset?)x.EndsAt).Concat(ending.Where(x => x.State == EndState.Soon).Select(x => x.EndsAt)).Min(),
-            EnvironmentsOfUnknownAge = snapshot.Environments.Count(x => EnvironmentView.GetAge(snapshot, x).From == null),
+            EnvironmentsOfUnknownAge = snapshot.ShownEnvironments.Count(x => EnvironmentView.GetAge(snapshot, x).From == null),
             BuildsInUse = used.Count,
             ActiveBuilds = builds.Count(x => x.IsActive),
             ObsoleteBuilds = builds.Count(x => !x.IsActive),
             ImportedInLastDay = snapshot.Projects.Count(x => x.LastImport > snapshot.ReadAt.AddDays(-1)),
             EmptyEntries = [.. snapshot.Projects.Where(x => !Snapshot.HasSbom(x)).Select(x => x.ToString()).Order(StringComparer.OrdinalIgnoreCase)],
             MissingTotal = missing.Count,
-            Missing = [.. missing.Take(MaximumMissing)],
+            Missing = [.. missing.Take(MaximumMissing).Select(x => MissingBuilds.Show(snapshot, x))],
             NotCheckedComponents = notChecked,
             NotIdentifiedComponents = notIdentified,
         };

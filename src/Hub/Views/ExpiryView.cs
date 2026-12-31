@@ -34,8 +34,8 @@ internal static class ExpiryView
     }
 
     /// <returns>Null when it is not known.</returns>
-    public static IReadOnlyList<ReportedItem>? GetReports(Snapshot snapshot, string place) =>
-        snapshot.Expiry is { } plan ? CreateReports(snapshot, plan.Links.Where(x => x.Place.Name == place)) : null;
+    public static IReadOnlyList<ReportedItem>? GetReports(Snapshot snapshot, string place, ItemKind? kind = null) =>
+        snapshot.Expiry is { } plan ? CreateReports(snapshot, plan.Links.Where(x => (x.Place.Name == place) && ((kind == null) || (x.Place.Kind == kind)))) : null;
 
     /// <summary>The active ones, because an inactive one ended already.</summary>
     public static IEnumerable<BuildEnd> FindEnding(ExpiryPlan plan)
@@ -55,6 +55,6 @@ internal static class ExpiryView
             .ThenBy(x => x.Place.Name, StringComparer.Ordinal)
             .ThenBy(x => x.Link.Target.Path, StringComparer.Ordinal)
             .Select(x => (End: x, Target: snapshot.Usage.Resolve(x.Place, x.Link.Target)))
-            .Select(x => new ReportedItem(x.End.Place.Name, x.Target.Path, (x.Target.Kind == ItemKind.Vm ? snapshot.Usage.FindVm(x.Target) : builds[x.Target.Key].FirstOrDefault()) is { } build ? snapshot.CreateLink(build) : null, x.End.EndsAt, x.End.State, x.End.Link.RenewedAt, x.End.Link.RenewedBy))];
+            .Select(x => new ReportedItem(x.End.Place.Name, x.Target.Path, (x.Target.Kind == ItemKind.Vm ? snapshot.Usage.FindVm(x.Target) : builds[x.Target.Key].FirstOrDefault()) is { } build ? snapshot.CreateLink(build) : null, x.End.EndsAt, x.End.State, x.End.Link.RenewedAt, x.End.Link.RenewedBy) { Vm = x.End.Place.Kind == ItemKind.Vm ? snapshot.CreateLink(new LinkTarget(ItemKind.Vm, x.End.Place.Name, null)) : null })];
     }
 }

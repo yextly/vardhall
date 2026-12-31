@@ -449,6 +449,26 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.True(Assert.Single((await GetAsync<BuildDetail>($"builds/{vm["uuid"]}")).Support!.Rows).IsOpenForNext);
     }
 
+    /// <summary>The list counts one environment, and the exception still has to say where it counts.</summary>
+    [Fact]
+    public async Task AnExceptionCanNameTheVmsInsideOfAnEnvironment()
+    {
+        AddBuild("Orders", "1");
+        var mark = (await _administrator.GetAsync<KeyCreated>("POST", "api/keys", new KeyRequest("tests mark", KeyPurpose.Mark, new DateOnly(2026, 6, 1)))).Key;
+        var client = new VardhallClient(_host.Client, _host.Client.BaseAddress!, mark);
+        await client.LinkAsync(new LinkRequest { Place = "vms/web-01", Paths = ["applications/Orders/1"] }, isLinking: true, TestContext.Current.CancellationToken);
+        await client.LinkAsync(new LinkRequest { Place = "environments/east", Paths = ["vms/web-01"] }, isLinking: true, TestContext.Current.CancellationToken);
+
+        var detail = await GetDetailAsync();
+        Assert.Equal((1, "east", "web-01"), (detail.Summary.Environments, Assert.Single(detail.Usage).Environment, Assert.Single(detail.VmsInside)));
+        await MakeAsync(Good with { Environments = ["east"] });
+        Assert.Equal(1, Assert.Single((await GetListAsync("&use=InUse&toFix=true")).Items).Environments);
+
+        await MakeAsync(Good with { Environments = ["web-01"] });
+        Assert.Empty((await GetListAsync("&use=InUse&toFix=true")).Items);
+        Assert.Equal(["east", "web-01"], (await GetDetailAsync()).ToleratedIn);
+    }
+
     [Fact]
     public async Task TheOtherComponentsOfTheBuildStayOpen()
     {

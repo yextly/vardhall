@@ -79,11 +79,10 @@ internal static class FindingViews
     public static IEnumerable<FindingSummary> Summarize(Snapshot snapshot, string? environment = null, FindingGroup group = FindingGroup.Open, bool needsNewLook = false)
     {
         var findings = Find(snapshot, environment, group, needsNewLook).ToList();
-        var affected = GetAffectedVulnerabilities(snapshot);
 
         return findings
             .GroupBy(FindingKey.Create)
-            .Select(x => Summarize(snapshot, x.Key, [.. x], affected, group))
+            .Select(x => Summarize(snapshot, x.Key, [.. x], group))
             .OrderByDescending(x => x.IsExploited)
             .ThenByDescending(x => x.IsUrgent)
             .ThenByDescending(x => x.Environments)
@@ -116,7 +115,7 @@ internal static class FindingViews
                     Urgent = x.Count(f => f.IsUrgent),
                     Exploited = x.Count(f => f.IsExploited),
                     Worst = x.Select(f => f.Rating).MaxBy(r => (r.Severity, r.Score ?? 0))!,
-                    Environments = environments.SelectMany(e => e).SelectMany(e => e).Distinct(StringComparer.Ordinal).Count(),
+                    Environments = snapshot.LeaveOutVms(environments.SelectMany(e => e).SelectMany(e => e)).Count,
                     Products = GetProducts(snapshot, GetProjects(snapshot, findings[x.Key]), p => environments[p.Uuid].Any(e => e.Count > 0)),
                 };
             })
@@ -142,13 +141,12 @@ internal static class FindingViews
         // A build with an open record is open, also when another source has a record with a decision
         var groups = findings.GroupBy(x => x.Project, snapshot.GetGroup).ToDictionary(x => x.Key, x => x.Contains(FindingGroup.Open) ? FindingGroup.Open : x.Min());
         var newLook = findings.Where(snapshot.NeedsNewLook).Select(x => x.Project).ToHashSet();
-        var affected = GetAffectedVulnerabilities(snapshot);
         var projects = GetProjects(snapshot, findings);
         var records = findings.OrderByDescending(x => x.Vulnerability.GetRating().Severity).DistinctBy(GetSource).ToList();
 
         return new FindingDetail
         {
-            Summary = Summarize(snapshot, key, findings, affected, group: null),
+            Summary = Summarize(snapshot, key, findings, group: null),
             Builds = [.. snapshot.CreateLinks(projects).Select(x => new FindingBuild(x, groups[x.Id!.Value] == FindingGroup.Decided, groups[x.Id!.Value] == FindingGroup.FalseAlarm, groups[x.Id!.Value] == FindingGroup.Covered, newLook.Contains(x.Id!.Value), groups[x.Id!.Value] == FindingGroup.SetAside))],
             Evidence = [.. findings.Select(snapshot.GetEvidence).OfType<Evidence>().Distinct().Select(x => new FalseAlarmEvidence(x.Check, x.Text, x.Link, x.Plugin))],
             Decisions = [.. history.Where(x => findings.Exists(f => snapshot.IsAbout(x, f))).Select(x => CreateDecision(x, reader.Today, snapshot, findings)).OrderBy(x => x.State != DecisionState.Active)],
@@ -160,6 +158,7 @@ internal static class FindingViews
             Containers = snapshot.CreateLinks(projects.Where(x => x.IsContainer).Concat(projects.Where(x => x.IsApplication).SelectMany(snapshot.GetContainers))),
             Applications = snapshot.CreateLinks(projects.Where(x => x.IsApplication)),
             Clusters = snapshot.CreateLinks(projects.Where(x => x.IsCluster)),
+            Vms = snapshot.CreateLinks(projects.Where(x => x.IsVm)),
             Bundles = snapshot.CreateLinks(projects.SelectMany(snapshot.GetBundles).Where(x => x.IsActive)),
             Usage = GetUsage(snapshot, projects),
             Sources = [.. records.Select(x => new FindingSource
@@ -176,15 +175,13 @@ internal static class FindingViews
                 .DistinctBy(x => x.ProductKey)
                 .OrderBy(x => x.IsContainer)
                 .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(x => GetNewestBuild(snapshot, x, vulnerability, affected))],
+                .Select(x => GetNewestBuild(snapshot, x, vulnerability))],
         };
     }
 
     /// <summary>In which environments these builds are, and what contains them there.</summary>
     public static IReadOnlyList<UsageRow> GetUsage(Snapshot snapshot, IReadOnlyCollection<HubProject> projects) =>
-        [.. projects
-            .SelectMany(snapshot.GetEnvironments)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+        [.. snapshot.LeaveOutVms(projects.SelectMany(snapshot.GetEnvironments))
             .Order(StringComparer.OrdinalIgnoreCase)
             .Select(name =>
             {
@@ -194,7 +191,7 @@ internal static class FindingViews
                 return new UsageRow
                 {
                     Environment = name,
-                    Applications = snapshot.CreateLinks(applications.Concat(here.Where(x => x.IsCluster))),
+                    Applications = snapshot.CreateLinks(applications.Concat(here.Where(x => x.IsCluster || x.IsVm))),
                     Containers = snapshot.CreateLinks(here.Where(x => x.IsContainer).Concat(applications.SelectMany(snapshot.GetContainers).Where(x => snapshot.IsUsedIn(x, name)))),
                 };
             })];
@@ -218,7 +215,7 @@ internal static class FindingViews
             .GroupBy(x => (x.IsCluster, x.IsVm, Name: x.IsCluster ? snapshot.CreateLink(x).ShortName : snapshot.CreateLink(x).ShortName.ToUpperInvariant()))
             .OrderBy(x => x.Key.Name, StringComparer.OrdinalIgnoreCase)
             .Select(x => (Name: snapshot.CreateLink(x.First()).ShortName, Build: x.OrderByDescending(p => snapshot.GetEnvironments(p).Count).ThenByDescending(snapshot.IsNewest).ThenByDescending(p => p.Version, StringComparer.OrdinalIgnoreCase).First()))
-            .Select(x => new ProductLink(x.Name, x.Build.Uuid, x.Build.Version ?? ""))];
+            .Select(x => new ProductLink(x.Name, x.Build.Uuid, x.Build.Version ?? "") { IsVm = x.Build.IsVm })];
     }
 
     public static NewestState Summarize(IReadOnlyCollection<bool?> newest) =>
@@ -229,12 +226,12 @@ internal static class FindingViews
 
     private static List<HubProject> GetProjects(Snapshot snapshot, IEnumerable<Finding> findings) => [.. findings.Select(x => snapshot.Find(x.Project)!).DistinctBy(x => x.Uuid)];
 
-    private static FindingSummary Summarize(Snapshot snapshot, FindingKey key, IReadOnlyList<Finding> findings, Dictionary<(Guid Project, string Vulnerability), bool> affected, FindingGroup? group)
+    private static FindingSummary Summarize(Snapshot snapshot, FindingKey key, IReadOnlyList<Finding> findings, FindingGroup? group)
     {
         var projects = GetProjects(snapshot, findings);
         var environments = findings.ToLookup(x => x.Project, x => snapshot.GetEnvironments(x, group).ToList());
         bool IsInUse(HubProject project) => environments[project.Uuid].Any(x => x.Count > 0);
-        var newest = projects.DistinctBy(x => x.ProductKey).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability, affected).IsAffected).ToList();
+        var newest = projects.DistinctBy(x => x.ProductKey).Select(x => GetNewestBuild(snapshot, x, key.Vulnerability).IsAffected).ToList();
         var worst = findings.MaxBy(x => (x.Vulnerability.GetRating().Severity, x.Vulnerability.GetRating().Score ?? 0))!;
         var rating = worst.Vulnerability.GetRating();
         var isExploited = findings.Any(snapshot.IsExploited);
@@ -254,12 +251,12 @@ internal static class FindingViews
             WasExploited = findings.Any(snapshot.WasExploited),
             Likelihood = likelihood,
             NeedsNewLook = findings.Any(snapshot.NeedsNewLook),
-            IsUrgent = isExploited || (likelihood >= snapshot.Limits.UrgentLikelihood) || ((rating.Severity >= Severity.High) && (likelihood >= snapshot.Limits.SevereLikelihood)) || rules.Any(x => x.Effect == RuleEffect.Urgent),
+            IsUrgent = IsUrgent(snapshot, isExploited, likelihood, rating.Severity) || rules.Any(x => x.Effect == RuleEffect.Urgent),
             IsProbablyFalse = findings.Any(x => snapshot.GetEvidence(x) != null),
             IsFalseAlarm = groups.Contains(FindingGroup.FalseAlarm) && !groups.Contains(FindingGroup.Open),
             Rules = rules,
             Title = findings.Select(x => x.Vulnerability.Title).FirstOrDefault(x => !string.IsNullOrWhiteSpace(x)),
-            Environments = environments.SelectMany(x => x).SelectMany(x => x).Distinct(StringComparer.Ordinal).Count(),
+            Environments = snapshot.LeaveOutVms(environments.SelectMany(x => x).SelectMany(x => x)).Count,
             Products = GetProducts(snapshot, projects, IsInUse),
             Use = GetUse(snapshot, projects, IsInUse),
             Newest = Summarize(newest),
@@ -269,6 +266,16 @@ internal static class FindingViews
                 : [],
         };
     }
+
+    /// <summary>The different ones that are urgent, by the same rules as in the lists.</summary>
+    /// <param name="snapshot">The reading.</param>
+    /// <param name="findings">The open ones of a build. Null when they are not known.</param>
+    public static int? CountUrgent(Snapshot snapshot, IReadOnlyList<Finding>? findings) =>
+        findings?.GroupBy(FindingKey.Create).Count(x =>
+            IsUrgent(snapshot, x.Any(snapshot.IsExploited), x.Max(f => f.Vulnerability.Likelihood), x.Max(f => f.Vulnerability.GetRating().Severity)) || x.Any(f => snapshot.GetUrgentRules(f).Count > 0));
+
+    private static bool IsUrgent(Snapshot snapshot, bool isExploited, double? likelihood, Severity severity) =>
+        isExploited || (likelihood >= snapshot.Limits.UrgentLikelihood) || ((severity >= Severity.High) && (likelihood >= snapshot.Limits.SevereLikelihood));
 
     // What a person, a maker or an exception closed is closed, whatever a rule says. In each group only what the rules do there
     public static List<RuleMark> GetRules(Snapshot snapshot, IReadOnlyList<Finding> findings)
@@ -323,16 +330,10 @@ internal static class FindingViews
         UndoneAt = decision.UndoneAt,
     };
 
-    // By vulnerability and not by component, because the newest build can have it in another version of the component.
-    // Also what somebody decided about, because it is still there
-    /// <returns>False for those that are only false alarms.</returns>
-    private static Dictionary<(Guid Project, string Vulnerability), bool> GetAffectedVulnerabilities(Snapshot snapshot) =>
-        (snapshot.AllFindings ?? []).GroupBy(x => (x.Project, x.Vulnerability.Id)).ToDictionary(x => x.Key, x => x.Any(f => snapshot.GetGroup(f) != FindingGroup.FalseAlarm));
-
-    private static NewestBuild GetNewestBuild(Snapshot snapshot, HubProject project, string vulnerability, Dictionary<(Guid Project, string Vulnerability), bool> affected)
+    private static NewestBuild GetNewestBuild(Snapshot snapshot, HubProject project, string vulnerability)
     {
         var newest = snapshot.GetNewest(project);
-        bool? found = (newest is { IsActive: true }) && affected.TryGetValue((newest.Uuid, vulnerability), out var isReal) ? isReal : null;
+        bool? found = (newest is { IsActive: true }) && snapshot.AffectedBuilds.TryGetValue((newest.Uuid, vulnerability), out var isReal) ? isReal : null;
 
         return new NewestBuild
         {

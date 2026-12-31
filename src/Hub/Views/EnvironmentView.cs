@@ -12,7 +12,7 @@ internal static class EnvironmentView
         var missing = MissingBuilds.Find(snapshot);
         var worst = (snapshot.Expiry?.Links ?? []).GroupBy(x => x.Place.Name, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Max(l => l.State), StringComparer.Ordinal);
 
-        return [.. snapshot.Environments.Select(name =>
+        return [.. snapshot.ShownEnvironments.Select(name =>
         {
             var builds = GetBuilds(snapshot, name);
             var (notChecked, notIdentified) = CountUnchecked(snapshot, builds);
@@ -22,6 +22,8 @@ internal static class EnvironmentView
                 Name = name,
                 Applications = snapshot.CreateLinks(builds.Where(x => x.IsApplication)),
                 Containers = builds.Count(x => x.IsContainer),
+                Vms = VmView.Count(snapshot, name),
+                IsVm = snapshot.Usage.IsVm(name),
                 Findings = CountFindings(snapshot, builds, name),
                 Missing = missing.Count(x => x.Environments.Contains(name, StringComparer.Ordinal)),
                 UncheckedComponents = notChecked + notIdentified,
@@ -48,8 +50,9 @@ internal static class EnvironmentView
             Applications = CreateBuilds(snapshot, builds.Where(x => x.IsApplication), known),
             Containers = CreateBuilds(snapshot, builds.Where(x => x.IsContainer), known),
             Clusters = CreateBuilds(snapshot, builds.Where(x => x.IsCluster), known),
+            Vms = VmView.GetList(snapshot, report: null, known),
             Findings = CountFindings(snapshot, builds, known),
-            Missing = [.. MissingBuilds.Find(snapshot).Where(x => x.Environments.Contains(known, StringComparer.Ordinal))],
+            Missing = [.. MissingBuilds.Find(snapshot).Where(x => x.Environments.Contains(known, StringComparer.Ordinal)).Select(x => MissingBuilds.Show(snapshot, x))],
             Bundles = [.. snapshot.Bundles
                 .Select(x => (Bundle: x, IsLinked: snapshot.IsUsedIn(x.Project, known)))
                 .Where(x => x.Bundle.Project.IsActive || x.IsLinked)
@@ -64,6 +67,7 @@ internal static class EnvironmentView
             Age = GetAge(snapshot, known),
             Reports = ExpiryView.GetReports(snapshot, known),
             OldClusters = GetOldClusters(snapshot, known),
+            VmsWithOldReports = GetVmsWithOldReports(snapshot, known),
         };
     }
 
@@ -74,6 +78,12 @@ internal static class EnvironmentView
     {
         var clusters = snapshot.Usage.Places.Where(x => x.Name == name).SelectMany(x => x.Links).Where(x => x.Target.Kind == ItemKind.Cluster).Select(x => EnvironmentTags.Normalize(x.Target.Name)).ToHashSet(StringComparer.Ordinal);
         return [.. (snapshot.Expiry?.Links ?? []).Where(x => (x.State == EndState.Over) && (x.Place.Kind == ItemKind.Cluster) && clusters.Contains(x.Place.Name)).Select(x => x.Place.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+    }
+
+    private static List<string> GetVmsWithOldReports(Snapshot snapshot, string name)
+    {
+        var vms = snapshot.Usage.GetVms(name).ToHashSet(StringComparer.Ordinal);
+        return [.. (snapshot.Expiry?.Links ?? []).Where(x => (x.State == EndState.Over) && (x.Place.Kind == ItemKind.Vm) && vms.Contains(x.Place.Name)).Select(x => x.Place.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
     }
 
     private static List<HubProject> GetBuilds(Snapshot snapshot, string name) => [.. snapshot.Projects.Where(x => !x.IsBundle && snapshot.IsUsedIn(x, name))];
@@ -88,7 +98,7 @@ internal static class EnvironmentView
         return (findings.Count == 0) || findings.Contains(null) ? null : findings.SelectMany(x => x!).DistinctBy(FindingKey.Create).Count();
     }
 
-    private static List<EnvironmentBuild> CreateBuilds(Snapshot snapshot, IEnumerable<HubProject> builds, string name) =>
+    public static IReadOnlyList<EnvironmentBuild> CreateBuilds(Snapshot snapshot, IEnumerable<HubProject> builds, string name) =>
         [.. builds
             .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.Version, StringComparer.OrdinalIgnoreCase)

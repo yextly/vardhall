@@ -11,6 +11,7 @@ internal sealed class SupportCalendar
 {
     private readonly Dictionary<string, List<SupportProduct>> _byKey = new(StringComparer.Ordinal);
     private readonly ILookup<string, Retirement> _retirements;
+    private readonly bool _hasOwn;
 
     /// <param name="published">From the plugins. Of two that know the same product, the first one counts.</param>
     /// <param name="own">From the user.</param>
@@ -21,6 +22,7 @@ internal sealed class SupportCalendar
         ArgumentNullException.ThrowIfNull(own);
 
         List<SupportProduct> mine = [.. own];
+        _hasOwn = mine.Count > 0;
         var myKeys = mine.SelectMany(x => x.Keys).ToHashSet(StringComparer.Ordinal);
         var myIds = mine.Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -91,7 +93,7 @@ internal sealed class SupportCalendar
     }
 
     /// <summary>Only what the user gave. That counts also for a package that its distribution looks after.</summary>
-    public IReadOnlyList<SupportMatch> FindOwn(BuildComponent component) => [.. Find(component).Where(x => x.Release?.IsOwn == true)];
+    public IReadOnlyList<SupportMatch> FindOwn(BuildComponent component) => !_hasOwn ? [] : [.. Find(component).Where(x => x.Release?.IsOwn == true)];
 
     private static SupportProduct Merge(SupportProduct first, SupportProduct second) => first with
     {

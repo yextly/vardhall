@@ -23,7 +23,11 @@ internal sealed record SupportReading(IReadOnlyList<SupportAnswer> Answers, IRea
 /// <param name="FromDistribution">The packages that their operating system looks after.</param>
 /// <param name="Retirements">What it uses of a platform and goes away.</param>
 /// <param name="OtherParts">The parts of a platform that nobody says this of.</param>
-internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, SupportMatch Match)> Matches, IReadOnlyList<string> NotCovered, IReadOnlyList<string> FromDistribution, IReadOnlyList<Retirement> Retirements, IReadOnlyList<string> OtherParts);
+internal sealed record BuildMatches(IReadOnlyList<(ComponentName Component, SupportMatch Match)> Matches, IReadOnlyList<string> NotCovered, IReadOnlyList<string> FromDistribution, IReadOnlyList<Retirement> Retirements, IReadOnlyList<string> OtherParts)
+{
+    /// <summary>Null when the SBOM names none.</summary>
+    public ComponentName? OperatingSystem { get; init; }
+}
 
 /// <param name="IsKnown">Whether there are any support dates.</param>
 /// <param name="Platforms">Those that something is known about.</param>
@@ -41,6 +45,17 @@ internal sealed record SupportReport(bool IsKnown, IReadOnlyList<Platform> Platf
 {
     /// <summary>Whether what is missing here is only what the environments run and the hub has no entry for. <see cref="MissingBuilds"/> knows where that is, so the other places are known.</summary>
     public required bool IsCertain { get; init; }
+
+    /// <summary>What is missing or old in the support dates only.</summary>
+    public required IReadOnlyList<Problem> DateProblems { get; init; }
+
+    /// <summary>The builds that were not compared, with the cause when their content could not be read.</summary>
+    public required IReadOnlyDictionary<Guid, string?> Unread { get; init; }
+
+    /// <summary>Why builds are missing here, in words for the reader of a page.</summary>
+    /// <param name="snapshot">The reading.</param>
+    /// <param name="builds">Only these.</param>
+    public IReadOnlyList<Problem> DescribeUnread(Snapshot snapshot, IReadOnlySet<Guid> builds) => SupportReader.DescribeUnread(snapshot, [.. Unread.Where(x => builds.Contains(x.Key))]);
 
     public IEnumerable<Problem> GetProblems(string platform) => PlatformProblems.Where(x => x.Platform == platform).Select(x => x.Problem).Concat(BuildProblems);
 }
@@ -93,8 +108,10 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         var matches = new List<(ComponentName, SupportMatch)>();
         var (notCovered, fromDistribution) = (new List<string>(), new List<string>());
         var (retirements, otherParts) = (new List<Retirement>(), new List<string>());
+        ComponentName? operatingSystem = null;
         foreach (var component in components.Where(x => !x.IsFile).DistinctBy(x => (x.Name, x.Cpe, x.IsOperatingSystem)))
         {
+            operatingSystem ??= component.IsOperatingSystem ? component.Name : null;
             if (calendar.IsOfPlatform(component.Name))
             {
                 List<Retirement> removed = [.. calendar.FindRetirements(component.Name)];
@@ -131,7 +148,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
             }
         }
 
-        return new BuildMatches(matches, notCovered, fromDistribution, [.. retirements.Distinct()], otherParts);
+        return new BuildMatches(matches, notCovered, fromDistribution, [.. retirements.Distinct()], otherParts) { OperatingSystem = operatingSystem };
     }
 
     public Task<SupportReport> GetAsync(Snapshot snapshot, InstanceLimits limits, CancellationToken cancellationToken) => GetAsync(snapshot, limits, LongestWait, cancellationToken);
@@ -212,7 +229,8 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         // Otherwise it could run inside the lock
         await Task.Yield();
         var reading = await snapshot.Support.ConfigureAwait(false);
-        if ((reading.Answers.Count == 0) && (reading.Platforms.Count == 0) && (settings.Products.Count == 0))
+        // The operating system of a VM comes from here too, also without any dates
+        if ((reading.Answers.Count == 0) && (reading.Platforms.Count == 0) && (settings.Products.Count == 0) && !snapshot.Projects.Any(x => x.IsVm))
         {
             return null;
         }
@@ -263,6 +281,8 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         List<Problem> problems = isCompared ? [] : [new(StillReading)];
         var builds = new Dictionary<Guid, BuildMatches>();
         var isCertain = isCompared;
+        // Without the dates, nothing was read yet
+        List<KeyValuePair<Guid, string?>> unread = isCompared ? [] : [.. work.Builds.Select(x => KeyValuePair.Create(x.Uuid, (string?)null))];
 
         if (comparison != null)
         {
@@ -274,6 +294,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
                 }
             }
 
+            unread = [.. work.Builds.Where(x => !builds.ContainsKey(x.Uuid)).Select(x => KeyValuePair.Create(x.Uuid, work.Failures.GetValueOrDefault(x.Uuid)))];
             var empty = work.Snapshot.Projects.Where(x => !x.IsBundle && !Snapshot.HasSbom(x) && work.Snapshot.IsInUse(x)).ToList();
             isCertain = (empty.Count == 0) && (builds.Count == work.Builds.Count);
             // A failed upload leaves an entry, and then a build can be in both lists
@@ -287,16 +308,7 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
                 problems.Add(new($"{Text.Count(withoutSbom, "build")} in use {(withoutSbom == 1 ? "has" : "have")} no SBOM, so nothing is known about what {(withoutSbom == 1 ? "it contains" : "they contain")}."));
             }
 
-            if (!work.Failures.IsEmpty)
-            {
-                var names = Text.List(work.Builds.Where(x => work.Failures.ContainsKey(x.Uuid)).Select(work.Snapshot.CreateLink).Select(x => $"{x.ShortName} {x.Version}"));
-                problems.Add(new($"The content of {names} could not be read, so what it contains is missing here. Vardhall tries again by itself when somebody opens this page later.", string.Join(' ', work.Failures.Values.Distinct())));
-            }
-
-            if (work.Builds.Count - builds.Count - work.Failures.Count is var waiting and > 0)
-            {
-                problems.Add(new($"The content of {Text.Count(waiting, "build")} is still being read, so it is missing here. Open this page again in a moment."));
-            }
+            problems.AddRange(DescribeUnread(work.Snapshot, unread));
         }
 
         // Nothing was compared, and that is not the same as nothing was found
@@ -306,7 +318,30 @@ internal sealed class SupportReader(HubReader reader, SupportSettings settings, 
         return new SupportReport(isKnown && (comparison!.Calendar.Products.Count > 0), isKnown ? comparison!.Calendar.Platforms : [], builds, builds.Count == work.Builds.Count, notCovered, fromDistribution, Today, limits.SupportEndsSoonDays, GetReading(work)?.ConfirmedAt, [.. dateProblems, .. problems], problems, CreatePlatformProblems(work, limits))
         {
             IsCertain = isCertain && (dateProblems.Count == 0),
+            DateProblems = dateProblems,
+            Unread = unread.ToDictionary(),
         };
+    }
+
+    public static IReadOnlyList<Problem> DescribeUnread(Snapshot snapshot, IReadOnlyCollection<KeyValuePair<Guid, string?>> builds)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(builds);
+
+        List<Problem> problems = [];
+        var failed = builds.Where(x => x.Value != null).ToList();
+        if (failed.Count > 0)
+        {
+            var names = Text.List(failed.Select(x => snapshot.CreateLink(snapshot.Find(x.Key)!)).Select(x => $"{x.ShortName} {x.Version}".TrimEnd()));
+            problems.Add(new($"The content of {names} could not be read, so what it contains is missing here. Vardhall tries again by itself when somebody opens this page later.", string.Join(' ', failed.Select(x => x.Value).Distinct())));
+        }
+
+        if (builds.Count > failed.Count)
+        {
+            problems.Add(new($"The content of {Text.Count(builds.Count - failed.Count, "build")} is still being read, so it is missing here. Open this page again in a moment."));
+        }
+
+        return problems;
     }
 
     private static SupportReading? GetReading(Work work) => work.Snapshot.Support.IsCompletedSuccessfully ? work.Snapshot.Support.Result : null;

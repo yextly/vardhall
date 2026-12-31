@@ -605,6 +605,43 @@ public sealed class ViewTests : IAsyncLifetime
         Assert.Single(Hub.Paths, x => x.StartsWith("/v1/component/identity", StringComparison.Ordinal));
     }
 
+    /// <summary>Whoever typed the whole name cannot type more of it.</summary>
+    [Theory]
+    [InlineData("openssl", 1)]
+    [InlineData("OpenSSL", 1)]
+    [InlineData("pkg:deb/ubuntu/openssl", 1)]
+    [InlineData("opens", 0)]
+    public async Task ASearchWithManyResultsHasThoseWithExactlyThatName(string query, int expected)
+    {
+        var shop = Hub.AddBuild("CONTAINER", "registry.example.com/shop", "1.0", latest: true);
+        Hub.AddComponent(shop, "openssl", "3.0", "pkg:deb/ubuntu/openssl@3.0?arch=amd64");
+        for (var i = 0; i < SearchView.MaximumShown; i++)
+        {
+            Hub.AddComponent(shop, $"openssl-{i}", "3.0", $"pkg:deb/ubuntu/openssl-{i}@3.0");
+        }
+
+        var result = (await _host.GetAsync<SearchResult>($"search?q={Uri.EscapeDataString(query)}")).Content;
+
+        Assert.Equal(SearchView.MaximumShown + 1, result.TooMany);
+        Assert.Equal(Enumerable.Repeat("openssl", expected), result.Components.Select(x => x.Name));
+    }
+
+    /// <summary>The names of Maven and npm have a group, which people leave out.</summary>
+    [Fact]
+    public async Task ANameIsExactWithoutItsGroupToo()
+    {
+        var shop = Hub.AddBuild("APPLICATION", "shop", "1.0", latest: true);
+        Hub.AddComponent(shop, "quill-core", "1.0", "pkg:maven/com.example/quill-core@1.0")["group"] = "com.example";
+        for (var i = 0; i < SearchView.MaximumShown; i++)
+        {
+            Hub.AddComponent(shop, $"quill-core-{i}", "1.0", null);
+        }
+
+        var result = (await _host.GetAsync<SearchResult>("search?q=quill-core")).Content;
+
+        Assert.Equal("com.example/quill-core", Assert.Single(result.Components).Name);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("%20ab%20")]

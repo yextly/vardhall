@@ -20,16 +20,19 @@ internal sealed class Snapshot
     private readonly ILookup<Guid, HubProject> _containersOf;
     private readonly ILookup<(string Name, string? Version), Bundle> _bundlesOfContainer;
     private readonly Dictionary<Guid, IReadOnlyList<string>> _environments;
+    private readonly Dictionary<Guid, IReadOnlyList<string>> _shown;
     private readonly ILookup<Guid, Finding>? _allFindings;
     private readonly ILookup<Guid, Finding>? _findings;
     private readonly DecisionSet? _decisions;
     private readonly IReadOnlyList<FindingsAnswer> _answers;
     private readonly Lazy<LinkedNumbers> _exploited;
     private readonly Lazy<IReadOnlySet<string>> _shared;
+    private IReadOnlyDictionary<(Guid Project, string Vulnerability), bool>? _affected;
     private readonly FalseAlarmSet _falseAlarmSet = FalseAlarmSet.Empty;
     private readonly CoverSet _coverSet = CoverSet.Empty;
     private readonly QuietSet _quietSet = QuietSet.Off;
     private readonly OwnRuleSet _ownRules = OwnRuleSet.Empty;
+    private Dictionary<string, StoredVm> _vms = [];
 
     /// <param name="readAt">When the builds were read.</param>
     /// <param name="inventory">The builds.</param>
@@ -74,14 +77,16 @@ internal sealed class Snapshot
 
         _environments = projects.ToDictionary(x => x.Uuid, x => (IReadOnlyList<string>)[.. Usage.GetPlaces(x).Order(StringComparer.OrdinalIgnoreCase)]);
         UncheckedItems = Usage.Unchecked;
+        _shown = projects.ToDictionary(x => x.Uuid, x => FindShown(x, _environments[x.Uuid]));
         Environments = [.. Usage.Places.Select(x => x.Name).Order(StringComparer.OrdinalIgnoreCase)];
+        ShownEnvironments = LeaveOutVms(Environments);
     }
 
     private Snapshot(Snapshot reading, DecisionSet? decisions, FalseAlarmSet falseAlarms, CoverSet covers, QuietSet quiet, OwnRuleSet own, IReadOnlyList<Problem> problems)
     {
         (ReadAt, Inventory, IsComplete, Problems, Support, Fixes, Links, Environments, UncheckedItems, WithoutDecisions) =
             (reading.ReadAt, reading.Inventory, reading.IsComplete, problems, reading.Support, reading.Fixes, reading.Links, reading.Environments, reading.UncheckedItems, reading);
-        (Contents, Usage, Expiry) = (reading.Contents, reading.Usage, reading.Expiry);
+        (Contents, Usage, Expiry, _shown, ShownEnvironments, _vms) = (reading.Contents, reading.Usage, reading.Expiry, reading._shown, reading.ShownEnvironments, reading._vms);
         (_byId, _byName, _containers, _containersOf, _bundlesOfContainer, _environments, _answers) =
             (reading._byId, reading._byName, reading._containers, reading._containersOf, reading._bundlesOfContainer, reading._environments, reading._answers);
         Limits = reading.Limits;
@@ -144,6 +149,11 @@ internal sealed class Snapshot
     /// <summary>Everything that was found, whatever somebody decided about it.</summary>
     public IReadOnlyList<Finding>? AllFindings { get; }
 
+    /// <summary>The vulnerabilities of each build. False for those that are only false alarms. Made once, because one page asks for it many times.</summary>
+    /// <remarks>By vulnerability and not by component, because the newest build can have it in another version of the component. Also what somebody decided about, because it is still there.</remarks>
+    public IReadOnlyDictionary<(Guid Project, string Vulnerability), bool> AffectedBuilds => LazyInitializer.EnsureInitialized(ref _affected, () =>
+        (AllFindings ?? []).GroupBy(x => (x.Project, x.Vulnerability.Id)).ToDictionary(x => x.Key, x => x.Any(f => GetGroup(f) != FindingGroup.FalseAlarm)));
+
     /// <summary>The same reading as it was kept. Whoever keeps something for a reading compares it with this one.</summary>
     public Snapshot WithoutDecisions { get => field ?? this; }
 
@@ -161,6 +171,9 @@ internal sealed class Snapshot
 
     /// <summary>Also those that run nothing the hub knows.</summary>
     public IReadOnlyList<string> Environments { get; }
+
+    /// <summary>The ones to list and to count. A VM is there only when it is in no other one, because it has a list of its own.</summary>
+    public IReadOnlyList<string> ShownEnvironments { get; }
 
     /// <summary>What the environments, clusters and VMs run.</summary>
     public PlaceUsage Usage { get; }
@@ -186,6 +199,27 @@ internal sealed class Snapshot
         Expiry = record == null ? null : ExpiryPlan.Create(this, record, Limits, now);
         return this;
     }
+
+    /// <summary>Right after it was made too.</summary>
+    /// <param name="vms">What Vardhall knows about the last SBOM of each.</param>
+    public Snapshot AddVms(IReadOnlyList<StoredVm> vms)
+    {
+        _vms = vms.ToDictionary(x => x.Name, StringComparer.Ordinal);
+        return this;
+    }
+
+    /// <summary>What Vardhall knows about the last SBOM of a VM. Null for a device from before it knew VMs.</summary>
+    public StoredVm? FindUpload(HubProject vm)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+        return vm.IsVm && (vm.Version == null) ? _vms.GetValueOrDefault(EnvironmentTags.Normalize(vm.Name)) : null;
+    }
+
+    /// <summary>From when the packages of a VM are. An old file can be uploaded today, and the hub can take a new one without importing it.</summary>
+    public DateTimeOffset? GetSbomTime(HubProject vm) => FindUpload(vm)?.SbomCreatedAt is { } time && (time < vm.LastImport) ? time : vm.LastImport;
+
+    /// <summary>Whether the SBOM of a VM is so old that nobody knows what is installed there now, also while a link keeps it active.</summary>
+    public bool IsSbomOld(HubProject vm) => ReadAt - GetSbomTime(vm) > Limits.Expiry;
 
     /// <summary>An entry without an import comes from a failed upload, and says nothing about the build.</summary>
     public static bool HasSbom(HubProject project) => project.LastImport != null;
@@ -331,6 +365,12 @@ internal sealed class Snapshot
 
     /// <summary>The environments that use a build, through its containers too.</summary>
     public IReadOnlyList<string> GetEnvironments(HubProject project) => _environments[project.Uuid];
+
+    /// <summary>The ones to list and to count for a build, in the same order.</summary>
+    public IReadOnlyList<string> GetShownEnvironments(HubProject project) => _shown[project.Uuid];
+
+    /// <summary>The same for names from <see cref="GetEnvironments(Finding, FindingGroup?)"/>.</summary>
+    public IReadOnlyList<string> LeaveOutVms(IEnumerable<string> names) => Usage.LeaveOutVms(names);
 
     public bool IsInUse(HubProject project) => _environments[project.Uuid].Count > 0;
 
@@ -495,6 +535,10 @@ internal sealed class Snapshot
         return (exceptions.Count > 0)
             && (exceptions.Any(x => x.IsEverywhere) || (!IsNewest(_byId[finding.Project]) && _environments[finding.Project].All(x => exceptions.Any(e => ExceptionRules.Includes(e, x)))));
     }
+
+    // A VM is not in itself
+    private IReadOnlyList<string> FindShown(HubProject project, IReadOnlyList<string> names) =>
+        [.. LeaveOutVms(names).Where(x => !project.IsVm || (x != EnvironmentTags.Normalize(project.Name)) || !Usage.IsVm(x))];
 
     private List<Finding>? GetFindings(ILookup<Guid, Finding>? all, HubProject project)
     {

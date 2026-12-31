@@ -139,6 +139,7 @@ A plugin answers over [gRPC](https://grpc.io), so it can be written in any langu
 - Have an id of your own, and say when you give names of components to a service outside
 - Say how long an answer is valid. For fixed versions, also set `confirmed_at`, and a `valid_for` below the `maximum_age` of the question
 - One with builds also takes uploads, in parts of 1 MB, and marks. `refusal` has the reason when something is refused for good. `UNAVAILABLE` means that trying again helps
+- A server is a build of the kind `BUILD_KIND_VM`. It has no version, and only one SBOM: each upload replaces the one before
 - A field can be added to the contract at any time. A change that breaks a plugin needs a new version of it
 
 In .NET, start with `PluginServer` in `src/Plugins`, and add a class to `tests/Plugins.Tests` that inherits `PluginContractTests`. Every plugin has to pass them.
