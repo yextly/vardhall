@@ -29,6 +29,14 @@ public sealed class SingleFileTests : IDisposable
     }
 
     [Fact]
+    public void AnExecutableThatListsAFileTwiceIsDamaged()
+    {
+        _folder.Write("App", SampleBundle.Create(("App.deps.json", SampleManifests.Dependencies), ("Copied.dll", "a"), ("Copied.dll", "b")));
+
+        Assert.Contains("damaged", Assert.Throws<CollectionException>(Collect).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TwoExecutablesInOneFolderDoNotHideTheLibrariesOfEachOther()
     {
         var withoutPackage = SampleManifests.Dependencies

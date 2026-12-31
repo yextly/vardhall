@@ -58,6 +58,17 @@ public sealed class ConfigureCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task APropertyThatTheHubListsTwiceStopsIt()
+    {
+        _server.HasEachPropertyTwice = true;
+
+        Assert.Equal(ConfigureCommand.Failed, await RunAsync(Settings));
+
+        Assert.Contains("lists maintenance/days twice", _error.ToString(), StringComparison.Ordinal);
+        Assert.Empty(_server.Changes);
+    }
+
+    [Fact]
     public async Task TheRegistriesAreSwitchedOffBeforeAnythingElse()
     {
         await RunAsync(Settings);

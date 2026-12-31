@@ -111,6 +111,7 @@ internal static class SingleFileBundle
         _ = reader.ReadBytes(5 * sizeof(long));
 
         var files = new List<PublishedFile>(count);
+        var paths = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < count; i++)
         {
             var offset = reader.ReadInt64();
@@ -120,7 +121,7 @@ internal static class SingleFileBundle
             var path = reader.ReadString().Replace('\\', '/');
 
             var storedSize = compressedSize == 0 ? size : compressedSize;
-            if ((offset < 0) || (size < 0) || (storedSize < 0) || (storedSize > Array.MaxLength) || (offset > (stream.Length - storedSize)))
+            if ((offset < 0) || (size < 0) || (storedSize < 0) || (storedSize > Array.MaxLength) || (offset > (stream.Length - storedSize)) || !paths.Add(path))
             {
                 throw CreateDamagedException(fileName);
             }

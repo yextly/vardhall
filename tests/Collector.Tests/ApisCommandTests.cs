@@ -76,6 +76,8 @@ public sealed class ApisCommandTests : IDisposable
     [InlineData("{apiVersion: v1, kind: List, items: [text]}")]
     [InlineData("apiVersion: v1\nkind: {{ .Values.kind }}")]
     [InlineData("apiVersion: v1\nkind: Secret\n  data: a")]
+    [InlineData("--- !<%1b>")]
+    [InlineData("%T \n: [[\"\"t\n?")]
     public void WhatIsNotARenderedChartFails(string manifest)
     {
         Assert.Throws<CollectionException>(() => Read(manifest));

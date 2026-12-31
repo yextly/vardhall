@@ -68,9 +68,15 @@ internal sealed class HubConfigurator
         }
 
         var (body, _) = await _client.SendAsync(HttpMethod.Get, "/v1/configProperty", null, cancellationToken).ConfigureAwait(false);
-        var current = (body as JsonArray ?? throw new HubException("The list of properties is not a list."))
+        var properties = (body as JsonArray ?? throw new HubException("The list of properties is not a list."))
             .OfType<JsonObject>()
-            .ToDictionary(x => $"{GetRequired(x, "groupName")}/{GetRequired(x, "propertyName")}", x => (Value: DependencyTrackClient.GetText(x, "propertyValue"), Type: DependencyTrackClient.GetText(x, "propertyType")), StringComparer.Ordinal);
+            .ToLookup(x => $"{GetRequired(x, "groupName")}/{GetRequired(x, "propertyName")}", StringComparer.Ordinal);
+        if (properties.FirstOrDefault(x => x.Count() > 1) is { } twice)
+        {
+            throw new HubException($"Dependency-Track lists {twice.Key} twice.");
+        }
+
+        var current = properties.ToDictionary(x => x.Key, x => (Value: DependencyTrackClient.GetText(x.Single(), "propertyValue"), Type: DependencyTrackClient.GetText(x.Single(), "propertyType")), StringComparer.Ordinal);
 
         foreach (var (key, value) in wanted)
         {
