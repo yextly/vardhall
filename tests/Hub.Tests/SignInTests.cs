@@ -80,6 +80,7 @@ public sealed class SignInTests
             Assert.DoesNotContain("permission", body, StringComparison.Ordinal);
             Assert.DoesNotContain("403", body, StringComparison.Ordinal);
             Assert.DoesNotContain("Plugin container", body, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"id\":\"dependency-track\"", body, StringComparison.Ordinal);
             Assert.NotEmpty(body);
         }
     }

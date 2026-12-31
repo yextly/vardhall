@@ -729,7 +729,8 @@ internal sealed class HubReader : IDisposable
                     : HasSupport && !copy.ContainsKey(PluginContent.SupportDates) ? "Its support dates are still being read."
                     : HasPlatform && !copy.ContainsKey(PluginContent.Retirements) ? "Its entries are still being read."
                     : HasFixes && !copy.ContainsKey(PluginContent.Fixes) ? "Its fixes are still being read."
-                    : (Findings?.Content.Problems ?? []).Concat(Support?.Content.Problems ?? []).Concat(Platform?.Content.Problems ?? []).Concat(Fixes?.Content.Problems ?? []).ToList() is { Count: > 0 } problems ? string.Join(' ', problems) : null,
+                    : (Findings?.Content.Problems ?? []).Concat(Support?.Content.Problems ?? []).Concat(Platform?.Content.Problems ?? []).Concat(Fixes?.Content.Problems ?? []).ToList() is { Count: > 0 } problems ? string.Join(' ', problems)
+                    : causes.Count > 0 ? "It could not read a source of its own the last time." : null,
                 // The oldest one, because a page can need all of them
                 AnsweredAt = new[] { Builds?.ReadAt, Findings?.ReadAt, Support?.ReadAt, Platform?.ReadAt, Fixes?.ReadAt }.Min(),
             };

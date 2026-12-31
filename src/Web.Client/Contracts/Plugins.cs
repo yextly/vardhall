@@ -57,4 +57,7 @@ public sealed record PluginStatus
 
     /// <summary>The time of the data that is shown. Null when there is none.</summary>
     public DateTimeOffset? AnsweredAt { get; init; }
+
+    /// <summary>For everybody who is not an administrator. It names what they may see, so something new stays hidden until somebody adds it here.</summary>
+    public PluginStatus WithoutCause() => new() { Name = Name, Contents = Contents, State = State, IsReasonHidden = Reason != null, AnsweredAt = AnsweredAt };
 }
