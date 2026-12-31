@@ -176,7 +176,8 @@ sql dtrack 'SELECT count(*) FROM "APIKEY"' | tee "$work/keys"
 test "$(cat "$work/keys")" = 1
 
 step "An update changes neither the Secrets nor the pods"
-pods() { v get pods --output jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}' | sort; }
+# Without those of before that are still stopping. They go away by themselves
+pods() { v get pods --output json | jq -r '.items[] | select(.metadata.deletionTimestamp == null) | .metadata.uid' | sort; }
 pods > "$work/before"
 upgrade
 sleep 5
