@@ -28,6 +28,19 @@ plugins:
     dotnetSource: https://mirror.example.com/dotnet/
   kubernetes:
     source: https://mirror.example.com/versions.yaml
+ingress:
+  enabled: true
+  className: nginx
+  annotations: { nginx.org/client-max-body-size: 30m }
+  tlsSecret: vardhall-tls
+networkPolicies:
+  proxy: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress } } }]
+  database:
+    - to: [{ ipBlock: { cidr: 192.0.2.10/32 } }]
+      ports: [{ port: 6432 }]
+  internet:
+    - to: [{ ipBlock: { cidr: 192.0.2.20/32 } }]
+      ports: [{ port: 3128 }]
 nodeSelector:
   kubernetes.io/os: linux
   pool: tools

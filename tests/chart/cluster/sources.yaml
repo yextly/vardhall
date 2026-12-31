@@ -79,12 +79,16 @@ spec:
         - name: tools
           image: vardhall-tools:test
           command: [sleep, infinity]
+          # The first one is in the image
+          env: [{ name: SSL_CERT_DIR, value: "/etc/ssl/certs:/authority" }]
           volumeMounts:
+            - { name: authority, mountPath: /authority }
             - { name: scripts, mountPath: /compose }
             - { name: examples, mountPath: /work }
             - { name: keys, mountPath: /keys }
             - { name: prepared, mountPath: /prepared }
       volumes:
+        - { name: authority, configMap: { name: authority } }
         - { name: scripts, configMap: { name: scripts } }
         - { name: examples, configMap: { name: examples } }
         - { name: keys, emptyDir: {} }

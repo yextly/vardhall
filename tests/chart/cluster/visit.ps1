@@ -1,5 +1,5 @@
 # The first visit after an installation: uses the link of "recover", looks at the pages, and makes the keys for the commands
-param([Parameter(Mandatory)][string] $Hub, [Parameter(Mandatory)][string] $Link)
+param([Parameter(Mandatory)][string] $Hub, [Parameter(Mandatory)][string] $Link, [Parameter(Mandatory)][string] $Address)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $script:cookie = $null
@@ -44,6 +44,14 @@ $setUp = Send GET 'api/set-up'
 if (-not $setUp.needsCode) { throw 'The hub is in test mode.' }
 Send POST 'api/set-up' @{ password = "Invented-$([guid]::NewGuid())"; code = Get-Code $setUp.key } | Out-Null
 "OK: $((Send GET 'api/session').name) chose a password and an authenticator app"
+
+# The audit log has the address of a refused sign-in. The hub must not believe the one that the client invents
+$answer = Invoke-WebRequest "$Hub/api/sign-in/local" -Method POST -SkipHttpErrorCheck -ContentType application/json -Body '{"userName":"nobody","password":"invented"}' `
+    -Headers @{ 'X-Vardhall-Request' = '1'; 'X-Forwarded-For' = '198.51.100.1' }
+if ($answer.StatusCode -ne 401) { throw "The wrong sign-in got $($answer.StatusCode) and not 401." }
+$seen = (Send GET 'api/audit').lines | Where-Object action -Like 'Sign-in refused*' | ForEach-Object address
+if ("$seen" -ne $Address) { throw "The audit log has the address '$seen' and not the one of the client, $Address." }
+"OK: the audit log has the address of the client, $seen"
 
 Wait-Until 'all plugins work' {
     $script:plugins = (Send GET 'api/plugins').content

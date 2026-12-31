@@ -75,6 +75,46 @@ for part in end-of-life fixed-versions kubernetes-plugin; do
   expect_no_text "$work/fewer.yaml" "$part"
 done
 
+# Rules and Ingress. The first argument is a kind, and the second one how many there are
+expect_count() {
+  local count
+  count=$(grep -c "^kind: $1\$" "$3" || true)
+  [ "$count" = "$2" ] || fail "$(basename "$3") has $count of $1, not $2"
+}
+expect_count NetworkPolicy 5 "$work/minimal.yaml"
+expect_count NetworkPolicy 2 "$work/fewer.yaml"
+expect_count Ingress 0 "$work/minimal.yaml"
+expect_count Ingress 1 "$work/full.yaml"
+for text in 'secretName: "vardhall-tls"' 'nginx.org/client-max-body-size: 30m' 'cidr: 192.0.2.10/32' 'cidr: 192.0.2.20/32' 'kubernetes.io/metadata.name: ingress'; do
+  expect_text "$work/full.yaml" "$text"
+done
+# The proxy that is named, in place of the networks
+expect_no_text "$work/full.yaml" 'cidr: "192.0.2.0/24"'
+expect_text "$work/minimal.yaml" 'cidr: "192.0.2.0/24"'
+# Addresses that nobody answers in the test cluster, so only this shows that they are excluded
+for network in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 168.63.129.16/32 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/3; do
+  [ "$(grep -cF -- "- $network" "$work/minimal.yaml")" = 3 ] || fail "$network is not excluded for three plugins"
+done
+expect_text "$work/minimal.yaml" 'cidr: 169.254.10.0/24'
+# A list replaces the default
+expect_no_text "$work/full.yaml" 'cidr: 0.0.0.0/0'
+render --set networkPolicies.enabled=false --set-json networkPolicies.dependencyTrack=[] > "$work/open.yaml"
+expect_count NetworkPolicy 0 "$work/open.yaml"
+expect_refused dependencyTrack --set-json networkPolicies.dependencyTrack=[]
+expect_refused dependencyTrack --set-json 'networkPolicies.dependencyTrack=[{"ports":[{"port":8080}]}]'
+for part in internet dns; do
+  expect_refused "$part" --set-json "networkPolicies.$part=[{\"ports\":[{\"port\":53}]}]"
+done
+for part in dependencyTrack database internet dns; do
+  for rule in '{}' '{"to":[{"podSelector":{}}]}' '{"to":[{"podSelector":{}}],"ports":[]}' '{"to":[{"podSelector":{}}],"ports":[{"port":null}]}' '{"to":[{"podSelector":{}}],"ports":[{"protocol":"TCP"}]}' '{"to":[{"podSelector":{}}],"ports":[{"port":0}]}'; do
+    expect_refused "$part" --set-json "networkPolicies.$part=[$rule]"
+  done
+done
+expect_refused dns --set-json networkPolicies.dns=[]
+expect_refused internet --set-json 'networkPolicies.internet=[{"to":[],"ports":[{"port":443}]}]'
+expect_refused database --set-json networkPolicies.database=[]
+render --set-json networkPolicies.internet=[] > /dev/null || fail "no internet at all was refused"
+
 # The names of releases. YAML reads the first three as something else than text
 for release in no on y; do
   render_as "$release" > "$work/$release.yaml"
@@ -144,6 +184,7 @@ done
 for part in postgresql dependencyTrack pluginKey; do
   expect_hidden "$part.existingSecret" 'Host=database;Password=invented'
 done
+expect_hidden ingress.tlsSecret 'Host=database;Password=invented'
 expect_hidden 'image.pullSecrets' '{name:invented}'
 for registry in https://docker.io/yextly name:invented@registry.example.com mirror.example.com/ registry.example.com:99999/mirror; do
   expect_hidden image.registry "$registry"
@@ -154,7 +195,8 @@ render --set image.registry=registry.example.com:5000/a/b > /dev/null || fail "a
 for name in image image.registry image.tag image.pullSecrets certificates certificates.configMap nodeSelector \
   hub hub.kubernetesVersion hub.auditDays hub.falseAlarms hub.falseAlarms.ubuntuFixed hub.falseAlarms.dotnetPreviews hub.supportDates hub.rules hub.resources \
   plugins plugins.dependencyTrack plugins.endOfLife plugins.endOfLife.enabled plugins.endOfLife.source plugins.endOfLife.resources \
-  plugins.fixedVersions plugins.fixedVersions.ubuntuReleases plugins.kubernetes plugins.kubernetes.enabled; do
+  plugins.fixedVersions plugins.fixedVersions.ubuntuReleases plugins.kubernetes plugins.kubernetes.enabled \
+  ingress ingress.annotations ingress.tlsSecret networkPolicies networkPolicies.enabled networkPolicies.proxy networkPolicies.internet networkPolicies.dns; do
   expect_refused "missing property '${name##*.}'" --set "$name=null"
 done
 

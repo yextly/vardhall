@@ -7,3 +7,7 @@ dependencyTrack:
   existingSecret: vardhall-dependency-track
 pluginKey:
   existingSecret: vardhall-plugins
+networkPolicies:
+  dependencyTrack:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: sources } }, podSelector: { matchLabels: { app: dependency-track } } }]
+      ports: [{ port: 8080 }]

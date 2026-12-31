@@ -16,3 +16,8 @@ plugins:
     dotnetSource: https://mirror.sources:8443/dotnet/
   kubernetes:
     source: https://mirror.sources:8443/versions.yaml
+ingress:
+  enabled: true
+  className: nginx
+  annotations: { nginx.org/client-max-body-size: 30m }
+  tlsSecret: vardhall-tls

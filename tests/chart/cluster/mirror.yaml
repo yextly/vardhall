@@ -1,0 +1,5 @@
+# The rule for copies of the sources in the cluster, in place of the one for the internet
+networkPolicies:
+  internet:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: sources } }, podSelector: { matchLabels: { app: mirror } } }]
+      ports: [{ port: 8443 }]
