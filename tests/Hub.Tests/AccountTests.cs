@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Yextly.Vardhall.Hub.SignIn;
+using Yextly.Vardhall.Hub.Storage;
 using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Tests;
@@ -81,6 +83,66 @@ public sealed class AccountTests
         var failure = await Assert.ThrowsAsync<WebHostException>(() => app.StartAsync(Token));
 
         Assert.Contains("setup", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADatabaseOfANewerVersionIsRefusedAndNotChanged()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var file = Path.Combine(Path.GetTempPath(), $"vardhall-{Guid.NewGuid():N}");
+        try
+        {
+            await RunAsync(database, "setup", "--password-file", file);
+            File.Delete(file);
+            // One step that this version does not know, and one that it still has to do
+            const string Missing = "20261226145148_Accounts";
+            await database.ReadAsync<string>($"""UPDATE "__EFMigrationsHistory" SET "MigrationId" = '99990101000000_Later' WHERE "MigrationId" = '{Missing}' RETURNING "MigrationId" """);
+
+            var failure = await Assert.ThrowsAsync<WebHostException>(() => RunAsync(database, "setup", "--password-file", file));
+            Assert.Contains("newer version", failure.Message, StringComparison.Ordinal);
+            Assert.Equal(0L, await database.ReadAsync<long>($"""SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = '{Missing}'"""));
+            Assert.False(File.Exists(file));
+
+            await using var app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--plugins", "http://127.0.0.1:1", "--VARDHALL_DATABASE", database.ConnectionString]);
+            failure = await Assert.ThrowsAsync<WebHostException>(() => app.StartAsync(Token));
+            Assert.Contains("newer version", failure.Message, StringComparison.Ordinal);
+            // It would not help, and the message must not send anybody there
+            Assert.DoesNotContain("setup", failure.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task ASetUpThatWaitedForANewerOneIsRefused()
+    {
+        await using var database = await TestDatabase.CreateAsync();
+        var file = Path.Combine(Path.GetTempPath(), $"vardhall-{Guid.NewGuid():N}");
+        try
+        {
+            await RunAsync(database, "setup", "--password-file", file);
+
+            await using var newer = new NpgsqlConnection(database.ConnectionString);
+            await newer.OpenAsync(Token);
+            await using var take = new NpgsqlCommand($"SELECT pg_advisory_lock({VardhallDbContext.TablesLock})", newer);
+            await take.ExecuteNonQueryAsync(Token);
+            var waiting = RunAsync(database, "setup", "--password-file", file);
+            await database.WaitForLocksAsync(1);
+            await using var change = new NpgsqlCommand("""INSERT INTO "__EFMigrationsHistory" VALUES ('99990101000000_Later', '99.0.0')""", newer);
+            await change.ExecuteNonQueryAsync(Token);
+            // On its own. Together, the lock would end before the others can see the new row
+            await using var release = new NpgsqlCommand($"SELECT pg_advisory_unlock({VardhallDbContext.TablesLock})", newer);
+            await release.ExecuteNonQueryAsync(Token);
+
+            var failure = await Assert.ThrowsAsync<WebHostException>(() => waiting);
+            Assert.Contains("newer version", failure.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]

@@ -16,7 +16,7 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
 {
     // Any number, as long as nothing else in the database uses it
     private const long AccountsLock = 7_305_811;
-    private const long TablesLock = 7_305_812;
+    internal const long TablesLock = 7_305_812;
     private const int NamesLock = 7_305_813;
     private const long DecisionsLock = 7_305_815;
     private const long LimitsLock = 7_305_816;
@@ -67,8 +67,13 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
     /// <summary>Always one row.</summary>
     public DbSet<StoredExpiry> Expiry => Set<StoredExpiry>();
 
+    /// <summary>Whether a newer version changed the tables, in a way that this one does not know.</summary>
+    public async Task<bool> IsNewerAsync(CancellationToken cancellationToken) =>
+        (await Database.GetAppliedMigrationsAsync(cancellationToken).ConfigureAwait(false)).Except(Database.GetMigrations(), StringComparer.Ordinal).Any();
+
     /// <summary>Brings the tables up to date, one set-up at a time. The lock of the framework ends after each step, so two of them could do the next one twice.</summary>
-    public async Task UpdateTablesAsync(CancellationToken cancellationToken)
+    /// <returns>False when a newer version changed them. Then nothing is done.</returns>
+    public async Task<bool> UpdateTablesAsync(CancellationToken cancellationToken)
     {
         // Another set-up can take long, and so can a change of a large table
         Database.SetCommandTimeout(_longestUpdate);
@@ -85,7 +90,13 @@ internal sealed class VardhallDbContext(DbContextOptions<VardhallDbContext> opti
             await Database.ExecuteSqlAsync($"SELECT pg_advisory_lock({TablesLock})", cancellationToken).ConfigureAwait(false);
             try
             {
+                if (await IsNewerAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    return false;
+                }
+
                 await Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
+                return true;
             }
             finally
             {
