@@ -35,7 +35,7 @@
     },
     "Not checked: no vulnerability data for this type": {
       "state": "WARN",
-      "expression": "component.purl.startsWith(\"pkg:generic/\") && !component.properties.exists(p, p.group == \"vardhall\" && p.name == \"kind\" && p.value == \"api\")"
+      "expression": "component.purl != \"\" && (project.classifier != \"PLATFORM\" || [\"pkg:generic/\", \"pkg:github/kubernetes/kubernetes@\", \"pkg:github/containerd/containerd@\"].exists(x, component.purl.startsWith(x))) && !$COMPARED_PACKAGES.exists(x, component.purl.startsWith(x)) && !component.properties.exists(p, p.group == \"vardhall\" && p.name == \"kind\" && p.value == \"api\")"
     }
   }
 }

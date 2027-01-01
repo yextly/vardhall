@@ -12,7 +12,7 @@ Vardhall can only find problems in components that an SBOM names. Each build mak
 | Kubernetes cluster | [Trivy](https://github.com/aquasecurity/trivy) | [`vardhall enrich`](Commands.md#a-kubernetes-cluster) |
 | Helm chart | [`vardhall apis`](Commands.md#apis) | |
 
-**Look first whether Dependency-Track [compares the kind of package](Hub.md#which-packages-are-compared).** With the recommended settings, it does so for NuGet, npm, Java, Python, Go, Ubuntu, Debian and Alpine. For all others, such as Rust or Red Hat, little or nothing is found, and no page says so.
+**Look first whether Dependency-Track [compares the kind of package](Hub.md#which-packages-are-compared).** With the recommended settings, it does so for NuGet, npm, Java, Python, Go, Ubuntu, Debian and Alpine. For all others, such as Rust or Red Hat, little or nothing is found, and the pages show them as "Not checked".
 
 `vardhall upload` adds these names too, so the extra step is only needed to see or keep the result.
 

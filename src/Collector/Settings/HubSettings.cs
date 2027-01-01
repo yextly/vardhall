@@ -38,12 +38,13 @@ internal sealed record HubSettings
             // Not optional: with the defaults of Dependency-Track, the name of every internal package goes to public registries
             var registries = file["registries"] as JsonArray ?? throw new CollectionException("The section \"registries\" is missing. Use [] to ask no package registry.");
 
+            List<KeyValuePair<string, JsonObject>> extensions = [.. GetSection(file, "extensions").Select(x => KeyValuePair.Create(CheckKey(x.Key), x.Value as JsonObject ?? throw new CollectionException($"The settings of {x.Key} are not a JSON object.")))];
             return new HubSettings
             {
                 Registries = registries.Select(x => CheckKey(x!.GetValue<string>())).ToHashSet(StringComparer.OrdinalIgnoreCase),
                 Properties = [.. GetSection(file, "properties").Select(x => KeyValuePair.Create(CheckKey(x.Key), CheckRetention(x.Key, GetScalar(x.Key, x.Value))))],
-                Extensions = [.. GetSection(file, "extensions").Select(x => KeyValuePair.Create(CheckKey(x.Key), x.Value as JsonObject ?? throw new CollectionException($"The settings of {x.Key} are not a JSON object.")))],
-                Policies = [.. GetSection(file, "policies").Select(x => ReadPolicy(x.Key, x.Value))],
+                Extensions = extensions,
+                Policies = [.. GetSection(file, "policies").Select(x => ReadPolicy(x.Key, x.Value, extensions))],
             };
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException or NullReferenceException)
@@ -78,13 +79,13 @@ internal sealed record HubSettings
         ? value
         : throw new CollectionException($"The value of {key} has to be AGE, VERSIONS or empty.");
 
-    private static HubPolicy ReadPolicy(string name, JsonNode? value)
+    private static HubPolicy ReadPolicy(string name, JsonNode? value, IReadOnlyList<KeyValuePair<string, JsonObject>> extensions)
     {
         var state = value?["state"]?.GetValue<string>();
         var expression = value?["expression"]?.GetValue<string>();
 
         return !string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(expression) && _states.Contains(state)
-            ? new HubPolicy { Name = name.Trim(), State = state!, Expression = expression.Trim() }
+            ? new HubPolicy { Name = name.Trim(), State = state!, Expression = ComparedPackages.Insert(expression.Trim(), extensions) }
             : throw new CollectionException($"The policy \"{name}\" needs an expression, and a state that is {string.Join(", ", _states)}.");
     }
 }
