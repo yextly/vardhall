@@ -1,0 +1,4 @@
+# For the two switches in .env. A part extends one of these, and without a container, Compose neither starts it nor waits for it
+services:
+  "true": { scale: 1 }
+  "false": { scale: 0 }

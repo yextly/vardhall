@@ -1,14 +1,19 @@
-# The command of the image, with notes in /closed about what is done for this image. They are in the volume of the database, so they are never
-# there for another one, and start.sh removes them before anything can change the tables.
+# The command of the image, with notes in /closed about what is done for this image and this address of the database. start.sh removes them
+# before anything can change the tables.
 #   dependency-track.sh tables   only updates the tables, and ends
 #   dependency-track.sh server
 set -eu
 
+proof="$IMAGE $(sha256sum < /given/files/dependency-track-url)"
 # Docker can start the server without the steps before it, such as with "docker compose restart"
-if [ "$1" = server ] && [ "$(cat /closed/registries)" != "$IMAGE" ]; then
+if [ "$1" = server ] && [ "$(cat /closed/registries)" != "$proof" ]; then
   echo "Dependency-Track does not start, because it is not sure that its public package registries are off. Run ./start.sh, and correct what it says." >&2
   exit 1
 fi
+
+DT_DATASOURCE_URL=$(cat /given/files/dependency-track-url)
+DT_DATASOURCE_USERNAME=$(cat /given/files/dependency-track-username)
+export DT_DATASOURCE_URL DT_DATASOURCE_USERNAME
 
 run() {
   # Word by word, as in the image
@@ -20,4 +25,4 @@ run() {
 
 [ "$1" = tables ] || run exec
 run
-echo "$IMAGE" > /closed/tables
+echo "$proof" > /closed/tables

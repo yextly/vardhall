@@ -17,6 +17,10 @@ public sealed class SourcePackageTests
     // An epoch, and characters that are escaped
     [InlineData("pkg:deb/debian/libstdc%2B%2B6@1%3A14.2.0-19%2Bb1?arch=amd64&distro=debian-13&upstream=gcc-14%401%3A14.2.0-19", "pkg:deb/debian/gcc-14@1%3A14.2.0-19?arch=source&distro=debian-13")]
     [InlineData("pkg:deb/ubuntu/libfoo@1%3A1.0%2Bds-1?upstream=foo%2B%2B", "pkg:deb/ubuntu/foo%2B%2B@1%3A1.0%2Bds-1?arch=source")]
+    [InlineData("pkg:apk/alpine/libssl3@3.0.7-r0?arch=x86_64&distro=alpine-3.17.0&upstream=openssl", "pkg:apk/alpine/openssl@3.0.7-r0?arch=source&distro=alpine-3.17.0")]
+    [InlineData("pkg:apk/alpine/zlib@1.2.13-r0?arch=x86_64&distro=alpine-3.17.0", null)]
+    [InlineData("pkg:deb/alpine/libssl3@3.0.7-r0?upstream=openssl", null)]
+    [InlineData("pkg:apk/ubuntu/libssl3@3.0.7-r0?upstream=openssl", null)]
     [InlineData("pkg:deb/ubuntu/bash@5.2.21-2ubuntu4?arch=amd64&distro=ubuntu-24.04", null)]
     [InlineData("pkg:deb/ubuntu/bash@5.2.21-2ubuntu4?upstream=", null)]
     [InlineData("pkg:deb/ubuntu/bash@5.2.21-2ubuntu4?upstream=%401.0", null)]
@@ -40,6 +44,19 @@ public sealed class SourcePackageTests
         Assert.Equal(5, components.Count);
         Assert.Equal(GlibC, components[3]!["purl"]!.GetValue<string>());
         Assert.Equal([LibC, LibCBin], components[3]!["properties"]!.AsArray().Select(x => x!["value"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public void AlpinePackagesOfOneSourceAddItOnce()
+    {
+        var bom = CreateBom(
+            "pkg:apk/alpine/libcrypto3@3.0.7-r0?arch=x86_64&distro=alpine-3.17.0&upstream=openssl",
+            "pkg:apk/alpine/libssl3@3.0.7-r0?arch=x86_64&distro=alpine-3.17.0&upstream=openssl",
+            "pkg:apk/alpine/busybox@1.35.0-r29?arch=x86_64&distro=alpine-3.17.0",
+            "pkg:apk/alpine/ssl_client@1.35.0-r29?arch=x86_64&distro=alpine-3.17.0&upstream=busybox");
+
+        Assert.Equal(["openssl"], ImageBomEnricher.AddSourcePackages(bom).Select(x => x.Name));
+        Assert.Empty(ImageBomEnricher.AddSourcePackages(bom));
     }
 
     [Fact]
