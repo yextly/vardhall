@@ -178,6 +178,7 @@ vardhall link vms/web-01 containers/registry.example.com/web/shop/1.4.0 applicat
 - **An environment or a cluster can have many VMs,** and a new one replaces none. A VM can be in more than one. What runs on it counts wherever it is. On a VM, there can be no other VM and no cluster
 - **A bundle brings its containers and their applications.** What a cluster runs counts for each environment on it
 - **A new version of a bundle replaces the old one,** and a new cluster the old cluster. Everything else stays, also another version of the same container, until `unlink` takes it away
+- **`--running` reads what Kubernetes or Docker lists,** see [below](#what-kubernetes-or-docker-runs)
 - `--from` reads an [environment SBOM](Environment-SBOMs.md) with all containers. When it is complete, containers that it does not list are not there any more. Bundles and applications stay
 - What it names counts there [for 30 days](Expiry.md) by default, so repeat it, for example each week. `--days 90` gives more time
 - `--dry-run` shows what would change
@@ -186,6 +187,41 @@ vardhall link vms/web-01 containers/registry.example.com/web/shop/1.4.0 applicat
 - It ends with 2 when something needs attention, such as an incomplete file or a similar name
 - `vardhall ls` shows the change at once, and the pages after five minutes at most. Vardhall then tells Dependency-Track which builds need checks, and tries it again every hour when that fails
 - **Limit:** a container is found by its tag, and its digest is not compared. When a tag is pushed again with other content, upload its SBOM again, or the pages show the old content
+
+### What Kubernetes or Docker runs
+
+Nobody has to write the paths of the containers. `link` takes them from the list that Kubernetes or Docker prints, and adds what its short names leave out: `traefik` becomes `docker.io/library/traefik`.
+
+```bash
+kubectl get pods,cronjobs --namespace shop --output json | vardhall link environments/contoso/test --running - --hub https://vardhall.example.com
+docker ps --no-trunc --format json | vardhall link vms/web-01 --running - --hub https://vardhall.example.com
+```
+
+- `-` reads the input. The name of a file works too, also one that Windows PowerShell wrote
+- **Only the names of the images are sent.** The list of Kubernetes can have passwords in the settings of a container, so do not keep the file
+- Vardhall never connects to your cluster. You choose what the list has, such as one namespace for an environment
+- **For a cluster, take only the namespaces that all its environments share,** such as the one of the ingress. What a cluster runs counts for each environment on it. `--all-namespaces` is right only for a cluster with one environment
+- What has ended is left out. The first containers of a pod (`initContainers`) count as long as the pod is there, and a cron job while it is not suspended, although it has no pod between two runs
+- **An image without a tag cannot be found,** such as `redis@sha256:…`, or one that lost its name. The command names it and ends with 2. When no image has a tag, nothing is linked, and it ends with 1
+- A short name such as `redis:8` is from Docker Hub. When the node names another registry for it too, both are linked. The one without an SBOM shows as not checked, and the command names the similar one and ends with 2. The full name of the image in the pod avoids it
+- `docker ps` needs `--no-trunc`. Otherwise it can show an image without a tag as if it were `latest`, so the command refuses that list
+- It also reads `docker inspect`. The list of Podman has a similar form, and was not tried
+- Other paths can follow, such as `clusters/cluster-1`, but not with `--complete`
+
+**Nothing is taken away.** What is not in the list stays until its time is over. So several calls can each report a part, such as one namespace each.
+
+**With `--complete`, the list is everything:** containers that it does not have are taken away. Bundles, applications, VMs and the cluster stay. Use it only when one list has all containers of that place, and only when it was written without an error:
+
+```bash
+set -e
+trap 'rm -f running.json' EXIT
+kubectl get pods,cronjobs --namespace shop --output json > running.json
+vardhall link environments/contoso/test --running running.json --complete --hub https://vardhall.example.com
+```
+
+- **Not with `|`:** when `kubectl` may not read the cron jobs, it still writes the pods, and the command cannot see that something is missing
+- The list counts from the time of the file, and with `-` from now. **A copy or a download can get a new time,** and then an old list looks new. So make the list in the same step
+- With an image that has no tag, or an empty list, nothing is taken away
 
 ## unlink
 

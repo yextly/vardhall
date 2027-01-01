@@ -92,6 +92,26 @@ public sealed class VardhallClientTests : IDisposable
         Assert.DoesNotContain("invented-key", _error.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>A list of Kubernetes can have passwords.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyTheNamesOfTheImagesAreSent(bool isComplete)
+    {
+        var body = "";
+        _server.Override = x =>
+        {
+            body = x.Content!.ReadAsStringAsync(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+            return FakeVardhall.Refuse(HttpStatusCode.BadRequest, "A reason.");
+        };
+        var list = """{ "kind": "Pod", "metadata": { "name": "invented-pod" }, "spec": { "containers": [{ "name": "a", "image": "nginx:1.29", "env": [{ "name": "KEY", "value": "invented-secret" }] }] } }"""u8.ToArray();
+
+        await LinkCommand.RunRunningAsync(_hub, "clusters/cluster-a", [], "-", null, isComplete, null, false, () => new MemoryStream(list), _output, _error, TestContext.Current.CancellationToken);
+
+        Assert.Contains("docker.io/library/nginx", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("invented-", body, StringComparison.Ordinal);
+    }
+
     private Task<int> LinkAsync(bool dryRun = false) => LinkCommand.RunAsync(_hub, "clusters/cluster-a", [], new FileInfo(_folder.GetPath("a.json")), null, dryRun, _output, _error, TestContext.Current.CancellationToken);
 
     private Task<int> FindAsync() => AffectedCommand.RunAsync(_hub, "CVE-2026-1", _output, _error, TestContext.Current.CancellationToken);
