@@ -47,7 +47,7 @@ public sealed class PreparationTests : IDisposable
         Assert.True(_server.Server.Extensions["vuln-data-source/osv"]["enabled"]!.GetValue<bool>());
         var (team, permissions) = Assert.Single(_server.Teams);
         Assert.Equal(Preparation.TeamName, team["name"]!.GetValue<string>());
-        Assert.Equal(["BOM_UPLOAD", "PORTFOLIO_MANAGEMENT_UPDATE", "PROJECT_CREATION_UPLOAD", "VIEW_POLICY_VIOLATION", "VIEW_PORTFOLIO", "VIEW_VULNERABILITY"], permissions.Order(StringComparer.Ordinal));
+        Assert.Equal(["BOM_UPLOAD", "PORTFOLIO_MANAGEMENT_UPDATE", "PROJECT_CREATION_UPLOAD", "SYSTEM_CONFIGURATION_READ", "VIEW_POLICY_VIOLATION", "VIEW_PORTFOLIO", "VIEW_VULNERABILITY"], permissions.Order(StringComparer.Ordinal));
         Assert.Equal(await ReadKeyAsync(), Assert.Single(_server.Keys).Key);
     }
 

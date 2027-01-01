@@ -614,6 +614,81 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         Assert.Contains("no SBOM", results[FakeHub.GetId(failed).ToString()].Reason, StringComparison.Ordinal);
     }
 
+    /// <summary>Otherwise everything looks safe when Dependency-Track has no vulnerabilities to compare with.</summary>
+    [Fact]
+    public async Task ASourceThatDependencyTrackCouldNotLoadIsReported()
+    {
+        _source.AddFinding(_shop, _library, "CVE-2026-9");
+        await using var plugin = await StartAsync();
+        Assert.DoesNotContain(await GetFindingsAsync(plugin), x => x.HasProblem || (x.Failure != null));
+
+        _source.Loads["nvd"] = ("FAILED", true);
+        // Somebody switched it off after it failed
+        _source.Loads["github"] = ("FAILED", false);
+        var parts = await GetFindingsAsync(plugin);
+
+        // The pages would count as incomplete until the next night
+        Assert.DoesNotContain(parts, x => x.HasProblem);
+        var failure = Assert.Single(parts, x => x.Failure != null).Failure;
+        Assert.Equal(("NVD", SourceFailureKind.NotLoaded, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)), (failure.Source, failure.Kind, failure.AttemptedAt.ToDateTime()));
+        Assert.DoesNotContain("invented.example.com", string.Join(' ', parts), StringComparison.Ordinal);
+        // It passes only with the next load, so there is no reason to ask more often
+        Assert.Equal(PluginWebHost.Validity, Assert.Single(parts, x => x.Validity != null).Validity.ValidFor.ToTimeSpan());
+        Assert.Contains(parts, x => x.Finding != null);
+
+        // The next one is running, or Dependency-Track forgot it. The data is still missing
+        async Task<string> GetFailedAsync() => string.Join(' ', (await GetFindingsAsync(plugin)).Where(x => x.Failure != null).Select(x => x.Failure.Source));
+        _source.Loads["nvd"] = ("RUNNING", true);
+        Assert.Equal("NVD", await GetFailedAsync());
+        _source.Loads["nvd"] = (null, true);
+        _source.Loads["github"] = ("FAILED", true);
+        Assert.Equal("GITHUB NVD", await GetFailedAsync());
+
+        // One that cannot be asked does not hide the others
+        _source.Override = x => x.RequestUri!.AbsolutePath.Contains("/vuln-data-sources/osv/", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.InternalServerError) : null;
+        Assert.Equal("GITHUB NVD", await GetFailedAsync());
+
+        _source.Loads["nvd"] = ("COMPLETED", true);
+        _source.Loads["github"] = ("RUNNING", false);
+        Assert.Equal("", await GetFailedAsync());
+    }
+
+    [Fact]
+    public async Task TheReasonOfAFailedLoadIsInTheLogWithoutSecrets()
+    {
+        _source.Loads["nvd"] = ("FAILED", true);
+        _source.LoadFailure = $"404 for https://grace:p@ss@mirror.example.com with {SourceKey}\nnext {new string('x', 1000)}";
+        // It is known, also when nobody knows whether it is still on
+        _source.Override = x => x.RequestUri!.AbsolutePath.EndsWith("/config", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.InternalServerError) : null;
+        await using var plugin = await StartAsync();
+
+        Assert.Equal("NVD", Assert.Single(await GetFindingsAsync(plugin), x => x.Failure != null).Failure.Source);
+
+        var line = Assert.Single(_log.All, x => x.Contains("could not load nvd:", StringComparison.Ordinal));
+        Assert.Contains("404 for https://(hidden)@mirror.example.com with ", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("ss@", line, StringComparison.Ordinal);
+        Assert.DoesNotContain(SourceKey, line, StringComparison.Ordinal);
+        Assert.DoesNotContain('\n', line);
+        Assert.InRange(line.Length, 1, 700);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task WithoutTheStateOfTheLoadsTheFindingsAreStillComplete(HttpStatusCode answer)
+    {
+        _source.AddFinding(_shop, _library, "CVE-2026-9");
+        _source.Loads["nvd"] = ("FAILED", true);
+        _source.Override = x => x.RequestUri!.AbsolutePath.Contains("vuln-data-source", StringComparison.Ordinal) ? FakeHub.Refuse(answer) : null;
+        await using var plugin = await StartAsync();
+
+        var parts = await GetFindingsAsync(plugin);
+
+        Assert.Contains(parts, x => x.Finding != null);
+        Assert.DoesNotContain(parts, x => x.HasProblem || (x.Failure != null));
+    }
+
     [Fact]
     public async Task WhatWasNotCheckedIsReportedAndItsFailureIsSaid()
     {

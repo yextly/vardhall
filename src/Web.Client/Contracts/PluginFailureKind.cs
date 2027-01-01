@@ -10,4 +10,7 @@ public enum PluginFailureKind
     Timeout,
     HttpStatus,
     UnusableAnswer,
+
+    /// <summary>The plugin reads another program, and that one could not load the source.</summary>
+    NotLoaded,
 }

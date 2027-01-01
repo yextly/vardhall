@@ -38,6 +38,11 @@ internal sealed class FakeHub : DelegatingHandler
     /// <summary>The list of what attackers use was loaded.</summary>
     public bool KnowsExploited { get; set; } = true;
 
+    public string LoadFailure { get; set; } = "404 for https://invented.example.com";
+
+    /// <summary>The last load of each source of vulnerabilities. The status is null when it was never loaded.</summary>
+    public Dictionary<string, (string? Status, bool IsEnabled)> Loads { get; } = new() { ["github"] = (null, false), ["nvd"] = ("COMPLETED", true), ["osv"] = ("COMPLETED", true) };
+
     /// <summary>Where a component is, by its id.</summary>
     public Dictionary<string, IReadOnlyList<string>> Files { get; } = [];
 
@@ -155,6 +160,9 @@ internal sealed class FakeHub : DelegatingHandler
             "/v1/violation" => GetPage(Violations, query, x => (x["project"]?["uuid"]?.GetValue<string>(), x["component"]?["name"]?.GetValue<string>(), x["component"]?["version"]?.GetValue<string>())),
             "/v1/component/identity" => GetPage(Search(query), query),
             "/v2/vulns/NVD/CVE-2021-44228/kev-assertions" => Answer(new JsonObject { ["items"] = KnowsExploited ? new JsonArray(new JsonObject { ["asserter"] = "cisa" }) : new JsonArray() }),
+            "/v2/extension-points/vuln-data-source/extensions" => Answer(new JsonObject { ["items"] = new JsonArray([.. Loads.Select(x => new JsonObject { ["name"] = x.Key })]) }),
+            _ when path.StartsWith("/v2/extension-points/vuln-data-source/", StringComparison.Ordinal) => Answer(new JsonObject { ["config"] = new JsonObject { ["enabled"] = Loads[path.Split('/')[5]].IsEnabled } }),
+            _ when path.StartsWith("/v2/vuln-data-sources/", StringComparison.Ordinal) => Loads[path.Split('/')[3]].Status is { } status ? Answer(new JsonObject { ["status"] = status, ["completed_at"] = 1767225600000, ["failure_reason"] = LoadFailure }) : Refuse(HttpStatusCode.NotFound),
             _ when path.EndsWith("/property", StringComparison.Ordinal) => Answer(new JsonArray([.. Files.GetValueOrDefault(path.Split('/')[3], []).Select(x => new JsonObject { ["groupName"] = "syft", ["propertyName"] = "location:0:path", ["propertyValue"] = x })])),
             _ when path.StartsWith("/v1/vulnerability/source/", StringComparison.Ordinal) => GetVulnerability(path.Split('/'), query),
             _ => null,

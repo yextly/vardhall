@@ -409,6 +409,7 @@ internal sealed partial class PluginContainer : IDisposable
             V1.SourceFailureKind.Timeout => PluginFailureKind.Timeout,
             V1.SourceFailureKind.HttpStatus => PluginFailureKind.HttpStatus,
             V1.SourceFailureKind.UnusableAnswer => PluginFailureKind.UnusableAnswer,
+            V1.SourceFailureKind.NotLoaded => PluginFailureKind.NotLoaded,
             // A newer plugin can say more
             _ => PluginFailureKind.Unknown,
         },

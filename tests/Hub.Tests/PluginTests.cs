@@ -95,6 +95,27 @@ public sealed class PluginTests : IAsyncLifetime
         Assert.Equal(PluginState.Working, Assert.Single((await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content).State);
     }
 
+    /// <summary>Dependency-Track can need a day until the next try, and the other pages must work until then.</summary>
+    [Fact]
+    public async Task ASourceThatCouldNotBeLoadedIsOnlyOnThePageOfThePlugins()
+    {
+        await StartAsync(withSecond: false);
+        AddShop();
+        Host.Hub.Loads["nvd"] = ("FAILED", true);
+        Host.Hub.Loads["osv"] = ("FAILED", true);
+
+        Assert.Empty((await Host.GetAsync<Overview>("overview")).Problems);
+        var status = Assert.Single((await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content);
+
+        Assert.Equal((PluginState.OldData, "NVD and OSV could not be loaded the last time, so a part of its data can be old or missing."), (status.State, status.Reason));
+        Assert.Equal([PluginFailureKind.NotLoaded, PluginFailureKind.NotLoaded], status.Failures.Select(x => x.Kind));
+
+        // It does not hide behind another problem
+        Host.Hub.Override = x => x.RequestUri!.AbsolutePath.EndsWith("/violation", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.ServiceUnavailable) : null;
+        Host.Time.Now += HubReader.Lifetime;
+        Assert.Matches("could not be checked is not known.*NVD and OSV could not be loaded", Assert.Single((await Host.GetAsync<IReadOnlyList<PluginStatus>>("plugins")).Content).Reason);
+    }
+
     [Fact]
     public async Task AnAnswerThatStopsInTheMiddleIsNotUsed()
     {

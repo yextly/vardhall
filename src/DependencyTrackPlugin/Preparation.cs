@@ -21,7 +21,7 @@ internal sealed class Preparation
     // The first start makes the tables
     private static readonly TimeSpan _patience = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan _pause = TimeSpan.FromSeconds(5);
-    private static readonly string[] _permissions = ["VIEW_PORTFOLIO", "VIEW_VULNERABILITY", "VIEW_POLICY_VIOLATION", "BOM_UPLOAD", "PROJECT_CREATION_UPLOAD", "PORTFOLIO_MANAGEMENT_UPDATE"];
+    private static readonly string[] _permissions = ["VIEW_PORTFOLIO", "VIEW_VULNERABILITY", "VIEW_POLICY_VIOLATION", "SYSTEM_CONFIGURATION_READ", "BOM_UPLOAD", "PROJECT_CREATION_UPLOAD", "PORTFOLIO_MANAGEMENT_UPDATE"];
 
     private readonly HttpClient _client;
     private readonly Uri _address;

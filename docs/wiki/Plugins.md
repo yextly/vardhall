@@ -31,7 +31,7 @@ Without a certificate, the key and the answers are not encrypted. That is only f
 - When it never answered, the pages say "not known", and never zero
 - The page "Plugins" shows the state of each. The hub tries again within 5 minutes, when somebody opens a page
 - **"Failed"** means that the plugin gave no answer that can be used. **"Old data"** means that it answers, but says that it could not read a source of its own the last time, so a part
-  of its data is old or missing. The same goes for a permission that is missing at its source. A plugin that only names something else that is missing, such as a build that was added while it read, is "Working", and "What it says" has the rest
+  of its data is old or missing. The same goes for a permission that is missing at its source, except `SYSTEM_CONFIGURATION_READ`, and when Dependency-Track could not load one of its own sources, such as NVD. A plugin that only names something else that is missing, such as a build that was added while it read, is "Working", and "What it says" has the rest
 - Administrators can open the details: the cause, the HTTP status, the last and the next attempt, what to do, and what to search for in which log. They never have an address or a key.
   The log of the plugin says more
 - A plugin with another version of the contract, or with the id of another one, is not used, and the pages say so
@@ -54,6 +54,7 @@ Its key of Dependency-Track needs only these permissions:
 | For | Permissions |
 | --- | --- |
 | Reading | `VIEW_PORTFOLIO`, `VIEW_VULNERABILITY` and `VIEW_POLICY_VIOLATION`. Without the last one, it says that the components that were not checked are not known |
+| Showing on the page "Plugins" that Dependency-Track could not load a source, such as NVD | `SYSTEM_CONFIGURATION_READ`. It shows the settings, but no secret of them. Without it, only the log of the plugin says that this is not known |
 | `vardhall upload`, in addition | `BOM_UPLOAD` and `PROJECT_CREATION_UPLOAD` |
 | Vardhall, to say which builds are in use | `PORTFOLIO_MANAGEMENT_UPDATE` |
 

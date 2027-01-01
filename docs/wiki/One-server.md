@@ -253,6 +253,7 @@ After that, run the commands of the restore again.
 3. Write the new version into `.env`, and look in `.env.example` for new settings
 4. Run `./start.sh`. Vardhall is away until the new version runs
 5. Update the command `vardhall` too
+6. Only with your own Dependency-Track: compare the permissions of its key with [the list](Plugins.md#the-plugin-for-dependency-track), because a new version can need more
 
 **To go back,** unpack the files of the version before, write that version into `.env`, and [restore](#backup-and-restore) the backup from before the update.
 

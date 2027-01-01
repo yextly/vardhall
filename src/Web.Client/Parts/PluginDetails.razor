@@ -4,7 +4,14 @@
     @foreach (var failure in Plugin.Failures)
     {
         <dl class="facts">
-            <Fact Name="What failed">Vardhall reaches the plugin, but the plugin could not read @(Plugin.State == PluginState.OldData ? "everything from " : "")@(failure.Source.Length == 0 ? "its source" : failure.Source)</Fact>
+            @if (failure.Kind == PluginFailureKind.NotLoaded)
+            {
+                <Fact Name="What failed">The plugin works, but the program that it reads could not load @(failure.Source.Length == 0 ? "a source" : failure.Source)</Fact>
+            }
+            else
+            {
+                <Fact Name="What failed">Vardhall reaches the plugin, but the plugin could not read @(Plugin.State == PluginState.OldData ? "everything from " : "")@(failure.Source.Length == 0 ? "its source" : failure.Source)</Fact>
+            }
             <Fact Name="Cause">@Explain(failure)</Fact>
             @if (failure.HttpStatus is { } status)
             {
@@ -22,6 +29,10 @@
                 @if (failure.NextAttemptAt is { } next && (next > Clock.GetUtcNow()))
                 {
                     <text><Moment Value="next" />, or later</text>
+                }
+                else if (failure.Kind == PluginFailureKind.NotLoaded)
+                {
+                    <text>That program decides it. Dependency-Track does it once a day</text>
                 }
                 else
                 {
@@ -81,6 +92,7 @@
         PluginFailureKind.Timeout => "It did not answer in time",
         PluginFailureKind.HttpStatus => "It answered with a status that is no success",
         PluginFailureKind.UnusableAnswer => "Its answer could not be used",
+        PluginFailureKind.NotLoaded => "The log of that program says it",
         _ => "Not known. The log of the plugin can say more",
     };
 
@@ -95,6 +107,7 @@
         { HttpStatus: 401 or 403 } => "Check the key of the source, if it has one, and whether a proxy blocks the source",
         { Kind: PluginFailureKind.HttpStatus } => "Check the address of the source in the settings of the plugin",
         { Kind: PluginFailureKind.UnusableAnswer } => "Check whether a proxy answered instead of the source. Otherwise, the source may have changed, and the plugin needs an update",
+        { Kind: PluginFailureKind.NotLoaded } => "It can pass by itself. To not wait, load it again in that program. If it stays, look in the log of that program, and check whether a firewall or a proxy stops it",
         _ => "Look in the log of the plugin",
     };
 }

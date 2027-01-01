@@ -8,7 +8,7 @@ using Yextly.Vardhall.Plugins.V1;
 namespace Yextly.Vardhall.DependencyTrackPlugin;
 
 /// <summary>Offers what Dependency-Track found, and what it did not check.</summary>
-internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub, PreviewReader previews, CveReader cves, PluginList plugins, ILogger<CveFindingsService> logger) : CveFindings.CveFindingsBase
+internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub, PreviewReader previews, CveReader cves, SourceLoads loads, PluginList plugins, ILogger<CveFindingsService> logger) : CveFindings.CveFindingsBase
 {
     public override async Task GetFindings(FindingsRequest request, IServerStreamWriter<FindingsPart> responseStream, ServerCallContext context)
     {
@@ -21,6 +21,8 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         var knowsExploited = isListLoaded == true;
         var (facts, knowsAll) = await cves.ReadAsync(findings, isListLoaded, context.CancellationToken).ConfigureAwait(false);
         var (uncheckedComponents, problem, failure) = await TryReadUncheckedAsync(context.CancellationToken).ConfigureAwait(false);
+
+        var failedLoads = await loads.ReadFailedAsync(context.CancellationToken).ConfigureAwait(false);
 
         Task WriteAsync(FindingsPart part) => responseStream.WriteAsync(part, context.CancellationToken);
 
@@ -43,6 +45,12 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         if (failure != null)
         {
             await WriteAsync(new FindingsPart { Failure = failure }).ConfigureAwait(false);
+        }
+
+        // Not as a problem too: that is for something that passes soon, and the pages count as incomplete until then
+        foreach (var load in failedLoads)
+        {
+            await WriteAsync(new FindingsPart { Failure = load }).ConfigureAwait(false);
         }
 
         foreach (var project in projects)

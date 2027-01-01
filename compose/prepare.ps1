@@ -24,14 +24,17 @@ function Remove-Team([string] $name) {
     }
 }
 
+function Add-Permission($team, [string[]] $permissions) {
+    foreach ($permission in $permissions) {
+        Invoke-RestMethod "$server/permission/$permission/team/$($team.uuid)" -Method Post -Headers $headers -ContentType 'application/json' | Out-Null
+    }
+}
+
 function New-TeamKey([string] $name, [string[]] $permissions) {
     # Nobody can read an old key again
     Remove-Team $name
     $team = Invoke-RestMethod "$server/team" -Method Put -Headers $headers -ContentType 'application/json' -Body (@{ name = $name } | ConvertTo-Json)
-    foreach ($permission in $permissions) {
-        Invoke-RestMethod "$server/permission/$permission/team/$($team.uuid)" -Method Post -Headers $headers -ContentType 'application/json' | Out-Null
-    }
-
+    Add-Permission $team $permissions
     (Invoke-RestMethod "$server/team/$($team.uuid)/key" -Method Put -Headers $headers).key
 }
 
@@ -71,8 +74,15 @@ finally {
     Remove-Team $settingsTeam
 }
 
-if (-not (Test-Path /keys/dependency-track.env)) {
-    $key = New-TeamKey $pluginTeam 'VIEW_PORTFOLIO', 'VIEW_VULNERABILITY', 'VIEW_POLICY_VIOLATION', 'BOM_UPLOAD', 'PROJECT_CREATION_UPLOAD', 'PORTFOLIO_MANAGEMENT_UPDATE'
+$pluginPermissions = 'VIEW_PORTFOLIO', 'VIEW_VULNERABILITY', 'VIEW_POLICY_VIOLATION', 'SYSTEM_CONFIGURATION_READ', 'BOM_UPLOAD', 'PROJECT_CREATION_UPLOAD', 'PORTFOLIO_MANAGEMENT_UPDATE'
+if (Test-Path /keys/dependency-track.env) {
+    # An update can need more than the version that made the key
+    foreach ($team in @(Get-Team $pluginTeam)) {
+        Add-Permission $team ($pluginPermissions | Where-Object { $_ -notin $team.permissions.name })
+    }
+}
+else {
+    $key = New-TeamKey $pluginTeam $pluginPermissions
     Set-Content /keys/dependency-track.env "VARDHALL_DEPENDENCY_TRACK_KEY=$key"
 }
 
