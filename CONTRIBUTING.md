@@ -16,9 +16,20 @@ Everyone follows the [code of conduct](CODE_OF_CONDUCT.md).
 - Commit subjects are short and imperative: `Add npm collector`
 - Never include secrets, real SBOMs, or names of customers and internal systems. Samples are synthetic
 
+## Slow checks
+
+`chart` and `compose` install Vardhall in environments of their own on GitHub, and touch no other system. They take long, so they do not run for every change:
+
+- **A pull request** runs them only when it changes the files of an installation, as `scripts/find-slow-checks.sh` says. Otherwise GitHub shows them as skipped, and that counts as passed
+- **Every night** they run for `main`. So an error in the code can be found one day later
+- **By hand** with "Run workflow" on the page of the workflow "Installation", for any branch
+- **A release** always runs both before it publishes anything
+
 ## Releasing
 
-When all checks of the last commit on `main` are green, tag it and push the tag:
+The last commit on `main` needs green checks, and a green run of the workflow "Installation". When the last one is for an older commit, start it by hand first. Otherwise the release can fail, and its version is lost.
+
+Then tag it and push the tag:
 
 ```bash
 git fetch origin

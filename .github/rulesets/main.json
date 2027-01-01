@@ -33,6 +33,7 @@
           { "context": "binaries (vardhall-linux-arm64)", "integration_id": 15368 },
           { "context": "chart", "integration_id": 15368 },
           { "context": "collectors", "integration_id": 15368 },
+          { "context": "compose", "integration_id": 15368 },
           { "context": "images", "integration_id": 15368 },
           { "context": "lint", "integration_id": 15368 }
         ]
