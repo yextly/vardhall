@@ -3,11 +3,14 @@ using System.Text.RegularExpressions;
 namespace Yextly.Vardhall.Collector.Images;
 
 /// <summary>
-/// The source package that an installed one was built from. Ubuntu and Debian publish vulnerabilities for the source, such as dotnet10, and Syft
-/// names what is installed, such as dotnet-runtime-10.0.
+/// The source package that an installed one was built from. Ubuntu, Debian and Alpine publish vulnerabilities for the source, such as dotnet10, and
+/// Syft names what is installed, such as dotnet-runtime-10.0.
 /// </summary>
 internal sealed partial record SourcePackageName
 {
+    /// <summary>The type of the package URL, such as deb.</summary>
+    public required string Type { get; init; }
+
     /// <summary>Such as ubuntu.</summary>
     public required string Distribution { get; init; }
 
@@ -19,13 +22,13 @@ internal sealed partial record SourcePackageName
     public string? Release { get; init; }
 
     public string Purl =>
-        $"pkg:deb/{Distribution}/{Uri.EscapeDataString(Name)}@{Uri.EscapeDataString(Version)}?arch=source{(Release == null ? "" : $"&distro={Uri.EscapeDataString(Release)}")}";
+        $"pkg:{Type}/{Distribution}/{Uri.EscapeDataString(Name)}@{Uri.EscapeDataString(Version)}?arch=source{(Release == null ? "" : $"&distro={Uri.EscapeDataString(Release)}")}";
 
     /// <summary>The installed package as if it were its own source. That is how it is searched without an addition.</summary>
-    /// <returns>Null for a package that is not from Ubuntu or Debian.</returns>
+    /// <returns>Null for a package that is not from Ubuntu, Debian or Alpine.</returns>
     public static SourcePackageName? FindInstalled(string purl) => Parse(purl)?.Installed;
 
-    /// <returns>Null for a package that is not from Ubuntu or Debian, or without a source of another name.</returns>
+    /// <returns>Null for a package that is not from Ubuntu, Debian or Alpine, or without a source of another name.</returns>
     public static SourcePackageName? FindSource(string purl)
     {
         if (Parse(purl) is not ({ } installed, { Length: > 0 } source))
@@ -40,7 +43,7 @@ internal sealed partial record SourcePackageName
             : (separator > 0) && (separator < source.Length - 1) ? installed with { Name = source[..separator], Version = source[(separator + 1)..] } : null;
     }
 
-    /// <summary>What Ubuntu or Debian publishes the fixes for: the source, or the package itself when it has the name and the version of its source.</summary>
+    /// <summary>What the distribution publishes the fixes for: the source, or the package itself when it has the name and the version of its source.</summary>
     /// <returns>Null also when the source cannot be read.</returns>
     public static SourcePackageName? FindOrigin(string purl) => Parse(purl) is { Source: null, Installed: var installed } ? installed : FindSource(purl);
 
@@ -62,6 +65,7 @@ internal sealed partial record SourcePackageName
 
         var installed = new SourcePackageName
         {
+            Type = match.Groups["type"].Value,
             Distribution = match.Groups["distribution"].Value,
             Name = Uri.UnescapeDataString(match.Groups["name"].Value),
             Version = Uri.UnescapeDataString(match.Groups["version"].Value),
@@ -70,6 +74,6 @@ internal sealed partial record SourcePackageName
         return (installed, Get("upstream"));
     }
 
-    [GeneratedRegex(@"\Apkg:deb/(?<distribution>ubuntu|debian)/(?<name>[^/@?#]+)@(?<version>[^?#]+)(\?(?<qualifiers>[^#]*))?", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\Apkg:((?<type>deb)/(?<distribution>ubuntu|debian)|(?<type>apk)/(?<distribution>alpine))/(?<name>[^/@?#]+)@(?<version>[^?#]+)(\?(?<qualifiers>[^#]*))?", RegexOptions.CultureInvariant)]
     private static partial Regex PackageUrl();
 }
