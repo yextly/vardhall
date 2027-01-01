@@ -46,7 +46,7 @@ Vardhall is away for a moment. An update that also has a new Dependency-Track ca
 
 ## Go back
 
-`helm rollback` brings back the old programs and settings, but **not the old tables.** An old version does not know the tables of a newer one.
+`helm rollback` brings back the old programs and settings, but **not the old tables.** An old version does not know the tables of a newer one, and its hub refuses to start with them.
 
 The tables change before the new programs start. So **also an update that never started can have changed them.** The [README of the chart](../../charts/vardhall/README.md#backup-and-restore) has a command that compares them with the backup from before the update.
 

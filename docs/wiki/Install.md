@@ -84,7 +84,7 @@ gh attestation verify vardhall-linux-x64 --repo yextly/vardhall --signer-workflo
 2. Update the hub, the plugins and the command `vardhall` together. With parts of different versions, [VMs](Commands.md#a-vm) can be shown as applications
 3. **Run `setup` again,** before the hub starts. It brings the tables up to date, and never makes a second administrator
 
-**To go back,** stop the hub, restore the backup, and start all the parts of the version before. That one shows the VMs that Dependency-Track has as applications.
+**To go back,** stop the hub, restore the backup, and start all the parts of the version before. Without the backup, a hub that does not know the new tables refuses to start and changes nothing. Releases up to 0.2.0 do not check this. The version before shows the VMs that Dependency-Track has as applications.
 
 ## Options of the hub
 

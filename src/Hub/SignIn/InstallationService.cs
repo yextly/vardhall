@@ -9,12 +9,17 @@ internal sealed class InstallationService(VardhallDbContext database, AccountSer
 {
     public const string FirstAdministrator = "admin";
 
+    private const string NewerDatabase = "A newer version of Vardhall changed the database. Start that version again, or restore the backup from before the update.";
+
     /// <returns>False when the database was set up before. Then only its tables were brought up to date.</returns>
     public async Task<bool> SetUpAsync(string passwordFile, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(passwordFile);
 
-        await database.UpdateTablesAsync(cancellationToken).ConfigureAwait(false);
+        if (!await database.UpdateTablesAsync(cancellationToken).ConfigureAwait(false))
+        {
+            throw new WebHostException(NewerDatabase);
+        }
 
         var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await using (transaction.ConfigureAwait(false))
@@ -46,7 +51,8 @@ internal sealed class InstallationService(VardhallDbContext database, AccountSer
 
     /// <summary>Says why the host cannot start with this database. Null when it can.</summary>
     public async Task<string?> CheckAsync(CancellationToken cancellationToken) =>
-        (await database.Database.GetPendingMigrationsAsync(cancellationToken).ConfigureAwait(false)).Any() || !await database.Installations.AnyAsync(cancellationToken).ConfigureAwait(false)
+        await database.IsNewerAsync(cancellationToken).ConfigureAwait(false) ? NewerDatabase
+            : (await database.Database.GetPendingMigrationsAsync(cancellationToken).ConfigureAwait(false)).Any() || !await database.Installations.AnyAsync(cancellationToken).ConfigureAwait(false)
             ? "The database is not set up for this version. Run the command \"setup\" first."
             : null;
 
