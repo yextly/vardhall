@@ -1,0 +1,104 @@
+name: Installation
+
+# Installs the chart and the Compose project in environments of their own. That takes long, so not every change does it
+on:
+  # Only for a change of the installation itself, see scripts/find-slow-checks.sh. It starts for all of them, because GitHub would wait
+  # forever for a required check of a workflow that did not start
+  pull_request:
+    branches: [ "main" ]
+  # For all other changes, in the night after they were merged. Also without a change, so that a green run for "main" always means that it was installed
+  schedule:
+    - cron: "17 1 * * *"
+  # Before a release
+  workflow_dispatch:
+  # Called by the release workflow, so a tag cannot publish an installation that does not work
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      chart: ${{ steps.find.outputs.chart }}
+      compose: ${{ steps.find.outputs.compose }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Find the checks that are needed
+        id: find
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            bash scripts/find-slow-checks.sh "$BEFORE" "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'chart=true\ncompose=true\n' | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  chart:
+    needs: changes
+    # Without an answer it runs. GitHub counts a check that did not run as passed
+    if: ${{ !cancelled() && needs.changes.outputs.chart != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the tools
+        run: |
+          mkdir "$RUNNER_TEMP/tools"
+          cd "$RUNNER_TEMP/tools"
+          curl -sSfL --retry 3 --retry-all-errors -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz
+          curl -sSfL --retry 3 --retry-all-errors -o kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          curl -sSfL --retry 3 --retry-all-errors -o kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          curl -sSfL --retry 3 --retry-all-errors -o kubectl https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl
+          sha256sum --check --strict <<'SUMS'
+          6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  helm.tar.gz
+          9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform.tar.gz
+          aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind
+          6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f  kubectl
+          SUMS
+          tar -xzf helm.tar.gz --strip-components=1 linux-amd64/helm
+          tar -xzf kubeconform.tar.gz kubeconform
+          chmod +x kind kubectl
+          echo "$PWD" >> "$GITHUB_PATH"
+
+      - name: Render the chart
+        run: bash tests/chart/render.tests.sh
+
+      # The images of this commit, with a real Dependency-Track that has no internet access
+      - name: Install the chart
+        run: bash tests/chart/install.tests.sh
+
+      - name: Install the chart with its own PostgreSQL and Dependency-Track
+        run: bash tests/chart/included.tests.sh
+
+      # With the scripts of the release, in a registry of its own
+      - name: Publish the chart, install it, and update it
+        run: bash tests/chart/publish.tests.sh
+
+  compose:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.compose != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the Compose project of the trial
+        run: docker compose --file compose/compose.yaml --file compose/online.yaml config --quiet
+
+      # The files and images as a release has them, without the internet. A restore is a part of it
+      - name: Install the Compose project for one server
+        run: bash tests/compose/production.tests.sh

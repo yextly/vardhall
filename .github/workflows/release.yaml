@@ -19,8 +19,11 @@ jobs:
   tests:
     uses: ./.github/workflows/tests.yaml
 
+  installation:
+    uses: ./.github/workflows/installation.yaml
+
   release:
-    needs: tests
+    needs: [tests, installation]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
