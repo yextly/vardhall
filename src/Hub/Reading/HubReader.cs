@@ -703,6 +703,11 @@ internal sealed class HubReader : IDisposable
 
         private string Name(string reason) => reason.Contains(plugin!.Name, StringComparison.Ordinal) ? reason : $"{plugin.Name}: {reason}";
 
+        private static IEnumerable<string> DescribeNotLoaded(List<PluginFailure> causes) =>
+            causes.Where(x => x.Kind == PluginFailureKind.NotLoaded).Select(x => x.Source).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } sources
+                ? [$"{string.Join(" and ", sources)} could not be loaded the last time, so a part of its data can be old or missing."]
+                : [];
+
         public PluginStatus CreateStatus()
         {
             // A copy, because others can write meanwhile
@@ -729,7 +734,7 @@ internal sealed class HubReader : IDisposable
                     : HasSupport && !copy.ContainsKey(PluginContent.SupportDates) ? "Its support dates are still being read."
                     : HasPlatform && !copy.ContainsKey(PluginContent.Retirements) ? "Its entries are still being read."
                     : HasFixes && !copy.ContainsKey(PluginContent.Fixes) ? "Its fixes are still being read."
-                    : (Findings?.Content.Problems ?? []).Concat(Support?.Content.Problems ?? []).Concat(Platform?.Content.Problems ?? []).Concat(Fixes?.Content.Problems ?? []).ToList() is { Count: > 0 } problems ? string.Join(' ', problems)
+                    : (Findings?.Content.Problems ?? []).Concat(Support?.Content.Problems ?? []).Concat(Platform?.Content.Problems ?? []).Concat(Fixes?.Content.Problems ?? []).Concat(DescribeNotLoaded(causes)).ToList() is { Count: > 0 } problems ? string.Join(' ', problems)
                     : causes.Count > 0 ? "It could not read a source of its own the last time." : null,
                 // The oldest one, because a page can need all of them
                 AnsweredAt = new[] { Builds?.ReadAt, Findings?.ReadAt, Support?.ReadAt, Platform?.ReadAt, Fixes?.ReadAt }.Min(),

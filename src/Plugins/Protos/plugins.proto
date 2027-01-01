@@ -100,6 +100,8 @@ enum SourceFailureKind {
   SOURCE_FAILURE_KIND_HTTP_STATUS = 6;
   // It answered, and the content was not what the plugin expects.
   SOURCE_FAILURE_KIND_UNUSABLE_ANSWER = 7;
+  // The plugin reads another program, and that program could not load the source. It decides itself when it tries again.
+  SOURCE_FAILURE_KIND_NOT_LOADED = 8;
 }
 
 message DescribeRequest {}
@@ -359,7 +361,7 @@ message FindingsPart {
     string problem = 5;
     // Better short. A build with a newer SBOM than this answer is shown as not known until the next one.
     Validity validity = 6;
-    // The cause of a problem. There can be one for each source.
+    // The cause of a problem. There can be one for each source. Without a problem, only the page about the plugins shows it.
     SourceFailure failure = 7;
   }
 }

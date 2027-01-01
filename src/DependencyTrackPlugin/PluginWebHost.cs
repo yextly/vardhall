@@ -36,6 +36,7 @@ internal static class PluginWebHost
                 services.AddSingleton(TimeProvider.System);
                 services.AddSingleton<PreviewReader>();
                 services.AddSingleton<CveReader>();
+                services.AddSingleton<SourceLoads>();
                 configure?.Invoke(services);
             },
             endpoints =>

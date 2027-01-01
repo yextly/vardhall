@@ -250,6 +250,7 @@ public sealed class PageTests : BunitContext
             new() { Name = "Overlapping", Contents = [], State = PluginState.Failed, Container = "Plugin container 6", Id = "one", IsAnswerRefused = true, Failures = [failure with { Kind = PluginFailureKind.Timeout }] },
             new() { Name = "Overlapping", Contents = [], State = PluginState.Failed, Container = "Plugin container 6", Id = "two", IsAnswerRefused = true },
             new() { Name = "Fine", Contents = [], State = PluginState.Working, Container = "Plugin container 5" },
+            new() { Name = "Scanner", Contents = [], State = PluginState.OldData, Container = "Plugin container 7", Failures = [failure with { Kind = PluginFailureKind.NotLoaded }] },
         ]);
 
         var page = Render<PluginsPage>();
@@ -262,11 +263,14 @@ public sealed class PageTests : BunitContext
         Assert.Contains("Vardhall got no complete answer from the plugin", page.FindAll(".plugin-details")[1].TextContent, StringComparison.Ordinal);
         Assert.DoesNotContain("log", page.FindAll(".plugin-details")[3].TextContent, StringComparison.Ordinal);
         Assert.Equal(page.FindAll(".plugin-details")[0].Id, page.Find("button[aria-label='Details of Dates']").GetAttribute("aria-controls"));
-        Assert.Equal(["true", "false", "true", "true", "true"], page.FindAll("button[aria-expanded]").Select(x => x.GetAttribute("aria-expanded")));
+        Assert.Equal(["true", "false", "true", "true", "true", "false"], page.FindAll("button[aria-expanded]").Select(x => x.GetAttribute("aria-expanded")));
 
         page.Find("button[aria-label='Details of Makers']").Click();
         Assert.Contains("Old data", page.Markup, StringComparison.Ordinal);
         Assert.Matches("could not read everything from Invented source.*no success.*503.*It can pass by itself", page.FindAll(".plugin-details")[1].TextContent.ReplaceLineEndings(" "));
+
+        page.Find("button[aria-label='Details of Scanner']").Click();
+        Assert.Matches("the program that it reads could not load Invented source.*once a day.*load it again in that program", page.FindAll(".plugin-details")[^1].TextContent.ReplaceLineEndings(" "));
 
         page.Find("button[aria-label='Details of Dates']").Click();
         Assert.DoesNotContain("certificate", page.Markup, StringComparison.Ordinal);
