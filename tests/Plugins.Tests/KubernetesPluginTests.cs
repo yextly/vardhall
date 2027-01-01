@@ -91,6 +91,8 @@ public sealed class KubernetesPluginTests : PluginContractTests, IDisposable
     [InlineData("")]
     [InlineData("deprecated-versions: []")]
     [InlineData("deprecated-versions:\n  - version: [")]
+    [InlineData("deprecated-versions:\n  - version: !!a]b v1")]
+    [InlineData("deprecated-versions:\n  - { version: v1,\nkind: a: b }")]
     [InlineData("deprecated-versions:\n  - text")]
     [InlineData("deprecated-versions:\n  - { version: v1, component: k8s }")]
     [InlineData("deprecated-versions:\n  - { kind: Example, component: k8s }")]

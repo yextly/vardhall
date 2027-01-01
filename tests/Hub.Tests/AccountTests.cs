@@ -103,6 +103,9 @@ public sealed class AccountTests
             Assert.Equal(0L, await database.ReadAsync<long>($"""SELECT count(*) FROM "__EFMigrationsHistory" WHERE "MigrationId" = '{Missing}'"""));
             Assert.False(File.Exists(file));
 
+            failure = await Assert.ThrowsAsync<WebHostException>(() => RunAsync(database, AccountCommands.Recover));
+            Assert.Contains("newer version", failure.Message, StringComparison.Ordinal);
+
             await using var app = WebHost.Create(["--urls", "http://127.0.0.1:0", "--plugins", "http://127.0.0.1:1", "--VARDHALL_DATABASE", database.ConnectionString]);
             failure = await Assert.ThrowsAsync<WebHostException>(() => app.StartAsync(Token));
             Assert.Contains("newer version", failure.Message, StringComparison.Ordinal);

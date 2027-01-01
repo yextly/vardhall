@@ -9,7 +9,7 @@ internal sealed class InstallationService(VardhallDbContext database, AccountSer
 {
     public const string FirstAdministrator = "admin";
 
-    private const string NewerDatabase = "A newer version of Vardhall changed the database. Start that version again, or restore the backup from before the update.";
+    public const string NewerDatabase = "A newer version of Vardhall changed the database. Start that version again, or restore the backup from before the update.";
 
     /// <returns>False when the database was set up before. Then only its tables were brought up to date.</returns>
     public async Task<bool> SetUpAsync(string passwordFile, CancellationToken cancellationToken)
