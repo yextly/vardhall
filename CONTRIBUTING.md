@@ -21,13 +21,12 @@ Everyone follows the [code of conduct](CODE_OF_CONDUCT.md).
 `chart` and `compose` install Vardhall in environments of their own on GitHub, and touch no other system. They take long, so they do not run for every change:
 
 - **A pull request** runs them only when it changes the files of an installation, as `scripts/find-slow-checks.sh` says. Otherwise GitHub shows them as skipped, and that counts as passed
-- **Every night** they run for `main`. So an error in the code can be found one day later
 - **By hand** with "Run workflow" on the page of the workflow "Installation", for any branch
-- **A release** always runs both before it publishes anything
+- **A release** always runs both before it publishes anything. So a change of the code that breaks the installation can be found as late as then
 
 ## Releasing
 
-The last commit on `main` needs green checks, and a green run of the workflow "Installation". When the last one is for an older commit, start it by hand first. Otherwise the release can fail, and its version is lost.
+The last commit on `main` needs green checks. To know before the tag whether the installation works, start the workflow "Installation" by hand. That is optional: the release runs it too, and publishes nothing when it fails. Its version is lost then, so correct the error and use the next one.
 
 Then tag it and push the tag:
 

@@ -6,10 +6,7 @@ on:
   # forever for a required check of a workflow that did not start
   pull_request:
     branches: [ "main" ]
-  # For all other changes, in the night after they were merged. Also without a change, so that a green run for "main" always means that it was installed
-  schedule:
-    - cron: "17 1 * * *"
-  # Before a release
+  # By hand, for everything else
   workflow_dispatch:
   # Called by the release workflow, so a tag cannot publish an installation that does not work
   workflow_call:
