@@ -340,6 +340,12 @@ internal sealed partial record SbomUpload
         {
             while (reader.Read())
             {
+                // Half of a character can only be there in this form, and it is noticed only when somebody reads the text
+                if ((reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName) && reader.ValueIsEscaped)
+                {
+                    _ = reader.GetString();
+                }
+
                 if (++entries > MaximumEntries)
                 {
                     throw new CollectionException($"{subject} has more than {MaximumEntries} entries.");
@@ -358,6 +364,10 @@ internal sealed partial record SbomUpload
         catch (JsonException ex)
         {
             throw new CollectionException($"The SBOM cannot be read: {Show(ex.Message)}", ex);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {Show(ex.Message)}", ex);
         }
     }
 

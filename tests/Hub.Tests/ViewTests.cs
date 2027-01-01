@@ -49,6 +49,10 @@ public sealed class ViewTests : IAsyncLifetime
     [InlineData("debian-archive-keyring")]
     [InlineData("ubuntu-pro-client")]
     [InlineData("go-sqlite3")]
+    [InlineData("osv-scanner")]
+    [InlineData("cve-bin-tool")]
+    [InlineData("snyk-docker-plugin")]
+    [InlineData("ghsa-tool")]
     public async Task APackageWithTheNameOfADistributionIsNoNumber(string name)
     {
         Hub.AddComponent(Hub.AddBuild("CONTAINER", "small", "1"), name, "1.0", $"pkg:deb/ubuntu/{name}@1.0");
@@ -62,7 +66,21 @@ public sealed class ViewTests : IAsyncLifetime
     [Theory]
     [InlineData("GO-2024-2687")]
     [InlineData("go-2024-2687")]
-    public async Task ANumberOfGoIsSearchedAsANumber(string number)
+    [InlineData("CVE-2026-1")]
+    [InlineData("OSV-2020-111")]
+    [InlineData("GHSA-aaaa-bbbb-cccc")]
+    [InlineData("SNYK-JS-EXAMPLE-567746")]
+    [InlineData("sonatype-2020-1234")]
+    [InlineData("MAL-2024-1234")]
+    [InlineData("PYSEC-2021-12")]
+    [InlineData("RUSTSEC-2021-0001")]
+    [InlineData("JVNDB-2021-001234")]
+    [InlineData("VULNDB-12345")]
+    [InlineData("USN-5432-1")]
+    [InlineData("DSA-5432-1")]
+    [InlineData("DLA-3432-1")]
+    [InlineData("UBUNTU-CVE-2026-5")]
+    public async Task ANumberIsSearchedAsANumber(string number)
     {
         var search = (await _host.GetAsync<SearchResult>($"search?q={number}")).Content;
 

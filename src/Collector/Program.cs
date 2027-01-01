@@ -82,7 +82,8 @@ static int Enrich(FileInfo sbom, FileInfo output, DirectoryInfo? root)
     {
         var content = File.ReadAllBytes(sbom.FullName);
         // The file of an earlier run must not pass for the result of this one. But both options can name the same file, and that one is kept when it cannot be used
-        if (!IsCopy(output, content))
+        var isCopy = IsCopy(output, content);
+        if (!isCopy)
         {
             output.Delete();
         }
@@ -90,7 +91,7 @@ static int Enrich(FileInfo sbom, FileInfo output, DirectoryInfo? root)
         var bom = ImageBomEnricher.Read(content);
         var enrichment = SbomEnrichment.Apply(bom, root);
 
-        File.WriteAllBytes(output.FullName, ImageBomEnricher.Write(bom));
+        Write(output, ImageBomEnricher.Write(bom), isCopy ? content : null);
 
         foreach (var line in enrichment.Describe().DefaultIfEmpty("No name was missing"))
         {
@@ -103,6 +104,43 @@ static int Enrich(FileInfo sbom, FileInfo output, DirectoryInfo? root)
     {
         Console.Error.WriteLine($"No SBOM was written. {ex.Message}");
         return 1;
+    }
+}
+
+// On a full disk, the file can be the only copy of the SBOM. So it is not emptied first, and on most file systems its place stays reserved until the result is there
+static void Write(FileInfo file, byte[] content, byte[]? earlier)
+{
+    using var stream = new FileStream(file.FullName, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read, bufferSize: 0);
+    try
+    {
+        stream.Write(content);
+        // A network disk can say only now that it is full
+        stream.Flush(flushToDisk: true);
+        stream.SetLength(content.Length);
+    }
+    catch (Exception failure)
+    {
+        if (earlier == null)
+        {
+            stream.Dispose();
+            file.Delete();
+        }
+        else
+        {
+            try
+            {
+                stream.Position = 0;
+                stream.Write(earlier);
+                stream.SetLength(earlier.Length);
+                stream.Flush(flushToDisk: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException($"{file.FullName} is damaged now, because its old content could not be written back. Make it again. {failure.Message}", failure);
+            }
+        }
+
+        throw;
     }
 }
 
