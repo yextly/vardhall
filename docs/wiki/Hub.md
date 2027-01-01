@@ -12,17 +12,34 @@ Nobody else needs an address or a key of Dependency-Track, except for [`vardhall
 | Package registries | None | They would receive the name of every package, the internal ones included |
 | Analyzers | Only the internal one | The others send component names to outside services |
 | Usage data | Off | |
-| Vulnerability sources | NVD, and OSV for NuGet, npm and Ubuntu with aliases | NVD alone does not know packages by their name |
+| Vulnerability sources | NVD, and OSV with aliases, for the [packages below](#which-packages-are-compared) | NVD alone does not know packages by their name |
 | Daily figures | Kept for 7 days | They are most of the storage. Trends are lost after that |
 | Obsolete entries | Deleted after 30 days | See [what stays checked](Environment-SBOMs.md#what-stays-checked) |
 | Policies | Three with the state "warn", and one with "info" | Dependency-Track shows a component it could not check like a safe one. The three report it. The fourth names what no public source can know, such as your own projects. [Bundles](Bundle-SBOMs.md) are left out, because their content has SBOMs of its own |
 
 ### Which packages are compared
 
-**Only NuGet, npm and Ubuntu packages are compared by their name.** For others, such as Python or Debian, first add the ecosystem, such as `PyPI` or `Debian`, to `ecosystems` in the settings. Without it, little or nothing is found in them,
+**Only these packages are compared by their name:**
+
+- Libraries: NuGet, npm, Java (`Maven`), Python (`PyPI`) and Go
+- Packages of an operating system: Ubuntu, Debian and Alpine
+
+For others, such as Rust, first add [the ecosystem](https://osv-vulnerabilities.storage.googleapis.com/ecosystems.txt), such as `crates.io`, to `ecosystems` in the settings. Without it, little or nothing is found in them,
 **and no page says that they were not checked.** The same is true for a package whose name is not the one that the source uses.
 
-The other numbers of a vulnerability, such as GHSA for a CVE, are known only with `aliasSyncEnabled`, which these settings turn on.
+Loading these takes about ten minutes the first time, most of it for Ubuntu, and NVD comes on top. Remove from the list what you do not have.
+
+**Java, Python, Go, Debian and Alpine are in the list only after 0.2.0.** What an update brings:
+
+- With a Dependency-Track of your own: nothing, until you run [`vardhall configure`](Commands.md#configure) with the new file
+- With a list of your own, such as in `dependencyTrack.settings` or `own/dependency-track.json`: nothing. Add what you need
+- With the Helm chart or the Compose project for one server, when you installed it from the source before: the new list by itself
+
+The new kinds are loaded at 03:00 UTC, and the builds that are there get their new vulnerabilities within about a day after that.
+
+**Problems of Ubuntu, Debian and Alpine have numbers of their own,** such as `UBUNTU-CVE-2024-2511`. Dependency-Track 5.2.3 does not connect them to `CVE-2024-2511`. So the search for the CVE does not find these packages, and no page says when attackers use the problem.
+
+For libraries, the other numbers of a vulnerability, such as GHSA for a CVE, are known only with `aliasSyncEnabled`, which these settings turn on.
 
 ## Upload without the command
 

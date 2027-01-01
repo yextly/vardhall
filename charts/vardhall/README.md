@@ -41,7 +41,7 @@ kubectl --namespace vardhall exec vardhall-hub-0 --container hub -- dotnet vardh
 
 The log of the setup names a file with a first password. Ignore it: nobody can read that file here.
 
-The vulnerabilities load by themselves, which takes about 15 minutes. What is uploaded before that has fewer findings until the next night.
+The vulnerabilities load by themselves, which takes 15 to 20 minutes. What is uploaded before that has fewer findings until the next night.
 
 ## Secrets
 
@@ -304,6 +304,8 @@ Measured with the default settings on a computer with 4 processors, with 100 ima
 | PostgreSQL | 110 MB, 0.1 processors | 140 MB, 1 processor | 110 MB, 0.5 processors | 3.8 GB |
 | Plugin for Dependency-Track | 210 MB | 20 MB | 40 MB, 0.06 processors | |
 | Each other plugin | 30 MB | 30 MB | 30 MB | |
+
+That was with the vulnerabilities of NuGet, npm and Ubuntu. Java, Python, Go, Debian and Alpine are loaded too since then, and make the first load about two minutes longer. On a test server with all of them, Dependency-Track used up to 2 GB in all during that load, also counting what it can give back.
 
 The processors are the most of 15 seconds, but without work they are the average. Once an hour, PostgreSQL needs almost all 4 for about a minute.
 

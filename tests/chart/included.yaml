@@ -11,7 +11,7 @@ dependencyTrack:
   settings:
     registries: [NUGET/invented]
     extensions:
-      vuln-data-source/osv: { ecosystems: [NuGet, Debian] }
+      vuln-data-source/osv: { ecosystems: [NuGet, crates.io] }
   image: registry.example.com:5000/mirror/dependency-track:5.2.3
   storage: { size: 5Gi, className: fast }
   resources:

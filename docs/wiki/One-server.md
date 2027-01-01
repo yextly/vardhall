@@ -108,7 +108,7 @@ The last three are only for the included Dependency-Track. An option of its addr
 
 **Dependency-Track:** it has to be 5.1 or later. Write `VARDHALL_DEPENDENCY_TRACK_INSTALL=false` and `VARDHALL_DEPENDENCY_TRACK_ADDRESS=https://dependency-track.example.com` into `.env`, and an API key into `own/dependency-track/reading-key`, with [these permissions](Plugins.md#the-plugin-for-dependency-track). Vardhall changes no setting there, so this is yours:
 
-- [ ] Run [`vardhall configure`](Commands.md#configure) on it **before anything is uploaded,** and again after each of its updates. Otherwise it sends the names of your packages to public registries
+- [ ] Run [`vardhall configure`](Commands.md#configure) on it **before anything is uploaded,** and again after each of its updates. Otherwise it sends the names of your packages to public registries. Run it after an update of Vardhall too, with the new file, because the recommended settings can change
 - [ ] The key for `configure` is another one, and is not stored here
 - [ ] Use `https://`. **With `http://`, the network can read the key and your SBOMs**
 - [ ] Look at its notifications, and at other programs that are connected to it. They can send names too

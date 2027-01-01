@@ -48,7 +48,8 @@ dependencyTrack:
   # Your own Dependency-Track: required, with the key "reading-key", an API key that cannot change settings
   existingSecret: ""
   # Changes of the recommended settings, which are in files/dependency-track.json, such as
-  # { extensions: { vuln-data-source/osv: { ecosystems: [NuGet, npm, Ubuntu, Debian] } } }
+  # { extensions: { vuln-data-source/osv: { ecosystems: [NuGet, npm, Ubuntu] } } }
+  # A list replaces the recommended one, so name everything that you need.
   # They are applied by themselves. Not for your own Dependency-Track
   settings: {}
   # The chart is tested only with this version. Another one can send names of packages to others: templates/dependency-track.yaml says

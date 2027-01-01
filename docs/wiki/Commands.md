@@ -32,9 +32,9 @@ vardhall complete --sbom image.cdx.json --out image.cdx.json
 - It adds the nuget.org name of a .NET runtime that a Linux distribution built, and the source packages of Ubuntu, Debian and Alpine. The original entries stay
 - It removes NuGet names that cannot exist, which Syft guesses from the product name of a file. These libraries count as not identified
 - `SYFT_FILE_METADATA_SELECTION=none` leaves out the list of every single file. Nothing is found in it, and it takes a lot of storage
-- The [recommended settings](#configure) load the vulnerabilities of Ubuntu, which is about 1 GB the first time. For Debian or Alpine, add `Debian` or `Alpine` to `ecosystems` there.
+- The [recommended settings](#configure) load the vulnerabilities of Ubuntu, Debian and Alpine. Ubuntu alone is about 1 GB the first time.
   Packages of Alpine "edge" are not compared, only those of its releases.
-  Do not name a single release, such as `Ubuntu:24.04:LTS`: those files are old or missing, and a missing one stops Dependency-Track 5.2.3 from loading the rest
+  In `ecosystems`, do not name a single release, such as `Ubuntu:24.04:LTS`: those files are old or missing, and a missing one stops Dependency-Track 5.2.3 from loading the rest
 
 ### A VM
 
@@ -57,7 +57,7 @@ vardhall upload --sbom web-01.cdx.json --type vm --name web-01 --hub https://var
 - **Leave out more when you have it:** container disks in another folder, such as the one that `docker info --format '{{.DockerRootDir}}'` prints, backups, and network drives. Each path starts with `./`
 - Repeat it, such as every night, because the packages change. **Without a new upload, the pages say that the SBOM is old,** 30 days [by default](Limits.md) after it was made or last imported
 - **[Link](#link) it to its environment,** such as with `vardhall link environments/contoso/test vms/web-01`. Without that, it is in use, but nobody knows where: the pages say "No known environment"
-- **Only packages of Ubuntu are compared with the recommended settings.** A server with Debian or another distribution shows 0 vulnerabilities until you [add its ecosystem](Hub.md#which-packages-are-compared)
+- **Of the systems, only Ubuntu, Debian and Alpine are compared with the recommended settings.** A server with another distribution shows few or no vulnerabilities until you [add its ecosystem](Hub.md#which-packages-are-compared)
 - Compare the number of packages once with `dpkg --list` or `rpm --query --all`
 - Windows servers were not tried
 
@@ -102,6 +102,7 @@ vardhall configure --settings config/dependency-track.json --dependency-track ht
 
 - Remove `--dry-run` to apply them. A second run changes only what is different
 - **Run it again after every upgrade of Dependency-Track,** before the next upload. A new version can add a registry that is on
+- Run it after an update of Vardhall too, with the new file, because the recommended settings can change. When you have a changed copy, make your changes in the new file again
 - **Obsolete entries are deleted after 30 days** with these settings. On a Dependency-Track that is in use, look at its inactive entries first
 - Copy [the file](../../config/dependency-track.json) and change it. `registries` lists the package registries that may be asked, and all others are switched off. The rest changes only what it names
 - It does not look at notifications or other programs that are connected to Dependency-Track. They can send names too

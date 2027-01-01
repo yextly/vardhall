@@ -274,6 +274,8 @@ public sealed class ConfigureCommandTests : IDisposable
         // The names are how Vardhall finds them again
         Assert.All(settings.Policies, x => Assert.True(x.Name.StartsWith(FindingReader.NotCheckedPolicy, StringComparison.Ordinal) || x.Name.StartsWith(FindingReader.NoPublicSourcePolicy, StringComparison.Ordinal)));
         Assert.Contains(KeyValuePair.Create("telemetry/submission.enabled", "false"), settings.Properties);
+        // As OSV writes them. A wrong name stops Dependency-Track 5.2.3 from loading the ones after it
+        Assert.Equal("""["NuGet","npm","Maven","PyPI","Go","Ubuntu","Debian","Alpine"]""", settings.Extensions.Single(x => x.Key == "vuln-data-source/osv").Value["ecosystems"]!.ToJsonString());
         // Everything in Dependency-Track 5.2.3 that sends names to others
         Assert.Equal(
             ["vuln-analyzer/checkmarx", "vuln-analyzer/oss-index", "vuln-analyzer/snyk", "vuln-analyzer/trivy", "vuln-analyzer/vuln-db"],
