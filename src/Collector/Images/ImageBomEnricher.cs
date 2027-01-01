@@ -5,7 +5,7 @@ using Yextly.Vardhall.Collector.Uploads;
 
 namespace Yextly.Vardhall.Collector.Images;
 
-/// <summary>Adds what vulnerability data needs to the CycloneDX SBOM that another tool wrote. Only package URLs that cannot be right are removed.</summary>
+/// <summary>Adds what vulnerability data needs to the CycloneDX SBOM that another tool wrote. Only package URLs that cannot be right are removed, and the second description of a kernel.</summary>
 internal static class ImageBomEnricher
 {
     public const string AliasProperty = "vardhall:alias-of";
@@ -28,6 +28,9 @@ internal static class ImageBomEnricher
     /// <param name="root">See <see cref="SnapPackages.AddReleases"/>.</param>
     /// <param name="today">See <see cref="SnapPackages.AddReleases"/>.</param>
     public static SnapPackages AddSnapReleases(JsonObject bom, DirectoryInfo? root, DateOnly today) => Change(bom, x => SnapPackages.AddReleases(x, root, today));
+
+    /// <summary>See <see cref="KernelEntries.RemoveRepeated"/>.</summary>
+    public static (IReadOnlyList<string> Versions, int Count) RemoveRepeatedKernels(JsonObject bom, DateOnly today) => Change(bom, x => KernelEntries.RemoveRepeated(x, today));
 
     private static T Change<T>(JsonObject bom, Func<JsonObject, T> change)
     {

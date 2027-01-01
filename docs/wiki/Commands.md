@@ -32,6 +32,7 @@ vardhall enrich --sbom image.cdx.json --out image.cdx.json
 ```
 
 - It adds the nuget.org name of a .NET runtime that a Linux distribution built, and the source packages of Ubuntu, Debian and Alpine. The original entries stay
+- It leaves out the second description of an Ubuntu kernel, see [a VM](#a-vm)
 - It removes NuGet names that cannot exist, which Syft guesses from the product name of a file. These libraries count as not identified
 - `SYFT_FILE_METADATA_SELECTION=none` leaves out the list of every single file. Nothing is found in it, and it takes a lot of storage
 - The [recommended settings](#configure) load the vulnerabilities of Ubuntu, Debian and Alpine. Ubuntu alone is about 1 GB the first time.
@@ -60,7 +61,11 @@ vardhall upload --sbom web-01.cdx.json --type vm --name web-01 --hub https://var
 - **`--root /` is for snaps.** Syft does not write from which release of Ubuntu the packages inside a snap are, and then problems that were fixed long ago are reported for them. `enrich` reads it in `/snap`.
   Without the option, it knows the release only for the base snaps of Ubuntu, such as `core22`, and names the others.
   A snap with a release out of standard support, such as `core20`, gets none: for these, Ubuntu names the fixes as those of Ubuntu Pro, and Dependency-Track 5.2.3 would not find them
-- **Problems that Ubuntu fixes only for Ubuntu Pro are not found** in packages with a release, those of the server included, because Dependency-Track 5.2.3 cannot compare them. In a release that is still supported, these are some packages of "universe"
+- **The kernel of Ubuntu is there once.** Syft also lists the file in `/boot` and its modules, about 6,000. They are compared with the original Linux, which does not know what Ubuntu fixed. `enrich` leaves them out when the package for exactly this kernel is there, such as `linux-modules-7.0.0-1024-azure`.
+  **Both stay when its problems could be missed otherwise,** and then there are false alarms: with a release out of standard support, with the kernels that only Ubuntu Pro has, such as those for FIPS, with a kernel that is not from Ubuntu or that Vardhall does not know yet, with one that stayed after an upgrade to another release, and with other distributions.
+  A kernel that you built from the source of Ubuntu counts as the one of Ubuntu, with the version that you gave it.
+  Modules from other packages stay too, such as ZFS and the drivers of NVIDIA
+- **Problems that Ubuntu fixes only for Ubuntu Pro are not found** in packages with a release, those of the server included, because Dependency-Track 5.2.3 cannot compare them. In a release that is still supported, these are some packages of "universe", and the kernels that only Ubuntu Pro has
 - Repeat it, such as every night, because the packages change. **Without a new upload, the pages say that the SBOM is old,** 30 days [by default](Limits.md) after it was made or last imported
 - **[Link](#link) it to its environment,** such as with `vardhall link environments/contoso/test vms/web-01`. Without that, it is in use, but nobody knows where: the pages say "No known environment"
 - **Of the systems, only Ubuntu, Debian and Alpine are compared with the recommended settings.** A server with another distribution shows few or no vulnerabilities until you [add its ecosystem](Hub.md#which-packages-are-compared)
