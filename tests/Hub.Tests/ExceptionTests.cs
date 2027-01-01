@@ -291,6 +291,26 @@ public sealed class ExceptionTests : IAsyncLifetime
         Assert.Equal((2, 1), (list.Total, list.Covered));
     }
 
+    [Theory]
+    [InlineData(0.05, 0)]
+    [InlineData(0.1, 1)]
+    [InlineData(null, 1)]
+    public async Task TheLikelihoodOfADistributionIsTheOneOfItsCveNumber(double? likelihood, int expected)
+    {
+        AddFinding(AddBuild("Orders", "1", tags: "env:east"), "DEBIAN-CVE-2026-1", likelihood: null);
+        _host.Hub.Attacked["CVE-2026-1"] = false;
+        if (likelihood is { } known)
+        {
+            _host.Hub.Likelihoods["CVE-2026-1"] = known;
+        }
+
+        await MakeAsync(Good);
+
+        var list = await GetFindingsAsync("");
+
+        Assert.Equal((expected, 1 - expected), (list.Total, list.Covered));
+    }
+
     [Fact]
     public async Task OneSourceWithALikelihoodIsEnough()
     {

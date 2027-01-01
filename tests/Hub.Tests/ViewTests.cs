@@ -85,11 +85,13 @@ public sealed class ViewTests : IAsyncLifetime
         // Only the distribution reports this one
         Hub.AddFinding(server, Hub.AddComponent(server, "ink", "1.0", "pkg:deb/ubuntu/ink@1.0?arch=source"), "UBUNTU-CVE-2026-6", source: "OSV");
         Hub.Attacked["CVE-2026-6"] = true;
+        Hub.Likelihoods["CVE-2026-6"] = 0.9;
         Hub.Vulnerabilities["OSV/UBUNTU-CVE-2026-5"] = ([], [server]);
 
         // Both are one problem, also under a link from before
         var rows = (await _host.GetAsync<FindingList>("vulnerabilities?take=100")).Content.Items.OrderBy(x => x.Vulnerability, StringComparer.Ordinal).ToList();
         Assert.Equal([("CVE-2026-5", true), ("CVE-2026-6", true)], rows.Select(x => (x.Vulnerability, x.IsExploited)));
+        Assert.Equal(0.9, rows[1].Likelihood);
         var row = rows[0];
         foreach (var number in new[] { "CVE-2026-5", "UBUNTU-CVE-2026-5" })
         {

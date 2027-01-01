@@ -69,6 +69,7 @@ internal static class FindingReader
             names.Add(unlinked);
         }
 
+        var (isExploited, likelihood) = ReadThreat(node);
         return new Vulnerability
         {
             Id = Vulnerability.ChooseId(names),
@@ -80,8 +81,8 @@ internal static class FindingReader
             Description = DependencyTrackClient.GetText(node, "description"),
             Severity = DependencyTrackClient.GetText(node, "severity"),
             Score = GetNumber(node, "cvssV4Score") ?? GetNumber(node, "cvssV3BaseScore") ?? GetNumber(node, "cvssV2BaseScore"),
-            IsExploited = (node["isKev"] as JsonValue)?.TryGetValue<bool>(out var isExploited) == true ? isExploited : null,
-            Likelihood = GetNumber(node, "epssScore"),
+            IsExploited = isExploited,
+            Likelihood = likelihood,
         };
     }
 
@@ -100,6 +101,10 @@ internal static class FindingReader
     }
 
     public static bool IsIdentified(ComponentName component, JsonNode? node) => (component.Purl != null) || !string.IsNullOrEmpty(DependencyTrackClient.GetText(node, "cpe"));
+
+    /// <summary>Whether attackers use a vulnerability, and how likely that is. Its record has the same fields as a finding.</summary>
+    public static (bool? IsExploited, double? Likelihood) ReadThreat(JsonNode vulnerability) =>
+        ((vulnerability["isKev"] as JsonValue)?.TryGetValue<bool>(out var isExploited) == true ? isExploited : null, GetNumber(vulnerability, "epssScore"));
 
     private static double? GetNumber(JsonNode node, string name) => (node[name] as JsonValue)?.TryGetValue<double>(out var number) == true ? number : null;
 

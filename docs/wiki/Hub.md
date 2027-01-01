@@ -40,8 +40,7 @@ The new kinds are loaded at 03:00 UTC, and the builds that are there get their n
 **Problems of Ubuntu, Debian and Alpine have numbers of their own,** such as `UBUNTU-CVE-2024-2511`. Dependency-Track 5.2.3 does not connect them to `CVE-2024-2511`, but Vardhall does:
 
 - The pages show them under the CVE number, and the search finds them under both
-- Vardhall asks Dependency-Track whether attackers use the CVE number
-- **The likelihood is known only when another source reports the same CVE number.** Without it, no [rule](Rules.md) and no exception hides the problem
+- Vardhall asks Dependency-Track whether attackers use the CVE number, and how likely that is. That is one small request for each CVE number, at most once an hour
 - New ones often have no severity yet. No rule hides them then, but the same CVE number of another source is judged by its own severity
 - Announcements such as `DSA-5764-1` or `USN-6663-1` do not have the CVE number in their own. They stay apart, and nobody says when attackers use them
 

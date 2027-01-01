@@ -109,6 +109,34 @@ public sealed class RuleTests : IAsyncLifetime
         Assert.Equal((severity == "LOW") && (likelihood == null || isExploited == null) ? 1 : 0, (await GetRuleAsync()).MissingValues);
     }
 
+    /// <summary>Dependency-Track has neither value for the number of a distribution. They come from its CVE number.</summary>
+    [Theory]
+    [InlineData("LOW", 0.001, false, 1, false)]
+    [InlineData("LOW", null, false, 0, false)]
+    [InlineData("LOW", 0.001, true, 0, true)]
+    // Dependency-Track does not have the CVE number
+    [InlineData("LOW", null, null, 0, false)]
+    [InlineData("UNASSIGNED", 0.001, false, 0, false)]
+    [InlineData("HIGH", 0.05, false, 0, true)]
+    public async Task ADistributionIsJudgedByItsCveNumber(string severity, double? likelihood, bool? isAttacked, int expected, bool isUrgent)
+    {
+        AddFinding(AddBuild(), $"UBUNTU-{Number}", severity, likelihood: null, source: "OSV");
+        if (isAttacked is { } value)
+        {
+            _host.Hub.Attacked[Number] = value;
+        }
+
+        if (likelihood is { } known)
+        {
+            _host.Hub.Likelihoods[Number] = known;
+        }
+
+        await SetAsync(CheckMode.On);
+
+        Assert.Equal((1 - expected, expected), await CountAsync());
+        Assert.Equal(isUrgent, Assert.Single((await GetListAsync(expected == 1 ? "&setAside=true" : "")).Items).IsUrgent);
+    }
+
     [Theory]
     [InlineData("HIGH", 0.001, false)]
     [InlineData("LOW", 0.02, false)]
@@ -589,10 +617,10 @@ public sealed class RuleTests : IAsyncLifetime
 
     private JsonObject AddBuild() => _host.Hub.AddBuild("APPLICATION", "Orders", "1", tags: "env:test");
 
-    private JsonObject AddFinding(JsonObject build, string number = Number, string severity = "LOW", double? likelihood = 0.001)
+    private JsonObject AddFinding(JsonObject build, string number = Number, string severity = "LOW", double? likelihood = 0.001, string source = "NVD")
     {
         var component = _host.Hub.Server.Components[FakeHub.GetId(build)].FirstOrDefault() ?? _host.Hub.AddComponent(build, "Quill", "1.0", Quill);
-        return _host.Hub.AddFinding(build, component, number, severity, likelihood: likelihood);
+        return _host.Hub.AddFinding(build, component, number, severity, source: source, likelihood: likelihood);
     }
 
     private void ReadAgain() => _host.Time.Now += HubReader.Lifetime + TimeSpan.FromSeconds(1);
