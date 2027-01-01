@@ -29,11 +29,12 @@ syft my-image --output cyclonedx-json=image.cdx.json
 vardhall complete --sbom image.cdx.json --out image.cdx.json
 ```
 
-- It adds the nuget.org name of a .NET runtime that a Linux distribution built, and the source packages of Ubuntu and Debian. The original entries stay
+- It adds the nuget.org name of a .NET runtime that a Linux distribution built, and the source packages of Ubuntu, Debian and Alpine. The original entries stay
 - It removes NuGet names that cannot exist, which Syft guesses from the product name of a file. These libraries count as not identified
 - `SYFT_FILE_METADATA_SELECTION=none` leaves out the list of every single file. Nothing is found in it, and it takes a lot of storage
-- The [recommended settings](#configure) load the vulnerabilities of Ubuntu, which is about 1 GB the first time. For Debian, add `Debian` to `ecosystems` there. Do not name a single release, such as
-  `Ubuntu:24.04:LTS`: those files are old or missing, and a missing one stops Dependency-Track 5.2.3 from loading the rest
+- The [recommended settings](#configure) load the vulnerabilities of Ubuntu, which is about 1 GB the first time. For Debian or Alpine, add `Debian` or `Alpine` to `ecosystems` there.
+  Packages of Alpine "edge" are not compared, only those of its releases.
+  Do not name a single release, such as `Ubuntu:24.04:LTS`: those files are old or missing, and a missing one stops Dependency-Track 5.2.3 from loading the rest
 
 ### A VM
 

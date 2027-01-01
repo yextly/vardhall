@@ -121,7 +121,9 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
     [InlineData("pkg:deb/ubuntu/quill@2.0-1?arch=source&distro=ubuntu-24.04", "ubuntu-24.04 quill 2.0-1")]
     [InlineData("pkg:deb/ubuntu/quill-bin@1%3A2.0-1?arch=amd64&distro=ubuntu-24.04&upstream=quill%402.0-1", "ubuntu-24.04 quill 2.0-1")]
     [InlineData("pkg:deb/ubuntu/quill-bin@2.0-1?distro=ubuntu-24.04&upstream=quill", "ubuntu-24.04 quill 2.0-1")]
+    [InlineData("pkg:apk/alpine/quill-libs@2.0-r1?arch=x86_64&distro=alpine-3.17.0&upstream=quill", "alpine-3.17.0 quill 2.0-r1")]
     // Nothing is guessed
+    [InlineData("pkg:apk/alpine/quill-libs@2.0-r1?distro=ubuntu-24.04&upstream=quill", null)]
     [InlineData("pkg:deb/ubuntu/quill-bin@2.0-1?distro=ubuntu-24.04&upstream=quill%40", null)]
     [InlineData("pkg:deb/ubuntu/quill@2.0-1?arch=amd64", null)]
     [InlineData("pkg:deb/ubuntu/quill@2.0-1?distro=debian-13", null)]

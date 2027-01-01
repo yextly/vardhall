@@ -14,7 +14,7 @@ internal static class ImageBomCompleter
     /// <returns>The package URLs added.</returns>
     public static IReadOnlyList<string> AddRuntimeNames(JsonObject bom) => Change(bom, Add);
 
-    /// <summary>Lists the source package of each installed package of Ubuntu or Debian, once for all that were built from it.</summary>
+    /// <summary>Lists the source package of each installed package of Ubuntu, Debian or Alpine, once for all that were built from it.</summary>
     /// <returns>The source packages added.</returns>
     public static IReadOnlyList<SourcePackageName> AddSourcePackages(JsonObject bom) => Change(bom, AddSources);
 
