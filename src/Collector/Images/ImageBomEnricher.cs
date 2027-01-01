@@ -6,7 +6,7 @@ using Yextly.Vardhall.Collector.Uploads;
 namespace Yextly.Vardhall.Collector.Images;
 
 /// <summary>Adds what vulnerability data needs to the CycloneDX SBOM that another tool wrote. Only package URLs that cannot be right are removed.</summary>
-internal static class ImageBomCompleter
+internal static class ImageBomEnricher
 {
     public const string AliasProperty = "vardhall:alias-of";
 
@@ -60,15 +60,17 @@ internal static class ImageBomCompleter
         throw new CollectionException("The file is not a CycloneDX SBOM in JSON.");
     }
 
+    /// <param name="bom">The SBOM.</param>
+    /// <param name="isIndented">Whether people can read it. It is larger then.</param>
     /// <exception cref="CollectionException">A text in it is damaged, which .NET notices only now.</exception>
-    public static byte[] Write(JsonObject bom)
+    public static byte[] Write(JsonObject bom, bool isIndented = true)
     {
         ArgumentNullException.ThrowIfNull(bom);
 
         try
         {
             using var stream = new MemoryStream();
-            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = isIndented, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
             {
                 bom.WriteTo(writer);
             }

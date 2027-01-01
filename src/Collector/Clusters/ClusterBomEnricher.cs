@@ -6,7 +6,7 @@ using Yextly.Vardhall.Collector.Uploads;
 namespace Yextly.Vardhall.Collector.Clusters;
 
 /// <summary>Adds the published names of Kubernetes and containerd to the SBOM that Trivy wrote about a cluster, and marks the parts without one as not identified. Nothing is removed.</summary>
-internal static class ClusterBomCompleter
+internal static class ClusterBomEnricher
 {
     /// <summary>Whether a cluster is what the SBOM describes.</summary>
     public static bool IsCluster(JsonObject bom)
@@ -29,11 +29,11 @@ internal static class ClusterBomCompleter
         ArgumentNullException.ThrowIfNull(bom);
 
         // Another run changes something exactly when a name or a mark is missing
-        var completed = (JsonObject)bom.DeepClone();
-        AddPublishedNames(completed);
-        if (!JsonNode.DeepEquals(completed, bom))
+        var enriched = (JsonObject)bom.DeepClone();
+        AddPublishedNames(enriched);
+        if (!JsonNode.DeepEquals(enriched, bom))
         {
-            throw new CollectionException("This SBOM of a cluster has not the names under which vulnerabilities are published. Run \"vardhall complete\" on it first.");
+            throw new CollectionException("This SBOM of a cluster has not the names under which vulnerabilities are published. Run \"vardhall enrich\" on it first.");
         }
     }
 
@@ -61,7 +61,7 @@ internal static class ClusterBomCompleter
         }
 
         // The cluster itself is the subject, and not in the list
-        var all = ImageBomCompleter.Flatten(components).ToList();
+        var all = ImageBomEnricher.Flatten(components).ToList();
         var purls = (bom["metadata"]?["component"] is JsonObject subject ? all.Prepend(subject) : all).Select(x => x["purl"]?.GetValue<string>()).OfType<string>().ToList();
 
         // In the SBOM of a container, containerd is only a library
@@ -97,7 +97,7 @@ internal static class ClusterBomCompleter
                 ["version"] = part.Version,
                 ["cpe"] = part.Cpe,
                 ["purl"] = part.Purl,
-                ["properties"] = new JsonArray(new JsonObject { ["name"] = ImageBomCompleter.AliasProperty, ["value"] = purl }),
+                ["properties"] = new JsonArray(new JsonObject { ["name"] = ImageBomEnricher.AliasProperty, ["value"] = purl }),
             });
             added.Add(part.Purl);
         }

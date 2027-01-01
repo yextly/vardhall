@@ -53,7 +53,7 @@ internal static class UploadCommand
         };
         var hub = VardhallConnection.CreateOption("Uploading SBOMs");
 
-        var command = new Command("upload", "Uploads an SBOM to the hub and waits until it is imported") { sbom, name, version, type, latest, line, contains, hub };
+        var command = new Command("upload", "Adds the missing names to an SBOM, as enrich does, uploads it to the hub and waits until it is imported") { sbom, name, version, type, latest, line, contains, hub };
         command.SetAction((result, cancellationToken) => RunAsync(
             result.GetRequiredValue(sbom),
             result.GetRequiredValue(name),
@@ -104,7 +104,7 @@ internal static class UploadCommand
         SbomUpload upload;
         try
         {
-            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest, line, contains, isVm);
+            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest, line, contains, isVm, addsNames: true);
         }
         catch (Exception ex) when (ex is CollectionException or IOException or UnauthorizedAccessException)
         {
@@ -149,6 +149,11 @@ internal static class UploadCommand
                     output.WriteLine(upload.Type == SbomUpload.Vm ? $"{path} has only this SBOM now. The next upload replaces it{(receipt.Until is { } end ? $". It counts by itself until {RenewCommand.FormatDay(end)}, and longer while something has it or runs on it" : "")}" : receipt.Until is { } until ? $"{path} counts by itself until {RenewCommand.FormatDay(until)}. It counts longer while something that runs has it inside, and while it is the newest of its version line" : $"{path} stays while it is the latest");
                 }
 
+                foreach (var message in upload.Enrichment?.Describe() ?? [])
+                {
+                    output.WriteLine(message);
+                }
+
                 foreach (var note in receipt.Notes)
                 {
                     output.WriteLine(note);
@@ -171,8 +176,16 @@ internal static class UploadCommand
     }
 
     // Dependency-Track creates the entry, and moves the mark of the latest build to it, before it reads the file
-    private static void WriteEmptyEntry(SbomUpload upload, TextWriter error) =>
+    private static void WriteEmptyEntry(SbomUpload upload, TextWriter error)
+    {
         error.WriteLine($"The hub may have an empty entry for it now, which looks safe{(upload.IsLatest ? " and counts as the latest build" : "")}. Upload a valid SBOM with the same name{(upload.Type == SbomUpload.Vm ? "" : " and version")}.");
+
+        // Otherwise somebody looks for the reason in a file that was not sent
+        if (upload.Enrichment?.CanHaveChanged == true)
+        {
+            error.WriteLine("The missing names were added before it was sent, so it can differ from your file. \"vardhall enrich\" writes it with them.");
+        }
+    }
 
     // An upload can be repeated: the second one finds the entry of the first and replaces its content
     private static async Task<UploadReceipt> SendAsync(VardhallClient hub, SbomUpload upload, Func<TimeSpan, CancellationToken, Task> wait, TextWriter error, CancellationToken cancellationToken)

@@ -1,7 +1,6 @@
 using System.CommandLine;
 using System.Text.Json;
 using Yextly.Vardhall.Collector;
-using Yextly.Vardhall.Collector.Clusters;
 using Yextly.Vardhall.Collector.CycloneDx;
 using Yextly.Vardhall.Collector.DotNet;
 using Yextly.Vardhall.Collector.Environments;
@@ -30,8 +29,8 @@ var sbomOption = new Option<FileInfo>("--sbom")
     Description = "The CycloneDX file that Syft or Trivy wrote",
     Required = true,
 };
-var complete = new Command("complete", "Adds the names under which vulnerabilities are published to the SBOM of a container, a server or a cluster") { sbomOption, outputOption };
-complete.SetAction(result => Complete(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
+var enrich = new Command("enrich", "Adds the names under which vulnerabilities are published to the SBOM of a container, a server or a cluster") { sbomOption, outputOption };
+enrich.SetAction(result => Enrich(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
 
 // Help and the details of an unexpected error have several lines, the messages of the commands do not
 var configuration = new InvocationConfiguration
@@ -42,7 +41,7 @@ var configuration = new InvocationConfiguration
 Console.SetOut(new PlainTextWriter(Console.Out, keepsLines: false));
 Console.SetError(new PlainTextWriter(Console.Error, keepsLines: false));
 
-return await new RootCommand("Vardhall") { collect, complete, ApisCommand.Create(), ConfigureCommand.Create(), UploadCommand.Create(), LinkCommand.Create(), LinkCommand.CreateUnlink(), RenewCommand.Create(), RetireCommand.Create(), ListCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync(configuration).ConfigureAwait(false);
+return await new RootCommand("Vardhall") { collect, enrich, ApisCommand.Create(), ConfigureCommand.Create(), UploadCommand.Create(), LinkCommand.Create(), LinkCommand.CreateUnlink(), RenewCommand.Create(), RetireCommand.Create(), ListCommand.Create(), AffectedCommand.Create() }.Parse(args).InvokeAsync(configuration).ConfigureAwait(false);
 
 static int Collect(DirectoryInfo folder, FileInfo output)
 {
@@ -73,7 +72,7 @@ static int Collect(DirectoryInfo folder, FileInfo output)
     }
 }
 
-static int Complete(FileInfo sbom, FileInfo output)
+static int Enrich(FileInfo sbom, FileInfo output)
 {
     try
     {
@@ -81,43 +80,14 @@ static int Complete(FileInfo sbom, FileInfo output)
         var content = File.ReadAllBytes(sbom.FullName);
         output.Delete();
 
-        var bom = ImageBomCompleter.Read(content);
-        var unusable = ImageBomCompleter.RemoveUnusableNames(bom);
-        var added = ImageBomCompleter.AddRuntimeNames(bom);
-        var cluster = ClusterBomCompleter.AddPublishedNames(bom);
-        var sources = ImageBomCompleter.AddSourcePackages(bom);
+        var bom = ImageBomEnricher.Read(content);
+        var enrichment = SbomEnrichment.Apply(bom);
 
-        File.WriteAllBytes(output.FullName, ImageBomCompleter.Write(bom));
+        File.WriteAllBytes(output.FullName, ImageBomEnricher.Write(bom));
 
-        Console.WriteLine($"{added.Count} runtime names added");
-        foreach (var purl in added)
+        foreach (var line in enrichment.Describe().DefaultIfEmpty("No name was missing"))
         {
-            Console.WriteLine($"Added: {purl}");
-        }
-
-        if (unusable.Count > 0)
-        {
-            Console.WriteLine($"{unusable.Count} components are not identified, because their name cannot be the one of a NuGet package, or is too long for Dependency-Track");
-        }
-
-        if (cluster != null)
-        {
-            Console.WriteLine($"{cluster.Added.Count} names of the cluster added");
-            foreach (var purl in cluster.Added)
-            {
-                Console.WriteLine($"Added: {purl}");
-            }
-
-            foreach (var purl in cluster.NotTranslated)
-            {
-                Console.WriteLine($"Not translated, so nothing is found for it: {purl}");
-            }
-        }
-
-        if (sources.Count > 0)
-        {
-            Console.WriteLine($"{sources.Count} source packages added");
-            Console.WriteLine($"Problems in them are found only with the data of: {string.Join(", ", sources.Select(x => x.Release ?? x.Distribution).Distinct().Order(StringComparer.Ordinal))}");
+            Console.WriteLine(line);
         }
 
         return 0;

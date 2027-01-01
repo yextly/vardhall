@@ -17,16 +17,18 @@ vardhall collect --dotnet ./publish --out app.cdx.json
 - A shared runtime is listed with the lowest version that the application accepts. The installed one is in the SBOM of the container
 - **Limit:** files are compared with `deps.json` by their path. A library that was replaced or removed after the publish is still listed as the original package
 
-## complete
+## enrich
 
 Some tools use names under which nobody publishes vulnerabilities. Then nothing is found, and the build looks safe. This command adds the published names.
+
+**[`vardhall upload`](#upload) does the same by itself,** and leaves your file as it is. Use `enrich` to see or keep the SBOM with the added names, or when something else [uploads it](Hub.md#upload-without-the-command).
 
 ### A container
 
 ```bash
 export SYFT_FILE_METADATA_SELECTION=none
 syft my-image --output cyclonedx-json=image.cdx.json
-vardhall complete --sbom image.cdx.json --out image.cdx.json
+vardhall enrich --sbom image.cdx.json --out image.cdx.json
 ```
 
 - It adds the nuget.org name of a .NET runtime that a Linux distribution built, and the source packages of Ubuntu and Debian. The original entries stay
@@ -47,7 +49,7 @@ sudo env SYFT_FILE_METADATA_SELECTION=none syft dir:/ --output cyclonedx-json \
   --exclude ./var/snap/docker/common --exclude ./var/snap/microk8s/common \
   --exclude './**/.local/share/docker' --exclude './**/.local/share/containers' \
   --exclude ".$(readlink -f "$(command -v syft)")" > web-01.cdx.json
-vardhall complete --sbom web-01.cdx.json --out web-01.cdx.json
+vardhall enrich --sbom web-01.cdx.json --out web-01.cdx.json
 vardhall upload --sbom web-01.cdx.json --type vm --name web-01 --hub https://vardhall.example.com
 ```
 
@@ -64,7 +66,7 @@ vardhall upload --sbom web-01.cdx.json --type vm --name web-01 --hub https://var
 
 ```bash
 trivy k8s cluster-1 --format cyclonedx --skip-images --disable-node-collector --output cluster.cdx.json
-vardhall complete --sbom cluster.cdx.json --out cluster.cdx.json
+vardhall enrich --sbom cluster.cdx.json --out cluster.cdx.json
 vardhall upload --sbom cluster.cdx.json --name cluster-1 --version 1.33.4 --latest --hub https://vardhall.example.com
 ```
 
@@ -121,11 +123,12 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 | `--line 1.4` | The version line of the build. The newest build of each line stays checked, also when nobody uses it yet. It counts only the first time too |
 | `--contains applications/shop-cart/3.1.0` | Only for a container: an application inside, by the [path](#ls) of its name and version. Repeat it for each one |
 
+- **It adds the missing names first,** as [`vardhall enrich`](#enrich) does, and says which. Your file does not change, and an SBOM that was enriched before gets nothing twice
 - It ends with 0 only when Dependency-Track has imported the SBOM, which it waits for, about ten minutes at most
 - **A failed upload can leave an empty entry, which looks safe.** The message says so. Upload a valid SBOM under the same version
 - It says until when the build [counts by itself](Expiry.md). The same upload again starts the time again
 - An SBOM without components is refused
-- The limit is 100 MB, and 30 MB when it is compressed for the way to Vardhall. A proxy in between can allow less
+- The limit is 100 MB with the added names, and 30 MB when it is compressed for the way to Vardhall. A proxy in between can allow less
 
 ### A VM has no version
 

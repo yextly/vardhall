@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
@@ -57,6 +58,108 @@ public sealed class UploadCommandTests : IDisposable
         Assert.All(_server.Requests, x => Assert.Equal("Bearer invented-key", x.Headers.Authorization!.ToString()));
         Assert.Contains("registry.example.com/web/shop:2.0, container, 1 components", _output.ToString(), StringComparison.Ordinal);
         Assert.Empty(_waits);
+    }
+
+    [Fact]
+    public async Task TheHubGetsTheMissingNamesAndTheFileStaysAsItIs()
+    {
+        const string Content = """{ "bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": { "component": { "type": "container", "name": "other" } }, "components": [{ "type": "library", "name": "libc6", "purl": "pkg:deb/ubuntu/libc6@2.39-0ubuntu8.6?arch=amd64&distro=ubuntu-24.04&upstream=glibc" }, { "type": "framework", "name": "runtime", "purl": "pkg:nuget/Microsoft.NETCore.App.Runtime.ubuntu.26.04-x64@10.0.12" }, { "type": "library", "name": "guessed", "purl": "pkg:nuget/Contoso%20Tools@1.0" }] }""";
+
+        Assert.Equal(UploadCommand.Done, await RunAsync(Content));
+
+        Assert.Equal(
+            ["pkg:deb/ubuntu/libc6@2.39-0ubuntu8.6?arch=amd64&distro=ubuntu-24.04&upstream=glibc", "pkg:nuget/Microsoft.NETCore.App.Runtime.ubuntu.26.04-x64@10.0.12", null, "pkg:nuget/Microsoft.NETCore.App.Runtime.linux-x64@10.0.12", "pkg:deb/ubuntu/glibc@2.39-0ubuntu8.6?arch=source&distro=ubuntu-24.04"],
+            JsonNode.Parse(Assert.Single(_server.Uploads))!["components"]!.AsArray().Select(x => x!["purl"]?.GetValue<string>()));
+        Assert.Equal(Content, await File.ReadAllTextAsync(_folder.GetPath("sbom.json"), TestContext.Current.CancellationToken));
+        Assert.Contains("5 components", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("1 runtime names added", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("1 source packages added", _output.ToString(), StringComparison.Ordinal);
+        Assert.Contains("1 components are not identified", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AClusterIsAcceptedAsTrivyWritesIt()
+    {
+        Assert.Equal(UploadCommand.Done, await RunAsync("""{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "platform", "purl": "pkg:k8s/k8s.io%2Fkubernetes@1.35.6" } }, "components": [{ "type": "library", "name": "kube-dns", "purl": "pkg:k8s/kube-dns" }] }""", "cluster-1", "1.35.6"));
+
+        var components = JsonNode.Parse(Assert.Single(_server.Uploads))!["components"]!.AsArray();
+        Assert.Equal("vardhall:identified", components[0]!["properties"]![0]!["name"]!.GetValue<string>());
+        Assert.StartsWith("pkg:github/kubernetes/kubernetes@", components[1]!["purl"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Contains("Not translated, so nothing is found for it: pkg:k8s/kube-dns", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ASecondUploadWithTheAddedNamesAddsNothing()
+    {
+        Assert.Equal(UploadCommand.Done, await RunAsync(SbomWithPackage()));
+        Assert.Equal(UploadCommand.Done, await RunAsync(Encoding.UTF8.GetString(_server.Uploads[0])));
+
+        Assert.NotEqual(Encoding.UTF8.GetBytes(SbomWithPackage()), _server.Uploads[0]);
+        Assert.Equal(_server.Uploads[0], _server.Uploads[1]);
+    }
+
+    [Fact]
+    public async Task AVmGetsTheMissingNamesToo()
+    {
+        var content = JsonNode.Parse(VmFile.Create())!;
+        content["components"]!.AsArray().Add(JsonNode.Parse(Package));
+        _folder.Write("sbom.json", content.ToJsonString());
+
+        Assert.Equal(UploadCommand.Done, await UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("sbom.json")), "web-01", null, false, null, [], WaitAsync, _output, _error, TestContext.Current.CancellationToken, isVm: true));
+
+        var sent = JsonNode.Parse(Assert.Single(_server.Uploads))!;
+        Assert.Equal("device", sent["metadata"]!["component"]!["type"]!.GetValue<string>());
+        Assert.Contains(sent["components"]!.AsArray(), x => x!["name"]!.GetValue<string>() == "glibc");
+        Assert.Contains("1 source packages added", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>The version of a part says nothing about a build that only names it.</summary>
+    [Fact]
+    public async Task APartOfAClusterInAnotherSbomChangesNothing()
+    {
+        const string Content = """{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "application" } }, "components": [{ "type": "library", "name": "x", "purl": "pkg:k8s/eks/k8s.io%2Fkubelet@1.34.2-eks-1" }] }""";
+
+        Assert.Equal(UploadCommand.Done, await RunAsync(Content, "shop"));
+
+        Assert.Equal(Encoding.UTF8.GetBytes(Content), Assert.Single(_server.Uploads));
+    }
+
+    [Fact]
+    public async Task AnSbomThatIsTooLargeOnlyWithTheAddedNamesSaysSo()
+    {
+        var content = Encoding.UTF8.GetBytes(SbomWithPackage());
+        var padding = Encoding.UTF8.GetBytes($$"""{"x":"{{new string('x', SbomUpload.MaximumSize - content.Length - """{"x":"",""".Length + 1)}}",""");
+        _folder.Write("sbom.json", [.. padding, .. content.AsSpan(1)]);
+
+        Assert.Equal(SbomUpload.MaximumSize, new FileInfo(_folder.GetPath("sbom.json")).Length);
+        Assert.Equal(UploadCommand.Failed, await UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("sbom.json")), EnvironmentFile.Shop, "2.0", false, null, [], WaitAsync, _output, _error, TestContext.Current.CancellationToken));
+
+        Assert.Empty(_server.Requests);
+        Assert.Contains("With the missing names added, the SBOM is larger than 100 MB.", _error.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>It is no valid CycloneDX, and nothing could be added to it.</summary>
+    [Theory]
+    [InlineData("""{ "name": "x", "purl": 5 }""")]
+    [InlineData("""{ "name": "x", "a": 1, "a": 2 }""")]
+    [InlineData("""{ "name": "\ud800" }""")]
+    public async Task ADamagedComponentIsRejected(string component)
+    {
+        await AssertRejectedAsync($$"""{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "container" } }, "components": [{{Package}}, {{component}}] }""", EnvironmentFile.Shop, "2.0");
+        Assert.Contains("not valid CycloneDX", _error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AFailedImportSaysThatTheFileWasChanged()
+    {
+        SetStates(ImportState.Failed);
+        Assert.Equal(UploadCommand.Failed, await RunAsync(SbomWithPackage()));
+        Assert.Contains("it can differ from your file", _error.ToString(), StringComparison.Ordinal);
+
+        _error.GetStringBuilder().Clear();
+        SetStates(ImportState.Failed);
+        Assert.Equal(UploadCommand.Failed, await RunAsync());
+        Assert.DoesNotContain("it can differ from your file", _error.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -427,6 +530,13 @@ public sealed class UploadCommandTests : IDisposable
     {
         await AssertRejectedAsync(EnvironmentFile.Create("cluster-a", null, (EnvironmentFile.Shop, "2.0")).ToJsonString(), "cluster-a", "1");
         Assert.Contains("vardhall link --from", _error.ToString(), StringComparison.Ordinal);
+
+        // The names of a cluster are not for it
+        _error.GetStringBuilder().Clear();
+        var withPart = EnvironmentFile.Create("cluster-a", null, (EnvironmentFile.Shop, "2.0"));
+        withPart["components"]!.AsArray().Add(JsonNode.Parse("""{ "type": "platform", "name": "x", "purl": "pkg:k8s/eks/k8s.io%2Fkubelet@1.34.2-eks-1" }"""));
+        await AssertRejectedAsync(withPart.ToJsonString(), "cluster-a", "1");
+        Assert.Contains("vardhall link --from", _error.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -447,6 +557,11 @@ public sealed class UploadCommandTests : IDisposable
         Assert.Empty(result.Errors);
         Assert.Equal(UploadCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));
     }
+
+    private const string Package = """{ "type": "library", "name": "libc6", "purl": "pkg:deb/ubuntu/libc6@2.39-0ubuntu8.6?arch=amd64&distro=ubuntu-24.04&upstream=glibc" }""";
+
+    private static string SbomWithPackage() =>
+        $$"""{ "bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": { "component": { "type": "container", "name": "other" } }, "components": [{{Package}}] }""";
 
     private static string Sbom(string type = "container") =>
         $$"""{ "bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": { "component": { "type": "{{type}}", "name": "other" } }, "components": [{ "type": "library", "name": "a" }] }""";

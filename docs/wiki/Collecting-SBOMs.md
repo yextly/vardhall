@@ -2,17 +2,19 @@
 
 Vardhall can only find problems in components that an SBOM names. Each build makes its SBOM and [uploads](Commands.md#upload) it.
 
-| Build | Use | Then |
+| Build | Use | Names added by |
 | --- | --- | --- |
-| Container | [Syft](https://github.com/anchore/syft) | [`vardhall complete`](Commands.md#a-container) |
-| VM or physical server | Syft, [without the disks of its containers](Commands.md#a-vm) | [`vardhall complete`](Commands.md#a-vm) |
+| Container | [Syft](https://github.com/anchore/syft) | [`vardhall enrich`](Commands.md#a-container) |
+| VM or physical server | Syft, [without the disks of its containers](Commands.md#a-vm) | [`vardhall enrich`](Commands.md#a-vm) |
 | .NET application | [`vardhall collect`](Commands.md#collect) | |
 | Python application | [CycloneDX Python](https://github.com/CycloneDX/cyclonedx-python), see [below](#python) | |
 | npm application | Any tool that writes CycloneDX and passes the [check](#is-it-complete) below | |
-| Kubernetes cluster | [Trivy](https://github.com/aquasecurity/trivy) | [`vardhall complete`](Commands.md#a-kubernetes-cluster) |
+| Kubernetes cluster | [Trivy](https://github.com/aquasecurity/trivy) | [`vardhall enrich`](Commands.md#a-kubernetes-cluster) |
 | Helm chart | [`vardhall apis`](Commands.md#apis) | |
 
 **Look first whether Dependency-Track [compares the kind of package](Hub.md#which-packages-are-compared).** With the recommended settings, it does so only for NuGet, npm and Ubuntu. For all others, such as Python or Debian, little or nothing is found, and no page says so.
+
+`vardhall upload` adds these names too, so the extra step is only needed to see or keep the result.
 
 Make the SBOM after the build, from what is delivered. A server changes without a build, so describe it again and again, such as every night. Use fixed versions of the tools, and compare the result before you move to a new one.
 
