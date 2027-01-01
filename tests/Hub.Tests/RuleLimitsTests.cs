@@ -1,6 +1,7 @@
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Hub.Limits;
 using Yextly.Vardhall.Hub.Rules;
+using Yextly.Vardhall.Web.Client.Contracts;
 
 namespace Yextly.Vardhall.Hub.Tests;
 
@@ -42,6 +43,21 @@ public sealed class RuleLimitsTests
         // One of them knows only the other number
         Assert.Equal(expected, Allows([Create("HIGH", 0.005, names: [Number, Advisory]), Create("LOW", likelihood, names: [Advisory])]));
         Assert.Equal(expected, Allows([Create("HIGH", 0.005, names: [Advisory]), Create("LOW", likelihood, names: [Number, Advisory])]));
+    }
+
+    /// <summary>One in five records of Debian has no severity.</summary>
+    [Theory]
+    [InlineData("DEBIAN-CVE-2026-1", false, true)]
+    [InlineData("DEBIAN-CVE-2026-1", null, false)]
+    [InlineData("DEBIAN-CVE-2026-1", true, false)]
+    [InlineData(Advisory, false, false)]
+    public void ADistributionWithoutASeverityKeepsOnlyItsOwnFindingOpen(string number, bool? isExploited, bool expected)
+    {
+        Finding[] findings = [Create("LOW", 0.001), Create(null, null, isExploited, names: [number, Number])];
+        var limits = RuleLimits.Create(findings, new HashSet<string>(), new HashSet<Guid> { _build }, InstanceLimits.Default);
+
+        Assert.Equal([expected, false], findings.Select(limits.Allow));
+        Assert.Equal([expected, false], findings.Select(QuietSet.Create(findings, CheckMode.On, limits, InstanceLimits.Default.LowRiskLikelihood).Matches));
     }
 
     [Fact]

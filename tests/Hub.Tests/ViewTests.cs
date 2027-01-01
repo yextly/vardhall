@@ -45,6 +45,64 @@ public sealed class ViewTests : IAsyncLifetime
     }
 
     [Theory]
+    [InlineData("alpine-baselayout")]
+    [InlineData("debian-archive-keyring")]
+    [InlineData("ubuntu-pro-client")]
+    public async Task APackageWithTheNameOfADistributionIsNoNumber(string name)
+    {
+        Hub.AddComponent(Hub.AddBuild("CONTAINER", "small", "1"), name, "1.0", $"pkg:deb/ubuntu/{name}@1.0");
+
+        var search = (await _host.GetAsync<SearchResult>($"search?q={name}")).Content;
+
+        Assert.Null(search.Vulnerability);
+        Assert.Equal(name, Assert.Single(search.Components).Name);
+    }
+
+    [Fact]
+    public async Task ALinkWithANumberOfTwoProblemsOpensNone()
+    {
+        var build = Hub.AddBuild("APPLICATION", "Orders", "1");
+        var component = Hub.AddComponent(build, "Quill", "1.0", "pkg:nuget/Quill@1.0");
+        foreach (var number in new[] { "CVE-2026-1", "CVE-2026-2" })
+        {
+            Hub.AddFinding(build, component, number, alias: new JsonObject { ["cveId"] = number, ["ghsaId"] = "GHSA-aaaa-bbbb-cccc" });
+        }
+
+        using var response = await _host.Client.GetAsync(new Uri($"api/{Address("GHSA-aaaa-bbbb-cccc", "pkg:nuget/Quill@1.0")}", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    /// <summary>Dependency-Track has no link between the two numbers.</summary>
+    [Fact]
+    public async Task AVulnerabilityOfADistributionHasItsCveNumber()
+    {
+        const string Purl = "pkg:deb/ubuntu/quill@2.0?arch=source";
+        var server = Hub.AddBuild("DEVICE", "web-01", "1");
+        var component = Hub.AddComponent(server, "quill", "2.0", Purl);
+        Hub.AddFinding(server, component, "UBUNTU-CVE-2026-5", source: "OSV");
+        Hub.AddFinding(server, component, "CVE-2026-5", isExploited: true);
+        // Only the distribution reports this one
+        Hub.AddFinding(server, Hub.AddComponent(server, "ink", "1.0", "pkg:deb/ubuntu/ink@1.0?arch=source"), "UBUNTU-CVE-2026-6", source: "OSV");
+        Hub.Attacked["CVE-2026-6"] = true;
+        Hub.Vulnerabilities["OSV/UBUNTU-CVE-2026-5"] = ([], [server]);
+
+        // Both are one problem, also under a link from before
+        var rows = (await _host.GetAsync<FindingList>("vulnerabilities?take=100")).Content.Items.OrderBy(x => x.Vulnerability, StringComparer.Ordinal).ToList();
+        Assert.Equal([("CVE-2026-5", true), ("CVE-2026-6", true)], rows.Select(x => (x.Vulnerability, x.IsExploited)));
+        var row = rows[0];
+        foreach (var number in new[] { "CVE-2026-5", "UBUNTU-CVE-2026-5" })
+        {
+            var finding = (await _host.GetAsync<FindingDetail>(Address(number, row.Component))).Content;
+            Assert.Equal(("CVE-2026-5", 2), (finding.Summary.Vulnerability, finding.Sources.Count));
+            Assert.Equal(["UBUNTU-CVE-2026-5"], finding.OtherNames);
+
+            var search = (await _host.GetAsync<SearchResult>($"search?q={number}")).Content;
+            Assert.True(search.Vulnerability?.IsKnown);
+        }
+    }
+
+    [Theory]
     [InlineData(4, 2, true)]
     [InlineData(4, 0, true)]
     [InlineData(5, 3, false)]

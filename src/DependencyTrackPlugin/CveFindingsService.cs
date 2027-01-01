@@ -8,7 +8,7 @@ using Yextly.Vardhall.Plugins.V1;
 namespace Yextly.Vardhall.DependencyTrackPlugin;
 
 /// <summary>Offers what Dependency-Track found, and what it did not check.</summary>
-internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub, PreviewReader previews, PluginList plugins, ILogger<CveFindingsService> logger) : CveFindings.CveFindingsBase
+internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub, PreviewReader previews, AttackReader attacks, PluginList plugins, ILogger<CveFindingsService> logger) : CveFindings.CveFindingsBase
 {
     public override async Task GetFindings(FindingsRequest request, IServerStreamWriter<FindingsPart> responseStream, ServerCallContext context)
     {
@@ -16,8 +16,12 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
 
         var projects = await ReadAsync("VIEW_PORTFOLIO", () => hub.GetProjectsAsync(context.CancellationToken)).ConfigureAwait(false);
         // Before the findings: when the list is loaded in between, their "no" is still the one without it
-        var knowsExploited = await ExploitedList.IsLoadedAsync(client, logger, context.CancellationToken).ConfigureAwait(false);
+        var isListLoaded = await ExploitedList.IsLoadedAsync(client, logger, context.CancellationToken).ConfigureAwait(false);
         var findings = await ReadAsync("VIEW_VULNERABILITY", () => FindingReader.ReadFindingsAsync(client, context.CancellationToken)).ConfigureAwait(false);
+        var knowsExploited = isListLoaded == true;
+        var (attacked, isComplete) = await attacks.ReadAsync(findings, knowsExploited, context.CancellationToken).ConfigureAwait(false);
+        // Without the list there is nothing to wait for
+        var knowsAll = isListLoaded == false || (knowsExploited && isComplete);
         var (uncheckedComponents, problem, failure) = await TryReadUncheckedAsync(context.CancellationToken).ConfigureAwait(false);
 
         Task WriteAsync(FindingsPart part) => responseStream.WriteAsync(part, context.CancellationToken);
@@ -27,10 +31,15 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         var added = findings.Select(x => x.Project).Where(x => !known.Contains(x)).Distinct().Count();
 
         // Many problems pass by themselves
-        await WriteAsync(new FindingsPart { Validity = PluginWebHost.CreateValidity((problem == null) && (added == 0) ? PluginWebHost.Validity : TimeSpan.Zero) }).ConfigureAwait(false);
+        await WriteAsync(new FindingsPart { Validity = PluginWebHost.CreateValidity((problem == null) && (added == 0) && knowsAll ? PluginWebHost.Validity : TimeSpan.Zero) }).ConfigureAwait(false);
         if (problem != null)
         {
             await WriteAsync(new FindingsPart { Problem = problem }).ConfigureAwait(false);
+        }
+
+        if (!knowsAll)
+        {
+            await WriteAsync(new FindingsPart { Problem = "Whether attackers use some vulnerabilities is not known now, because Dependency-Track did not answer." }).ConfigureAwait(false);
         }
 
         if (failure != null)
@@ -55,7 +64,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
             var id = $"{finding.Vulnerability.Source}/{finding.Vulnerability.Name}";
             if (sent.Add(id))
             {
-                await WriteAsync(new FindingsPart { Vulnerability = Create(id, finding.Vulnerability, knowsExploited) }).ConfigureAwait(false);
+                await WriteAsync(new FindingsPart { Vulnerability = Create(id, finding.Vulnerability, IsExploited(finding.Vulnerability, attacked), knowsExploited) }).ConfigureAwait(false);
             }
 
             await WriteAsync(new FindingsPart { Finding = Create(id, finding, onlyPreviews) }).ConfigureAwait(false);
@@ -150,7 +159,13 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         return result;
     }
 
-    private static Plugins.V1.Vulnerability Create(string id, Collector.DependencyTrack.Vulnerability vulnerability, bool knowsExploited)
+    // What Dependency-Track says for the number of a distribution is not about its CVE number
+    private static bool? IsExploited(Collector.DependencyTrack.Vulnerability vulnerability, IReadOnlyDictionary<string, bool> attacked) =>
+        (vulnerability.UnlinkedCve is not { } cve) || (vulnerability.IsExploited == true) ? vulnerability.IsExploited
+        : attacked.TryGetValue(cve, out var isExploited) ? isExploited
+        : null;
+
+    private static Plugins.V1.Vulnerability Create(string id, Collector.DependencyTrack.Vulnerability vulnerability, bool? exploited, bool knowsExploited)
     {
         var result = new Plugins.V1.Vulnerability
         {
@@ -176,7 +191,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         }
 
         // Without the list, a "no" says nothing
-        if ((vulnerability.IsExploited is { } isExploited) && (isExploited || knowsExploited))
+        if ((exploited is { } isExploited) && (isExploited || knowsExploited))
         {
             result.IsExploited = isExploited;
         }
