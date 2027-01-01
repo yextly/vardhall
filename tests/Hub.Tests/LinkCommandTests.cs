@@ -133,6 +133,78 @@ public sealed class LinkCommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AListOfWhatRunsIsLinked()
+    {
+        Hub.AddBuild("CONTAINER", "docker.io/library/nginx", "1.29");
+        await LinkAsync(Test, Shop);
+
+        // Nobody reported what the cluster runs
+        Assert.Equal(LinkCommand.DoneWithProblems, await RunListAsync("{\"Image\":\"nginx:1.29\"}\n{\"Image\":\"ended:1\",\"State\":\"exited\"}", paths: "clusters/cluster-1"));
+        Assert.Equal(["clusters/cluster-1", "containers/docker.io/library/nginx/1.29", Shop], await GetLinksAsync());
+        Assert.DoesNotContain("no SBOM in the hub: containers/docker.io", _output.ToString(), StringComparison.Ordinal);
+
+        // Nothing else runs there, but that says nothing about the cluster
+        _host.Time.Now = DateTimeOffset.UtcNow;
+        _error.GetStringBuilder().Clear();
+        await RunListAsync("{\"Image\":\"nginx:1.29\"}", isComplete: true);
+        Assert.Contains($"Not there any more: {Shop}", _output.ToString(), StringComparison.Ordinal);
+        Assert.Equal(["clusters/cluster-1", "containers/docker.io/library/nginx/1.29"], await GetLinksAsync());
+    }
+
+    [Fact]
+    public async Task AnImageWithoutANameNeedsAttentionAndTakesNothingAway()
+    {
+        _host.Time.Now = DateTimeOffset.UtcNow;
+        await LinkAsync(Test, Shop);
+
+        Assert.Equal(LinkCommand.DoneWithProblems, await RunListAsync("{\"Image\":\"nginx:1.29\"}\n{\"Image\":\"1a83f8503a70\"}", isComplete: true));
+
+        Assert.Contains("Attention: 1a83f8503a70 runs there without a name and a tag", _error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(["containers/docker.io/library/nginx/1.29", Shop], await GetLinksAsync());
+    }
+
+    [Theory]
+    [InlineData("{\"Image\":\"1a83f8503a70\"}", false, null, "No image in the list has a name and a tag: 1a83f8503a70")]
+    [InlineData("{\"Image\":\"nginx\"}", true, "clusters/cluster-1", "With --complete, the list alone")]
+    [InlineData("[]", true, null, "Nothing in the list runs")]
+    public async Task AListThatSaysNothingIsRefused(string list, bool isComplete, string? path, string expected)
+    {
+        Assert.Equal(LinkCommand.Failed, await RunListAsync(list, isComplete, path == null ? [] : [path]));
+
+        Assert.StartsWith("Nothing was changed. ", _error.ToString(), StringComparison.Ordinal);
+        Assert.Contains(expected, _error.ToString(), StringComparison.Ordinal);
+        Assert.Empty(await GetPlacesAsync());
+    }
+
+    [Fact]
+    public async Task TheListCanBeAFile()
+    {
+        _host.Time.Now = DateTimeOffset.UtcNow;
+        _folder.Write("pods.json", """{ "kind": "List", "items": [{ "kind": "Pod", "spec": { "containers": [{ "image": "nginx:1.29" }] } }] }""");
+
+        Assert.Equal(LinkCommand.Done, await LinkCommand.RunRunningAsync(_host.CreateClient(), Test, [], _folder.GetPath("pods.json"), null, true, null, false, () => throw new InvalidOperationException(), _output, _error, Token));
+        Assert.Equal(["containers/docker.io/library/nginx/1.29"], await GetLinksAsync());
+
+        // The time of the file is the one of the list
+        await LinkAsync(Test, Shop);
+        File.SetLastWriteTimeUtc(_folder.GetPath("pods.json"), DateTime.UtcNow.AddHours(-2));
+        Assert.Equal(LinkCommand.Failed, await LinkCommand.RunRunningAsync(_host.CreateClient(), Test, [], _folder.GetPath("pods.json"), null, true, null, false, () => Stream.Null, _output, _error, Token));
+        Assert.Contains("the last one is newer", _error.ToString(), StringComparison.Ordinal);
+        Assert.Equal(["containers/docker.io/library/nginx/1.29", Shop], await GetLinksAsync());
+    }
+
+    [Theory]
+    [InlineData(null, false, "--complete needs --running")]
+    [InlineData("", false, "--running needs the name of a file")]
+    [InlineData("-", true, "Either --running or --from")]
+    public async Task OptionsThatDoNotFitAreRefused(string? running, bool hasFile, string expected)
+    {
+        Assert.Equal(LinkCommand.Failed, await LinkCommand.RunRunningAsync(_host.CreateClient(), Test, [], running, hasFile ? new FileInfo(_folder.GetPath("list.json")) : null, true, null, false, () => Stream.Null, _output, _error, Token));
+
+        Assert.StartsWith($"Nothing was changed. {expected}", _error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AnOldListNeedsAttention()
     {
         _host.Time.Now = EnvironmentFile.Now.AddDays(31);
@@ -450,6 +522,10 @@ public sealed class LinkCommandTests : IAsyncLifetime
     private Task<int> RunAsync(string place, params string[] paths) => RunAsync(place, isDryRun: false, paths);
 
     private Task<int> RunAsync(string place, bool isDryRun, params string[] paths) => LinkCommand.RunAsync(_host.CreateClient(), place, paths, null, null, isDryRun, _output, _error, Token);
+
+    private Task<int> RunListAsync(string list, bool isComplete = false, params string[] paths) => LinkCommand.RunRunningAsync(_host.CreateClient(), Test, paths, "-", null, isComplete, null, false, () => new MemoryStream(System.Text.Encoding.UTF8.GetBytes(list)), _output, _error, Token);
+
+    private async Task<IEnumerable<string>> GetLinksAsync() => (await GetPlacesAsync())["contoso/test"].Links.Select(x => x.Target.Path).Order(StringComparer.Ordinal);
 
     private Task<int> RunUnlinkAsync(string place, params string[] paths) => LinkCommand.RunUnlinkAsync(_host.CreateClient(), place, paths, false, _output, _error, Token);
 }

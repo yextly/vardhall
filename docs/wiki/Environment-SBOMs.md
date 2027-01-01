@@ -2,6 +2,8 @@
 
 An environment SBOM says which containers run in an environment. You supply it, from your deployment configuration or your cluster. Vardhall never connects to either.
 
+**For Kubernetes and Docker, you do not need this file:** [`vardhall link --running`](Commands.md#what-kubernetes-or-docker-runs) reads their own lists. Use the file when the list comes from somewhere else, or when it should say what could not be read.
+
 ## The file
 
 One [CycloneDX](https://cyclonedx.org) 1.6 file in JSON for each environment, one for each cluster, and one for each VM that runs containers itself. What all environments of a cluster share, such as the ingress, goes in the file of the cluster.
