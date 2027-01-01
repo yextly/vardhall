@@ -84,6 +84,21 @@ public sealed class ClusterBomEnricherTests
         Assert.Throws<CollectionException>(() => ClusterBomEnricher.CheckNames(bom));
     }
 
+    /// <summary>.NET reads half of a character without a word, and cannot compare it.</summary>
+    [Fact]
+    public void AClusterWithADamagedTextIsRefused()
+    {
+        var bom = CreateCluster("v1.34.2");
+        ClusterBomEnricher.AddPublishedNames(bom);
+        bom["components"]![0]!["description"] = JsonNode.Parse("""
+            "\ud800"
+            """);
+
+        var failure = Assert.Throws<CollectionException>(() => ClusterBomEnricher.CheckNames(bom));
+
+        Assert.Contains("not valid CycloneDX", failure.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void WhatTrivyDescribesWithoutItsContentIsNotShownAsChecked()
     {

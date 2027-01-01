@@ -86,7 +86,7 @@ gh attestation verify vardhall-linux-x64 --repo yextly/vardhall --signer-workflo
 4. Run [`vardhall configure`](Commands.md#configure) again with the new file, because the recommended settings can change
 5. Compare the permissions of the key of Dependency-Track with [the list](Plugins.md#the-plugin-for-dependency-track), because a new version can need more
 
-**To go back,** stop the hub, restore the backup, and start all the parts of the version before. Without the backup, a hub that does not know the new tables refuses to start and changes nothing. Releases up to 0.2.0 do not check this. The version before shows the VMs that Dependency-Track has as applications.
+**To go back,** stop the hub, restore the backup, and start all the parts of the version before. Without the backup, a hub that does not know the new tables refuses to start and changes nothing, and so do `setup` and `recover`. Releases up to 0.2.0 do not check this. The version before shows the VMs that Dependency-Track has as applications.
 
 ## Options of the hub
 

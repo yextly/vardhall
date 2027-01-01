@@ -63,14 +63,38 @@ public sealed class ImageBomEnricherTests
         folder.Write("damaged.json", """{ "bomFormat": "CycloneDX", "components": [{ "name": "\ud800" }] }""");
         folder.Write("out.json", "of an earlier run");
 
-        // The command itself, because it writes the file
-        using var process = Process.Start(new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "vardhall.dll"), "enrich", "--sbom", folder.GetPath("damaged.json"), "--out", folder.GetPath("out.json")]) { RedirectStandardError = true })!;
-        var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var (exitCode, error) = await EnrichAsync(folder.GetPath("damaged.json"), folder.GetPath("out.json"));
 
-        Assert.Equal(1, process.ExitCode);
+        Assert.Equal(1, exitCode);
         Assert.StartsWith("No SBOM was written. The SBOM is not valid CycloneDX", error, StringComparison.Ordinal);
         Assert.False(File.Exists(folder.GetPath("out.json")));
+    }
+
+    [Theory]
+    [InlineData("""{ "bomFormat": "CycloneDX", "components": [{ "name": "\ud800" }] }""")]
+    [InlineData("{ \"bomFormat\": ")]
+    public async Task ADamagedFileThatIsAlsoTheResultIsKept(string content)
+    {
+        using var folder = new TemporaryFolder();
+        folder.Write("sbom.json", content);
+
+        var (exitCode, error) = await EnrichAsync(folder.GetPath("sbom.json"), folder.GetPath("sbom.json"));
+
+        Assert.Equal(1, exitCode);
+        Assert.StartsWith("No SBOM was written.", error, StringComparison.Ordinal);
+        Assert.Equal(content, await File.ReadAllTextAsync(folder.GetPath("sbom.json"), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task TheResultCanReplaceTheFile()
+    {
+        using var folder = new TemporaryFolder();
+        folder.Write("sbom.json", CreateBom(UbuntuRuntime).ToJsonString());
+
+        var (exitCode, _) = await EnrichAsync(folder.GetPath("sbom.json"), folder.GetPath("sbom.json"));
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(PublishedRuntime, await File.ReadAllTextAsync(folder.GetPath("sbom.json"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -151,6 +175,71 @@ public sealed class ImageBomEnricherTests
     public void AnSbomWithoutComponentsFails()
     {
         Assert.Throws<CollectionException>(() => ImageBomEnricher.AddRuntimeNames(new JsonObject { ["bomFormat"] = "CycloneDX" }));
+    }
+
+    /// <summary>A link is replaced, and what it points to is not changed.</summary>
+    [Theory]
+    [InlineData("sbom.json")]
+    [InlineData("missing.json")]
+    public async Task ALinkIsReplacedByTheResult(string target)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Links need administrator rights on Windows");
+        using var folder = new TemporaryFolder();
+        var content = CreateBom(UbuntuRuntime).ToJsonString();
+        folder.Write("sbom.json", content);
+        File.CreateSymbolicLink(folder.GetPath("out.json"), target);
+
+        var (exitCode, error) = await EnrichAsync(folder.GetPath("sbom.json"), folder.GetPath("out.json"));
+
+        Assert.Equal((0, ""), (exitCode, error));
+        Assert.Equal(content, await File.ReadAllTextAsync(folder.GetPath("sbom.json"), TestContext.Current.CancellationToken));
+        Assert.Null(new FileInfo(folder.GetPath("out.json")).LinkTarget);
+        Assert.Contains(PublishedRuntime, await File.ReadAllTextAsync(folder.GetPath("out.json"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.False(File.Exists(folder.GetPath("missing.json")));
+    }
+
+    [Fact]
+    public async Task ADamagedFileThatIsReadThroughALinkIsKept()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Links need administrator rights on Windows");
+        using var folder = new TemporaryFolder();
+        folder.Write("out.json", "damaged");
+        File.CreateSymbolicLink(folder.GetPath("sbom.json"), "out.json");
+
+        var (exitCode, _) = await EnrichAsync(folder.GetPath("sbom.json"), folder.GetPath("out.json"));
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal("damaged", await File.ReadAllTextAsync(folder.GetPath("out.json"), TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>Such as one that another user wrote. To delete it, only the folder matters.</summary>
+    [Fact]
+    public async Task AnEarlierResultThatCannotBeReadIsReplaced()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess, "Needs the rights of Linux, and root can read everything");
+        using var folder = new TemporaryFolder();
+        var content = CreateBom(UbuntuRuntime).ToJsonString();
+        folder.Write("sbom.json", content);
+        // As long as the SBOM, because otherwise it is not read
+        folder.Write("out.json", new string('x', content.Length));
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(folder.GetPath("out.json"), UnixFileMode.None);
+        }
+
+        var (exitCode, error) = await EnrichAsync(folder.GetPath("sbom.json"), folder.GetPath("out.json"));
+
+        Assert.Equal((0, ""), (exitCode, error));
+        Assert.Contains(PublishedRuntime, await File.ReadAllTextAsync(folder.GetPath("out.json"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
+    /// <summary>The command itself, because it writes the file.</summary>
+    private static async Task<(int ExitCode, string Error)> EnrichAsync(string sbom, string output)
+    {
+        using var process = Process.Start(new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "vardhall.dll"), "enrich", "--sbom", sbom, "--out", output]) { RedirectStandardError = true })!;
+        var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
+        return (process.ExitCode, error);
     }
 
     private static JsonObject CreateBom(params string[] purls)

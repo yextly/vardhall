@@ -48,6 +48,7 @@ public sealed class ViewTests : IAsyncLifetime
     [InlineData("alpine-baselayout")]
     [InlineData("debian-archive-keyring")]
     [InlineData("ubuntu-pro-client")]
+    [InlineData("go-sqlite3")]
     public async Task APackageWithTheNameOfADistributionIsNoNumber(string name)
     {
         Hub.AddComponent(Hub.AddBuild("CONTAINER", "small", "1"), name, "1.0", $"pkg:deb/ubuntu/{name}@1.0");
@@ -56,6 +57,16 @@ public sealed class ViewTests : IAsyncLifetime
 
         Assert.Null(search.Vulnerability);
         Assert.Equal(name, Assert.Single(search.Components).Name);
+    }
+
+    [Theory]
+    [InlineData("GO-2024-2687")]
+    [InlineData("go-2024-2687")]
+    public async Task ANumberOfGoIsSearchedAsANumber(string number)
+    {
+        var search = (await _host.GetAsync<SearchResult>($"search?q={number}")).Content;
+
+        Assert.NotNull(search.Vulnerability);
     }
 
     [Fact]

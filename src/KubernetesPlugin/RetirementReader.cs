@@ -35,6 +35,11 @@ internal static partial class RetirementReader
         {
             throw new FormatException($"Line {ex.Start.Line} of the list cannot be read.", ex);
         }
+        // YamlDotNet has no error of its own for some damaged files, such as one with a tag that cannot be
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            throw new FormatException("The list cannot be read.", ex);
+        }
     }
 
     private static List<Dictionary<string, string>> ReadEntries(Parser parser)

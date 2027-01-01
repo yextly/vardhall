@@ -80,9 +80,12 @@ static int Enrich(FileInfo sbom, FileInfo output, DirectoryInfo? root)
 {
     try
     {
-        // Read first, because both options can name the same file
         var content = File.ReadAllBytes(sbom.FullName);
-        output.Delete();
+        // The file of an earlier run must not pass for the result of this one. But both options can name the same file, and that one is kept when it cannot be used
+        if (!IsCopy(output, content))
+        {
+            output.Delete();
+        }
 
         var bom = ImageBomEnricher.Read(content);
         var enrichment = SbomEnrichment.Apply(bom, root);
@@ -100,5 +103,19 @@ static int Enrich(FileInfo sbom, FileInfo output, DirectoryInfo? root)
     {
         Console.Error.WriteLine($"No SBOM was written. {ex.Message}");
         return 1;
+    }
+}
+
+// By its content, because one file can have many paths. So another file with the same content is kept too. A link is never one: without it, its target is still there
+static bool IsCopy(FileInfo file, byte[] content)
+{
+    try
+    {
+        return file.Exists && (file.LinkTarget == null) && (file.Length == content.Length) && File.ReadAllBytes(file.FullName).AsSpan().SequenceEqual(content);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        // The SBOM was just read, so this is another file
+        return false;
     }
 }

@@ -31,9 +31,22 @@ internal static class ClusterBomEnricher
         // Another run changes something exactly when a name or a mark is missing
         var enriched = (JsonObject)bom.DeepClone();
         AddPublishedNames(enriched);
-        if (!JsonNode.DeepEquals(enriched, bom))
+        if (!AreEqual(enriched, bom))
         {
             throw new CollectionException("This SBOM of a cluster has not the names under which vulnerabilities are published. Run \"vardhall enrich\" on it first.");
+        }
+    }
+
+    private static bool AreEqual(JsonObject first, JsonObject second)
+    {
+        try
+        {
+            return JsonNode.DeepEquals(first, second);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            // A text in it is damaged, which .NET notices only when it compares
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {SbomUpload.Show(ex.Message)}", ex);
         }
     }
 

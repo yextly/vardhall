@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Yextly.Vardhall.Hub.Storage;
 
 namespace Yextly.Vardhall.Hub.SignIn;
 
@@ -60,6 +61,11 @@ internal static class AccountCommands
 
     private static async Task RecoverAsync(IServiceProvider services, ConfigurationManager configuration, TextWriter output, CancellationToken cancellationToken)
     {
+        if (await services.GetRequiredService<VardhallDbContext>().IsNewerAsync(cancellationToken).ConfigureAwait(false))
+        {
+            throw new WebHostException(InstallationService.NewerDatabase);
+        }
+
         var name = configuration[AccountOption] ?? InstallationService.FirstAdministrator;
         var link = await services.GetRequiredService<AccountService>().RecoverAsync(name, cancellationToken).ConfigureAwait(false)
             ?? throw new WebHostException($"\"{name}\" is no administrator. Name one with --{AccountOption} <user name>.");
