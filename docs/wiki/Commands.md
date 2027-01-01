@@ -50,13 +50,17 @@ sudo env SYFT_FILE_METADATA_SELECTION=none syft dir:/ --output cyclonedx-json \
   --exclude ./var/snap/docker/common --exclude ./var/snap/microk8s/common \
   --exclude './**/.local/share/docker' --exclude './**/.local/share/containers' \
   --exclude ".$(readlink -f "$(command -v syft)")" > web-01.cdx.json
-vardhall enrich --sbom web-01.cdx.json --out web-01.cdx.json
+vardhall enrich --sbom web-01.cdx.json --out web-01.cdx.json --root /
 vardhall upload --sbom web-01.cdx.json --type vm --name web-01 --hub https://vardhall.example.com
 ```
 
 - **What it leaves out:** `/proc` and `/sys`, the disks of containers (Docker, containerd, Podman, Kubernetes, K3s and MicroK8s), and Syft itself, which has about 300 libraries. Otherwise, their packages count as those of the server.
   The containers need [SBOMs of their own](#a-container)
 - **Leave out more when you have it:** container disks in another folder, such as the one that `docker info --format '{{.DockerRootDir}}'` prints, backups, and network drives. Each path starts with `./`
+- **`--root /` is for snaps.** Syft does not write from which release of Ubuntu the packages inside a snap are, and then problems that were fixed long ago are reported for them. `enrich` reads it in `/snap`.
+  Without the option, it knows the release only for the base snaps of Ubuntu, such as `core22`, and names the others.
+  A snap with a release out of standard support, such as `core20`, gets none: for these, Ubuntu names the fixes as those of Ubuntu Pro, and Dependency-Track 5.2.3 would not find them
+- **Problems that Ubuntu fixes only for Ubuntu Pro are not found** in packages with a release, those of the server included, because Dependency-Track 5.2.3 cannot compare them. In a release that is still supported, these are some packages of "universe"
 - Repeat it, such as every night, because the packages change. **Without a new upload, the pages say that the SBOM is old,** 30 days [by default](Limits.md) after it was made or last imported
 - **[Link](#link) it to its environment,** such as with `vardhall link environments/contoso/test vms/web-01`. Without that, it is in use, but nobody knows where: the pages say "No known environment"
 - **Of the systems, only Ubuntu, Debian and Alpine are compared with the recommended settings.** A server with another distribution shows few or no vulnerabilities until you [add its ecosystem](Hub.md#which-packages-are-compared)

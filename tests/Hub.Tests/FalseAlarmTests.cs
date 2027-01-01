@@ -181,6 +181,26 @@ public sealed class FalseAlarmTests : IAsyncLifetime
         Assert.Equal((2, 0), await CountAsync());
     }
 
+    /// <summary>A snap can have an older one than the server.</summary>
+    [Fact]
+    public void AnotherVersionOfThePackageIsJudgedOnItsOwn()
+    {
+        Finding Create(string version) => new()
+        {
+            Project = Guid.Empty,
+            Component = new ComponentName { Name = "quill", Version = version, Purl = $"pkg:deb/ubuntu/quill@{version}?distro=ubuntu-24.04" },
+            SourcePackage = new SourcePackage("ubuntu-24.04", "quill", version),
+            Vulnerability = new Vulnerability { Id = Number, Name = Number, Names = [Number], Source = "NVD", IsExploited = false },
+        };
+        var installed = Create("2.0-1ubuntu3.8");
+        var old = Create("2.0-1ubuntu3.0");
+
+        var set = FalseAlarmSet.Create([installed, old], FalseAlarmTests.Create(("ubuntu-24.04", "quill", Number, "2.0-1ubuntu3.1")), AllOn);
+
+        Assert.True(set.IsClosed(installed));
+        Assert.False(set.IsClosed(old));
+    }
+
     [Theory]
     [InlineData("11.0.0", false)]
     // Another version is another runtime

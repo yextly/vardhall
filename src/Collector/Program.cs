@@ -29,8 +29,12 @@ var sbomOption = new Option<FileInfo>("--sbom")
     Description = "The CycloneDX file that Syft or Trivy wrote",
     Required = true,
 };
-var enrich = new Command("enrich", "Adds the names under which vulnerabilities are published to the SBOM of a container, a server or a cluster") { sbomOption, outputOption };
-enrich.SetAction(result => Enrich(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption)));
+var rootOption = new Option<DirectoryInfo>("--root")
+{
+    Description = "The folder with the files of the server, such as /. Only to read the Ubuntu release of the snaps in it",
+}.AcceptExistingOnly();
+var enrich = new Command("enrich", "Adds the names under which vulnerabilities are published to the SBOM of a container, a server or a cluster") { sbomOption, outputOption, rootOption };
+enrich.SetAction(result => Enrich(result.GetRequiredValue(sbomOption), result.GetRequiredValue(outputOption), result.GetValue(rootOption)));
 
 // Help and the details of an unexpected error have several lines, the messages of the commands do not
 var configuration = new InvocationConfiguration
@@ -72,7 +76,7 @@ static int Collect(DirectoryInfo folder, FileInfo output)
     }
 }
 
-static int Enrich(FileInfo sbom, FileInfo output)
+static int Enrich(FileInfo sbom, FileInfo output, DirectoryInfo? root)
 {
     try
     {
@@ -81,7 +85,7 @@ static int Enrich(FileInfo sbom, FileInfo output)
         output.Delete();
 
         var bom = ImageBomEnricher.Read(content);
-        var enrichment = SbomEnrichment.Apply(bom);
+        var enrichment = SbomEnrichment.Apply(bom, root);
 
         File.WriteAllBytes(output.FullName, ImageBomEnricher.Write(bom));
 
