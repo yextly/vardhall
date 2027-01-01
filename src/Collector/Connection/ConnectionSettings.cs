@@ -35,7 +35,7 @@ internal static partial class ConnectionSettings
     {
         // The address has the password, in a form that cannot always be recognized
         HttpRequestException { HttpRequestError: HttpRequestError.ProxyTunnelError, StatusCode: { } status } => $"The proxy refused the request with the status {(int)status}.",
-        HttpRequestException { HttpRequestError: HttpRequestError.ProxyTunnelError } => "The proxy could not be used.",
+        HttpRequestException { HttpRequestError: HttpRequestError.ProxyTunnelError } => exception.InnerException == null ? "The proxy could not be used." : $"The proxy could not be used. {GetMessage(exception.InnerException)}",
         _ => UserInformation().Replace(exception.Message, "(hidden)@"),
     };
 

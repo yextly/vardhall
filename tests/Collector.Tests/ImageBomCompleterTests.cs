@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.Images;
@@ -52,6 +53,24 @@ public sealed class ImageBomCompleterTests
 
         Assert.Single(ImageBomCompleter.AddRuntimeNames(bom));
         Assert.Empty(ImageBomCompleter.AddRuntimeNames(bom));
+    }
+
+    /// <summary>.NET reads half of a character without a word, and cannot write it.</summary>
+    [Fact]
+    public async Task ADamagedTextIsReportedAndLeavesNoFile()
+    {
+        using var folder = new TemporaryFolder();
+        folder.Write("damaged.json", """{ "bomFormat": "CycloneDX", "components": [{ "name": "\ud800" }] }""");
+        folder.Write("out.json", "of an earlier run");
+
+        // The command itself, because it writes the file
+        using var process = Process.Start(new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "vardhall.dll"), "complete", "--sbom", folder.GetPath("damaged.json"), "--out", folder.GetPath("out.json")]) { RedirectStandardError = true })!;
+        var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, process.ExitCode);
+        Assert.StartsWith("No SBOM was written. The SBOM is not valid CycloneDX", error, StringComparison.Ordinal);
+        Assert.False(File.Exists(folder.GetPath("out.json")));
     }
 
     [Fact]

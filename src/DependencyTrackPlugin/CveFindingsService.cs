@@ -18,7 +18,7 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         // Before the findings: when the list is loaded in between, their "no" is still the one without it
         var knowsExploited = await ExploitedList.IsLoadedAsync(client, logger, context.CancellationToken).ConfigureAwait(false);
         var findings = await ReadAsync("VIEW_VULNERABILITY", () => FindingReader.ReadFindingsAsync(client, context.CancellationToken)).ConfigureAwait(false);
-        var (uncheckedComponents, problem) = await TryReadUncheckedAsync(context.CancellationToken).ConfigureAwait(false);
+        var (uncheckedComponents, problem, failure) = await TryReadUncheckedAsync(context.CancellationToken).ConfigureAwait(false);
 
         Task WriteAsync(FindingsPart part) => responseStream.WriteAsync(part, context.CancellationToken);
 
@@ -31,6 +31,11 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
         if (problem != null)
         {
             await WriteAsync(new FindingsPart { Problem = problem }).ConfigureAwait(false);
+        }
+
+        if (failure != null)
+        {
+            await WriteAsync(new FindingsPart { Failure = failure }).ConfigureAwait(false);
         }
 
         foreach (var project in projects)
@@ -92,16 +97,16 @@ internal sealed class CveFindingsService(DependencyTrackClient client, IHub hub,
     }
 
     // The findings are still true without this, so it is no reason to answer with nothing
-    private async Task<(IReadOnlyList<Collector.DependencyTrack.UncheckedComponent>? Components, string? Problem)> TryReadUncheckedAsync(CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<Collector.DependencyTrack.UncheckedComponent>? Components, string? Problem, SourceFailure? Failure)> TryReadUncheckedAsync(CancellationToken cancellationToken)
     {
         try
         {
-            return (await FindingReader.ReadUncheckedAsync(client, cancellationToken).ConfigureAwait(false), null);
+            return (await FindingReader.ReadUncheckedAsync(client, cancellationToken).ConfigureAwait(false), null, null);
         }
         catch (HubException ex)
         {
             Log.PartlyRead(logger, DependencyTrackConnection.Redact(ex.Message));
-            return (null, $"Which components could not be checked is not known. {ex.Describe("VIEW_POLICY_VIOLATION")}");
+            return (null, $"Which components could not be checked is not known. {ex.Describe("VIEW_POLICY_VIOLATION")}", PluginWebHost.CreateFailure(ex));
         }
     }
 

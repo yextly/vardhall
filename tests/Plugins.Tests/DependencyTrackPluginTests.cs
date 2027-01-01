@@ -425,6 +425,8 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         Assert.Contains("VIEW_POLICY_VIOLATION", Assert.Single(parts, x => x.HasProblem).Problem, StringComparison.Ordinal);
         Assert.All(parts.Where(x => x.Build != null), x => Assert.False(x.Build.KnowsUnchecked));
         Assert.Contains(parts, x => x.Finding != null);
+        var failure = Assert.Single(parts, x => x.Failure != null).Failure;
+        Assert.Equal(("Dependency-Track", SourceFailureKind.HttpStatus, 403), (failure.Source, failure.Kind, failure.HttpStatus));
     }
 
     [Fact]
@@ -438,7 +440,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         var parts = await GetFindingsAsync(plugin);
 
         Assert.StartsWith("The vulnerabilities of 1 new build are missing", Assert.Single(parts, x => x.HasProblem).Problem, StringComparison.Ordinal);
-        Assert.DoesNotContain(parts, x => x.Finding?.BuildId == FakeHub.GetId(late).ToString());
+        Assert.DoesNotContain(parts, x => (x.Failure != null) || (x.Finding?.BuildId == FakeHub.GetId(late).ToString()));
     }
 
     [Theory]
@@ -461,6 +463,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
     [Theory]
     [InlineData("status", SourceFailureKind.HttpStatus, 503)]
     [InlineData("connection", SourceFailureKind.NameNotFound, null)]
+    [InlineData("proxy", SourceFailureKind.Proxy, 403)]
     [InlineData("content", SourceFailureKind.UnusableAnswer, null)]
     public async Task AFailureHasItsCause(string problem, SourceFailureKind kind, int? status)
     {
@@ -468,6 +471,7 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         {
             "status" => FakeHub.Refuse(HttpStatusCode.ServiceUnavailable),
             "connection" => throw new HttpRequestException(HttpRequestError.NameResolutionError, "No such host"),
+            "proxy" => throw new HttpRequestException(HttpRequestError.ProxyTunnelError, "It refused", null, HttpStatusCode.Forbidden),
             _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") },
         };
         await using var plugin = await StartAsync();

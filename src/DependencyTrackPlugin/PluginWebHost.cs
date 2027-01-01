@@ -62,7 +62,11 @@ internal static class PluginWebHost
     public static PluginException Explain(HubException exception, string message) =>
         new(message, new HubException(DependencyTrackConnection.Redact(exception.Message)), exception.CanPassByItself)
         {
-            // Nothing is wrong with the source when a list changed while it was read
-            Failure = exception.IsIncomplete ? null : SourceFailures.Create(Description.Name, exception.InnerException, exception.StatusCode, TimeProvider.System.GetUtcNow()),
+            Failure = CreateFailure(exception),
         };
+
+    /// <returns>Null when a list changed while it was read, because nothing is wrong with the source then.</returns>
+    public static SourceFailure? CreateFailure(HubException exception) => exception.IsIncomplete ? null
+        // The status of a proxy is only in the exception of .NET
+        : SourceFailures.Create(Description.Name, exception.InnerException, exception.StatusCode ?? (exception.InnerException as HttpRequestException)?.StatusCode, TimeProvider.System.GetUtcNow());
 }

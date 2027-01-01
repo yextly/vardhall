@@ -36,6 +36,15 @@ public sealed class ProxyPasswordTests : HttpMessageHandler
         Assert.DoesNotContain("secret", exception.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>.NET says why a SOCKS proxy failed only in the inner exception.</summary>
+    [Fact]
+    public void AFailureOfASocksProxyHasItsCause()
+    {
+        var exception = new HttpRequestException(HttpRequestError.ProxyTunnelError, "An error occurred while establishing a connection to the proxy tunnel.", new IOException("Failed to authenticate with http://grace:secret@proxy.example.com."));
+
+        Assert.Equal("The proxy could not be used. Failed to authenticate with http://(hidden)@proxy.example.com.", ConnectionSettings.GetMessage(exception));
+    }
+
     /// <summary>.NET writes an escaped space as it is when the password also has other letters than the English ones.</summary>
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
         throw new HttpRequestException(HttpRequestError.ProxyTunnelError, "The proxy tunnel request to proxy 'http://grace:é secret@proxy.example.com:8080/' failed with status code '403'.", null, HttpStatusCode.Forbidden);

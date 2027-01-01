@@ -266,7 +266,7 @@ public sealed class PageTests : BunitContext
 
         page.Find("button[aria-label='Details of Makers']").Click();
         Assert.Contains("Old data", page.Markup, StringComparison.Ordinal);
-        Assert.Matches("no success.*503.*It can pass by itself", page.FindAll(".plugin-details")[1].TextContent.ReplaceLineEndings(" "));
+        Assert.Matches("could not read everything from Invented source.*no success.*503.*It can pass by itself", page.FindAll(".plugin-details")[1].TextContent.ReplaceLineEndings(" "));
 
         page.Find("button[aria-label='Details of Dates']").Click();
         Assert.DoesNotContain("certificate", page.Markup, StringComparison.Ordinal);

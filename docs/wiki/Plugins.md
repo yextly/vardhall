@@ -31,7 +31,7 @@ Without a certificate, the key and the answers are not encrypted. That is only f
 - When it never answered, the pages say "not known", and never zero
 - The page "Plugins" shows the state of each. The hub tries again within 5 minutes, when somebody opens a page
 - **"Failed"** means that the plugin gave no answer that can be used. **"Old data"** means that it answers, but says that it could not read a source of its own the last time, so a part
-  of its data is old or missing. A plugin that only names something else that is missing, such as a permission, is "Working", and "What it says" has the rest
+  of its data is old or missing. The same goes for a permission that is missing at its source. A plugin that only names something else that is missing, such as a build that was added while it read, is "Working", and "What it says" has the rest
 - Administrators can open the details: the cause, the HTTP status, the last and the next attempt, what to do, and what to search for in which log. They never have an address or a key.
   The log of the plugin says more
 - A plugin with another version of the contract, or with the id of another one, is not used, and the pages say so

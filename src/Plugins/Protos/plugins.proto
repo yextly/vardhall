@@ -359,6 +359,8 @@ message FindingsPart {
     string problem = 5;
     // Better short. A build with a newer SBOM than this answer is shown as not known until the next one.
     Validity validity = 6;
+    // The cause of a problem. There can be one for each source.
+    SourceFailure failure = 7;
   }
 }
 

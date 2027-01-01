@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yextly.Vardhall.Collector.Uploads;
@@ -57,6 +58,27 @@ internal static class ImageBomCompleter
         }
 
         throw new CollectionException("The file is not a CycloneDX SBOM in JSON.");
+    }
+
+    /// <exception cref="CollectionException">A text in it is damaged, which .NET notices only now.</exception>
+    public static byte[] Write(JsonObject bom)
+    {
+        ArgumentNullException.ThrowIfNull(bom);
+
+        try
+        {
+            using var stream = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            {
+                bom.WriteTo(writer);
+            }
+
+            return stream.ToArray();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        {
+            throw new CollectionException($"The SBOM is not valid CycloneDX: {SbomUpload.Show(ex.Message)}", ex);
+        }
     }
 
     private static List<string> RemoveUnusable(JsonObject bom)
