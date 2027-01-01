@@ -230,9 +230,12 @@ expect_count Secret 0 "$work/included.yaml"
 render --values "$here/included.yaml" | cmp - "$work/included.yaml" || fail "two renderings with given Secrets differ"
 expect_count Secret 3 "$work/minimal.yaml"
 for text in 'image: "registry.example.com:5000/mirror/postgres:18.1"' 'image: "registry.example.com:5000/mirror/dependency-track:5.2.3"' 'storageClassName: "fast"' 'storage: "50Gi"' \
-  'storage: "5Gi"' '"NUGET/invented"' '"Debian"' '"aliasSyncEnabled": true' 'trustStore=/trust/cacerts' 'name: "vardhall-postgresql", key: dependency-track-password'; do
+  'storage: "5Gi"' '"NUGET/invented"' '"crates.io"' '"aliasSyncEnabled": true' 'trustStore=/trust/cacerts' 'name: "vardhall-postgresql", key: dependency-track-password'; do
   expect_text "$work/included.yaml" "$text"
 done
+# An own list replaces the recommended one
+expect_text "$work/minimal.yaml" '"Maven"'
+expect_no_text "$work/included.yaml" '"Maven"'
 expect_text "$work/minimal.yaml" '--dependency-track=http://vardhall-dependency-track:8080'
 expect_no_text "$work/minimal.yaml" VARDHALL_DEPENDENCY_TRACK_KEY
 expect_no_text "$work/minimal.yaml" trustStore
