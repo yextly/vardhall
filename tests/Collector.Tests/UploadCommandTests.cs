@@ -160,6 +160,25 @@ public sealed class UploadCommandTests : IDisposable
         Assert.Contains("not valid CycloneDX", _error.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>.NET notices it only when it reads the text, and nothing else here does. The hub receives an SBOM in the same way.</summary>
+    [Theory]
+    [InlineData("\"description\": \"\\ud800\"")]
+    [InlineData("\"\\ud800\": 1")]
+    public void ADamagedTextIsRefusedWithoutTheAddedNames(string part)
+    {
+        var content = $$"""{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "container" } }, "components": [{ "name": "x", {{part}} }] }""";
+
+        AssertDamaged(Encoding.UTF8.GetBytes(content));
+        AssertDamaged(Encoding.Latin1.GetBytes(content.Replace("\\ud800", "\u00fc", StringComparison.Ordinal)));
+        Assert.Equal(1, SbomUpload.Create(Encoding.UTF8.GetBytes(content.Replace("\\ud800", "\\ud83d\\ude00 \u00fc", StringComparison.Ordinal)), EnvironmentFile.Shop, "2.0", isLatest: false, line: null).ComponentCount);
+
+        static void AssertDamaged(byte[] content)
+        {
+            var failure = Assert.Throws<CollectionException>(() => SbomUpload.Create(content, EnvironmentFile.Shop, "2.0", isLatest: false, line: null));
+            Assert.Contains("not valid CycloneDX", failure.Message, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task AFailedImportSaysThatTheFileWasChanged()
     {

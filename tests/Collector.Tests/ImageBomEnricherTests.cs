@@ -73,16 +73,18 @@ public sealed class ImageBomEnricherTests
     [Theory]
     [InlineData("""{ "bomFormat": "CycloneDX", "components": [{ "name": "\ud800" }] }""")]
     [InlineData("{ \"bomFormat\": ")]
+    [InlineData("""{ "bomFormat": "CycloneDX", "components": [{ "name": "café" }] }""")]
     public async Task ADamagedFileThatIsAlsoTheResultIsKept(string content)
     {
         using var folder = new TemporaryFolder();
-        folder.Write("sbom.json", content);
+        // The last one is damaged only because it is not in UTF-8
+        await File.WriteAllBytesAsync(folder.GetPath("sbom.json"), Encoding.Latin1.GetBytes(content), TestContext.Current.CancellationToken);
 
         var (exitCode, error) = await EnrichAsync(folder.GetPath("sbom.json"), folder.GetPath("sbom.json"));
 
         Assert.Equal(1, exitCode);
         Assert.StartsWith("No SBOM was written.", error, StringComparison.Ordinal);
-        Assert.Equal(content, await File.ReadAllTextAsync(folder.GetPath("sbom.json"), TestContext.Current.CancellationToken));
+        Assert.Equal(content, await File.ReadAllTextAsync(folder.GetPath("sbom.json"), Encoding.Latin1, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -177,6 +179,50 @@ public sealed class ImageBomEnricherTests
         Assert.Throws<CollectionException>(() => ImageBomEnricher.AddRuntimeNames(new JsonObject { ["bomFormat"] = "CycloneDX" }));
     }
 
+    /// <summary>The limit stands for a full disk: the start of the result is written, and then nothing more. Only the message is another one.</summary>
+    [Theory]
+    [InlineData("sbom.json")]
+    [InlineData("out.json")]
+    public async Task AResultThatDoesNotFitOnTheDiskChangesNothing(string output)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Needs the limits of Linux");
+        using var folder = new TemporaryFolder();
+        var content = CreateBom([.. Enumerable.Range(0, 200).Select(x => $"pkg:generic/part-{x}@1.0")]).ToJsonString();
+        folder.Write("sbom.json", content);
+        // In blocks of 512 bytes. The SBOM fits, and the result is larger, because it has lines
+        var limit = (content.Length / 512) + 2;
+
+        // The runtime writes its code to a file in the memory, for which the limit counts too
+        var start = new ProcessStartInfo("sh", ["-c", "trap '' XFSZ; ulimit -f \"$0\"; exec dotnet \"$@\"", $"{limit}", Path.Combine(AppContext.BaseDirectory, "vardhall.dll"), "enrich", "--sbom", folder.GetPath("sbom.json"), "--out", folder.GetPath(output)]) { RedirectStandardError = true };
+        start.Environment["DOTNET_EnableWriteXorExecute"] = "0";
+        start.Environment["DOTNET_EnableDiagnostics"] = "0";
+        var (exitCode, error) = await RunAsync(start);
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("too large for the file system", error, StringComparison.Ordinal);
+        Assert.Equal(content, await File.ReadAllTextAsync(folder.GetPath("sbom.json"), TestContext.Current.CancellationToken));
+        Assert.Equal([folder.GetPath("sbom.json")], Directory.GetFiles(folder.Directory.FullName));
+    }
+
+    [Fact]
+    public async Task AReplacedFileKeepsItsRights()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Needs the rights of Linux");
+            return;
+        }
+
+        using var folder = new TemporaryFolder();
+        folder.Write("sbom.json", CreateBom(UbuntuRuntime).ToJsonString());
+        File.SetUnixFileMode(folder.GetPath("sbom.json"), UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+        var (exitCode, _) = await EnrichAsync(folder.GetPath("sbom.json"), folder.GetPath("sbom.json"));
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(folder.GetPath("sbom.json")));
+    }
+
     /// <summary>A link is replaced, and what it points to is not changed.</summary>
     [Theory]
     [InlineData("sbom.json")]
@@ -234,9 +280,12 @@ public sealed class ImageBomEnricherTests
     }
 
     /// <summary>The command itself, because it writes the file.</summary>
-    private static async Task<(int ExitCode, string Error)> EnrichAsync(string sbom, string output)
+    private static Task<(int ExitCode, string Error)> EnrichAsync(string sbom, string output) =>
+        RunAsync(new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "vardhall.dll"), "enrich", "--sbom", sbom, "--out", output]) { RedirectStandardError = true });
+
+    private static async Task<(int ExitCode, string Error)> RunAsync(ProcessStartInfo start)
     {
-        using var process = Process.Start(new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "vardhall.dll"), "enrich", "--sbom", sbom, "--out", output]) { RedirectStandardError = true })!;
+        using var process = Process.Start(start)!;
         var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         await process.WaitForExitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         return (process.ExitCode, error);

@@ -116,7 +116,7 @@ internal static partial class SearchView
         };
     }
 
-    // Packages have names such as alpine-keys and go-sqlite3, so a distribution alone is no number, and one of Go needs its year. The sources of Dependency-Track have other forms too. A number that is not recognized is searched as a name, and the page says so
-    [GeneratedRegex("^(CVE|GHSA|OSV|JVNDB|SNYK|SONATYPE|MAL|PYSEC|RUSTSEC|GO-[0-9]{4}|DSA|DLA|USN|VULNDB|(UBUNTU|DEBIAN|ALPINE)-CVE)-[A-Za-z0-9:.-]*[0-9a-z]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Packages have names such as alpine-keys and go-sqlite3, so the start alone is no number. Each has digits at a known place, or the form of GitHub. The sources of Dependency-Track have other forms too. A number that is not recognized is searched as a name, and the page says so
+    [GeneratedRegex("^(GHSA-(?=[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}$)|SNYK-(?=.*-[0-9]+$)|GO-(?=[0-9]{4}-)|(((UBUNTU|DEBIAN|ALPINE)-)?CVE|OSV|JVNDB|SONATYPE|MAL|PYSEC|RUSTSEC|DSA|DLA|USN|VULNDB)-(?=[0-9]))[A-Za-z0-9:.-]*[0-9a-z]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex VulnerabilityNumber();
 }

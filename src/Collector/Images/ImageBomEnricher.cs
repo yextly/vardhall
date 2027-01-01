@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Unicode;
 using Yextly.Vardhall.Collector.Uploads;
 
 namespace Yextly.Vardhall.Collector.Images;
@@ -56,6 +57,12 @@ internal static class ImageBomEnricher
             // Tools on Windows often start a file with this mark
             var json = content.AsSpan();
             json = json.StartsWith("\uFEFF"u8) ? json[3..] : json;
+            if (!Utf8.IsValid(json))
+            {
+                // .NET would replace what it cannot read
+                throw new CollectionException("The SBOM is not valid CycloneDX: a text in it is not UTF-8.");
+            }
+
             if ((JsonNode.Parse(json) is JsonObject bom) && (bom["bomFormat"]?.GetValue<string>() == "CycloneDX"))
             {
                 return bom;
