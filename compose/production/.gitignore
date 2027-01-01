@@ -2,5 +2,6 @@
 /secrets/
 /own/
 /given/
+/last-start*
 /backups/
 /version

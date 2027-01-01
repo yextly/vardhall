@@ -2,6 +2,7 @@
 # Starts Vardhall, or brings it to what the files here say. It is safe to run again, and needed after each change of a file
 #   start.sh              everything
 #   start.sh database     only this part, and what it needs, for a restore. After it, Dependency-Track starts again only with ./start.sh
+#   start.sh change       everything, after PostgreSQL or Dependency-Track became your own, or the included one again. See "Change it later" in the wiki
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -12,6 +13,12 @@ stop() {
   echo "$1" >&2
   exit 1
 }
+
+case $#${1:-} in
+  0 | 1database | 1change) ;;
+  *) stop "It is ./start.sh, ./start.sh database, or ./start.sh change" ;;
+esac
+what=${1:-}
 
 exec 9< compose.yaml
 flock --nonblock 9 || stop "Another ./start.sh or ./backup.sh runs here. Wait until it has ended."
@@ -30,33 +37,88 @@ if [ -f version ] && ! grep -q "/vardhall-hub:$(cat version)\$" <<< "$config"; t
   stop "The files here are of version $(cat version), and .env has another one. Write VARDHALL_VERSION=$(cat version) into .env, or unpack the files of the other version."
 fi
 
-mkdir -p own/https own/certificates own/rules secrets given
+# The two switches, true or false. Compose refused everything else
+switch() { sed -n "s/^ *$1: \"\(.*\)\"\$/\1/p" <<< "$config"; }
+postgresql=$(switch VARDHALL_POSTGRESQL_INSTALL)
+dependency_track=$(switch VARDHALL_DEPENDENCY_TRACK_INSTALL)
+if [ "$what" = database ] && [ "$postgresql" = false ]; then
+  stop "Nothing was changed. With VARDHALL_POSTGRESQL_INSTALL=false, only everything can be started: ./start.sh"
+fi
+
 project=$(sed -n 's/^name: //p' <<< "$config")
-existing=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=database)
-if [ -z "$existing" ] && [ -e secrets/vardhall-database-password ]; then
+volume=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=database)
+found=
+if [ -n "$volume" ]; then
+  found=$(docker compose run --rm -T look) || stop "Nothing was changed. The volume $volume cannot be read."
+fi
+
+# What the last start used, and which secrets there were. It decides what the data and the secrets belong to, also without containers
+secrets=(vardhall-database-password dependency-track-database-password secret-store-key administrator.env plugin.env)
+last=
+if [ -e last-start ]; then
+  last=$(cat last-start)
+  [ -n "$last" ] || stop "Nothing was changed. The file last-start is empty. Restore it from a backup."
+elif [ "$found" = data ]; then
+  # A version without this file, which always included both
+  last=$(printf '%s\n' VARDHALL_POSTGRESQL_INSTALL=true VARDHALL_DEPENDENCY_TRACK_INSTALL=true "${secrets[@]}")
+fi
+used() { grep -qxF "$1" <<< "$last"; }
+changes=
+changed() {
+  if [ -n "$last" ] && ! used "$1=$2"; then
+    changes+="$1 is $2 in the file .env now, and was not at the last start. The data until now stay in $3.
+"
+  fi
+}
+place="the volume ${volume:-${project}_database}"
+used VARDHALL_POSTGRESQL_INSTALL=true || place="your own PostgreSQL"
+changed VARDHALL_POSTGRESQL_INSTALL "$postgresql" "$place"
+used VARDHALL_DEPENDENCY_TRACK_INSTALL=true || place="your own Dependency-Track"
+changed VARDHALL_DEPENDENCY_TRACK_INSTALL "$dependency_track" "$place"
+if [ -n "$changes" ] && [ "$what" != change ]; then
+  stop "Nothing was changed.
+${changes}Vardhall would go on with what the other one has, which can be none. To go back, correct .env.
+To take the data along, see \"Change it later\" in the wiki, docs/wiki/One-server.md. It also says how to go on after that."
+elif [ -z "$changes" ] && [ "$what" = change ]; then
+  stop "Nothing was changed, because .env says the same as at the last start. Use ./start.sh"
+fi
+
+mkdir -p own/https own/certificates own/rules secrets given
+if [ "$postgresql" = true ] && [ "$found" != data ] && [ -e secrets/vardhall-database-password ]; then
   echo "There are secrets but no data, so new, empty databases are made. For the data of a backup, see \"Backup and restore\" in the wiki"
 fi
 # Random letters and digits. The third argument stands before them
 secret() {
   if [ ! -e "secrets/$1" ]; then
-    [ -z "$existing" ] || stop "The file secrets/$1 is missing, but it belongs to the data in the volume $existing. Restore it from a backup."
+    ! used "$1" || stop "The file secrets/$1 is missing, but it belongs to the data that Vardhall has. Restore it from a backup."
     printf '%s%s\n' "${3:-}" "$2" > "secrets/$1.new"
     mv "secrets/$1.new" "secrets/$1"
     echo "Made secrets/$1"
   fi
 }
 random() { head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n'; }
-secret vardhall-database-password "$(random)"
-secret dependency-track-database-password "$(random)"
-secret administrator.env "$(random)" VARDHALL_DEPENDENCY_TRACK_PASSWORD=
 secret plugin.env "$(random)" VARDHALL_PLUGIN_KEY=
-secret secret-store-key "$(head -c 32 /dev/urandom | base64)"
+if [ "$postgresql" = true ]; then
+  secret vardhall-database-password "$(random)"
+  secret dependency-track-database-password "$(random)"
+fi
+if [ "$dependency_track" = true ]; then
+  secret administrator.env "$(random)" VARDHALL_DEPENDENCY_TRACK_PASSWORD=
+  secret secret-store-key "$(head -c 32 /dev/urandom | base64)"
+fi
 chmod -R go= secrets own .env
 
 # Compose does not look into these files, so a sum in a variable tells it when a part has to start again
 sum() { { find "$@" -type f -exec sha256sum {} + 2> /dev/null || true; } | sort | sha256sum | cut -c 1-16; }
 echo "GIVEN_PROXY=$(sum own/https files/Caddyfile)" > given/proxy.env
 echo "GIVEN_CERTIFICATES=$(sum own/certificates)" > given/certificates.env
+echo "GIVEN_DATABASE=$(sum own/postgresql)" > given/dependency-track.env
+connection='Host=database;Database=vardhall;Username=vardhall;Passfile=/given/files/vardhall-database;Maximum Pool Size=50'
+if [ "$postgresql" = false ]; then
+  # The check below refuses a file that is missing, or has more than one line
+  connection=$(head -n 1 own/postgresql/connection 2> /dev/null) || true
+fi
+echo "VARDHALL_DATABASE=$connection" > given/database.env
 echo "GIVEN_HUB=$(sum own/support-dates.json)" > given/hub.env
 # The hub refuses a file without dates, and complains about a directory without rules
 if [ -e own/support-dates.json ]; then
@@ -79,17 +141,33 @@ while read -r image; do
   fi
 done <<< "$(docker compose ps --format '{{.Image}}')"
 
+if [ "$what" = change ]; then
+  docker compose down
+fi
+# From here on, the parts can write into what .env names, also when one of them fails
+{
+  echo "VARDHALL_POSTGRESQL_INSTALL=$postgresql"
+  echo "VARDHALL_DEPENDENCY_TRACK_INSTALL=$dependency_track"
+  for file in "${secrets[@]}"; do
+    if [ -e "secrets/$file" ] || used "$file"; then echo "$file"; fi
+  done
+} > last-start.new
+mv last-start.new last-start
+
 docker compose rm --stop --force --volumes tables registries
-docker compose run --rm forget || stop "The volume of the database cannot be used. The message above says why."
-if [ $# -eq 0 ]; then
+docker compose run --rm forget || stop "The volume \"closed\" cannot be used. The message above says why."
+only=()
+if [ "$what" = database ]; then
+  only=(database)
+else
   # Its key is made again at each start
   docker compose rm --stop --force dependency-track-plugin
 fi
-if ! docker compose up --detach --wait --remove-orphans "$@"; then
+if ! docker compose up --detach --wait --remove-orphans "${only[@]}"; then
   docker compose ps --all --format 'table {{.Service}}\t{{.Status}}'
   stop "Not everything started. This shows why, with the name of the part: docker compose logs --tail 50 <name>"
 fi
-[ $# -eq 0 ] || exit 0
+[ "$what" != database ] || exit 0
 
 # For Compose, a hub that ends right after its start runs
 answers() { docker compose exec -T proxy sh -c 'wget -q -T 5 -O /dev/null --header "Host: $VARDHALL_HOST" http://hub:8080/health' 2> /dev/null; }
