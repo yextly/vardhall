@@ -21,7 +21,7 @@ vardhall collect --dotnet ./publish --out app.cdx.json
 
 Some tools use names under which nobody publishes vulnerabilities. Then nothing is found, and the build looks safe. This command adds the published names.
 
-**[`vardhall upload`](#upload) does the same by itself,** and leaves your file as it is. Use `enrich` to see or keep the SBOM with the added names, or when something else [uploads it](Hub.md#upload-without-the-command).
+**[`vardhall upload`](#upload) does the same by itself,** and leaves your file as it is. Use `enrich` to see or keep the SBOM with the added names, or when something else [uploads it](Hub.md#upload-without-the-command). When another computer uploads the result, `vardhall upload --no-enrich` adds nothing to it.
 
 ### A container
 
@@ -122,6 +122,7 @@ vardhall upload --sbom image.cdx.json --name registry.example.com/web/shop --ver
 | `--latest` | This is the newest build of that name. Leave it out for a fix of an older version. It counts only the first time a version is uploaded |
 | `--line 1.4` | The version line of the build. The newest build of each line stays checked, also when nobody uses it yet. It counts only the first time too |
 | `--contains applications/shop-cart/3.1.0` | Only for a container: an application inside, by the [path](#ls) of its name and version. Repeat it for each one |
+| `--no-enrich` | Adds no names. For an SBOM that [`vardhall enrich`](#enrich) has changed before, such as on another computer. **Without the names, problems are missed,** and a cluster is refused |
 
 - **It adds the missing names first,** as [`vardhall enrich`](#enrich) does, and says which. Your file does not change, and an SBOM that was enriched before gets nothing twice
 - It ends with 0 only when Dependency-Track has imported the SBOM, which it waits for, about ten minutes at most

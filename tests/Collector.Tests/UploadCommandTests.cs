@@ -99,6 +99,17 @@ public sealed class UploadCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task WithoutEnrichingTheHubGetsExactlyTheFile()
+    {
+        _folder.Write("sbom.json", SbomWithPackage());
+
+        Assert.Equal(UploadCommand.Done, await UploadCommand.RunAsync(_hub, new FileInfo(_folder.GetPath("sbom.json")), EnvironmentFile.Shop, "2.0", false, null, [], WaitAsync, _output, _error, TestContext.Current.CancellationToken, addsNames: false));
+
+        Assert.Equal(Encoding.UTF8.GetBytes(SbomWithPackage()), Assert.Single(_server.Uploads));
+        Assert.DoesNotContain("added", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task AVmGetsTheMissingNamesToo()
     {
         var content = JsonNode.Parse(VmFile.Create())!;

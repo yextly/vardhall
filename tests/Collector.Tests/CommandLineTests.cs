@@ -39,6 +39,18 @@ public sealed class CommandLineTests : IDisposable
         Assert.True(File.Exists(_folder.GetPath("out.json")));
     }
 
+    /// <summary>It fails before anything is sent to the address.</summary>
+    [Fact]
+    public async Task WithoutEnrichingAClusterNeedsItsNamesBefore()
+    {
+        _folder.Write("cluster.json", """{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "platform", "purl": "pkg:k8s/k8s.io%2Fkubernetes@1.35.6" } }, "components": [{ "type": "library", "name": "x" }] }""");
+
+        var (exitCode, text) = await RunAsync("upload", "--sbom", _folder.GetPath("cluster.json"), "--name", "cluster-1", "--version", "1.35.6", "--no-enrich", "--hub", "http://127.0.0.1:9");
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("Run \"vardhall enrich\" on it first.", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task CollectShowsNoControlCharactersOfAFileName()
     {

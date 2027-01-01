@@ -51,9 +51,13 @@ internal static class UploadCommand
         {
             Description = "Only for a container: the path of an application inside, such as applications/shop-cart/3.1.0. Repeat it for each one. Without it, what an earlier upload or a bundle says stays",
         };
+        var noEnrich = new Option<bool>("--no-enrich")
+        {
+            Description = "Adds no names. For an SBOM that vardhall enrich has changed before, such as on another computer. Otherwise problems can be missed",
+        };
         var hub = VardhallConnection.CreateOption("Uploading SBOMs");
 
-        var command = new Command("upload", "Adds the missing names to an SBOM, as enrich does, uploads it to the hub and waits until it is imported") { sbom, name, version, type, latest, line, contains, hub };
+        var command = new Command("upload", "Adds the missing names to an SBOM, as enrich does, uploads it to the hub and waits until it is imported") { sbom, name, version, type, latest, line, contains, noEnrich, hub };
         command.SetAction((result, cancellationToken) => RunAsync(
             result.GetRequiredValue(sbom),
             result.GetRequiredValue(name),
@@ -63,16 +67,17 @@ internal static class UploadCommand
             result.GetValue(contains) ?? [],
             result.GetRequiredValue(hub),
             result.GetValue(type) != null,
+            !result.GetValue(noEnrich),
             cancellationToken));
         return command;
     }
 
-    private static async Task<int> RunAsync(FileInfo sbom, string name, string? version, bool isLatest, string? line, IReadOnlyList<string> contains, string address, bool isVm, CancellationToken cancellationToken)
+    private static async Task<int> RunAsync(FileInfo sbom, string name, string? version, bool isLatest, string? line, IReadOnlyList<string> contains, string address, bool isVm, bool addsNames, CancellationToken cancellationToken)
     {
         try
         {
             using var connection = VardhallConnection.Open(address);
-            return await RunAsync(connection.Client, sbom, name, version, isLatest, line, contains, Task.Delay, Console.Out, Console.Error, cancellationToken, isVm).ConfigureAwait(false);
+            return await RunAsync(connection.Client, sbom, name, version, isLatest, line, contains, Task.Delay, Console.Out, Console.Error, cancellationToken, isVm, addsNames).ConfigureAwait(false);
         }
         catch (HubException ex)
         {
@@ -93,7 +98,8 @@ internal static class UploadCommand
     /// <param name="error">Receives the problems.</param>
     /// <param name="cancellationToken">Stops the run.</param>
     /// <param name="isVm">Whether the SBOM is about a VM. It can say it itself too.</param>
-    public static async Task<int> RunAsync(VardhallClient hub, FileInfo sbom, string name, string? version, bool isLatest, string? line, IReadOnlyList<string> contains, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken, bool isVm = false)
+    /// <param name="addsNames">Whether the missing names are added before the SBOM is sent.</param>
+    public static async Task<int> RunAsync(VardhallClient hub, FileInfo sbom, string name, string? version, bool isLatest, string? line, IReadOnlyList<string> contains, Func<TimeSpan, CancellationToken, Task> wait, TextWriter output, TextWriter error, CancellationToken cancellationToken, bool isVm = false, bool addsNames = true)
     {
         ArgumentNullException.ThrowIfNull(hub);
         ArgumentNullException.ThrowIfNull(sbom);
@@ -104,7 +110,7 @@ internal static class UploadCommand
         SbomUpload upload;
         try
         {
-            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest, line, contains, isVm, addsNames: true);
+            upload = SbomUpload.Create(await File.ReadAllBytesAsync(sbom.FullName, cancellationToken).ConfigureAwait(false), name, version, isLatest, line, contains, isVm, addsNames);
         }
         catch (Exception ex) when (ex is CollectionException or IOException or UnauthorizedAccessException)
         {
