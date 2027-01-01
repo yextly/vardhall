@@ -16,26 +16,32 @@ internal sealed record SbomEnrichment
     /// <summary>The components that lost a package URL that cannot be right.</summary>
     public required IReadOnlyList<string> Unidentified { get; init; }
 
+    /// <summary>The versions of the kernels that were described twice, and how many entries were removed.</summary>
+    public required (IReadOnlyList<string> Versions, int Count) Kernels { get; init; }
+
     /// <summary>Null when the SBOM does not describe a cluster.</summary>
     public required ClusterNames? Cluster { get; init; }
 
     /// <summary>False only when the SBOM is certainly still the same. In a cluster, a part can get a mark without a new name.</summary>
-    public bool CanHaveChanged => (RuntimeNames.Count > 0) || (SourcePackages.Count > 0) || (Snaps.Completed.Count > 0) || (Unidentified.Count > 0) || (Cluster != null);
+    public bool CanHaveChanged => (RuntimeNames.Count > 0) || (SourcePackages.Count > 0) || (Snaps.Completed.Count > 0) || (Unidentified.Count > 0) || (Kernels.Count > 0) || (Cluster != null);
 
     /// <summary>Changes the SBOM. A second time changes nothing.</summary>
     /// <param name="bom">The SBOM.</param>
     /// <param name="root">The folder with the files that the SBOM describes, such as "/". Null when they are not here.</param>
-    public static SbomEnrichment Apply(JsonObject bom, DirectoryInfo? root = null)
+    /// <param name="day">The day that decides which releases of Ubuntu are supported. Null for today.</param>
+    public static SbomEnrichment Apply(JsonObject bom, DirectoryInfo? root = null, DateOnly? day = null)
     {
+        var today = day ?? DateOnly.FromDateTime(DateTime.UtcNow);
         // The order of the added components in the file
+        var kernels = ImageBomEnricher.RemoveRepeatedKernels(bom, today);
         var unidentified = ImageBomEnricher.RemoveUnusableNames(bom);
         var runtimeNames = ImageBomEnricher.AddRuntimeNames(bom);
         // Only the SBOM about a cluster. Another one can name a part of it, and is not about its version
         var cluster = ClusterBomEnricher.IsCluster(bom) ? ClusterBomEnricher.AddPublishedNames(bom) : null;
-        var snaps = ImageBomEnricher.AddSnapReleases(bom, root, DateOnly.FromDateTime(DateTime.UtcNow));
+        var snaps = ImageBomEnricher.AddSnapReleases(bom, root, today);
         var sourcePackages = ImageBomEnricher.AddSourcePackages(bom);
 
-        return new SbomEnrichment { RuntimeNames = runtimeNames, SourcePackages = sourcePackages, Snaps = snaps, Unidentified = unidentified, Cluster = cluster };
+        return new SbomEnrichment { RuntimeNames = runtimeNames, SourcePackages = sourcePackages, Snaps = snaps, Unidentified = unidentified, Kernels = kernels, Cluster = cluster };
     }
 
     /// <summary>One message for each line. None when there is nothing to say.</summary>
@@ -67,6 +73,11 @@ internal sealed record SbomEnrichment
             {
                 yield return $"Not translated, so nothing is found for it: {purl}";
             }
+        }
+
+        if (Kernels.Count > 0)
+        {
+            yield return $"{Kernels.Count} entries of the kernel left out, because the packages of Ubuntu describe it too: {string.Join(", ", Kernels.Versions)}";
         }
 
         if (Snaps.Completed.Count > 0)

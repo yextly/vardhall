@@ -87,7 +87,7 @@ internal sealed partial record SnapPackages
 
     // Later, Ubuntu names all fixes as those of Pro, such as "esm-infra/focal". Dependency-Track 5.2.3 finds them only for a package without a release,
     // and a false alarm is better than a problem that nobody sees. Before, that is so only for some packages of "universe", as on the server itself
-    private static bool IsSupported(string release, DateOnly today)
+    public static bool IsSupported(string release, DateOnly today)
     {
         var start = DateOnly.ParseExact(release, "yy.MM", CultureInfo.InvariantCulture);
         return today < ((start.Month == 4) && (start.Year % 2 == 0) ? start.AddYears(5).AddMonths(2) : start.AddMonths(9));
