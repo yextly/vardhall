@@ -23,6 +23,12 @@ internal static class ImageBomEnricher
     /// <returns>The names of these components.</returns>
     public static IReadOnlyList<string> RemoveUnusableNames(JsonObject bom) => Change(bom, RemoveUnusable);
 
+    /// <summary>Adds the release to the Ubuntu packages inside snaps.</summary>
+    /// <param name="bom">The SBOM.</param>
+    /// <param name="root">See <see cref="SnapPackages.AddReleases"/>.</param>
+    /// <param name="today">See <see cref="SnapPackages.AddReleases"/>.</param>
+    public static SnapPackages AddSnapReleases(JsonObject bom, DirectoryInfo? root, DateOnly today) => Change(bom, x => SnapPackages.AddReleases(x, root, today));
+
     private static T Change<T>(JsonObject bom, Func<JsonObject, T> change)
     {
         ArgumentNullException.ThrowIfNull(bom);

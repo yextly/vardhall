@@ -19,12 +19,12 @@ internal static partial class FalseAlarmRules
         return (finding.Vulnerability.Source == Source) && Vulnerability.IsCve(finding.Vulnerability.Name) ? FindUbuntu(finding, fixes) ?? FindDotNet(finding, fixes) : null;
     }
 
-    /// <summary>What was built together. An SBOM can list it under several names, and each source reports another one of them.</summary>
+    /// <summary>What was built together. A server can have another version of it inside a snap. An SBOM can list it under several names, and each source reports another one of them.</summary>
     public static string GetOrigin(Finding finding)
     {
         ArgumentNullException.ThrowIfNull(finding);
 
-        return finding.SourcePackage is { } package ? $"{package.Release}/{package.Name}"
+        return finding.SourcePackage is { } package ? $"{package.Release}/{package.Name}@{package.Version}"
             : Runtime().Match(finding.Component.Purl ?? "") is { Success: true } runtime ? $"{runtime.Groups["framework"].Value}@{finding.Component.Version}"
             : finding.Component.Key;
     }

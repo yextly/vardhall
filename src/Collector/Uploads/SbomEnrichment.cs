@@ -11,6 +11,8 @@ internal sealed record SbomEnrichment
 
     public required IReadOnlyList<SourcePackageName> SourcePackages { get; init; }
 
+    public required SnapPackages Snaps { get; init; }
+
     /// <summary>The components that lost a package URL that cannot be right.</summary>
     public required IReadOnlyList<string> Unidentified { get; init; }
 
@@ -18,19 +20,22 @@ internal sealed record SbomEnrichment
     public required ClusterNames? Cluster { get; init; }
 
     /// <summary>False only when the SBOM is certainly still the same. In a cluster, a part can get a mark without a new name.</summary>
-    public bool CanHaveChanged => (RuntimeNames.Count > 0) || (SourcePackages.Count > 0) || (Unidentified.Count > 0) || (Cluster != null);
+    public bool CanHaveChanged => (RuntimeNames.Count > 0) || (SourcePackages.Count > 0) || (Snaps.Completed.Count > 0) || (Unidentified.Count > 0) || (Cluster != null);
 
     /// <summary>Changes the SBOM. A second time changes nothing.</summary>
-    public static SbomEnrichment Apply(JsonObject bom)
+    /// <param name="bom">The SBOM.</param>
+    /// <param name="root">The folder with the files that the SBOM describes, such as "/". Null when they are not here.</param>
+    public static SbomEnrichment Apply(JsonObject bom, DirectoryInfo? root = null)
     {
         // The order of the added components in the file
         var unidentified = ImageBomEnricher.RemoveUnusableNames(bom);
         var runtimeNames = ImageBomEnricher.AddRuntimeNames(bom);
         // Only the SBOM about a cluster. Another one can name a part of it, and is not about its version
         var cluster = ClusterBomEnricher.IsCluster(bom) ? ClusterBomEnricher.AddPublishedNames(bom) : null;
+        var snaps = ImageBomEnricher.AddSnapReleases(bom, root, DateOnly.FromDateTime(DateTime.UtcNow));
         var sourcePackages = ImageBomEnricher.AddSourcePackages(bom);
 
-        return new SbomEnrichment { RuntimeNames = runtimeNames, SourcePackages = sourcePackages, Unidentified = unidentified, Cluster = cluster };
+        return new SbomEnrichment { RuntimeNames = runtimeNames, SourcePackages = sourcePackages, Snaps = snaps, Unidentified = unidentified, Cluster = cluster };
     }
 
     /// <summary>One message for each line. None when there is nothing to say.</summary>
@@ -62,6 +67,21 @@ internal sealed record SbomEnrichment
             {
                 yield return $"Not translated, so nothing is found for it: {purl}";
             }
+        }
+
+        if (Snaps.Completed.Count > 0)
+        {
+            yield return $"{Snaps.Completed.Count} Ubuntu packages inside snaps got their release";
+        }
+
+        if (Snaps.Unknown.Count > 0)
+        {
+            yield return $"The Ubuntu release inside these snaps is not known, so problems that were fixed long ago are reported for them: {string.Join(", ", Snaps.Unknown)}. {(Snaps.HasFiles ? "Their files do not say it, or cannot be read" : "Run \"vardhall enrich\" on the server, with --root /")}";
+        }
+
+        if (Snaps.Old.Count > 0)
+        {
+            yield return $"These snaps have packages of an Ubuntu release out of standard support, so problems that were fixed long ago are reported for them: {string.Join(", ", Snaps.Old)}";
         }
 
         if (SourcePackages.Count > 0)
