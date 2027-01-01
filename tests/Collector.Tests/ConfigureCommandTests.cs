@@ -271,6 +271,11 @@ public sealed class ConfigureCommandTests : IDisposable
         Assert.Empty(settings.Registries);
         Assert.Contains(KeyValuePair.Create("maintenance/projects.retention.days", "30"), settings.Properties);
         Assert.Equal(4, settings.Policies.Count);
+        // Every ecosystem of the settings has packages
+        Assert.Contains("""!["pkg:nuget/","pkg:npm/","pkg:maven/","pkg:pypi/","pkg:golang/","pkg:deb/ubuntu/","pkg:deb/debian/","pkg:apk/alpine/",""", settings.Policies.Single(x => x.Name.EndsWith("for this type", StringComparison.Ordinal)).Expression, StringComparison.Ordinal);
+        // In a cluster, these are reported when they are not in the list, because NVD is off
+        Assert.Contains("""["pkg:generic/", "pkg:github/kubernetes/kubernetes@", "pkg:github/containerd/containerd@"].exists(""", settings.Policies.Single(x => x.Name.EndsWith("for this type", StringComparison.Ordinal)).Expression, StringComparison.Ordinal);
+        Assert.DoesNotContain(settings.Policies, x => x.Expression.Contains(ComparedPackages.Placeholder, StringComparison.Ordinal));
         // The names are how Vardhall finds them again
         Assert.All(settings.Policies, x => Assert.True(x.Name.StartsWith(FindingReader.NotCheckedPolicy, StringComparison.Ordinal) || x.Name.StartsWith(FindingReader.NoPublicSourcePolicy, StringComparison.Ordinal)));
         Assert.Contains(KeyValuePair.Create("telemetry/submission.enabled", "false"), settings.Properties);
@@ -282,6 +287,41 @@ public sealed class ConfigureCommandTests : IDisposable
             settings.Extensions.Where(x => x.Key.StartsWith("vuln-analyzer/", StringComparison.Ordinal) && !x.Value["enabled"]!.GetValue<bool>()).Select(x => x.Key));
     }
 
+    /// <summary>Otherwise packages that nobody compared look safe.</summary>
+    [Theory]
+    [InlineData("""{ "enabled": true, "ecosystems": ["NuGet", "crates.io", "Ubuntu:24.04:LTS", "Ubuntu:22.04:LTS", "Docker Hardened Images", "openEuler", "Android"] }""", new[] { "pkg:nuget/", "pkg:cargo/", "pkg:deb/ubuntu/", "pkg:apk/dhi/", "pkg:deb/dhi/" })]
+    [InlineData("""{ "enabled": true, "ecosystems": [] }""", new string[0])]
+    [InlineData("""{ "enabled": false }""", new string[0])]
+    public void APolicyKnowsWhichPackagesAreCompared(string source, string[] expected)
+    {
+        var settings = Read(source);
+
+        var expression = Assert.Single(settings.Policies).Expression;
+        Assert.StartsWith("!", expression, StringComparison.Ordinal);
+        var packages = JsonNode.Parse(expression[1..expression.IndexOf(".exists", StringComparison.Ordinal)])!.AsArray().Select(x => x!.GetValue<string>()).ToList();
+        Assert.Equal(expected, packages.Where(x => !x.StartsWith("pkg:github/", StringComparison.Ordinal) && x is not ("pkg:k8s/" or "pkg:oci/" or "pkg:docker/")));
+        // These are checked or reported in other ways
+        Assert.Equal(expected.Length + 5, packages.Count);
+    }
+
+    [Theory]
+    // The parts of a cluster are found in NVD only
+    [InlineData(""" "vuln-data-source/nvd": { "enabled": false } """, "![\"pkg:npm/\",\"pkg:k8s/\",")]
+    [InlineData(""" "vuln-analyzer/internal": { "enabled": false } """, "![\"pkg:k8s/\",")]
+    public void WhatIsOffComparesNothing(string other, string expected)
+    {
+        Assert.StartsWith(expected, Assert.Single(Read("""{ "enabled": true, "ecosystems": ["npm"] }""", $", {other}").Policies).Expression, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{ "enabled": true }""")]
+    // It is off in a new Dependency-Track
+    [InlineData("""{ "ecosystems": ["npm"] }""")]
+    public void WithoutTheEcosystemsNobodyKnowsWhatIsCompared(string source)
+    {
+        Assert.Contains("ecosystems", Assert.Throws<CollectionException>(() => Read(source)).Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task TheCommandLineIsUnderstoodAndNothingRunsWithoutAKey()
     {
@@ -291,6 +331,14 @@ public sealed class ConfigureCommandTests : IDisposable
         Assert.Empty(result.Errors);
         Assert.Equal(ConfigureCommand.Failed, await result.InvokeAsync(cancellationToken: TestContext.Current.CancellationToken));
     }
+
+    private static HubSettings Read(string source, string others = "") => HubSettings.Read(System.Text.Encoding.UTF8.GetBytes($$"""
+        {
+          "registries": [],
+          "extensions": { "vuln-data-source/osv": {{source}}{{others}} },
+          "policies": { "Not checked: x": { "state": "WARN", "expression": "!$COMPARED_PACKAGES.exists(x, component.purl.startsWith(x))" } }
+        }
+        """));
 
     private async Task AssertNothingChangesAsync(string settings, string message)
     {

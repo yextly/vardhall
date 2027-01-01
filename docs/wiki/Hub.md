@@ -15,7 +15,7 @@ Nobody else needs an address or a key of Dependency-Track, except for [`vardhall
 | Vulnerability sources | NVD, and OSV with aliases, for the [packages below](#which-packages-are-compared) | NVD alone does not know packages by their name |
 | Daily figures | Kept for 7 days | They are most of the storage. Trends are lost after that |
 | Obsolete entries | Deleted after 30 days | See [what stays checked](Environment-SBOMs.md#what-stays-checked) |
-| Policies | Three with the state "warn", and one with "info" | Dependency-Track shows a component it could not check like a safe one. The three report it. The fourth names what no public source can know, such as your own projects. [Bundles](Bundle-SBOMs.md) are left out, because their content has SBOMs of its own |
+| Policies | Three with the state "warn", and one with "info" | Dependency-Track shows a component it could not check like a safe one. The three report it, and one of them names the [packages that are not compared](#which-packages-are-compared). The fourth names what no public source can know, such as your own projects. [Bundles](Bundle-SBOMs.md) are left out, because their content has SBOMs of its own |
 
 ### Which packages are compared
 
@@ -25,14 +25,21 @@ Nobody else needs an address or a key of Dependency-Track, except for [`vardhall
 - Packages of an operating system: Ubuntu, Debian and Alpine
 
 For others, such as Rust, first add [the ecosystem](https://osv-vulnerabilities.storage.googleapis.com/ecosystems.txt), such as `crates.io`, to `ecosystems` in the settings. Without it, little or nothing is found in them,
-**and no page says that they were not checked.** The same is true for a package whose name is not the one that the source uses.
+and the pages show them as "Not checked".
+
+- `vardhall configure` writes the list of compared packages into the policy, in place of `$COMPARED_PACKAGES`. So run it again after a change of `ecosystems`, and then load OSV in Dependency-Track, or wait until 03:00 UTC. **Until it is loaded, the new kinds are shown as "Clean".** The list counts for an SBOM that is there from its next daily check on
+- When you turn on another source or analyzer that knows more packages, add them in the expression of the policy: `!($COMPARED_PACKAGES + ["pkg:rpm/redhat/"]).exists(...)`
+- A package that only has a CPE, and no such name, can be found in NVD. It is still "Not checked", because tools often guess the CPE
+- An `ecosystem` whose records Dependency-Track cannot use, such as `openEuler`, stays "Not checked"
+- **A package with a name that the source does not use is still shown as "Clean",** and so is one without a version, or of a release that the source does not have
 
 Loading these takes about ten minutes the first time, most of it for Ubuntu, and NVD comes on top. Remove from the list what you do not have.
 
 **Java, Python, Go, Debian and Alpine are in the list only after 0.2.0.** What an update brings:
 
 - With a Dependency-Track of your own: nothing, until you run [`vardhall configure`](Commands.md#configure) with the new file
-- With a list of your own, such as in `dependencyTrack.settings` or `own/dependency-track.json`: nothing. Add what you need
+- With `ecosystems` of your own in `dependencyTrack.settings` of the Helm chart: your list stays, and the rest of the new file comes by itself. So what is not in your list is shown as "Not checked"
+- With a file of your own, such as `own/dependency-track.json`: nothing. Add what you need, and take the policy "Not checked: no vulnerability data for this type" from the new file. With the old one, packages that nobody compared are shown as "Clean"
 - With the Helm chart or the Compose project for one server, when you installed it from the source before: the new list by itself
 
 The new kinds are loaded at 03:00 UTC, and the builds that are there get their new vulnerabilities within about a day after that.
