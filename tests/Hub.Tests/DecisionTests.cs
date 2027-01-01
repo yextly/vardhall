@@ -167,6 +167,8 @@ public sealed class DecisionTests : IAsyncLifetime
     [Theory]
     [InlineData("CVE-2026-1", "CVE-2026-1", "CVE-2026-1", true)]
     [InlineData("GHSA-a", "CVE-2026-1", "CVE-2026-1,GHSA-a", true)]
+    // From before Vardhall knew that both are the same
+    [InlineData("UBUNTU-CVE-2026-1", "CVE-2026-1", "UBUNTU-CVE-2026-1,CVE-2026-1", true)]
     [InlineData("CVE-2026-2", "CVE-2026-1", "CVE-2026-1,CVE-2026-2", false)]
     [InlineData("GHSA-b", "CVE-2026-1", "CVE-2026-1,GHSA-a", false)]
     [InlineData("GHSA-a", "CVE-2026-1", "GHSA-a,CVE-2026-1,CVE-2026-2", false)]

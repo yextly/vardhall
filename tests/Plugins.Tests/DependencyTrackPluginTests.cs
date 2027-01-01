@@ -379,6 +379,172 @@ public sealed class DependencyTrackPluginTests : PluginContractTests, IDisposabl
         Assert.Equal(new[] { FakeHub.GetId(_shop).ToString(), FakeHub.GetId(old).ToString() }.Order(), affected.BuildIds.Order());
     }
 
+    [Theory]
+    [InlineData("CVE-2026-5")]
+    [InlineData("cve-2026-5")]
+    [InlineData("UBUNTU-CVE-2026-5")]
+    [InlineData("alpine-cve-2026-5")]
+    // Linked to the CVE number only
+    [InlineData("GHSA-aaaa-bbbb-dddd")]
+    public async Task AVulnerabilityOfADistributionIsFoundUnderEachNumber(string number)
+    {
+        var server = _source.AddBuild("DEVICE", "web-01", "1");
+        var container = _source.AddBuild("CONTAINER", "registry.example.com/small", "1");
+        _source.Vulnerabilities["NVD/CVE-2026-5"] = ([new JsonObject { ["cveId"] = "CVE-2026-5", ["ghsaId"] = "GHSA-aaaa-bbbb-dddd" }], [_shop]);
+        _source.Vulnerabilities["GITHUB/GHSA-aaaa-bbbb-dddd"] = ([new JsonObject { ["cveId"] = "CVE-2026-5", ["ghsaId"] = "GHSA-aaaa-bbbb-dddd" }], []);
+        // As Dependency-Track 5.2.3 has them: without another number
+        _source.Vulnerabilities["OSV/UBUNTU-CVE-2026-5"] = ([], [server]);
+        _source.Vulnerabilities["OSV/ALPINE-CVE-2026-5"] = ([], [container]);
+        await using var plugin = await StartAsync();
+
+        var affected = await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest { PluginId = Id, Number = number }, TestedPlugin.Headers(), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(new[] { _shop, server, container }.Select(x => FakeHub.GetId(x).ToString()).Order(), affected.BuildIds.Order());
+        // Debian has none, so nobody says it
+        Assert.Equal(["ALPINE-CVE-2026-5", "CVE-2026-5", "GHSA-aaaa-bbbb-dddd", "UBUNTU-CVE-2026-5"], affected.Numbers.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task ANumberThatADistributionDoesNotHaveIsNotNamed()
+    {
+        await using var plugin = await StartAsync();
+
+        var affected = await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest { PluginId = Id, Number = "DEBIAN-CVE-2026-1" }, TestedPlugin.Headers(), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(["CVE-2026-1", "GHSA-aaaa-bbbb-cccc"], affected.Numbers.Order(StringComparer.Ordinal));
+        Assert.Equal([FakeHub.GetId(_shop).ToString()], affected.BuildIds);
+    }
+
+    [Fact]
+    public async Task ANumberThatNobodyHasIsNotKnown()
+    {
+        await using var plugin = await StartAsync();
+
+        var affected = await plugin.Findings.FindVulnerabilityAsync(new VulnerabilityRequest { PluginId = Id, Number = "CVE-2026-404" }, TestedPlugin.Headers(), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(affected.IsKnown);
+        Assert.Empty(affected.Numbers);
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    // Dependency-Track does not have the CVE number, so its "no" for the other one says nothing
+    [InlineData(null, false, false)]
+    public async Task AttackersUseTheCveNumberOfADistribution(bool? isAttacked, bool isKnown, bool expected)
+    {
+        if (isAttacked is { } value)
+        {
+            _source.Attacked["CVE-2026-5"] = value;
+        }
+
+        _source.AddFinding(_shop, _library, "DEBIAN-CVE-2026-5", source: "OSV");
+        await using var plugin = await StartAsync();
+
+        var found = (await GetFindingsAsync(plugin)).Select(x => x.Vulnerability).OfType<V1.Vulnerability>().Single(x => x.Number == "DEBIAN-CVE-2026-5");
+        Assert.Equal((isKnown, expected), (found.HasIsExploited, found.IsExploited));
+        Assert.Equal(["DEBIAN-CVE-2026-5", "CVE-2026-5"], found.Numbers);
+
+        await GetFindingsAsync(plugin);
+        Assert.Single(_source.Paths, x => x.EndsWith("/CVE-2026-5/kev-assertions", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WhenAttackersCannotBeAskedNobodySaysNo()
+    {
+        for (var i = 10; i < 60; i++)
+        {
+            _source.AddFinding(_shop, _library, $"UBUNTU-CVE-2026-{i}", source: "OSV");
+        }
+
+        _source.Override = x => x.RequestUri!.AbsolutePath.EndsWith("/kev-assertions", StringComparison.Ordinal) && !x.RequestUri.AbsolutePath.Contains("44228", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.InternalServerError) : null;
+        await using var plugin = await StartAsync();
+
+        var parts = await GetFindingsAsync(plugin);
+
+        Assert.All(parts.Select(x => x.Vulnerability).OfType<V1.Vulnerability>().Where(x => x.Source == "OSV"), x => Assert.False(x.HasIsExploited));
+        Assert.Equal(50, parts.Count(x => x.Vulnerability?.Source == "OSV"));
+        // Asked again soon, and not once for each number now
+        Assert.Equal(TimeSpan.Zero, Assert.Single(parts, x => x.Validity != null).Validity.ValidFor.ToTimeSpan());
+        Assert.Single(parts, x => x.Problem.Contains("attackers", StringComparison.Ordinal));
+        Assert.InRange(_source.Paths.Count(x => x.EndsWith("/kev-assertions", StringComparison.Ordinal)), 2, 10);
+    }
+
+    [Fact]
+    public async Task AttackersAreNotForgottenWhenTheirListCannotBeAsked()
+    {
+        _source.Attacked["CVE-2026-5"] = true;
+        _source.AddFinding(_shop, _library, "UBUNTU-CVE-2026-5", source: "OSV");
+        _source.AddFinding(_shop, _library, "CVE-2026-9");
+        await using var plugin = await StartAsync();
+        Assert.DoesNotContain(await GetFindingsAsync(plugin), x => x.Problem.Length > 0);
+
+        _source.Override = x => x.RequestUri!.AbsolutePath.EndsWith("/kev-assertions", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.InternalServerError) : null;
+        var parts = await GetFindingsAsync(plugin);
+
+        var found = parts.Select(x => x.Vulnerability).OfType<V1.Vulnerability>().ToDictionary(x => x.Number);
+        Assert.True(found["UBUNTU-CVE-2026-5"].IsExploited);
+        Assert.False(found["CVE-2026-9"].HasIsExploited);
+        Assert.Single(parts, x => x.Problem.Contains("attackers", StringComparison.Ordinal));
+        Assert.Equal(TimeSpan.Zero, Assert.Single(parts, x => x.Validity != null).Validity.ValidFor.ToTimeSpan());
+    }
+
+    [Fact]
+    public async Task AnOldAnswerAboutAttackersHelpsWhenDependencyTrackDoesNotAnswer()
+    {
+        var time = new ManualTime();
+        using var client = new HttpClient(_source, disposeHandler: false);
+        var tracker = new DependencyTrackClient(client, new Uri(Address), SourceKey);
+        var reader = new AttackReader(tracker, time, Microsoft.Extensions.Logging.Abstractions.NullLogger<AttackReader>.Instance);
+        for (var i = 10; i < 30; i++)
+        {
+            _source.AddFinding(_shop, _library, $"UBUNTU-CVE-2026-{i}", source: "OSV");
+            _source.Attacked[$"CVE-2026-{i}"] = i == 10;
+        }
+
+        var findings = await FindingReader.ReadFindingsAsync(tracker, TestContext.Current.CancellationToken);
+        int CountRequests() => _source.Paths.Count(x => x.EndsWith("/kev-assertions", StringComparison.Ordinal));
+        async Task<(int Yes, int No, bool IsComplete)> ReadAsync()
+        {
+            var (answers, isComplete) = await reader.ReadAsync(findings, canAsk: true, TestContext.Current.CancellationToken);
+            var own = answers.Where(x => x.Key != "CVE-2026-1").ToList();
+            return (own.Count(x => x.Value), own.Count(x => !x.Value), isComplete);
+        }
+
+        Assert.Equal((1, 19, true), await ReadAsync());
+        Assert.Equal(20, CountRequests());
+
+        // One problem does not hide the others, and many are not waited for
+        _source.Override = x => x.RequestUri!.AbsolutePath.EndsWith("/kev-assertions", StringComparison.Ordinal) ? FakeHub.Refuse(HttpStatusCode.InternalServerError) : null;
+        time.Now += AttackReader.Lifetime;
+        Assert.Equal((1, 19, true), await ReadAsync());
+        Assert.InRange(CountRequests(), 23, 27);
+
+        // What attackers used once is not forgotten. A "no" can be wrong after a day
+        time.Now += AttackReader.MaximumAge;
+        Assert.Equal((1, 0, false), await ReadAsync());
+
+        _source.Override = _ => null;
+        _source.Attacked["CVE-2026-11"] = true;
+        Assert.Equal((2, 18, true), await ReadAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnotherSourceOfTheSameProblemKnowsAboutAttackers(bool isExploited)
+    {
+        // Nobody is asked, so a missing CVE number in NVD does not make it unknown
+        _source.AddFinding(_shop, _library, "GHSA-aaaa-bbbb-eeee", source: "GITHUB", alias: new JsonObject { ["cveId"] = "CVE-2026-5", ["ghsaId"] = "GHSA-aaaa-bbbb-eeee" }, isExploited: isExploited);
+        _source.AddFinding(_shop, _library, "ALPINE-CVE-2026-5", source: "OSV");
+        await using var plugin = await StartAsync();
+
+        var found = (await GetFindingsAsync(plugin)).Select(x => x.Vulnerability).OfType<V1.Vulnerability>().Single(x => x.Number == "ALPINE-CVE-2026-5");
+
+        Assert.Equal((true, isExploited), (found.HasIsExploited, found.IsExploited));
+        Assert.DoesNotContain(_source.Paths, x => x.Contains("CVE-2026-5/kev", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task AVulnerabilityIsSentOnceForAllItsFindings()
     {

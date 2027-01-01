@@ -134,7 +134,9 @@ internal static class FindingViews
         var findings = (snapshot.AllFindings ?? []).Where(x => FindingKey.Create(x) == key).ToList();
         if (findings.Count == 0)
         {
-            return null;
+            // A link from before the CVE number was known. With two of them, nobody knows which one is meant
+            List<string> now = Vulnerability.IsCve(vulnerability) ? [] : [.. (snapshot.AllFindings ?? []).Where(x => (x.Component.Key == component) && x.Vulnerability.Names.Contains(vulnerability, StringComparer.OrdinalIgnoreCase)).Select(x => x.Vulnerability.Id).Distinct(StringComparer.Ordinal)];
+            return now.Count == 1 ? await GetDetailAsync(reader, snapshot, now[0], component, cancellationToken).ConfigureAwait(false) : null;
         }
 
         var history = await reader.GetHistoryAsync(component, cancellationToken).ConfigureAwait(false);

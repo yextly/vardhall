@@ -63,12 +63,18 @@ internal static class FindingReader
             .OfType<string>()
             .Where(x => x.Length > 0);
         List<string> names = [.. aliases.Prepend(name).Distinct(StringComparer.OrdinalIgnoreCase)];
+        var unlinked = DistributionNumber.TryGetCve(name, out var cve) && !names.Contains(cve, StringComparer.OrdinalIgnoreCase) ? cve : null;
+        if (unlinked != null)
+        {
+            names.Add(unlinked);
+        }
 
         return new Vulnerability
         {
             Id = Vulnerability.ChooseId(names),
             Name = name,
             Names = names,
+            UnlinkedCve = unlinked,
             Source = DependencyTrackClient.GetText(node, "source") ?? throw CreateException(),
             Title = DependencyTrackClient.GetText(node, "title"),
             Description = DependencyTrackClient.GetText(node, "description"),

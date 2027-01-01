@@ -41,11 +41,14 @@ internal sealed class RuleLimits
     /// <param name="limits">What is urgent in this instance.</param>
     public static RuleLimits Create(IReadOnlyCollection<Finding> findings, IReadOnlySet<string> attacked, IReadOnlySet<Guid> builds, InstanceLimits limits) => new(findings, attacked, builds, limits);
 
+    /// <summary>Whether a distribution published the number before its severity. That says nothing about another source, which can know it.</summary>
+    public static bool IsOnlyUnratedByDistribution(Vulnerability vulnerability) => HasNoSeverity(vulnerability) && DistributionNumber.TryGetCve(vulnerability.Name, out _);
+
     /// <summary>Whether a rule can set it aside.</summary>
     public bool Allow(Finding finding)
     {
         var vulnerability = finding.Vulnerability;
-        return _builds.Contains(finding.Project) && !WasAttacked(finding) && _rated.Value.Contains(vulnerability.Id) && !_unknown.Value.Include(vulnerability) && !IsUrgent(vulnerability);
+        return _builds.Contains(finding.Project) && !WasAttacked(finding) && _rated.Value.Contains(vulnerability.Id) && !HasNoSeverity(vulnerability) && !_unknown.Value.Include(vulnerability) && !IsUrgent(vulnerability);
     }
 
     /// <summary>Whether only a value that nobody knows, or a source that did not look at the build, keeps a rule from it.</summary>
@@ -62,5 +65,8 @@ internal sealed class RuleLimits
     private bool WasAttacked(Vulnerability vulnerability) =>
         _attacked.Contains(vulnerability.Id) || vulnerability.Names.Any(x => (!Vulnerability.IsCve(vulnerability.Id) || !Vulnerability.IsCve(x)) && _attacked.Contains(x));
 
-    private static bool IsUnknownOrExploited(Vulnerability vulnerability) => (vulnerability.IsExploited != false) || (vulnerability.GetRating().Severity == Severity.Unassigned);
+    private static bool IsUnknownOrExploited(Vulnerability vulnerability) =>
+        (vulnerability.IsExploited != false) || (HasNoSeverity(vulnerability) && !IsOnlyUnratedByDistribution(vulnerability));
+
+    private static bool HasNoSeverity(Vulnerability vulnerability) => vulnerability.GetRating().Severity == Severity.Unassigned;
 }

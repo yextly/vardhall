@@ -35,6 +35,7 @@ internal static class PluginWebHost
                 services.AddSingleton(x => x.GetRequiredService<DependencyTrackConnection>().Hub);
                 services.AddSingleton(TimeProvider.System);
                 services.AddSingleton<PreviewReader>();
+                services.AddSingleton<AttackReader>();
                 configure?.Invoke(services);
             },
             endpoints =>

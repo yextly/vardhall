@@ -116,7 +116,7 @@ internal static partial class SearchView
         };
     }
 
-    // The sources of Dependency-Track have other forms too. A number that is not recognized is searched as a name, and the page says so
-    [GeneratedRegex("^(CVE|GHSA|OSV|JVNDB|SNYK|SONATYPE|MAL|PYSEC|RUSTSEC|GO|DSA|DLA|USN|VULNDB)-[A-Za-z0-9:.-]*[0-9a-z]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Packages have names such as alpine-keys, so a distribution alone is no number. The sources of Dependency-Track have other forms too. A number that is not recognized is searched as a name, and the page says so
+    [GeneratedRegex("^(CVE|GHSA|OSV|JVNDB|SNYK|SONATYPE|MAL|PYSEC|RUSTSEC|GO|DSA|DLA|USN|VULNDB|(UBUNTU|DEBIAN|ALPINE)-CVE)-[A-Za-z0-9:.-]*[0-9a-z]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex VulnerabilityNumber();
 }

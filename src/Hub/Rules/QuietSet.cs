@@ -23,7 +23,7 @@ internal sealed class QuietSet
         }
 
         // Every source counts, so the highest severity and the highest likelihood decide
-        _loud = LinkedNumbers.Find(findings, IsLoud, isExplained: false);
+        _loud = LinkedNumbers.Find(findings, x => (x.Likelihood >= _likely) || (!IsMild(x) && !RuleLimits.IsOnlyUnratedByDistribution(x)), isExplained: false);
         _knownAsLoud = LinkedNumbers.Find(findings, IsKnownAsLoud, isExplained: false);
     }
 

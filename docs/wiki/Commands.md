@@ -282,7 +282,7 @@ Shows the active builds that have a vulnerability, and the environments where th
 vardhall affected CVE-2026-1000 --hub https://vardhall.example.com
 ```
 
-- It also searches the other numbers of the same problem, such as its GHSA number, when Dependency-Track [knows them](Hub.md#which-packages-are-compared). JVN never names a CVE number, so search for both
+- It also searches the other numbers of the same problem, such as its GHSA number, when Dependency-Track [knows them](Hub.md#which-packages-are-compared), and those of Ubuntu, Debian and Alpine, such as `UBUNTU-CVE-2026-1000`. JVN never names a CVE number, so search for both
 - **It ends with 2 when nobody knows the number.** That does not mean that nothing is affected
 - When a plugin does not answer, the search fails, because a short list would look complete
 - A container that no environment, cluster or VM runs is not shown as in use
