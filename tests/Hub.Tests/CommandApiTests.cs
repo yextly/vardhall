@@ -237,6 +237,20 @@ public sealed class CommandApiTests
         Assert.Empty(host.Hub.Paths);
     }
 
+    /// <summary>The command adds the names. Another sender has to do it, or an old Kubernetes would look safe.</summary>
+    [Fact]
+    public async Task AClusterWithoutThePublishedNamesIsRefused()
+    {
+        await using var host = await CommandHost.StartAsync();
+        const string Cluster = """{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "platform", "purl": "pkg:k8s/k8s.io%2Fkubernetes@1.33.4" } }, "components": [{ "type": "library", "name": "a" }] }""";
+
+        var (status, body) = await SendAsync(host.Client, "POST", "api/v1/uploads?name=cluster-1&version=1.33.4", "x", Cluster);
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("vardhall enrich", GetReason(body), StringComparison.Ordinal);
+        Assert.Empty(host.Hub.Paths);
+    }
+
     [Fact]
     public async Task ASmallFileThatBecomesTooLargeIsRefused()
     {

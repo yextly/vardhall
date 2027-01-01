@@ -15,17 +15,40 @@ public sealed class CommandLineTests : IDisposable
 
     /// <summary>A terminal would obey them.</summary>
     [Fact]
-    public async Task CompleteShowsNoControlCharactersOfTheSbom()
+    public async Task EnrichShowsNoControlCharactersOfTheSbom()
     {
         _folder.Write("cluster.json", """{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "platform", "purl": "pkg:k8s/k8s.io%2Fkubernetes@1.35.6" } }, "components": [{ "type": "library", "name": "x", "purl": "pkg:k8s/x\u001b[31mred\nAdded: y@1.0" }] }""");
 
-        var (exitCode, text) = await RunAsync("complete", "--sbom", _folder.GetPath("cluster.json"), "--out", _folder.GetPath("out.json"));
+        var (exitCode, text) = await RunAsync("enrich", "--sbom", _folder.GetPath("cluster.json"), "--out", _folder.GetPath("out.json"));
 
         Assert.Equal(0, exitCode);
         Assert.Contains("nothing is found for it: pkg:k8s/x?[31mred Added: y@1.0", text, StringComparison.Ordinal);
         Assert.DoesNotContain('\u001b', text);
         // Only the message changes, not the SBOM
         Assert.Contains("x\\u001B[31mred", await File.ReadAllTextAsync(_folder.GetPath("out.json"), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EnrichSaysWhenNothingWasMissing()
+    {
+        _folder.Write("app.json", """{ "bomFormat": "CycloneDX", "components": [{ "type": "library", "name": "x" }] }""");
+
+        var (exitCode, text) = await RunAsync("enrich", "--sbom", _folder.GetPath("app.json"), "--out", _folder.GetPath("out.json"));
+
+        Assert.Equal((0, "No name was missing"), (exitCode, text.Trim()));
+        Assert.True(File.Exists(_folder.GetPath("out.json")));
+    }
+
+    /// <summary>It fails before anything is sent to the address.</summary>
+    [Fact]
+    public async Task WithoutEnrichingAClusterNeedsItsNamesBefore()
+    {
+        _folder.Write("cluster.json", """{ "bomFormat": "CycloneDX", "metadata": { "component": { "type": "platform", "purl": "pkg:k8s/k8s.io%2Fkubernetes@1.35.6" } }, "components": [{ "type": "library", "name": "x" }] }""");
+
+        var (exitCode, text) = await RunAsync("upload", "--sbom", _folder.GetPath("cluster.json"), "--name", "cluster-1", "--version", "1.35.6", "--no-enrich", "--hub", "http://127.0.0.1:9");
+
+        Assert.Equal(1, exitCode);
+        Assert.Contains("Run \"vardhall enrich\" on it first.", text, StringComparison.Ordinal);
     }
 
     [Fact]

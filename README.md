@@ -43,9 +43,9 @@ install vardhall-linux-x64 /usr/local/bin/vardhall
 | Command | Does |
 | --- | --- |
 | [`vardhall collect`](docs/wiki/Commands.md#collect) | Makes the SBOM of a published .NET application |
-| [`vardhall complete`](docs/wiki/Commands.md#complete) | Adds the missing names to the SBOM of a container, a server or a cluster |
+| [`vardhall enrich`](docs/wiki/Commands.md#enrich) | Adds the missing names to the SBOM of a container, a server or a cluster. `upload` does it too |
 | [`vardhall apis`](docs/wiki/Commands.md#apis) | Lists the Kubernetes APIs that a Helm chart uses |
-| [`vardhall upload`](docs/wiki/Commands.md#upload) | Sends an SBOM to Vardhall |
+| [`vardhall upload`](docs/wiki/Commands.md#upload) | Adds the missing names to an SBOM and sends it to Vardhall |
 | [`vardhall link` and `unlink`](docs/wiki/Commands.md#link) | Tell Vardhall what an environment, a cluster or a VM runs |
 | [`vardhall renew`](docs/wiki/Commands.md#renew) | Says that builds, or what an environment runs, still count |
 | [`vardhall retire`](docs/wiki/Commands.md#retire) | Ends builds, a version line, an environment, a cluster or a VM at once |
@@ -58,7 +58,6 @@ For example, for a container. The hub is the server of Vardhall, and an administ
 ```bash
 export VARDHALL_HUB_KEY=...
 SYFT_FILE_METADATA_SELECTION=none syft registry.example.com/web/shop:1.4.0 --output cyclonedx-json=shop.cdx.json
-vardhall complete --sbom shop.cdx.json --out shop.cdx.json
 vardhall upload --sbom shop.cdx.json --name registry.example.com/web/shop --version 1.4.0 --latest --hub https://vardhall.example.com
 ```
 

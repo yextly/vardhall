@@ -4,7 +4,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
-using Yextly.Vardhall.Collector.Clusters;
 using Yextly.Vardhall.Collector.Connection;
 using Yextly.Vardhall.Collector.DependencyTrack;
 using Yextly.Vardhall.Collector.Environments;
@@ -400,12 +399,8 @@ public sealed class VmTests : IAsyncLifetime
         }
     }
 
-    private static string CreateCluster()
-    {
-        var bom = JsonNode.Parse("""{ "bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": { "component": { "type": "platform", "name": "x", "purl": "pkg:k8s/k8s.io%2Fkubernetes@1.33.4" } }, "components": [{ "type": "library", "name": "a" }] }""")!.AsObject();
-        ClusterBomCompleter.AddPublishedNames(bom);
-        return bom.ToJsonString();
-    }
+    // As Trivy writes it. The upload adds the published names
+    private static string CreateCluster() => """{ "bomFormat": "CycloneDX", "specVersion": "1.6", "metadata": { "component": { "type": "platform", "name": "x", "purl": "pkg:k8s/k8s.io%2Fkubernetes@1.33.4" } }, "components": [{ "type": "library", "name": "a" }] }""";
 
     private async Task UploadAsync(string content, string name = "web-01", string? version = null, bool isVm = true) =>
         Assert.True(await RunUploadAsync(content, name, version, isVm) == UploadCommand.Done, _error.ToString());

@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.IO.Compression;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -70,6 +69,9 @@ internal sealed partial record SbomUpload
 
     public required ReadOnlyMemory<byte> Content { get; init; }
 
+    /// <summary>What was added to the content. Null when nobody asked for it.</summary>
+    public SbomEnrichment? Enrichment { get; init; }
+
     public override string ToString() => Type == Vm ? Name : $"{Name}:{Version}";
 
     public byte[] Compress()
@@ -91,7 +93,8 @@ internal sealed partial record SbomUpload
     /// <param name="line">The version line of the build. Null for none.</param>
     /// <param name="applications">The paths of the applications inside a container. None when nothing is said about them.</param>
     /// <param name="isVm">Whether the sender says that it is about a VM. The SBOM can say it too.</param>
-    public static SbomUpload Create(byte[] content, string name, string? version, bool isLatest, string? line, IReadOnlyList<string>? applications = null, bool isVm = false)
+    /// <param name="addsNames">Whether the missing names are added. Only the sender does it, and what receives an SBOM stores it as it came.</param>
+    public static SbomUpload Create(byte[] content, string name, string? version, bool isLatest, string? line, IReadOnlyList<string>? applications = null, bool isVm = false, bool addsNames = false)
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(name);
@@ -101,15 +104,26 @@ internal sealed partial record SbomUpload
             throw new CollectionException(TooLarge);
         }
 
-        CheckEntries(content);
-        var bom = ImageBomCompleter.Read(content);
+        CheckEntries(content, "The SBOM");
+        var bom = ImageBomEnricher.Read(content);
         var (type, count) = Describe(bom);
+        SbomEnrichment? enrichment = null;
+        if (addsNames)
+        {
+            enrichment = SbomEnrichment.Apply(bom);
+            if (enrichment.CanHaveChanged)
+            {
+                content = WriteWithNames(bom);
+                (type, count) = Describe(bom);
+            }
+        }
+
         name = name.Trim();
         version = version?.Trim() ?? "";
 
         if (isVm || (type == Device))
         {
-            return CreateVm(bom, type, name, version, isLatest || (line != null), applications, count, content);
+            return CreateVm(bom, type, name, version, isLatest || (line != null), applications, count, content) with { Enrichment = enrichment };
         }
 
         if ((name.Length > 0) && (version.Length == 0))
@@ -140,9 +154,9 @@ internal sealed partial record SbomUpload
         }
 
         IReadOnlyList<ContainerContent> contents = [];
-        if ((type == Bundle) && ClusterBomCompleter.IsCluster(bom))
+        if ((type == Bundle) && ClusterBomEnricher.IsCluster(bom))
         {
-            ClusterBomCompleter.CheckNames(bom);
+            ClusterBomEnricher.CheckNames(bom);
             type = Cluster;
         }
 
@@ -170,7 +184,20 @@ internal sealed partial record SbomUpload
                 : throw new CollectionException($"Only the SBOM of a container can say which applications are inside, and this one describes: {Show(type)}.{(type == Bundle ? " A bundle lists them in its file." : "")}");
         }
 
-        return new SbomUpload { Name = name, Version = version, Type = type, ComponentCount = count, IsLatest = isLatest, Line = line, Contents = contents, Content = content };
+        return new SbomUpload { Name = name, Version = version, Type = type, ComponentCount = count, IsLatest = isLatest, Line = line, Contents = contents, Content = content, Enrichment = enrichment };
+    }
+
+    // The hub has the same limits, and its message would be about a file that nobody has
+    private static byte[] WriteWithNames(JsonObject bom)
+    {
+        var content = ImageBomEnricher.Write(bom, isIndented: false);
+        if (content.Length > MaximumSize)
+        {
+            throw new CollectionException($"With the missing names added, the SBOM is larger than {MaximumSize / 1024 / 1024} MB.");
+        }
+
+        CheckEntries(content, "With the missing names added, the SBOM");
+        return content;
     }
 
     private static SbomUpload CreateVm(JsonObject bom, string type, string name, string version, bool hasMark, IReadOnlyList<string>? applications, int count, byte[] content)
@@ -220,7 +247,7 @@ internal sealed partial record SbomUpload
                 IsLatest = false,
                 Contents = [],
                 CreatedAt = createdAt,
-                DifferentComponents = ImageBomCompleter.Flatten(bom["components"]!.AsArray())
+                DifferentComponents = ImageBomEnricher.Flatten(bom["components"]!.AsArray())
                     .Where(x => x["type"]?.GetValue<string>() != File)
                     .DistinctBy(x => (GetText(x, "group"), GetText(x, "name"), GetText(x, "version"), GetText(x, "purl")))
                     .Count(),
@@ -236,7 +263,7 @@ internal sealed partial record SbomUpload
     /// <summary>Without the system or its packages, only a part of the machine was read, and it would look safe.</summary>
     private static void CheckSystem(JsonObject bom)
     {
-        var components = ImageBomCompleter.Flatten(bom["components"]!.AsArray()).ToList();
+        var components = ImageBomEnricher.Flatten(bom["components"]!.AsArray()).ToList();
         if (!components.Exists(x => (x["type"]?.GetValue<string>() == "operating-system") && !string.IsNullOrWhiteSpace(x["name"]?.GetValue<string>())))
         {
             throw new CollectionException("The SBOM names no operating system, so it does not describe a whole machine.");
@@ -254,13 +281,7 @@ internal sealed partial record SbomUpload
     private static byte[] WriteAsDevice(JsonObject bom)
     {
         bom["metadata"]!["component"]!["type"] = Device;
-        using var stream = new MemoryStream();
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
-        {
-            bom.WriteTo(writer);
-        }
-
-        return stream.ToArray();
+        return ImageBomEnricher.Write(bom, isIndented: false);
     }
 
     /// <summary>A container under any other name never matches with an environment.</summary>
@@ -310,7 +331,7 @@ internal sealed partial record SbomUpload
     }
 
     // Before the content becomes objects, because a small file can become gigabytes of them
-    private static void CheckEntries(ReadOnlySpan<byte> json)
+    private static void CheckEntries(ReadOnlySpan<byte> json, string subject)
     {
         json = json.StartsWith("\uFEFF"u8) ? json[3..] : json;
         var reader = new Utf8JsonReader(json);
@@ -321,7 +342,7 @@ internal sealed partial record SbomUpload
             {
                 if (++entries > MaximumEntries)
                 {
-                    throw new CollectionException($"The SBOM has more than {MaximumEntries} entries.");
+                    throw new CollectionException($"{subject} has more than {MaximumEntries} entries.");
                 }
 
                 if (reader.CurrentDepth == 1)

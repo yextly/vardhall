@@ -3,7 +3,7 @@ using Yextly.Vardhall.Collector.Clusters;
 
 namespace Yextly.Vardhall.Collector.Tests;
 
-public sealed class ClusterBomCompleterTests
+public sealed class ClusterBomEnricherTests
 {
     private const string Kubernetes = "pkg:github/kubernetes/kubernetes@v1.34.2";
     private const string Containerd = "pkg:github/containerd/containerd@v1.7.25";
@@ -40,7 +40,7 @@ public sealed class ClusterBomCompleterTests
             "v1.34.2", "pkg:k8s/k8s.io%2Fapiserver@v1.34.2", "pkg:k8s/k8s.io%2Fkubelet@v1.34.2", "pkg:k8s/k8s.io%2Fkubelet@v1.33.6", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25", "pkg:k8s/go.etcd.io%2Fetcd%2Fv3@3.5.21");
         var before = bom["components"]!.AsArray().Select(x => x!.ToJsonString()).ToList();
 
-        var result = ClusterBomCompleter.AddPublishedNames(bom)!;
+        var result = ClusterBomEnricher.AddPublishedNames(bom)!;
 
         Assert.Equal([Kubernetes, "pkg:github/kubernetes/kubernetes@v1.33.6", Containerd], result.Added);
         Assert.Equal(["pkg:k8s/go.etcd.io%2Fetcd%2Fv3@3.5.21"], result.NotTranslated);
@@ -58,17 +58,17 @@ public sealed class ClusterBomCompleterTests
     [Fact]
     public void TheClusterItselfIsEnough()
     {
-        Assert.Equal([Kubernetes], ClusterBomCompleter.AddPublishedNames(CreateCluster("v1.34.2"))!.Added);
+        Assert.Equal([Kubernetes], ClusterBomEnricher.AddPublishedNames(CreateCluster("v1.34.2"))!.Added);
     }
 
     [Fact]
     public void ASecondRunAddsNothing()
     {
         var bom = CreateCluster("v1.34.2", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25", "pkg:k8s/kube-dns");
-        ClusterBomCompleter.AddPublishedNames(bom);
+        ClusterBomEnricher.AddPublishedNames(bom);
         var before = bom.ToJsonString();
 
-        Assert.Empty(ClusterBomCompleter.AddPublishedNames(bom)!.Added);
+        Assert.Empty(ClusterBomEnricher.AddPublishedNames(bom)!.Added);
         Assert.Equal(before, bom.ToJsonString());
     }
 
@@ -76,12 +76,12 @@ public sealed class ClusterBomCompleterTests
     public void AClusterWhosePartsAreNotMarkedIsRefused()
     {
         var bom = CreateCluster("v1.34.2", "pkg:k8s/kube-dns");
-        ClusterBomCompleter.AddPublishedNames(bom);
-        ClusterBomCompleter.CheckNames(bom);
+        ClusterBomEnricher.AddPublishedNames(bom);
+        ClusterBomEnricher.CheckNames(bom);
 
         bom["components"]!.AsArray().Single(x => x!["purl"]?.GetValue<string>() == "pkg:k8s/kube-dns")!.AsObject().Remove("properties");
 
-        Assert.Throws<CollectionException>(() => ClusterBomCompleter.CheckNames(bom));
+        Assert.Throws<CollectionException>(() => ClusterBomEnricher.CheckNames(bom));
     }
 
     [Fact]
@@ -94,12 +94,12 @@ public sealed class ClusterBomCompleterTests
         components.Add((JsonNode)new JsonObject { ["type"] = "application", ["bom-ref"] = "group", ["name"] = "node-core-components" });
         components.Add((JsonNode)new JsonObject { ["type"] = "application", ["bom-ref"] = "kubelet", ["name"] = "k8s.io/kubelet", ["version"] = "v1.34.2-hotfix.1" });
 
-        var result = ClusterBomCompleter.AddPublishedNames(bom)!;
+        var result = ClusterBomEnricher.AddPublishedNames(bom)!;
 
         string[] expected = ["k8s.io/kubelet v1.34.2-hotfix.1", "pkg:golang/github.com%2Fcri-o%2Fcri-o@v1.34.2", "pkg:oci/etcd@sha256:00?repository_url=registry.example.com%2Fetcd", "ubuntu 24.04.2"];
         Assert.Equal(expected, result.NotTranslated);
         Assert.Equal(["component-0", "component-1", "kubelet", "os"], components.Where(x => x!["properties"]?.ToJsonString().Contains("vardhall:identified", StringComparison.Ordinal) == true).Select(x => x!["bom-ref"]!.GetValue<string>()).Order(StringComparer.Ordinal));
-        ClusterBomCompleter.CheckNames(bom);
+        ClusterBomEnricher.CheckNames(bom);
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class ClusterBomCompleterTests
         bom["metadata"]!["component"]!["purl"] = "pkg:oci/shop@sha256:00";
         var before = bom.ToJsonString();
 
-        Assert.Null(ClusterBomCompleter.AddPublishedNames(bom));
+        Assert.Null(ClusterBomEnricher.AddPublishedNames(bom));
         Assert.Equal(before, bom.ToJsonString());
     }
 
@@ -119,7 +119,7 @@ public sealed class ClusterBomCompleterTests
         var bom = CreateCluster("v1.34.2", "pkg:k8s/eks/k8s.io%2Fkubelet@1.34.2-eks-8ccc7ba", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25");
         bom["metadata"]!["component"]!["purl"] = "pkg:k8s/eks/k8s.io%2Fkubernetes@1.34.2-eks-8ccc7ba";
 
-        var failure = Assert.Throws<CollectionException>(() => ClusterBomCompleter.AddPublishedNames(bom));
+        var failure = Assert.Throws<CollectionException>(() => ClusterBomEnricher.AddPublishedNames(bom));
 
         Assert.Contains("eks", failure.Message, StringComparison.Ordinal);
     }
@@ -129,7 +129,7 @@ public sealed class ClusterBomCompleterTests
     {
         var bom = CreateCluster("v1.34.2", "pkg:k8s/k8s.io%2Fkubelet@v1.33.6", "pkg:golang/github.com%2Fcontainerd%2Fcontainerd@v1.7.25");
 
-        ClusterBomCompleter.AddPublishedNames(bom);
+        ClusterBomEnricher.AddPublishedNames(bom);
 
         var result = CycloneDX.Json.Validator.Validate(bom.ToJsonString(), CycloneDX.SpecificationVersion.v1_6);
         Assert.True(result.Valid, string.Join('\n', result.Messages ?? []));
@@ -140,7 +140,7 @@ public sealed class ClusterBomCompleterTests
     [InlineData("""{"bomFormat":"CycloneDX","components":[{"purl":7}]}""")]
     public void ABrokenFileFails(string content)
     {
-        Assert.Throws<CollectionException>(() => ClusterBomCompleter.AddPublishedNames(JsonNode.Parse(content)!.AsObject()));
+        Assert.Throws<CollectionException>(() => ClusterBomEnricher.AddPublishedNames(JsonNode.Parse(content)!.AsObject()));
     }
 
     // In the form that Trivy writes: the cluster is the subject, and each node is a component without a package URL

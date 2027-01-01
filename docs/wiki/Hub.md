@@ -43,7 +43,8 @@ For libraries, the other numbers of a vulnerability, such as GHSA for a CVE, are
 
 ## Upload without the command
 
-A pipeline that cannot run `vardhall` sends the same requests itself, with a key for "Uploading SBOMs". It needs `curl` and `jq`:
+A pipeline that cannot run `vardhall` sends the same requests itself, with a key for "Uploading SBOMs". It needs `curl` and `jq`.
+**Nothing adds the missing names then,** so run [`vardhall enrich`](Commands.md#enrich) on the SBOM of a container, a server or a cluster first. Without it, problems are missed, and a cluster is refused:
 
 ```bash
 hub=https://vardhall.example.com/api/v1/uploads

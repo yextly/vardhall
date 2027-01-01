@@ -38,7 +38,7 @@ public sealed class SourcePackageTests
     {
         var bom = CreateBom(LibC, LibCBin, Runtime);
 
-        Assert.Equal(["glibc", "dotnet10"], ImageBomCompleter.AddSourcePackages(bom).Select(x => x.Name));
+        Assert.Equal(["glibc", "dotnet10"], ImageBomEnricher.AddSourcePackages(bom).Select(x => x.Name));
 
         var components = bom["components"]!.AsArray();
         Assert.Equal(5, components.Count);
@@ -55,8 +55,8 @@ public sealed class SourcePackageTests
             "pkg:apk/alpine/busybox@1.35.0-r29?arch=x86_64&distro=alpine-3.17.0",
             "pkg:apk/alpine/ssl_client@1.35.0-r29?arch=x86_64&distro=alpine-3.17.0&upstream=busybox");
 
-        Assert.Equal(["openssl"], ImageBomCompleter.AddSourcePackages(bom).Select(x => x.Name));
-        Assert.Empty(ImageBomCompleter.AddSourcePackages(bom));
+        Assert.Equal(["openssl"], ImageBomEnricher.AddSourcePackages(bom).Select(x => x.Name));
+        Assert.Empty(ImageBomEnricher.AddSourcePackages(bom));
     }
 
     [Fact]
@@ -64,17 +64,17 @@ public sealed class SourcePackageTests
     {
         var bom = CreateBom("pkg:deb/ubuntu/openssl@3.0.13-0ubuntu3.6?arch=amd64&distro=ubuntu-24.04", "pkg:deb/ubuntu/libssl3t64@3.0.13-0ubuntu3.6?arch=amd64&distro=ubuntu-24.04&upstream=openssl");
 
-        Assert.Empty(ImageBomCompleter.AddSourcePackages(bom));
+        Assert.Empty(ImageBomEnricher.AddSourcePackages(bom));
     }
 
     [Fact]
     public void ASecondRunAddsNothing()
     {
         var bom = CreateBom(LibC, Runtime);
-        ImageBomCompleter.AddSourcePackages(bom);
+        ImageBomEnricher.AddSourcePackages(bom);
         var before = bom.ToJsonString();
 
-        Assert.Empty(ImageBomCompleter.AddSourcePackages(bom));
+        Assert.Empty(ImageBomEnricher.AddSourcePackages(bom));
         Assert.Equal(before, bom.ToJsonString());
     }
 
@@ -83,7 +83,7 @@ public sealed class SourcePackageTests
     {
         var bom = CreateBom(LibC, LibCBin, Runtime);
 
-        ImageBomCompleter.AddSourcePackages(bom);
+        ImageBomEnricher.AddSourcePackages(bom);
 
         var result = CycloneDX.Json.Validator.Validate(bom.ToJsonString(), CycloneDX.SpecificationVersion.v1_6);
         Assert.True(result.Valid, string.Join('\n', result.Messages ?? []));
@@ -94,7 +94,7 @@ public sealed class SourcePackageTests
     [InlineData("""{"bomFormat":"CycloneDX","components":[{"purl":7}]}""")]
     public void ABrokenFileFails(string content)
     {
-        Assert.Throws<CollectionException>(() => ImageBomCompleter.AddSourcePackages(JsonNode.Parse(content)!.AsObject()));
+        Assert.Throws<CollectionException>(() => ImageBomEnricher.AddSourcePackages(JsonNode.Parse(content)!.AsObject()));
     }
 
     private static JsonObject CreateBom(params string[] purls) => new()

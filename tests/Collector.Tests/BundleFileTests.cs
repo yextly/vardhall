@@ -24,6 +24,19 @@ public sealed class BundleFileTests
     }
 
     [Fact]
+    public void AnApplicationWithoutAUsableNameKeepsItsLinks()
+    {
+        var bom = Bundle();
+        bom["components"]![2]!["purl"] = "pkg:nuget/Contoso%20Cart@1.0";
+
+        var upload = SbomUpload.Create(bom.ToBytes(), "Suite", "7.0", isLatest: true, line: null, addsNames: true);
+
+        Assert.Single(upload.Enrichment!.Unidentified);
+        Assert.Equal([$"{EnvironmentFile.Ingress}:3.0"], upload.ContainersWithoutApplications);
+        Assert.Null(JsonNode.Parse(upload.Content.Span)!["components"]![2]!["purl"]);
+    }
+
+    [Fact]
     public void APlatformWithoutTheMarkIsNoBundle()
     {
         AssertRejected("describes an environment", x => x["metadata"]!.AsObject().Remove("properties"));
@@ -42,9 +55,9 @@ public sealed class BundleFileTests
             ["components"] = new JsonArray(new JsonObject { ["type"] = "platform", ["bom-ref"] = "node-1", ["name"] = "node-1" }),
         };
 
-        Assert.Contains("vardhall complete", Assert.Throws<CollectionException>(() => CreateCluster(bom)).Message, StringComparison.Ordinal);
+        Assert.Contains("vardhall enrich", Assert.Throws<CollectionException>(() => CreateCluster(bom)).Message, StringComparison.Ordinal);
 
-        Clusters.ClusterBomCompleter.AddPublishedNames(bom);
+        Clusters.ClusterBomEnricher.AddPublishedNames(bom);
         var upload = CreateCluster(bom);
 
         Assert.Equal(("cluster-a", "1.33.4", "cluster", 2), (upload.Name, upload.Version, upload.Type, upload.ComponentCount));

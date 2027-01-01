@@ -5,7 +5,7 @@ using Yextly.Vardhall.Collector.Images;
 
 namespace Yextly.Vardhall.Collector.Tests;
 
-public sealed class ImageBomCompleterTests
+public sealed class ImageBomEnricherTests
 {
     private const string UbuntuRuntime = "pkg:nuget/Microsoft.NETCore.App.Runtime.ubuntu.26.04-x64@10.0.12";
     private const string PublishedRuntime = "pkg:nuget/Microsoft.NETCore.App.Runtime.linux-x64@10.0.12";
@@ -28,7 +28,7 @@ public sealed class ImageBomCompleterTests
     {
         var bom = CreateBom(UbuntuRuntime);
 
-        ImageBomCompleter.AddRuntimeNames(bom);
+        ImageBomEnricher.AddRuntimeNames(bom);
 
         var components = bom["components"]!.AsArray();
         Assert.Equal([UbuntuRuntime, PublishedRuntime], components.Select(x => x!["purl"]!.GetValue<string>()));
@@ -43,7 +43,7 @@ public sealed class ImageBomCompleterTests
         var bom = CreateBom("pkg:generic/parent@1");
         bom["components"]![0]!["components"] = CreateBom(UbuntuRuntime)["components"]!.DeepClone();
 
-        Assert.Equal([PublishedRuntime], ImageBomCompleter.AddRuntimeNames(bom));
+        Assert.Equal([PublishedRuntime], ImageBomEnricher.AddRuntimeNames(bom));
     }
 
     [Fact]
@@ -51,8 +51,8 @@ public sealed class ImageBomCompleterTests
     {
         var bom = CreateBom(UbuntuRuntime, UbuntuRuntime);
 
-        Assert.Single(ImageBomCompleter.AddRuntimeNames(bom));
-        Assert.Empty(ImageBomCompleter.AddRuntimeNames(bom));
+        Assert.Single(ImageBomEnricher.AddRuntimeNames(bom));
+        Assert.Empty(ImageBomEnricher.AddRuntimeNames(bom));
     }
 
     /// <summary>.NET reads half of a character without a word, and cannot write it.</summary>
@@ -64,7 +64,7 @@ public sealed class ImageBomCompleterTests
         folder.Write("out.json", "of an earlier run");
 
         // The command itself, because it writes the file
-        using var process = Process.Start(new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "vardhall.dll"), "complete", "--sbom", folder.GetPath("damaged.json"), "--out", folder.GetPath("out.json")]) { RedirectStandardError = true })!;
+        using var process = Process.Start(new ProcessStartInfo("dotnet", [Path.Combine(AppContext.BaseDirectory, "vardhall.dll"), "enrich", "--sbom", folder.GetPath("damaged.json"), "--out", folder.GetPath("out.json")]) { RedirectStandardError = true })!;
         var error = await process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
         await process.WaitForExitAsync(TestContext.Current.CancellationToken);
 
@@ -78,7 +78,7 @@ public sealed class ImageBomCompleterTests
     {
         var bom = CreateBom(UbuntuRuntime);
 
-        ImageBomCompleter.AddRuntimeNames(bom);
+        ImageBomEnricher.AddRuntimeNames(bom);
 
         var result = CycloneDX.Json.Validator.Validate(bom.ToJsonString(), CycloneDX.SpecificationVersion.v1_6);
         Assert.True(result.Valid, string.Join('\n', result.Messages ?? []));
@@ -128,13 +128,13 @@ public sealed class ImageBomCompleterTests
         bom["components"]![0]!["components"] = CreateBom(Translated)["components"]!.DeepClone();
         bom["components"]![0]!["components"]![0]!["bom-ref"] = "inside";
 
-        Assert.Equal(["component", "component"], ImageBomCompleter.RemoveUnusableNames(bom));
+        Assert.Equal(["component", "component"], ImageBomEnricher.RemoveUnusableNames(bom));
 
-        var components = ImageBomCompleter.Flatten(bom["components"]!.AsArray()).ToList();
+        var components = ImageBomEnricher.Flatten(bom["components"]!.AsArray()).ToList();
         Assert.Equal(["component-0", "inside", "component-1"], components.Select(x => x["bom-ref"]!.GetValue<string>()));
         Assert.Equal([Real, null, null], components.Select(x => x["purl"]?.GetValue<string>()));
         Assert.True(CycloneDX.Json.Validator.Validate(bom.ToJsonString(), CycloneDX.SpecificationVersion.v1_6).Valid);
-        Assert.Empty(ImageBomCompleter.RemoveUnusableNames(bom));
+        Assert.Empty(ImageBomEnricher.RemoveUnusableNames(bom));
     }
 
     [Theory]
@@ -144,13 +144,13 @@ public sealed class ImageBomCompleterTests
     [InlineData("""{"bomFormat":"CycloneDX","metadata":{},"metadata":{}}""")]
     public void AnotherFormatFails(string content)
     {
-        Assert.Throws<CollectionException>(() => ImageBomCompleter.Read(Encoding.UTF8.GetBytes(content)));
+        Assert.Throws<CollectionException>(() => ImageBomEnricher.Read(Encoding.UTF8.GetBytes(content)));
     }
 
     [Fact]
     public void AnSbomWithoutComponentsFails()
     {
-        Assert.Throws<CollectionException>(() => ImageBomCompleter.AddRuntimeNames(new JsonObject { ["bomFormat"] = "CycloneDX" }));
+        Assert.Throws<CollectionException>(() => ImageBomEnricher.AddRuntimeNames(new JsonObject { ["bomFormat"] = "CycloneDX" }));
     }
 
     private static JsonObject CreateBom(params string[] purls)
