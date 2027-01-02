@@ -2,7 +2,7 @@
 # Says which of the two slow checks a pull request needs. Each of them installs Vardhall in an environment of its own
 #   find-slow-checks.sh <commit before> <commit after>
 # Writes "chart=true" or "chart=false", and the same for "compose". Only the files of an installation count, and not the code, because
-# nearly every change has code. Both checks run in the night after a merge, and for a release. When nobody knows what changed, both are needed
+# nearly every change has code. Both checks run by hand, and always for a release. When nobody knows what changed, both are needed
 set -euo pipefail
 
 chart=false
